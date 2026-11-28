@@ -1746,12 +1746,15 @@ const _1oxe5ee = function _getOption(findCell,_,$0){return(
   );
 }
 )};
-const _kwq69p = function _save_options(setFileAttachment,jsonFileAttachment,options,editorModule){return(
-setFileAttachment(
-  jsonFileAttachment("cell_options.json", options),
-  editorModule
-)
-)};
+const _kwq69p = function _save_options(getFileAttachmentsMap,FileAttachment,options)
+{
+  // the options go in this module's attachment map, which an export reads; setFileAttachment would redefine this
+  // module's FileAttachment, and an editor's open or close would run about 80 variables again
+  const url = URL.createObjectURL(new Blob([JSON.stringify(options)], { type: "application/json;charset=utf-8" }));
+  getFileAttachmentsMap(FileAttachment).set("cell_options.json", { url, mimeType: "application/json" });
+  if (this?.url) URL.revokeObjectURL(this.url);
+  return { url };
+};
 const _1ag9ajn = function _80(md){return(
 md`## Pasting`
 )};
@@ -3051,7 +3054,7 @@ export default function define(runtime, observer) {
   $def("_4rh26k", "options", ["Generators","viewof options"], _4rh26k);  
   $def("_1lqy7cs", "setOption", ["findCell","_","viewof options","Event"], _1lqy7cs);  
   $def("_1oxe5ee", "getOption", ["findCell","_","viewof options"], _1oxe5ee);  
-  $def("_kwq69p", "save_options", ["setFileAttachment","jsonFileAttachment","options","editorModule"], _kwq69p);  
+  $def("_kwq69p", "save_options", ["getFileAttachmentsMap","FileAttachment","options"], _kwq69p);  
   $def("_1ag9ajn", null, ["md"], _1ag9ajn);  
   $def("_dbvt0t", "escapeTemplateLiteral", [], _dbvt0t);  
   $def("_1q2xn50", "inferCellGroupNameFromOJS", ["parser"], _1q2xn50);  
@@ -3106,7 +3109,8 @@ export default function define(runtime, observer) {
   main.define("lezerhighlight", ["module @tomlarkworthy/observablehq-lezer", "@variable"], (_, v) => v.import("lezerhighlight", _));  
   main.define("cloneViaSandbox", ["module @tomlarkworthy/dataflow-templating", "@variable"], (_, v) => v.import("cloneViaSandbox", _));  
   main.define("lookupVariable", ["module @tomlarkworthy/dataflow-templating", "@variable"], (_, v) => v.import("lookupVariable", _));  
-  main.define("getFileAttachment", ["module @tomlarkworthy/fileattachments", "@variable"], (_, v) => v.import("getFileAttachment", _));  
+  main.define("getFileAttachment", ["module @tomlarkworthy/fileattachments", "@variable"], (_, v) => v.import("getFileAttachment", _));
+  main.define("getFileAttachmentsMap", ["module @tomlarkworthy/fileattachments", "@variable"], (_, v) => v.import("getFileAttachmentsMap", _));  
   main.define("setFileAttachment", ["module @tomlarkworthy/fileattachments", "@variable"], (_, v) => v.import("setFileAttachment", _));  
   main.define("removeFileAttachment", ["module @tomlarkworthy/fileattachments", "@variable"], (_, v) => v.import("removeFileAttachment", _));  
   main.define("jsonFileAttachment", ["module @tomlarkworthy/fileattachments", "@variable"], (_, v) => v.import("jsonFileAttachment", _));  

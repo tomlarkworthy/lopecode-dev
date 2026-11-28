@@ -88,8 +88,9 @@ soundscript.release(value)                      // a deleted variable's listener
 soundscript.compiledKind(definition)             // the kind of a compiled definition (plain, apply, ref, events, listen or rejected), or null
 ss_moduleCells(module)                 // a module's SoundScript cells: [{key, text, variable, definition}]
 ss_memo(module, texts, overlay?)       // the per-cell entries a check of texts reuses and keeps (incr2)
-ss_memoStore(name)                     // the stored entries of a module (memo-store.json.gz, from the build or the last save), or null
-ss_memoSave()                          // writes the live memo into memo-store.json.gz, which an export saves
+ss_memoStore(name)                     // the stored entries of a module (its attachment ss_memoFile(name), from the build or the last save), or null
+ss_memoFile(name)                      // the attachment that holds a module's stored entries, memo-<name>.json.gz
+ss_memoSave(module?)                   // writes a module's live memo into its attachment (in an idle callback), or every module's now; an export saves them
 ss_source(module)                      // those cells' source, joined in runtime order
 ss_outside(module)                     // the module's cells in other languages: [{name, view?}]
 ss_check(module)                       // checkSources over ss_source(module), with ss_outside(module)
@@ -198,7 +199,7 @@ ss_memo = (module, texts, overlay = null) => {
         if (def[ENTRY]?.entry !== entry && kept(name) !== entry) changed = true;
         ss_keepEntry(def, name, entry);
       }
-      if (changed) ss_memoSave();
+      if (changed) ss_memoSave(module);
     }
   };
 }
@@ -206,20 +207,27 @@ ss_memo = (module, texts, overlay = null) => {
 ss_entryStamps = new WeakMap()
 // %%
 ss_memoStore = {
-  // incr2: the stored entries of each module (memo-store.json.gz: {stamp, modules: {name: JSON}}), from the build
-  // or from the last save (ss_memoSave), so the first check after a load reads them. A module's JSON is parsed on
-  // its first check. While ss_memoStamp is not the stored stamp (another checker or runtime), it gives null.
-  let top = null;
-  try {
-    const stream = (await FileAttachment("memo-store.json.gz").stream()).pipeThrough(new DecompressionStream("gzip"));
-    top = JSON.parse(await new Response(stream).text());
-  } catch { top = null; }
+  // incr2: the stored entries of each module, from the build or the last save (ss_memoSave): one attachment per
+  // module, ss_memoFile(name) = {stamp, module, entries: JSON}, so the first check after a load reads them. The files
+  // are read and unzipped at load (a check reads its memo synchronously); a module's JSON is parsed on its first
+  // check. While ss_memoStamp is not a file's stamp (another checker or runtime), it gives null for that module.
+  const files = getFileAttachmentsMap(FileAttachment);
+  const tops = new Map();
+  await Promise.all([...files.keys()].filter((n) => n.startsWith("memo-") && n.endsWith(".json.gz")).map(async (n) => {
+    try {
+      // read through the map: the compiler takes FileAttachment only with a literal name
+      const f = files.get(n), stream = (await fetch(typeof f === "string" ? f : f.url)).body.pipeThrough(new DecompressionStream("gzip"));
+      const top = JSON.parse(await new Response(stream).text());
+      if (typeof top?.module === "string" && typeof top.entries === "string") tops.set(top.module, top);
+    } catch {}
+  }));
   const dec = (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
   const parsed = new Map();
   return (name) => {
-    if (top === null || top.stamp !== ss_memoStamp() || typeof top.modules?.[name] !== "string") return null;
+    const top = tops.get(name);
+    if (top === undefined || top.stamp !== ss_memoStamp()) return null;
     if (!parsed.has(name)) {
-      const m = new Map(JSON.parse(top.modules[name], dec));
+      const m = new Map(JSON.parse(top.entries, dec));
       for (const e of m.values()) ss_entryStamps.set(e, top.stamp);
       parsed.set(name, m);
     }
@@ -227,46 +235,48 @@ ss_memoStore = {
   };
 }
 // %%
+ss_memoFile = (name) => `memo-${name.replace(/^@tomlarkworthy\//, "").replace(/[^\w.-]/g, "_")}.json.gz`   // build.ts memoFileName
+// %%
 ss_memoSave = {
-  // incr2: the live memo written as this module's memo-store.json.gz attachment, which an export saves: for each
-  // named module, each cell's own entry under the current stamp, else its stored one. Runs after a check that kept
-  // a new committed entry; a request while a write runs makes one more write after it.
+  // incr2: a module's live memo written as its attachment ss_memoFile(name), which an export saves: each cell's own
+  // entry under the current stamp, else its stored one. save(module) marks the module, and the marked modules are
+  // written in the next idle callback, not in the check that kept the entries; save() writes every named module now.
+  // The promise settles after that write.
   const ENTRY = Symbol.for("soundscript.incr.entry");
   const enc = (_k, v) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
   const files = getFileAttachmentsMap(FileAttachment);
-  let running = null, queued = null, made = [];
-  const write = async () => {
-    const stamp = ss_memoStamp();
-    const modules = {};
-    for (const m of new Set([...runtime._variables].map((v) => v._module))) {
-      const name = ss_moduleName(m);
-      if (name.startsWith("~")) continue;
-      const cells = ss_moduleCells(m);
-      if (!cells.length) continue;
-      const store = ss_memoStore(name);
-      const got = [];
-      for (const c of cells) {
-        const e = c.definition?.[ENTRY];
-        const entry = e?.name === c.key && ss_entryStamps.get(e.entry) === stamp ? e.entry : store?.get(c.key) ?? null;
-        if (entry) got.push([c.key, entry]);
-      }
-      if (got.length) modules[name] = JSON.stringify(got, enc);
+  const urls = new Map(), dirty = new Set();
+  let pending = null;
+  const writeOne = async (m, stamp) => {
+    const name = ss_moduleName(m), cells = ss_moduleCells(m);
+    if (name.startsWith("~") || !cells.length) return null;
+    const store = ss_memoStore(name), got = [];
+    for (const c of cells) {
+      const e = c.definition?.[ENTRY];
+      const entry = e?.name === c.key && ss_entryStamps.get(e.entry) === stamp ? e.entry : store?.get(c.key) ?? null;
+      if (entry) got.push([c.key, entry]);
     }
-    const text = JSON.stringify({ stamp, modules });
+    if (!got.length) return null;
+    const text = JSON.stringify({ stamp, module: name, entries: JSON.stringify(got, enc) });
     const gz = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
-    const url = URL.createObjectURL(new Blob([gz], { type: "application/gzip" }));
-    files.set("memo-store.json.gz", { url, mimeType: "application/gzip" });
-    made.push(url);
-    if (made.length > 2) URL.revokeObjectURL(made.shift());
-    return { stamp, modules: Object.keys(modules).length, bytes: text.length, gzip: gz.size };
+    const file = ss_memoFile(name), url = URL.createObjectURL(new Blob([gz], { type: "application/gzip" }));
+    files.set(file, { url, mimeType: "application/gzip" });
+    if (urls.has(file)) URL.revokeObjectURL(urls.get(file));
+    urls.set(file, url);
+    return { bytes: text.length, gzip: gz.size };
   };
-  // the promise save gives settles after a write that started after the call
-  const save = () => {
-    if (!running) return (running = write().finally(() => { running = null; }));
-    if (!queued) queued = running.catch(() => null).then(() => { queued = null; return save(); });
-    return queued;
+  const writeAll = async (ms) => {
+    const stamp = ss_memoStamp();
+    let modules = 0, bytes = 0, gzip = 0;
+    for (const m of ms) { const r = await writeOne(m, stamp); if (r) { modules++; bytes += r.bytes; gzip += r.gzip; } }
+    return { stamp, modules, bytes, gzip };
   };
-  return save;
+  const idle = (f) => (typeof requestIdleCallback === "function" ? requestIdleCallback(f) : Promise.resolve().then(f));
+  return (module) => {
+    if (module === undefined) return writeAll(new Set([...runtime._variables].map((v) => v._module)));
+    dirty.add(module);
+    return (pending ??= new Promise((res) => idle(() => { const ms = [...dirty]; dirty.clear(); pending = null; res(writeAll(ms)); })));
+  };
 }
 // %%
 ss_memoStamp = {

@@ -770,6 +770,42 @@ async function memoStored(page: Page, label: string) {
   }, MEMO_HELPERS);
   report(!r.none && r.n > 0 && r.h === r.n && r.equal, `${label}: stored memo: the first check of the checker module took ${r.h} of ${r.n} stored entries (${r.ms?.toFixed(0)} ms) and equals a whole check: ${r.equal}`);
 }
+// an editor option (pinned, on each open and close) is saved into editor-5's attachment map, not by setFileAttachment:
+// no variable named FileAttachment is defined again, and the map's cell_options.json holds the options
+async function optionsSave(page: Page) {
+  const r = await page.evaluate(async () => {
+    const rt = (window as any).__ojs_runtime, V = [...rt._variables];
+    const save = V.find((v: any) => v._name === "save_options"), mod = save._module;
+    const P = Object.getPrototypeOf(save), d = P.define; let defines = 0;
+    P.define = function (...a: any[]) { if (a[0] === "FileAttachment") defines++; return d.apply(this, a); };
+    try {
+      const setOption = await mod.value("setOption"), v = V.find((x: any) => x._name === "half");
+      const v0 = save._version;
+      setOption(v, "e5_verify", Date.now());
+      await new Promise<void>((res) => { const f = () => (save._version !== v0 && save._value?.url ? res() : requestAnimationFrame(f)); f(); });
+      const files = (await mod.value("getFileAttachmentsMap"))(await mod.value("FileAttachment"));
+      const text = await (await fetch(files.get("cell_options.json")?.url)).text();
+      return { defines, same: files.get("cell_options.json")?.url === save._value.url, has: text.includes("e5_verify") };
+    } finally { P.define = d; }
+  });
+  report(r.defines === 0 && r.same && r.has, `editor options: a changed option is saved into editor-5's attachment map (cell_options.json holds it: ${r.has}, the map's url is the save's: ${r.same}) with ${r.defines} defines of FileAttachment (want 0)`);
+}
+// one module's save rewrites that module's attachment only, and not in the call: the write runs in an idle callback
+async function memoPerModule(page: Page) {
+  const r = await page.evaluate(async (src) => {
+    await (0, eval)(src);
+    const H = (window as any).__MH, rt = (window as any).__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
+    const files = (await core.value("getFileAttachmentsMap"))(await core.value("FileAttachment")), fileOf = await core.value("ss_memoFile");
+    const tut = rt.mains.get("@tomlarkworthy/soundscript-tutorial");
+    const url = (m: any) => files.get(fileOf(H.nameOf(m)))?.url ?? null;
+    const t0 = url(tut), c0 = url(H.checker);
+    const p = H.save(tut);
+    const inCall = url(tut) !== t0;
+    const saved = await p;
+    return { had: !!t0 && !!c0, inCall, tut: url(tut) !== t0, checker: url(H.checker) !== c0, saved };
+  }, MEMO_HELPERS);
+  report(r.had && !r.inCall && r.tut && !r.checker && r.saved?.modules === 1, `stored memo: saving the tutorial module writes its file after the call (in the call: ${r.inCall}; after: ${r.tut}) and leaves the checker's file (${r.checker ? "rewritten" : "unchanged"}): ${JSON.stringify(r.saved)}`);
+}
 // a checker edit drops the stored memo (another stamp); the memo made after it is saved by an exporter-3 export, and
 // the reopened export's first check of the checker takes every entry from it
 async function memoSaved() {
@@ -794,7 +830,9 @@ async function memoSaved() {
   await A.page.close();
   const path = join(SCRATCH, "export-memo.html");
   writeFileSync(path, html);
-  report(html.includes(`id="${CORE}/memo-store.json.gz"`), `stored memo: the export (${Buffer.byteLength(html)} bytes) carries ${CORE}/memo-store.json.gz`);
+  const memoIds = [...ids(html)].filter((i) => i.startsWith(`${CORE}/memo-`)).sort();
+  report(memoIds.includes(`${CORE}/memo-soundscript-checker.json.gz`) && memoIds.includes(`${CORE}/memo-soundscript-runtime.json.gz`) && !ids(html).has(`${CORE}/memo-store.json.gz`),
+    `stored memo: the export (${Buffer.byteLength(html)} bytes) carries one file per module and not the old single file: ${JSON.stringify(memoIds.map((i) => i.slice(CORE.length + 1)))}`);
   const B = await open(path);
   const q = await B.page.evaluate(async (src) => {
     await (0, eval)(src);
@@ -2549,6 +2587,8 @@ await languagePick(A.page);
 await pickRejected(file);
 await mandelZoom(A.page);
 await memoStored(A.page, "original");
+await memoPerModule(A.page);
+await optionsSave(A.page);
 
 // --- 4: export, reopen, export again
 const sourceA = await ssSource(A.page, TUTORIAL);

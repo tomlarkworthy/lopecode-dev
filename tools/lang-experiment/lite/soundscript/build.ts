@@ -61,13 +61,15 @@ const BASE = join(ROOT, "lopecode/notebooks/quick_start.html");
 const EXAMPLES = join(HERE, "../notebook/examples");
 const DEFAULT_OUT = join(ROOT, "lopebooks/notebooks/soundscript.html");
 const HASH_FILE = join(HERE, "built.sha256");
-// incr2: the stored memo, attached to the core module as memo-store.json.gz unless --no-memo. memo-store.json holds
+// incr2: the stored memo, attached to the core module as one file per module, memo-<name>.json.gz (memoFileName;
+// {stamp, module, entries}), unless --no-memo. memo-store.json holds
 // the digest of the checker and runtime blocks it was made for (blocks); when that is not this build's, the build
 // makes it again from the page it has just written (memo-store.ts) and builds once more. --memo <file>: that file,
 // attached as it is.
 const MEMO_GIVEN = process.argv.includes("--memo") ? resolve(process.argv[process.argv.indexOf("--memo") + 1]) : null;
 const MEMO_FILE = MEMO_GIVEN ?? join(HERE, "memo-store.json");
-const MEMO_NAME = "memo-store.json.gz";
+// the attachment of a module's stored entries; core.ojs ss_memoStore and ss_memoSave use the same name
+const memoFileName = (module: string) => `memo-${module.replace(/^@tomlarkworthy\//, "").replace(/[^\w.-]/g, "_")}.json.gz`;
 const arg = (k: string) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : null);
 const OUT = resolve(arg("--out") ?? DEFAULT_OUT);
 const withTutorial = !process.argv.includes("--no-tutorial");
@@ -278,8 +280,11 @@ try {
   const madeFor = memo && !MEMO_GIVEN ? (JSON.parse(memo.toString("utf8")).blocks ?? null) : null;
   const fits = memo !== null && (MEMO_GIVEN !== null || madeFor === memoBlocks);
   memoStale = !noMemo && !fits && !MEMO_GIVEN;
-  core = buildModule(CORE, "core.ojs", fits ? [{ name: MEMO_NAME, mime: "application/gzip", base64: true, data: Buffer.from(Bun.gzipSync(memo, { level: 9 })).toString("base64") }] : []);
-  console.log(noMemo ? "stored memo: none (--no-memo)" : fits ? `stored memo: ${MEMO_FILE} (${memo.length} bytes${MEMO_GIVEN ? ", as given" : ", made for this checker"}) attached as ${MEMO_NAME}` : `stored memo: ${memo ? "made for another checker" : "none"}; it is made from this build's page after the build`);
+  const top = fits ? JSON.parse(memo.toString("utf8")) as { stamp: string; modules: Record<string, string> } : null;
+  const memoFiles = top ? Object.entries(top.modules).map(([module, entries]) => ({ name: memoFileName(module), mime: "application/gzip", base64: true,
+    data: Buffer.from(Bun.gzipSync(JSON.stringify({ stamp: top.stamp, module, entries }), { level: 9 })).toString("base64") })) : [];
+  core = buildModule(CORE, "core.ojs", memoFiles);
+  console.log(noMemo ? "stored memo: none (--no-memo)" : fits ? `stored memo: ${MEMO_FILE} (${memo.length} bytes${MEMO_GIVEN ? ", as given" : ", made for this checker"}) attached as ${memoFiles.length} files, ${memoFiles.map((f) => f.name).join(", ")}` : `stored memo: ${memo ? "made for another checker" : "none"}; it is made from this build's page after the build`);
   if (withTutorial) {
     const files: File[] = readdirSync(EXAMPLES).sort().map((f) => {
       const data = readFileSync(join(EXAMPLES, f), "utf8");
