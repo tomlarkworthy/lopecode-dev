@@ -1135,11 +1135,16 @@ benchmark = {
   await workers_image;
   const run = (f) => Promise.all(bands.map((b) => f(b)));
   const time = async (f) => { const t0 = performance.now(); await run(f); return performance.now() - t0; };
-  const a = await run(inPool), b = await run(onMain);
+  // the main thread takes one band per frame, so no frame holds a whole image; its time is the sum of the bands' times
+  const frame = () => new Promise((r) => requestAnimationFrame(r));
+  const onMainBands = async () => { const out = []; let ms = 0;
+    for (const band of bands) { await frame(); const t0 = performance.now(); out.push(await onMain(band)); ms += performance.now() - t0; }
+    return { out, ms }; };
+  const a = await run(inPool), b = (await onMainBands()).out;
   const same = a.every((r, i) => r.rows.length === b[i].rows.length && r.rows.every((v, j) => v === b[i].rows[j]));
-  for (let i = 0; i < 2; i++) { await run(inPool); await run(onMain); }
+  for (let i = 0; i < 2; i++) { await run(inPool); await onMainBands(); }
   const runs = 7, main = [], pool = [];
-  for (let i = 0; i < runs; i++) { main.push(await time(onMain)); pool.push(await time(inPool)); }
+  for (let i = 0; i < runs; i++) { main.push((await onMainBands()).ms); pool.push(await time(inPool)); }
   const median = (xs) => [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)];
   return { poolSize: workers_poolSize, hardware: navigator.hardwareConcurrency, bands: bands.length, runs, mainMs: median(main), poolMs: median(pool), same };
 }
