@@ -5,8 +5,8 @@
    CHANGED a (value #1 of 2): fn(0) | E[] -> fn(1) | E[]
    CONTROL FIRED
 == c0.ts:ctl-promise-typed: CONTROL (checker skipped)
-   CHANGED a (value #1 of 1): fn(Promise) | E[] -> fn(Promise) | E[] promise Uint8Array[0,0] -> Uint8Array[1,0]
-   CONTROL FIRED
+   error a: a promise where it cannot be replaced (among a function's captures, in an Error or in an already frozen value): it would settle after its cell publishes it
+   CONTROL DID NOT FIRE
 == c0.ts:ctl-twice: CONTROL (checker skipped)
    CHANGED t (value #1 of 1): Uint8Array[0,0] | E[] -> Uint8Array[7,0] | E[]
    twice obs: #1 [0] | E[] , #1 [7] | E[]
@@ -377,7 +377,7 @@
    show go = {t:Uint8Array[3,0]} | E[]
 == b11.ts:re-dflag-probe: ACCEPT
    drive -> array true indices true groups true
--- controls 4, fired 4
+-- controls 4, fired 3
 -- accepted with a cell still pending at the end: 0
 -- 360 candidates, accepted 9, silent 0
 141 |         // cell facts and text come from the check's parse

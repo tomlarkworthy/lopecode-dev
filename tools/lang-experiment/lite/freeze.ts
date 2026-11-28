@@ -8,7 +8,16 @@
 const NMap = Map, NSet = Set, NURL = URL;
 const FROZEN = new WeakSet<object>(), DONE = new WeakSet<object>(), LENT = new WeakSet<object>();
 const refuse = (o: object, op: string, what: string) => { if (FROZEN.has(o)) throw new TypeError(`${op} on a frozen ${what}: a value cannot change after its cell returns`); };
+// m1 (2026-11-28): a new SsMap/SsSet is filled with the native set/add, not through the overrides below: the map is
+// new, so it is not frozen, and the native constructor's call per entry to this.set cost 2.3x the copy (bun, 1000
+// entries: 31 µs, 14 µs). Same entries, order and TypeError for a non-object entry. SS_MEASURE_MAPCOPY=0: as before
+const MAPCOPY_ON = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SS_MEASURE_MAPCOPY !== "0";
+const nset = NMap.prototype.set, nadd = NSet.prototype.add;
+const fillMap = (m: Map<unknown, unknown>, it: Iterable<unknown>) => {
+  for (const e of it) { if (e === null || (typeof e !== "object" && typeof e !== "function")) throw new TypeError(`Iterator value ${String(e)} is not an entry object`); nset.call(m, (e as ArrayLike<unknown>)[0], (e as ArrayLike<unknown>)[1]); }
+};
 export class SsMap extends NMap {
+  constructor(it?: Iterable<unknown> | null) { if (!MAPCOPY_ON || it == null) { super(it as never); return; } super(); fillMap(this, it); }
   static [Symbol.hasInstance](x: unknown) { return x instanceof NMap; }
   static groupBy(xs: Iterable<unknown>, f: (x: unknown, i: number) => unknown) { return new SsMap((NMap as any).groupBy(xs, f)); }
   set(k: unknown, v: unknown) { refuse(this, "set", "Map"); return super.set(k, v); }
@@ -17,6 +26,7 @@ export class SsMap extends NMap {
   static { Object.defineProperty(this, "name", { value: "Map" }); }
 }
 export class SsSet extends NSet {
+  constructor(it?: Iterable<unknown> | null) { if (!MAPCOPY_ON || it == null) { super(it as never); return; } super(); for (const v of it) nadd.call(this, v); }
   static [Symbol.hasInstance](x: unknown) { return x instanceof NSet; }
   add(v: unknown) { refuse(this, "add", "Set"); return super.add(v); }
   delete(v: unknown) { refuse(this, "delete", "Set"); return super.delete(v); }
