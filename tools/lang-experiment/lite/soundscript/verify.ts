@@ -397,7 +397,11 @@ async function testsOn(page: Page, label: string, boot = true) {
 }
 
 // --- the work behind what used to be speed budgets: counts of checks, evaluations and frames; the times are measurements
-// Breakout while playing, counted by frame: from the first animation frame that sees a new world, n frames.
+// Breakout while playing, counted by frame: n frames from the second of two frames in a row that see a new world.
+// On an idle page (since 1f950909) the first world after play is seen one frame before its ballView runs, and the
+// next frame sees no new world (frames after the click 0,0,0,1,0,1,1,…; no long task in them). From the second
+// world in a row, each frame sees one new world and one ballView run. A count that started on the first world
+// took that world's late ballView run into a count with one frame fewer (89 of 90, ballView 90).
 // Each of them must see a new world; ballView runs once per world, and bricksView, paddleView, onTick and
 // ticks at most once per world.
 const playFrames = (page: Page, n: number) => page.evaluate(async (n) => {
@@ -406,13 +410,15 @@ const playFrames = (page: Page, n: number) => page.evaluate(async (n) => {
   const names = ["ballView", "bricksView", "paddleView", "onTick", "ticks"];
   const runs = () => Object.fromEntries(names.map((c) => [c, bm._scope.get(c)._version]));
   const world = () => bm._scope.get("world")._value;
-  let last = world(), seq = "", r0: Record<string, number> | null = null, b0 = 0, t0 = 0, waited = 0;
+  let last = world(), seq = "", r0: Record<string, number> | null = null, b0 = 0, t0 = 0, waited = 0, inRow = 0;
   // the cap on frames before the first change only turns a game that never starts into a failure
   await new Promise<void>((res) => {
     const f = () => {
       const w = world();
       if (!r0) {
-        if (w !== last) { r0 = runs(); b0 = w.bricks.length; t0 = performance.now(); last = w; }
+        inRow = w !== last ? inRow + 1 : 0;
+        last = w;
+        if (inRow === 2) { r0 = runs(); b0 = w.bricks.length; t0 = performance.now(); }
         else if (++waited > 600) return res();
         return requestAnimationFrame(f);
       }
@@ -1348,15 +1354,27 @@ async function languageSwitch(page: Page) {
   await close(half);
   const tab = (m: string) => page.locator(`[title="${m}  (drag to a pane edge to dock, or out to save as .js)"]`).first().click();
   await tab(CORE);
-  // an Observable JavaScript cell is translated: ss_now = () => performance.now()
+  // an Observable JavaScript cell whose translation the checker rejects is not switched: the pick is refused with the
+  // rule, as in pickRejected (4cd9313a). ss_now's translation is rejected by reserved-name, so it could never be stored
   const now = await openEditor(page, CORE, "ss_now");
   if (!now) { report(false, "language switch: no editor for ss_now"); return; }
   const n0 = await editorText(now), nd0 = await defOf(page, CORE, "ss_now");
   await pick(now, "ss");
-  await until(page, async () => (await editorText(now)) !== n0, 5000);
-  const n1 = await editorText(now), np = await pickerValue(now);
-  report(n0 === "ss_now = () => performance.now()" && n1 === "const ss_now = () => () => performance.now();" && np === "ss" && (await defOf(page, CORE, "ss_now")) === nd0, `language switch: picking SoundScript on ss_now (Observable JavaScript) rewrites ${JSON.stringify(n0)} to ${JSON.stringify(n1)} (picker ${np}); nothing stored`);
+  await until(page, async () => !!(await reasonOf(now)), 5000);
+  const n1 = await editorText(now), np = await pickerValue(now), nr = (await reasonOf(now)) ?? "";
+  report(n0 === "ss_now = () => performance.now()" && n1 === n0 && np === "ojs" && nr.startsWith("not switched to SoundScript: SoundScript rejects the translation: [reserved-name] ss_now is reserved") && (await defOf(page, CORE, "ss_now")) === nd0, `language switch: picking SoundScript on ss_now (Observable JavaScript), whose translation is rejected, leaves ${JSON.stringify(n1)} and the select (${np}), stores nothing and says why: ${JSON.stringify(nr)}`);
   await close(now);
+  // an Observable JavaScript cell whose translation checks is translated, and nothing is stored
+  await tab(TUTORIAL);
+  const sb = await openEditor(page, TUTORIAL, "shop_basket");
+  if (!sb) { report(false, "language switch: no editor for shop_basket"); return; }
+  const s0 = await editorText(sb), sd0 = await defOf(page, TUTORIAL, "shop_basket");
+  await pick(sb, "ss");
+  await until(page, async () => (await editorText(sb)) !== s0 || !!(await reasonOf(sb)), 5000);
+  const s1 = await editorText(sb), sp = await pickerValue(sb), sr = await reasonOf(sb);
+  report(s0.startsWith("shop_basket = [") && s1.startsWith("const shop_basket = ") && sp === "ss" && !sr && (await defOf(page, TUTORIAL, "shop_basket")) === sd0, `language switch: picking SoundScript on shop_basket (Observable JavaScript) rewrites ${JSON.stringify(s0)} to ${JSON.stringify(s1)} (picker ${sp}, reason ${JSON.stringify(sr)}); nothing stored`);
+  await close(sb);
+  await tab(CORE);
   // Observable JavaScript that does not parse is left as it is, with the select, and the reason is shown
   const now2 = await openEditor(page, CORE, "ss_now");
   if (!now2) { report(false, "language switch: no editor for ss_now again"); return; }
