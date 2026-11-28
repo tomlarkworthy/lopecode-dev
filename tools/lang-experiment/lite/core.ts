@@ -20,6 +20,7 @@ import type { Shape } from "./boundary.ts";
 import type { Ast, AstNode, Parse } from "./acorn/acorn-types.ss.ts";
 import type { IxReg, IxRegCore, IxDiag, IxProbe, IxProbeAsk } from "./infer/ix-types.ss.ts";
 import type { MdReg, MdResult, MdReport, MdCompiled, MdForeign, MdSources, MdMemo, MdEntry } from "./infer/md-types.ss.ts";
+import type { PartTrees } from "./acorn/acorn.ss.ts";
 import type { RgCtx, RgReport, RgOrigin } from "./infer/rg-types.ss.ts";
 import { rgRegistryOf, declTreesOf, type RgCells, type RgRegistry } from "./infer/rg-registry.ts";
 
@@ -56,9 +57,9 @@ export type Boundary = { shape: Shape; ref: boolean };
 // name whose first read (or, member, whose first read as a member) records what complete.ts offers there
 // memo (incr2): each cell's entry from an earlier check by name; with one, a cell whose key is its entry's is not
 // checked again. A run that meets a gap is run again with no memo. With strictIndex false no memo is used.
-// parts (incr2, D3): the cells' texts, joined by a blank line to src.cells; with a memo, each is parsed alone and its
-// parse kept by its text (acorn/acorn-shell.ts acornParseParts)
-export type CheckOpts = { strictIndex?: boolean; onCell?: () => void; probe?: IxProbeAsk | null; memo?: MdMemo | null; parts?: string[] | null };
+// parts (incr2, D3): the cells' texts, joined by a blank line to src.cells; with a memo, each is parsed alone
+// (acorn/acorn-shell.ts acornParseAt). trees: with a memo, the parts' crossed trees kept between checks
+export type CheckOpts = { strictIndex?: boolean; onCell?: () => void; probe?: IxProbeAsk | null; memo?: MdMemo | null; parts?: string[] | null; trees?: PartTrees | null };
 type Entry = (R: MdReg, S: MdSources) => MdResult;
 // gap: what the md cells met that they do not implement; rgGap: the first form the registry cells do not read
 // entries (incr2): every checked cell's entry, by name; empty when no memo was given
@@ -218,9 +219,9 @@ export function runCheck(entry: Entry, src: Sources, opts: CheckOpts = {}, L: Rg
   const S: MdSources = { cells: src.cells, tsx: !!src.tsx, foreign: src.foreign ?? null, shell: src.shell ?? null, name: src.name ?? null, outside: (src.outside ?? []).map((o) => ({ name: o.name, view: !!o.view })), probe: opts.probe ?? null,
     // d1: the toolchain's prelude names, which the module that defines the prelude keeps as its own cells
     bound: src.home === PRELUDE_HOME ? [] : tcPrelude, prior: (opts.strictIndex ?? true) ? opts.memo ?? null : null,
-    parts: opts.memo ? opts.parts ?? null : null };
+    parts: opts.memo ? opts.parts ?? null : null, trees: opts.memo ? opts.trees ?? null : null };
   try { r = entry(R, S); } finally { R.finish(); }
-  if (S.prior !== null && (r.gap !== null || R.gaps.length > 0)) return runCheck(entry, src, { ...opts, memo: null, parts: null }, L);
+  if (S.prior !== null && (r.gap !== null || R.gaps.length > 0)) return runCheck(entry, src, { ...opts, memo: null, parts: null, trees: null }, L);
   const cells: LiteCell[] = r.cells.map((c) => ({ name: c.name, status: c.status, line: c.line, errors: c.errors.map((e) => ({ ...e })), unsupported: c.unsupported.map((e) => ({ ...e })), blockedBy: [...c.blockedBy], ...(c.value === null ? {} : { value: c.value }) }));
   const module = r.module.map((e) => ({ ...e }));
   rejectAfterGaps(cells, r.cells.map((c) => c.at), R.order, R.gaps, module);

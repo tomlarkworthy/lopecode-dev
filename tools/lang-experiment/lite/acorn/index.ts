@@ -11,7 +11,7 @@ import * as kidsCells from "./acorn-kids.ss.ts";
 import * as treeCells from "./acorn.ss.ts";
 import * as syntaxCells from "./syntax.ss.ts";
 import * as messageCells from "../messages.ss.ts";
-import { acornParse, acornParseParts } from "./acorn-shell.ts";
+import { acornParse, acornSplits, acornParseAt } from "./acorn-shell.ts";
 import { cross, boundaryShape, type Shape } from "../boundary.ts";
 import * as rgCtl from "../infer/rg-ctl.ss.ts";
 import * as rgConvert from "../infer/rg-convert.ss.ts";
@@ -28,29 +28,29 @@ export type * from "./acorn-types.ss.ts";
 export type { FnNode } from "./acorn.ss.ts";
 export type { ModErr, CellAt, ModuleShape, SyntaxDiag, SyntaxResult } from "./syntax.ss.ts";
 
-// the annotation of the first parameter of the cell named cell, in a typed tree's statements
-function firstParamType(body: AstNode[], cell: string): AstNode {
+// the annotation of the first parameter (the i-th) of the cell named cell, in a typed tree's statements
+function firstParamType(body: AstNode[], cell: string, i = 0): AstNode {
   for (const st of body) {
     const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
     if (d === null || d.type !== "VariableDeclaration") continue;
     const x = d.declarations[0];
     if (x === undefined || x.id.type !== "Identifier" || x.id.name !== cell || x.init === null || x.init.type !== "ArrowFunctionExpression") continue;
-    const p = x.init.params[0];
+    const p = x.init.params[i];
     if (p !== undefined && p.type === "Identifier" && p.typeAnnotation !== null && p.typeAnnotation.type === "TSTypeAnnotation") return p.typeAnnotation.typeAnnotation;
   }
   throw new Error(`no cell ${cell} with an annotated first parameter`);
 }
 // the boundary shape of the first parameter of the cell named cell, declared in text: over the registry cells, with
 // the acorn cells linked to acornParse as it is (lite/toolchain/tc-index.ts takes it for the tc shell)
-export function firstParamShape(text: string, cell: string): Shape {
-  const A0 = link({ ...kidsCells, ...treeCells, ...messageCells, ...syntaxCells }, prelude, { acornParse, acornParseParts });
+export function firstParamShape(text: string, cell: string, i = 0): Shape {
+  const A0 = link({ ...kidsCells, ...treeCells, ...messageCells, ...syntaxCells }, prelude, { acornParse, acornSplits, acornParseAt });
   const R0 = link({ ...rgCtl, ...rgConvert, ...rgSig, ...rgExpand, ...rgLoad, ...rgView }, prelude,
     { ...T, kidsOf: A0.kidsOf, nodeKind: A0.nodeKind, isFnNode: A0.isFnNode, childrenOf: A0.childrenOf, TYPE_FIELDS: A0.TYPE_FIELDS, leadingComments: A0.leadingComments });
   const reg = rgRegistryOf({ ...R0, parseTree: A0.parseTree }, true, declTreesOf(A0.parseTree));
   const P = A0.parseTree(text, false);
   if (!P.ok) throw new Error(P.message);
   reg.load(P.ast, "user", true);
-  const t = reg.convert(firstParamType(P.ast.program.type === "Program" ? P.ast.program.body : [], cell), { tps: new Set(), look: null, ast: P.ast, origin: "user" });
+  const t = reg.convert(firstParamType(P.ast.program.type === "Program" ? P.ast.program.body : [], cell, i), { tps: new Set(), look: null, ast: P.ast, origin: "user" });
   const gap = reg.gap();
   if (gap !== null) throw new Error(`${cell}'s parameter: the registry cannot read a type (${gap})`);
   const s = boundaryShape(t, (x) => reg.expand(x), (n) => reg.isAlias(n), true);
@@ -59,9 +59,9 @@ export function firstParamShape(text: string, cell: string): Shape {
 }
 // the shape of parseTree's parameter, from acorn-types.ss.ts and its annotation in acorn.ss.ts
 export const parseTreeShape = (): Shape => firstParamShape(["acorn-types.ss.ts", "acorn.ss.ts"].map((f) => readFileSync(join(import.meta.dir, f), "utf8")).join("\n"), "parseTree");
-// incr2 (D3): the same for parseParts's parameter
-export const parsePartsShape = (): Shape => firstParamShape(["acorn-types.ss.ts", "acorn.ss.ts"].map((f) => readFileSync(join(import.meta.dir, f), "utf8")).join("\n"), "parseParts");
-const given = { acornParse: cross(acornParse, parseTreeShape(), "parseTree.acornParse"), acornParseParts: cross(acornParseParts, parsePartsShape(), "parseParts.acornParseParts") };
+// incr2 (D3): the same for parseParts's two parameters, acornSplits (i 0) and acornParseAt (i 1)
+export const parsePartsShape = (i: 0 | 1): Shape => firstParamShape(["acorn-types.ss.ts", "acorn.ss.ts"].map((f) => readFileSync(join(import.meta.dir, f), "utf8")).join("\n"), "parseParts", i);
+const given = { acornParse: cross(acornParse, parseTreeShape(), "parseTree.acornParse"), acornSplits: cross(acornSplits, parsePartsShape(0), "parseParts.acornSplits"), acornParseAt: cross(acornParseAt, parsePartsShape(1), "parseParts.acornParseAt") };
 // over: cells to put in place of the file's (syntax.test.ts's controls)
 export const linkAcorn = (over: Record<string, (...inputs: never[]) => unknown> = {}) => link({ ...kidsCells, ...treeCells, ...messageCells, ...syntaxCells, ...over }, prelude, given);
 const L = linkAcorn();

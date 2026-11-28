@@ -19,6 +19,8 @@ import { parseTree, parseParts } from "../../acorn/index.ts";
 import { contextFromCheck, cellStates, splitCells } from "../../toolchain/ss-toolchain.ts";
 import { jobs } from "../../../selfhost/late-code/corpus.ts";
 import type { MdEntry } from "../md-types.ss.ts";
+import type { Parse } from "../../acorn/acorn-types.ss.ts";
+import type { PartTrees } from "../../acorn/acorn.ss.ts";
 
 type Settings = { tsx: boolean; outside: { name: string; view?: boolean }[]; foreign?: string | null; shell?: string | null };
 type Mod = { cells: string[]; set: Settings };
@@ -114,8 +116,11 @@ const shape = (run: CheckRun, m: Mod): string => {
   try { states = [...cellStates(run.result)]; } catch (e) { states = `threw ${(e as Error).message}`; }
   return JSON.stringify({ result: { ...run.result, ms: 0 }, facts: [...((run.result as any).facts ?? new Map())], spans: run.spans, gap: run.gap, rgGap: run.rgGap, ctx, states }, plain);
 };
+// the parts' crossed trees kept across every step and replay, as stdlib/runtime.ts keeps them (unbounded here)
+const KEPT = new Map<string, Parse>();
+const TREES: PartTrees = { find: (k) => KEPT.get(k) ?? null, keep: (k, p) => { KEPT.set(k, p); return p; } };
 const attempt = (entry: Entry, m: Mod, memo: Map<string, MdEntry> | null): { run: CheckRun | null; err: string | null } => {
-  try { return { run: runCheck(entry, srcOf(m), memo === null ? {} : { memo: (n) => memo.get(n) ?? null, parts: m.cells }), err: null }; } catch (e) { return { run: null, err: (e as Error).message }; }
+  try { return { run: runCheck(entry, srcOf(m), memo === null ? {} : { memo: (n) => memo.get(n) ?? null, parts: m.cells, trees: TREES }), err: null }; } catch (e) { return { run: null, err: (e as Error).message }; }
 };
 const firstDiff = (x: string, y: string) => { let i = 0; while (i < x.length && x[i] === y[i]) i++; return `${x.slice(Math.max(0, i - 160), i + 200)}\n   vs ${y.slice(Math.max(0, i - 160), i + 200)}`; };
 // a sequence of modules checked in turn with the entries carried over; returns the steps whose memo run differs
@@ -131,7 +136,7 @@ const replay = (label: string, ms: { m: Mod; label: string }[], entry: Entry = m
     T.steps++;
     const a = fresh.run ? shape(fresh.run, s.m) : `threw ${fresh.err}`, b = mine.run ? shape(mine.run, s.m) : `threw ${mine.err}`;
     if (a !== b) T.differ.push(`${label} step ${k} (${s.label})${store !== stores.at(-1) ? " [stale store]" : ""}:\n   ${firstDiff(a, b)}`);
-    const whole = JSON.stringify(parseTree(s.m.cells.join("\n\n"), s.m.set.tsx)), joined = JSON.stringify(parseParts(s.m.cells, s.m.set.tsx));
+    const whole = JSON.stringify(parseTree(s.m.cells.join("\n\n"), s.m.set.tsx)), joined = JSON.stringify(parseParts(s.m.cells, s.m.set.tsx, TREES));
     if (whole !== joined) T.differ.push(`${label} step ${k} (${s.label}): parseParts differs from parseTree:\n   ${firstDiff(whole, joined)}`);
     const got = mine.run?.entries ?? new Map();
     const kind = `${label === "checker" || label === "runtime" ? label : "corpus"}:${s.label.split(/[ #]/)[0]}`;

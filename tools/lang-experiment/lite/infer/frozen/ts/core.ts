@@ -228,7 +228,7 @@ export function runCheck(entry: Entry, src: Sources, opts: CheckOpts = {}): Chec
   const R = mdRegistry(opts.strictIndex ?? true, opts.onCell ?? null);
   let r: MdResult;
   try {
-    r = entry(R, { cells: src.cells, tsx: !!src.tsx, foreign: src.foreign ?? null, shell: src.shell ?? null, name: src.name ?? null, outside: (src.outside ?? []).map((o) => ({ name: o.name, view: !!o.view })), probe: opts.probe ?? null, bound: src.home === PRELUDE_HOME ? [] : tcPrelude, prior: null, parts: null });
+    r = entry(R, { cells: src.cells, tsx: !!src.tsx, foreign: src.foreign ?? null, shell: src.shell ?? null, name: src.name ?? null, outside: (src.outside ?? []).map((o) => ({ name: o.name, view: !!o.view })), probe: opts.probe ?? null, bound: src.home === PRELUDE_HOME ? [] : tcPrelude, prior: null, parts: null, trees: null });
   } finally { R.finish(); }
   const cells: LiteCell[] = r.cells.map((c) => ({ name: c.name, status: c.status, line: c.line, errors: c.errors.map((e) => ({ ...e })), unsupported: c.unsupported.map((e) => ({ ...e })), blockedBy: [...c.blockedBy], ...(c.value === null ? {} : { value: c.value }) }));
   const result: LiteResult = { port: r.port, file: r.file, ok: r.ok, module: r.module.map((e) => ({ ...e })), cells, ms: performance.now() - t0 };

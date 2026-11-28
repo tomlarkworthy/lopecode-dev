@@ -176,9 +176,10 @@ export const mdLoop = (mdStep, mdHash) => (X: MdCtx, M: MdMod, order: MdDef[], S
   }
   return { gap, entries };
 };
-// incr2 (D3): the module's parse: from its cells' texts parsed one by one, each parse kept by its text (parseParts),
+// incr2 (D3): the module's parse: from its cells' texts parsed one by one, each tree kept in S.trees (parseParts),
 // when the parts are given and join to the text; else, or when that parse fails, as mdDistinct parses the whole text
 export const mdParseOf = (mdDistinct, parseParts) => (S: MdSources): { parse: Parse; text: string; dups: MdDup[] } => {
-  const p = S.parts === null || S.parts.join("\n\n") !== S.cells ? null : parseParts(S.parts, S.tsx);
+  const none: PartTrees = { find: (key: string): Parse | null => null, keep: (key: string, p: Parse): Parse => p };
+  const p = S.parts === null || S.parts.join("\n\n") !== S.cells ? null : parseParts(S.parts, S.tsx, S.trees ?? none);
   return p !== null && p.ok ? { parse: p, text: S.cells, dups: [] } : mdDistinct(S.cells, S.tsx);
 };

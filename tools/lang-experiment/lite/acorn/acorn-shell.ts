@@ -50,13 +50,27 @@ export const acornParse = (() => {
   };
 })();
 
-// incr2 (D3): acornParse of parts joined by a blank line, each part parsed alone and kept by its text for the next two
-// calls, its tree moved to where the part sits (start, end and line moved, nid moved past the parts before). The whole
-// text is parsed instead when a part does not parse alone, a top-level name is bound in two parts, or a part after the
-// first starts with a statement that does not start with a keyword (it might go on from the part before). Trusted
-// for: the tree being acornParse's of the joined text; lite/infer/attack/incr.test.ts compares the two on its modules.
-export const acornParseParts = (() => {
-  let kept: Map<string, any>[] = [new Map(), new Map()];
+// incr2 (D3): acornParse of one cell's text, kept by its text in an LRU of at least 4096 texts, and of at least three
+// times the most parts acornSplits was asked about (the cells of the largest module), so a module checked again after
+// many checks of others finds its cells' parses
+export const acornPartParse = (() => {
+  const kept = new Map<string, any>();
+  let cap = 4096;
+  const parse = (t: string, jsx: boolean): any => {
+    const key = `${jsx ? 1 : 0}${t}`;
+    let p = kept.get(key);
+    if (p === undefined) p = acornParse(t, jsx); else kept.delete(key);
+    kept.set(key, p);
+    if (kept.size > cap) kept.delete(kept.keys().next().value!);
+    return p;
+  };
+  return Object.assign(parse, { grow: (n: number) => { cap = Math.max(cap, 3 * n); } });
+})();
+// incr2 (D3): whether parts joined by a blank line parse as each part alone: false when a part does not parse alone, a
+// top-level name is bound in two parts, or a part after the first starts with a statement that does not start with a
+// keyword (it might go on from the part before). Trusted for: true only when acornParse of the joined text is the
+// parts' trees moved to where each part sits (acornParseAt); lite/infer/attack/incr.test.ts compares the two.
+export const acornSplits = (() => {
   const LED = new Set(["VariableDeclaration", "FunctionDeclaration", "ClassDeclaration", "TSTypeAliasDeclaration", "TSInterfaceDeclaration", "TSEnumDeclaration", "TSModuleDeclaration", "TSDeclareFunction", "ImportDeclaration", "ExportNamedDeclaration", "ExportDefaultDeclaration", "ExportAllDeclaration"]);
   const ids = (n: any, out: string[]): string[] => {
     if (Array.isArray(n)) { for (const x of n) ids(x, out); return out; }
@@ -65,46 +79,37 @@ export const acornParseParts = (() => {
     for (const k of ["id", "properties", "elements", "value", "left", "argument", "local", "specifiers", "declarations", "declaration"]) if (k in n) ids(n[k], out);
     return out;
   };
-  const breaks = (s: string) => { let k = 0; for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) === 10) k++; return k; };
-  return (parts: string[], jsx: boolean): unknown => {
-    const text = parts.join("\n\n");
-    const now = new Map<string, any>(), trees: any[] = [], bound = new Set<string>();
+  return (parts: string[], jsx: boolean): boolean => {
+    const bound = new Set<string>(); acornPartParse.grow(parts.length);
     for (const [i, t] of parts.entries()) {
-      const key = `${jsx ? 1 : 0}${t}`;
-      const p = now.get(key) ?? kept[0]!.get(key) ?? kept[1]!.get(key) ?? acornParse(t, jsx);
-      now.set(key, p);
-      if (!p.ok) return acornParse(text, jsx);
-      trees.push(p.ast);
+      const p = acornPartParse(t, jsx);
+      if (!p.ok) return false;
       for (const [j, st] of p.ast.program.body.entries()) {
-        if (i > 0 && j === 0 && !LED.has(st.type)) return acornParse(text, jsx);
+        if (i > 0 && j === 0 && !LED.has(st.type)) return false;
         for (const n of st.type === "ImportDeclaration" || LED.has(st.type) ? ids(st.type === "ExportNamedDeclaration" ? st.declaration ?? st.specifiers : st.type === "VariableDeclaration" ? st.declarations.map((d: any) => d.id) : st.type === "ImportDeclaration" ? st.specifiers : st.id ?? null, []) : []) {
-          if (bound.has(n)) return acornParse(text, jsx);
-          bound.add(n);
+          if (bound.has(n)) return false; else bound.add(n);
         }
       }
     }
-    kept = [now, kept[0]!];
-    const body: any[] = [], comments: any[] = [];
-    let off = 0, lines = 0, nids = 1;
-    trees.forEach((a, i) => {
-      const dp = off, dl = lines, dn = nids - 1;
-      const move = (x: any): any => {
-        if (Array.isArray(x)) return x.map(move);
-        if (x === null || typeof x !== "object" || typeof x.type !== "string") return x;
-        const out: any = { ...x, nid: x.nid + dn, start: x.start + dp, end: x.end + dp, line: x.line + dl };
-        for (const k of Object.keys(x)) {
-          const v = x[k];
-          if (k === "fields") out.fields = v.map((f: any) => ({ ...f, nodes: f.nodes.map(move) }));
-          else if (v !== null && typeof v === "object" && k !== "props") out[k] = move(v);
-        }
-        return out;
-      };
-      for (const st of a.program.body) body.push(move(st));
-      for (const c of a.comments) comments.push({ ...c, start: c.start + dp, end: c.end + dp });
-      nids += a.count - 1;
-      off += parts[i]!.length + 2;
-      lines += breaks(parts[i]!) + 2;
-    });
-    return { ok: true, ast: { program: { type: "Program", nid: 0, start: 0, end: text.length, line: 1, body, sourceType: "module" }, comments, src: text, count: nids } };
+    return true;
   };
 })();
+// incr2 (D3): acornParse of one part, its tree moved to where the part sits in the joined text: at added to start and
+// end, line to line and nid to nid; its count is the part's own. A part that does not parse gives acorn's error
+export const acornParseAt = (text: string, jsx: boolean, at: number, line: number, nid: number): unknown => {
+  const p = acornPartParse(text, jsx);
+  if (!p.ok) return p;
+  const move = (x: any): any => {
+    if (Array.isArray(x)) return x.map(move);
+    if (x === null || typeof x !== "object" || typeof x.type !== "string") return x;
+    const out: any = { ...x, nid: x.nid + nid, start: x.start + at, end: x.end + at, line: x.line + line };
+    for (const k of Object.keys(x)) {
+      const v = x[k];
+      if (k === "fields") out.fields = v.map((f: any) => ({ ...f, nodes: f.nodes.map(move) }));
+      else if (v !== null && typeof v === "object" && k !== "props") out[k] = move(v);
+    }
+    return out;
+  };
+  const a = p.ast;
+  return { ok: true, ast: { program: { type: "Program", nid, start: at, end: at + text.length, line: line + 1, body: a.program.body.map(move), sourceType: "module" }, comments: a.comments.map((c: any) => ({ ...c, start: c.start + at, end: c.end + at })), src: text, count: a.count } };
+};

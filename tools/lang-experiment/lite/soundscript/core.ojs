@@ -21,7 +21,7 @@ import { ss_now, ss_random, ss_log, ss_fetch, ss_source } from "@tomlarkworthy/s
 import { ss_pool } from "@tomlarkworthy/soundscript-workers"   // only in a module with a cell that takes pool
 \`\`\`
 
-A compiled cell takes each cell of \`@tomlarkworthy/soundscript-runtime\` that it uses as an input of its own, named \`ss_<name>\`: \`ss_action\` for a cell that calls \`action\`, \`ss_ref\` for a state cell. The build and the editor add \`import {action as ss_action} from "@tomlarkworthy/soundscript-runtime"\` when a cell first needs it, and leave it when no cell does any more. A plain cell takes none. The checker and compiler are \`soundscript\` of \`@tomlarkworthy/soundscript-checker\`, which the tooling cells of this module use. Add a cell after a SoundScript cell and type a source such as \`const total = (a: number, b: number) => a + b;\`. The editor's header shows the language the cell is stored in. Picking another language there changes the view, not the cell: a SoundScript cell viewed as Observable JavaScript shows its compiled cell text, which cannot be saved from that view, and an Observable JavaScript cell viewed as SoundScript shows \`const <name> = (<inputs>) => <body>;\`, which Shift-Enter stores as SoundScript if it checks. A view that cannot be made (text that does not parse, a \`viewof\` or \`mutable\` cell, a cell with no name, an import, a cell that uses \`this\`) leaves the text as it was and shows the reason beside the picker. A SoundScript cell is checked against the module's other SoundScript cells and, if it is \`ok\`, compiled and defined. A module whose cells call \`compile\` also defines \`ss_compile\`:
+A compiled cell takes each cell of \`@tomlarkworthy/soundscript-runtime\` that it uses as an input of its own, named \`ss_<name>\`: \`ss_action\` for a cell that calls \`action\`, \`ss_ref\` for a state cell. The build and the editor add \`import {action as ss_action} from "@tomlarkworthy/soundscript-runtime"\` when a cell first needs it, and leave it when no cell does any more. A plain cell takes none. The checker and compiler are \`soundscript\` of \`@tomlarkworthy/soundscript-checker\`, which the tooling cells of this module use. Add a cell after a SoundScript cell and type a source such as \`const total = (a: number, b: number) => a + b;\`. The editor's header shows the language the cell is stored in. Picking another language there changes the view, not the cell: a SoundScript cell viewed as Observable JavaScript shows its compiled cell text, which cannot be saved from that view, and an Observable JavaScript cell viewed as SoundScript shows \`const <name> = (<inputs>) => <body>;\`, which Shift-Enter stores as SoundScript. A translation the checker rejects is not shown: the pick is refused and names the rule, such as a parameter that reads a cell in another language and has no type. A view that cannot be made (text that does not parse, a \`viewof\` or \`mutable\` cell, a cell with no name, an import, a cell that uses \`this\`) leaves the text as it was and shows the reason beside the picker. A SoundScript cell is checked against the module's other SoundScript cells and, if it is \`ok\`, compiled and defined. A module whose cells call \`compile\` also defines \`ss_compile\`:
 
 \`\`\`
 ss_compile = soundscript.compiler(() => ss_source(my_module))
@@ -829,7 +829,13 @@ ss_language = {
     if (lang !== "ojs" || !compiled) return { reason: "only Observable JavaScript translates to SoundScript" };
     const vars = compiled.map((v) => ({ name: v.name ?? null, inputs: v.inputs ?? [], definition: String(v.definition) }));
     for (const v of vars) if (soundscript.langOf(v.definition) === "ss") { const s = soundscript.decompileVariable(v.definition); if (s !== null) return { text: s }; }
-    return soundscript.fromObservableVariables(vars, { expression });
+    const t = soundscript.fromObservableVariables(vars, { expression });
+    if (typeof t.text !== "string") return t;
+    // a translation the checker does not accept would be stored as a rejected cell: the pick is refused, with the rule
+    const r = check(t.text, variables, cell);
+    if (r.state !== "rejected") return t;
+    const bad = r.problems.find((p) => p.rule !== "blocked");
+    return { reason: `SoundScript rejects the translation: ${bad ? `[${bad.rule}] ${bad.msg}` : r.statesAfter.get(r.key)?.why?.[0] ?? "rejected"}` };
   };
 
   // Edits and recompiles run one at a time, so a recompile never reads a module another is halfway

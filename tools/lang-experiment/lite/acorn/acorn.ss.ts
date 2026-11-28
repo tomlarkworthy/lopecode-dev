@@ -5,8 +5,30 @@
 
 // a parse of text (TSX when jsx): the tree, or acorn's error as a value
 export const parseTree = (acornParse: (text: string, jsx: boolean) => Parse) => (text: string, jsx: boolean): Parse => acornParse(text, jsx);
-// incr2 (D3): parseTree of parts joined by a blank line, each part's parse kept by its text (acornParseParts)
-export const parseParts = (acornParseParts: (parts: string[], jsx: boolean) => Parse) => (parts: string[], jsx: boolean): Parse => acornParseParts(parts, jsx);
+// incr2 (D3): what parseParts keeps between checks: find gives a part's tree by its key (its text and where it sits),
+// keep stores one and gives it back
+export type PartTrees = { readonly find: (key: string) => Parse | null; readonly keep: (key: string, p: Parse) => Parse };
+// incr2 (D3): parseTree of parts joined by a blank line. When acornSplits says each part parses alone, each part's tree
+// is acornParseAt's, moved to where the part sits; it crosses the boundary once and is kept in trees by its key. Else
+// the joined text is parsed whole
+export const parseParts = (acornSplits: (parts: string[], jsx: boolean) => boolean, acornParseAt: (text: string, jsx: boolean, at: number, line: number, nid: number) => Parse, parseTree, lineStarts) => (parts: string[], jsx: boolean, trees: PartTrees): Parse => {
+  const text = parts.join("\n\n");
+  if (!acornSplits(parts, jsx)) return parseTree(text, jsx);
+  const body: Mut<AstNode[]> = [], comments: Mut<AstComment[]> = [];
+  let at = 0, line = 0, nid = 1;
+  for (const t of parts) {
+    const key = `${jsx ? 1 : 0} ${at} ${line} ${nid} ${t}`;
+    const p = trees.find(key) ?? trees.keep(key, acornParseAt(t, jsx, at, line, nid - 1));
+    if (!p.ok) return parseTree(text, jsx);
+    const prog = p.ast.program;
+    if (prog.type === "Program") for (const st of prog.body) body.push(st);
+    for (const c of p.ast.comments) comments.push(c);
+    nid += p.ast.count - 1;
+    at += t.length + 2;
+    line += lineStarts(t).length + 1;
+  }
+  return { ok: true, ast: { program: { type: "Program", nid: 0, start: 0, end: text.length, line: 1, body, sourceType: "module" }, comments, src: text, count: nid } };
+};
 
 // the position each line starts at
 export const lineStarts = () => (src: string): number[] => {

@@ -43,6 +43,8 @@ export type MdSources = {
   readonly prior: MdMemo | null;
   // incr2 (D3): the cells' texts, which joined by a blank line are cells (each parsed alone, its parse kept by its text)
   readonly parts: string[] | null;
+  // incr2 (D3): the parts' trees kept between checks (lite/stdlib/runtime.ts; null: none kept)
+  readonly trees: PartTrees | null;
 };
 export type MdBoundary = { readonly shape: TypeShape; readonly ref: boolean };
 export type MdCellRec = {

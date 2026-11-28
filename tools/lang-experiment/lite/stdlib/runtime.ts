@@ -18,6 +18,8 @@ import { declaredName } from "../toolchain/ss-toolchain.ts";
 import { parse } from "../parse.ts";
 import { checkSources, checkRun, type Outside } from "../core.ts";
 import type { MdEntry } from "../infer/md-types.ss.ts";
+import type { Parse } from "../acorn/acorn-types.ss.ts";
+import type { PartTrees } from "../acorn/acorn.ss.ts";
 import { checkKey, lruTouch, standIns, refusedCells, islandKey } from "../checks-ss.ts";
 export { cross, crossings } from "../boundary.ts";
 // e1 (2026-11-23): the prelude's cast (S9.8); the compiler adds the shape as a second argument
@@ -37,11 +39,22 @@ export const checksRun = () => checked;
 // gates give none and check whole. SS_MEASURE_INCR = 0 on the page turns the memo off, for A/B measurement.
 export type IncrMemo = { find: (name: string) => MdEntry | null; keep: (entries: Map<string, MdEntry>) => void };
 export const incrOn = (): boolean => (globalThis as { SS_MEASURE_INCR?: unknown }).SS_MEASURE_INCR !== 0;
+// incr2 (D3): the parts' trees as they crossed the boundary, by key (text and where the part sits), so a tree is
+// copied once: an LRU of at least 4096 trees and of at least three times the most parts of one check
+const kept = new Map<string, Parse>();
+let keptCap = 4096;
+// found: trees taken from kept; crossed: trees that crossed and were kept; size: trees kept now
+export const partTrees = { found: 0, crossed: 0, size: () => kept.size };
+const trees: PartTrees = {
+  find: (key) => { const p = kept.get(key); if (p === undefined) return null; kept.delete(key); kept.set(key, p); partTrees.found++; return p; },
+  keep: (key, p) => { kept.set(key, p); partTrees.crossed++; if (kept.size > keptCap) kept.delete(kept.keys().next().value!); return p; },
+};
 // outside: the module's cells in other languages (core.ts Outside), part of the key; parts: the cells joined to source
 export function check(source: string, tsx = true, outside: readonly Outside[] | null = null, memo: IncrMemo | null = null, parts: string[] | null = null): ReturnType<typeof checkSources> {
   const key = checkKey(source, tsx, outside);
+  if (parts) keptCap = Math.max(keptCap, 3 * parts.length);
   let r = checks.get(key);
-  if (!r && memo !== null && incrOn()) { const run = checkRun({ cells: source, tsx, outside }, { memo: memo.find, parts }); memo.keep(run.entries); r = run.result; checked++; }
+  if (!r && memo !== null && incrOn()) { const run = checkRun({ cells: source, tsx, outside }, { memo: memo.find, parts, trees }); memo.keep(run.entries); r = run.result; checked++; }
   if (!r) { r = checkSources({ cells: source, tsx, outside }); checked++; }
   checks = lruTouch(checks, key, r, 2);
   return r;

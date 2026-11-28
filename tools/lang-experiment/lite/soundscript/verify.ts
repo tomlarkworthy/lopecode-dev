@@ -709,6 +709,35 @@ const exportPage = (page: Page) => page.evaluate(async () => {
   const r = await v._value({ mains: rt.mains });
   return r.source ?? r;
 });
+// the checker module's `check` (Observable JavaScript: check = checksRun_cells.check) picked as SoundScript in its
+// editor: the translation reads a cell in another language through an unannotated parameter, so the pick is refused
+// and names the rule; the text, the select, the cell's definition and the module's variables are unchanged
+async function pickRejected(file: string) {
+  const page = await browser.newPage({ viewport: { width: 1100, height: 1400 } });
+  try {
+    await page.goto(`file://${file}#view=S100(@tomlarkworthy/soundscript-checker)`);
+    const at = () => page.evaluate(() => {
+      const rt = (window as any).__ojs_runtime;
+      const v = [...(rt?._variables ?? [])].find((x: any) => x._name === "check" && (x._inputs ?? []).some((i: any) => i._name === "checksRun_cells"));
+      return v ? { def: String(v._definition), names: [...rt._variables].filter((x: any) => x._module === v._module).map((x: any) => x._name).sort().join(",") } : null;
+    });
+    await page.waitForFunction(() => { const rt = (window as any).__ojs_runtime; const V = [...(rt?._variables ?? [])];
+      const v = V.find((x: any) => x._name === "check" && (x._inputs ?? []).some((i: any) => i._name === "checksRun_cells"));
+      const host = V.find((x: any) => x._name === "editors" && x._value instanceof Map)?._value.get(v);
+      if (!host?.querySelector(".hotbar")) return false;
+      host.setAttribute("data-verify", "pick-check"); host.scrollIntoView({ block: "center" }); return true; }, null, { timeout: 180000 });
+    const host = page.locator(`[data-verify="pick-check"]`), s0 = await at();
+    if (!(await host.locator(".cm-editor").count())) await host.locator(".hotbar").first().click();
+    await host.locator(".cm-editor").first().waitFor({ timeout: 10000 });
+    const text = () => editorText(host), t0 = await text();
+    await host.locator("select.e5-cell-language").first().selectOption("ss");
+    await page.waitForFunction(() => !!document.querySelector(`[data-verify="pick-check"] .e5-cell-language-reason`)?.textContent, null, { timeout: 30000 }).catch(() => {});
+    const reason = (await host.locator(".e5-cell-language-reason").first().textContent().catch(() => null)) ?? "";
+    const picker = await host.locator("select.e5-cell-language").first().evaluate((x: HTMLSelectElement) => x.value), t1 = await text(), s1 = await at();
+    report(t0 === "check = checksRun_cells.check" && t1 === t0 && picker === "ojs" && /\[boundary-unannotated\]/.test(reason) && s1?.def === s0?.def && s1?.names === s0?.names && !s1?.names.split(",").includes("ss_release"),
+      `language pick: SoundScript on the checker's check (it reads checksRun_cells, another language) is refused: ${JSON.stringify(reason)}; text ${JSON.stringify(t1)}, select ${picker}, definition unchanged ${s1?.def === s0?.def}, variables unchanged ${s1?.names === s0?.names}`);
+  } finally { await page.close(); }
+}
 // incr2 stored memo: the page's helpers, as source run in the page (window.__MH)
 const MEMO_HELPERS = `(async () => {
   const rt = window.__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript"), get = (n) => core.value(n);
@@ -2496,6 +2525,7 @@ await testsPass(A.page, "after the unchanged save", TUTORIAL, TUTORIAL_TESTS);
 const fresh = await addCell(A.page, TUTORIAL, "half", "const tripled = (width: number) => width * 3;", false);
 report(fresh.back === "const tripled = (width: number) => width * 3;" && fresh.value === 1920 && fresh.afterAnchor && fresh.held, `editor: a new cell is applied as SoundScript after its anchor: ${JSON.stringify(fresh)}`);
 await languagePick(A.page);
+await pickRejected(file);
 await mandelZoom(A.page);
 await memoStored(A.page, "original");
 

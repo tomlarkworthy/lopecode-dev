@@ -102,10 +102,10 @@ const SECTIONS: Record<string, { title: string; checkerTitle?: string; runtime?:
   "stdlib/runtime.ts": { title: "Running a compiled cell", checkerTitle: "Checking a module for the editor and compile", runtime: "What compiled state, events and listener cells call (`ref`, `events`, `listen`), with `viewRef` and `mount`.", checker: "`check` and `checkCells` check a module's cells and keep recent results; `compiler` checks and builds the island of a `compile(...)` call." },
   "parse.ts": { title: "Parser", checker: "Parses TypeScript and TSX with acorn and acorn-typescript, and keeps the comments." },
   "acorn/acorn-rows.ts": { title: "Node fields", checker: "`ACORN_ROWS`, generated: per node type, the fields `acornParse` builds, in acorn's key order." },
-  "acorn/acorn-shell.ts": { title: "The parser for typed trees", checker: "`acornParse` parses with the parsers of the section \"Parser\" and rebuilds the tree as plain data: each node numbered in pre-order, a node that does not fit its row as `Other`, a syntax error as a value. `acornParseParts` parses a module cell by cell, keeps each parse by its text for the next two calls, and joins the trees as `acornParse` of the joined text gives them. These two are the cells of the typed trees that are not checked." },
+  "acorn/acorn-shell.ts": { title: "The parser for typed trees", checker: "`acornParse` parses with the parsers of the section \"Parser\" and rebuilds the tree as plain data: each node numbered in pre-order, a node that does not fit its row as `Other`, a syntax error as a value. `acornPartParse` keeps each cell's parse by its text (an LRU); `acornSplits` says whether a module's cells parse one by one as their joined text does, and `acornParseAt` gives one cell's tree moved to where the cell sits in the module. These are the cells of the typed trees that are not checked." },
   "acorn/acorn-types.ss.ts": { title: "Node types", checker: "The type of a parse, generated: one record per node type acorn and acorn-typescript can produce, `Other` for any other node, and `Parse`, the tree or acorn's error. These cells are SoundScript." },
   "acorn/acorn-kids.ss.ts": { title: "Children of a node", checker: "`childrenOf` gives a node's children with the field holding each, in acorn's key order, generated from the node types. These cells are SoundScript." },
-  "acorn/acorn.ss.ts": { title: "Typed trees", checker: "`parseTree` calls `acornParse` through the boundary, so each tree is checked against `Parse` and frozen (`parseParts` the same for `acornParseParts`); with lines, leading comments, children outside type positions, nodes by number, parents and the check that the numbering is a pre-order. These cells are SoundScript." },
+  "acorn/acorn.ss.ts": { title: "Typed trees", checker: "`parseTree` calls `acornParse` through the boundary, so each tree is checked against `Parse` and frozen (`parseParts` joins the trees of `acornParseAt`, each crossed once and kept by its text and place); with lines, leading comments, children outside type positions, nodes by number, parents and the check that the numbering is a pre-order. These cells are SoundScript." },
   "acorn/syntax.ss.ts": { title: "Module shape and syntax bans over typed trees", checker: "`syntaxCheck` finds a module's cells and its module-level errors, and per cell the syntax a checked cell may not use, over typed trees; the section \"Checking a module\" takes them from here. These cells are SoundScript." },
   "intrinsics.ts": { title: "Prelude declarations", checker: "The declaration text the checker reads for the prelude, the capabilities, JSX and the allowed globals, and the lists of prelude functions and capability names." },
   "subtype.ss.ts": { title: "Subtyping and unification", checker: "Which type names expand before a comparison, member lookup, subtyping, call signatures, the element type of an iterable, and the unification that infers type arguments, over the checker's types. The Registry passes in what needs its declarations: alias expansion and an interface's members. These cells are SoundScript." },
@@ -174,10 +174,16 @@ function headerEnd(src: string): number {
 }
 // A SoundScript section: one statement per cell (a type declaration too), its text the Observable cell
 // compileCellText gives. Every cell must be accepted by the checker, or it would compile to a stub that throws.
-// the cell texts of a SoundScript section, its header left out
+// a cell's text without the export of its statement (found on the tree): the page's cells need none (S1.2); the files
+// keep it, as the bun tools import them
+export function unexported(t: string): string {
+  const st = (parse(t).program as Node & { body: (Node & { declaration?: Node | null })[] }).body[0];
+  return st?.type === "ExportNamedDeclaration" && st.declaration ? t.slice(0, st.start) + t.slice(st.declaration.start) : t;
+}
+// the cell texts of a SoundScript section, its header left out, each without its export
 export function ssCellTexts(file: string): string[] {
   const src = readFileSync(join(LITE, file), "utf8");
-  return splitCells(src.slice(headerEnd(src)).trimStart(), false);
+  return splitCells(src.slice(headerEnd(src)).trimStart(), false).map(unexported);
 }
 const groupChecks = new Map<string[], ReturnType<typeof checkSources>>();
 // the check a section's cells are compiled from: of the section with those it is checked with, or once for its group
