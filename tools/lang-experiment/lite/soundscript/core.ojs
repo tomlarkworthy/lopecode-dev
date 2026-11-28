@@ -308,11 +308,12 @@ ss_outside = (module) => {
   return [...names].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, view]) => (view ? { name, view } : { name }));
 }
 // %%
-ss_check = (module) => {
-  // one check of the module; a cell that does not parse is checked as a stand-in (soundscript.checkCells)
+ss_check = (module, wrapMemo = (m) => m) => {
+  // one check of the module; a cell that does not parse is checked as a stand-in (soundscript.checkCells).
+  // wrapMemo: given the memo, gives the one the check uses (the inspector counts its hits so)
   const cells = ss_moduleCells(module);
   const texts = cells.map((c) => c.text);
-  const { result } = soundscript.checkCells(texts, true, ss_outside(module), ss_memo(module, texts));
+  const { result } = soundscript.checkCells(texts, true, ss_outside(module), wrapMemo(ss_memo(module, texts)));
   return { cells, source: cells.map((c) => c.text).join("\n\n"), result, states: soundscript.cellStates(result) };
 }
 // %%
@@ -724,16 +725,62 @@ ss_language = {
 
   // the checker's value type of each cell of a module, checked again only when one of its definitions changes
   const typeCache = new WeakMap();
+  // typeStats: per module name, the memo's use in the last check made for types (found: entries the memo gave,
+  // asked: cells it was asked for, kept: entries the check gave back)
+  const typeStats = new Map();
+  const defsOf = (module) => { const defs = []; for (const v of module._scope.values()) if (isSs(v)) defs.push(v._definition); return defs; };
+  const cachedTypes = (module, defs) => {
+    const hit = typeCache.get(module);
+    return hit && hit.defs.length === defs.length && hit.defs.every((d, i) => d === defs[i]) ? hit.types : null;
+  };
   const typesOf = (module) => {
     if (!module) return new Map();
-    const defs = [];
-    for (const v of runtime._variables) if (v._module === module && isSs(v)) defs.push(v._definition);
-    const hit = typeCache.get(module);
-    if (hit && hit.defs.length === defs.length && hit.defs.every((d, i) => d === defs[i])) return hit.types;
+    const defs = defsOf(module);
+    const hit = cachedTypes(module, defs);
+    if (hit) return hit;
     let types = new Map();
-    try { types = new Map(ss_check(module).result.cells.map((c) => [c.name, c.value])); } catch {}
+    const stat = { found: 0, asked: 0, kept: 0 };
+    const count = (m) => m && { find: (n) => { stat.asked++; const e = m.find(n); if (e) stat.found++; return e; }, keep: (es) => { stat.kept = [...es].length; return m.keep(es); } };
+    try { types = new Map(ss_check(module, count).result.cells.map((c) => [c.name, c.value])); } catch {}
+    typeStats.set(ss_moduleName(module), stat);
     typeCache.set(module, { defs, types });
     return types;
+  };
+  // inspect does not check a module while the page draws: with no types yet it gives null (the normal Inspector
+  // draws the value) and the module waits; the waiting modules are checked one per animation frame, those with a
+  // cell in view first, and their cells are drawn again, as many as fit in 8 ms of a frame
+  const waiting = new Map();
+  let draining = false;
+  const frame = () => new Promise((r) => window.requestAnimationFrame(r));
+  const inView = (node) => { if (!node?.isConnected) return false; const b = node.getBoundingClientRect(); return b.bottom > 0 && b.top < window.innerHeight && b.width > 0; };
+  const drain = async () => {
+    while (waiting.size) {
+      await frame();
+      const all = [...waiting];
+      const [module, redraws] = all.find(([, r]) => [...r.keys()].some(inView)) ?? all[0];
+      waiting.delete(module);
+      typesOf(module);
+      tested.delete(module);
+      let t0 = performance.now();
+      for (const redraw of redraws.values()) { if (performance.now() - t0 > 8) { await frame(); t0 = performance.now(); } redraw(); }
+    }
+    draining = false;
+  };
+  // the cache test reads every definition of the module, so it is made once per module in a task: a redraw of all
+  // the cells of a module is one test, not one per cell
+  const tested = new Map();
+  const testedTypes = (module) => {
+    if (!tested.size) Promise.resolve().then(() => tested.clear());
+    if (!tested.has(module)) tested.set(module, cachedTypes(module, defsOf(module)));
+    return tested.get(module);
+  };
+  const typesLater = (module, node, redraw) => {
+    const types = module ? testedTypes(module) : new Map();
+    if (types || !redraw) return types ?? typesOf(module);
+    if (!waiting.has(module)) waiting.set(module, new Map());
+    waiting.get(module).set(node ?? redraw, redraw);
+    if (!draining) { draining = true; drain(); }
+    return null;
   };
 
   // How the visualizer shows a value: only the kinds the normal Inspector cannot read are drawn here, as
@@ -751,7 +798,7 @@ ss_language = {
     if (text.startsWith("ƒ")) { kw.textContent = "ƒ"; el.append(kw, text.slice(1)); } else el.append(text);
     return el;
   };
-  const inspect = (variable, value, root, { pending = false } = {}) => {
+  const inspect = (variable, value, root, { pending = false, redraw = null } = {}) => {
     if (!isSs(variable) || typeof variable._name !== "string") return null;
     const key = keyOf(variable._name);
     // a type cell has no value, so it is drawn while pending; every other cell waits for its value
@@ -772,7 +819,7 @@ ss_language = {
       const text = sourceOf(variable);
       return text === null ? null : line(key, text.replace(/^[\s\S]*?\btype\s+[\w$]+(?:<[^=]*>)?\s*=\s*/, "").replace(/;\s*$/, ""));
     }
-    const type = typesOf(variable._module).get(key);
+    const type = typesLater(variable._module, root, redraw)?.get(key);
     if (!type) return null;
     if (soundscript.compiledKind(def)?.kind === "events") return line(key, `events Events<${type}>`);
     if (type === "Elem" && value && typeof value === "object" && "tag" in value) {
@@ -863,6 +910,7 @@ ss_language = {
     complete,
     header,
     inspect,
+    typeStats,
     apply,
     faults,
     recompile,

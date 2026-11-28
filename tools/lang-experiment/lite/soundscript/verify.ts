@@ -606,7 +606,8 @@ async function editorOn(page: Page, label: string, module: string, cell: string,
     };
     const out: any = {};
     try {
-      const host = await until(() => editors?.get(inc)?.querySelector(".hotbar") && editors.get(inc), `an editor beside ${cell}`);
+      // a host's hotbar is made when its cell comes near the view, so the wait scrolls to it, as a person does
+      const host = await until(() => { const h = editors?.get(inc); if (h && !h.querySelector(".hotbar")) h.scrollIntoView({ block: "center" }); return h?.querySelector(".hotbar") && h; }, `an editor beside ${cell}`);
       host.querySelector(".hotbar").dispatchEvent(new MouseEvent("click", { bubbles: true }));
       const cm = await until(() => host.querySelector(".cm-editor"), `CodeMirror for ${cell}`);
       await until(() => (cm.querySelector(".cm-content")?.textContent ?? "").trim(), "source in the editor");
@@ -724,7 +725,8 @@ async function pickRejected(file: string) {
     await page.waitForFunction(() => { const rt = (window as any).__ojs_runtime; const V = [...(rt?._variables ?? [])];
       const v = V.find((x: any) => x._name === "check" && (x._inputs ?? []).some((i: any) => i._name === "checksRun_cells"));
       const host = V.find((x: any) => x._name === "editors" && x._value instanceof Map)?._value.get(v);
-      if (!host?.querySelector(".hotbar")) return false;
+      if (!host) return false;
+      if (!host.querySelector(".hotbar")) { host.scrollIntoView({ block: "center" }); return false; }
       host.setAttribute("data-verify", "pick-check"); host.scrollIntoView({ block: "center" }); return true; }, null, { timeout: 180000 });
     const host = page.locator(`[data-verify="pick-check"]`), s0 = await at();
     if (!(await host.locator(".cm-editor").count())) await host.locator(".hotbar").first().click();
@@ -856,6 +858,7 @@ const tagEditor = (page: Page, module: string, cell: string) => page.evaluate(as
   for (let i = 0; i < 150; i++) {
     const host = editorsMap()?.get(varOf());
     if (host?.querySelector(".hotbar")) { host.setAttribute("data-verify", tag); host.scrollIntoView({ block: "center" }); return tag; }
+    if (host?.isConnected) host.scrollIntoView({ block: "center" });
     await new Promise((r) => setTimeout(r, 100));
   }
   return null;
@@ -1824,7 +1827,7 @@ async function commandGuard(page: Page, label: string, module: string, cell: str
     const editorsMap = await val("editors");
     const editors = () => editorsMap;
     const open = async (v: any) => {
-      const host = await until(() => editors()?.get(v)?.querySelector(".hotbar") && editors().get(v), `an editor bar beside ${v._name}`);
+      const host = await until(() => { const h = editors()?.get(v); if (h && !h.querySelector(".hotbar")) h.scrollIntoView({ block: "center" }); return h?.querySelector(".hotbar") && h; }, `an editor bar beside ${v._name}`);
       if (!host.querySelector(".toolbar")?.offsetParent) host.querySelector(".hotbar").dispatchEvent(new MouseEvent("click", { bubbles: true }));
       await until(() => host.querySelector(".toolbar")?.offsetParent, `the toolbar of ${v._name}`);
       return host;
@@ -2778,7 +2781,7 @@ if (!uiOnly && !speedOnly && !process.argv.includes("--no-variant")) {
     try {
       const mod = await until(() => rt.mains.get(tut), "the tutorial module");
       const inc = await until(() => find("width", mod), "width");
-      await until(() => find("editors")?._value?.get(inc)?.querySelector(".hotbar"), "an editor bar beside width");
+      await until(() => { const h = find("editors")?._value?.get(inc); if (h && !h.querySelector(".hotbar")) h.scrollIntoView({ block: "center" }); return h?.querySelector(".hotbar"); }, "an editor bar beside width");
       const langsV = [...rt._variables].filter((v: any) => v._name === "cellLanguagesRef");
       const langs = langsV.find((v: any) => v._value)?._value ?? await langsV[0]._module.value("cellLanguagesRef");
       out.registeredAtOpen = langs.current.map((l: any) => l.id);
@@ -2833,7 +2836,7 @@ if (!uiOnly && !speedOnly && !process.argv.includes("--no-variant")) {
     lang.extension = () => { throw new Error("injected extension fault"); };
     try {
       const mod = rt.mains.get(tut), inc = find("area", mod);
-      const host = await until(() => find("editors")?._value?.get(inc)?.querySelector(".hotbar") && find("editors")._value.get(inc), "an editor bar beside area");
+      const host = await until(() => { const h = find("editors")?._value?.get(inc); if (h && !h.querySelector(".hotbar")) h.scrollIntoView({ block: "center" }); return h?.querySelector(".hotbar") && h; }, "an editor bar beside area");
       host.querySelector(".hotbar").dispatchEvent(new MouseEvent("click", { bubbles: true }));
       const EditorView = find("EditorView")._value, codemirror = find("codemirror")._value;
       const view = () => { const cm = host.querySelector(".cm-editor"); return cm && EditorView.findFromDOM(cm); };

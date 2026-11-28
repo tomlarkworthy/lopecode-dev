@@ -95,6 +95,7 @@ const _ipx6cz = function _auto_attach(keepalive,editorModule,syncers,editors,cel
         div.after(editor);
         restore?.();
       }
+      editor.placed?.();
       placed.add(variable);
     });
   }
@@ -156,7 +157,7 @@ lookupVariable(
   editorModule
 )
 )};
-const _1p2yypw = function _cellEditor(cloneViaSandbox,editorTemplate,shellTemplate,createCell,findCell,dragReorder,pinOnCreate,getOption,Event,setOption,languageChoice){return(
+const _1p2yypw = function _cellEditor(cloneViaSandbox,editorTemplate,shellTemplate,createCell,findCell,dragReorder,pinOnCreate,getOption,Event,setOption,languageChoice,lazyShells){return(
 (variable, {
     pinned = undefined
 } = {}) => {
@@ -220,7 +221,19 @@ const _1p2yypw = function _cellEditor(cloneViaSandbox,editorTemplate,shellTempla
                 bodyEl.style.display = open ? 'block' : 'none';
         }
     };
-    shellDispose = cloneViaSandbox(shellTemplate, name => {
+    // the shell (hotbar, add, drag) is made when the cell comes within a pane's height of its pane's view, or on
+    // mount(); a page of a thousand cells does not make a thousand shells at load. Until then the host keeps the
+    // height of the last shell made, so the cells below do not move when it is made
+    let mounted = false;
+    const mount = () => {
+        if (mounted)
+            return;
+        mounted = true;
+        lazyShells.forget(host);
+        host.style.minHeight = '';
+        shellDispose = cloneViaSandbox(shellTemplate, shellObserver);
+    };
+    const shellObserver = name => {
         if (name === 'hotbar_shell') {
             return {
                 fulfilled: element => {
@@ -262,6 +275,7 @@ const _1p2yypw = function _cellEditor(cloneViaSandbox,editorTemplate,shellTempla
                     }
                     if (body)
                         syncOpen();
+                    lazyShells.measured(element);
                 }
             };
         }
@@ -298,8 +312,11 @@ const _1p2yypw = function _cellEditor(cloneViaSandbox,editorTemplate,shellTempla
             };
         }
         return {};
-    });
+    };
+    host.mount = mount;
+    host.placed = () => { if (!mounted) lazyShells.watch(host, mount); };
     host.dispose = () => {
+        lazyShells.forget(host);
         closeHeavy();
         if (shellDispose) {
             shellDispose();
@@ -309,6 +326,52 @@ const _1p2yypw = function _cellEditor(cloneViaSandbox,editorTemplate,shellTempla
     return host;
 }
 )};
+const _lzshl1 = function _lazyShells(invalidation){
+  // where each editor host waits for its shell: one IntersectionObserver per scroll container (a lopepage pane), with
+  // a margin of one container height, so a shell is made before its cell scrolls into view
+  const observers = new Map(), rootOf = new WeakMap(), mounts = new WeakMap();
+  let height = '';
+  const scrollRoot = (el) => {
+    const parent = el.parentElement;
+    if (!parent) return null;
+    if (rootOf.has(parent)) return rootOf.get(parent);
+    let root = null;
+    for (let a = parent; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const o = getComputedStyle(a).overflowY;
+      if (o === 'auto' || o === 'scroll') { root = a; break; }
+    }
+    rootOf.set(parent, root);
+    return root;
+  };
+  const observerFor = (root) => {
+    if (!observers.has(root)) observers.set(root, new IntersectionObserver((entries) => {
+      for (const e of entries) if (e.isIntersecting) mounts.get(e.target)?.mount();
+    }, { root, rootMargin: '100% 0px' }));
+    return observers.get(root);
+  };
+  invalidation.then(() => { for (const io of observers.values()) io.disconnect(); });
+  return {
+    watch(host, mount) {
+      if (!host.isConnected) return;
+      const io = observerFor(scrollRoot(host)), had = mounts.get(host);
+      if (had?.io === io) return;
+      had?.io.unobserve(host);
+      mounts.set(host, { mount, io });
+      if (height && !host.style.minHeight) host.style.minHeight = height;
+      io.observe(host);
+    },
+    forget(host) {
+      const had = mounts.get(host);
+      if (had) { had.io.unobserve(host); mounts.delete(host); }
+    },
+    // the height a host keeps before its shell is made: that of the first closed shell
+    measured(element) {
+      if (height || element.querySelector('.cell-editor-body')?.style.display === 'block') return;
+      const h = element.getBoundingClientRect().height;
+      if (h > 0) height = `${h}px`;
+    }
+  };
+};
 const _x5ixji = function _hotbar_shell($0,Event,htl,edit)
 {
   const toggle = () => {
@@ -2904,7 +2967,8 @@ export default function define(runtime, observer) {
   $def("_1oaz8r1", "attachContextManu", ["Generators","viewof attachContextManu"], _1oaz8r1);  
   $def("_16ks4jz", null, ["md"], _16ks4jz);  
   $def("_199ztvl", "hotbarTemplate", ["lookupVariable","editorModule"], _199ztvl);  
-  $def("_1p2yypw", "cellEditor", ["cloneViaSandbox","editorTemplate","shellTemplate","createCell","findCell","dragReorder","pinOnCreate","getOption","Event","setOption","languageChoice"], _1p2yypw);  
+  $def("_1p2yypw", "cellEditor", ["cloneViaSandbox","editorTemplate","shellTemplate","createCell","findCell","dragReorder","pinOnCreate","getOption","Event","setOption","languageChoice","lazyShells"], _1p2yypw);
+  $def("_lzshl1", "lazyShells", ["invalidation"], _lzshl1);  
   $def("_x5ixji", "hotbar_shell", ["viewof edit","Event","htl","edit"], _x5ixji);  
   $def("_1ed5zb9", "editor_panel", ["viewof editedCell","htl","toolbar","nav","reversibleAttach","combine","code_editor"], _1ed5zb9);  
   $def("_yk7udl", "shellTemplate", ["viewof editedCell","editedCell","selectVariable","viewof edit","edit","hotbar_shell","lookupVariable","editorModule"], _yk7udl);  

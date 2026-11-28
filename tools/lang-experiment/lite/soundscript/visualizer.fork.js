@@ -216,7 +216,8 @@ const _v2cnode = function _vizCellNode(vizVariable,vizInspector,vizDetachNodes,d
     const show = (value, ...rest) => {
       let el = null;
       const lang = languageOf([vizVariable]);
-      if (lang?.inspect) { try { el = lang.inspect(vizVariable, value, node) ?? null; } catch (e) { console.error(e); } }
+      // redraw: the language may draw the value again later (when the types it needs are ready)
+      if (lang?.inspect) { try { el = lang.inspect(vizVariable, value, node, { redraw: () => relang() }) ?? null; } catch (e) { console.error(e); } }
       return base.fulfilled(el ?? value, ...rest);
     };
     const observer = {
@@ -226,7 +227,7 @@ const _v2cnode = function _vizCellNode(vizVariable,vizInspector,vizDetachNodes,d
         last = null;
         let el = null;
         const lang = languageOf([vizVariable]);
-        if (lang?.inspect) { try { el = lang.inspect(vizVariable, undefined, node, { pending: true }) ?? null; } catch (e) { console.error(e); } }
+        if (lang?.inspect) { try { el = lang.inspect(vizVariable, undefined, node, { pending: true, redraw: () => relang() }) ?? null; } catch (e) { console.error(e); } }
         if (el) { last = { value: undefined, rest: [vizVariable._name], pending: true }; return base.fulfilled(el, vizVariable._name); }
         return base.pending?.(...a);
       },

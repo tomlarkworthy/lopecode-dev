@@ -93,13 +93,22 @@ async function run(browserName: "chromium" | "webkit") {
       }
     };
     const docLen = (cell: string) => `(() => { const h = document.querySelector('[data-r="${cell}"] .cm-content'); const EV = [...window.__ojs_runtime._variables].find((v) => v._name === "EditorView")._value; return h ? EV.findFromDOM(h).state.doc.length : -1; })()`;
+    const settleInView = async (page: Page, cell: string) => {
+        // the cell is in view and still: cells above it can change height after the wheel stops (an inspector drawn
+        // again, a shell made), so the wheel is used again until the cell's place is the same on 5 frames and in view
+        for (let k = 0; k < 20; k++) {
+          await wheelTo(page, cell);
+          await page.waitForFunction((cell) => { const w = window as any; const y = document.querySelector(`[data-r="${CSS.escape(cell)}"]`)!.getBoundingClientRect().top;
+            if (w.__y === y) w.__n = (w.__n ?? 0) + 1; else { w.__y = y; w.__n = 0; } return w.__n >= 5; }, cell, { polling: "raf", timeout: 60000 });
+          const inView = await page.evaluate((cell) => { const h = document.querySelector(`[data-r="${CSS.escape(cell)}"]`)!; const bar = h.querySelector(".hotbar"); const p = h.closest(".lp2-pane")!.getBoundingClientRect();
+            const b = (bar ?? h).getBoundingClientRect(); return b.top >= p.top && b.bottom <= p.bottom; }, cell);
+          if (inView) break;
+        }
+    };
     const editing = async (page: Page, label: string, module: string, cell: string, apply: boolean) => { try { await editing1(page, label, module, cell, apply); } catch (e) { row({ gesture: `${label}: stopped: ${String((e as Error).message).split("\n")[0]}` }); } };
     const editing1 = async (page: Page, label: string, module: string, cell: string, apply: boolean) => {
       if (!(await host(page, module, cell))) { row({ gesture: `${label}: no editor host for ${cell}` }); return; }
-      await wheelTo(page, cell);
-      // the scroll has ended: the cell's place is the same on 5 frames in a row
-      await page.waitForFunction((cell) => { const w = window as any; const y = document.querySelector(`[data-r="${CSS.escape(cell)}"]`)!.getBoundingClientRect().top;
-        if (w.__y === y) w.__n = (w.__n ?? 0) + 1; else { w.__y = y; w.__n = 0; } return w.__n >= 5; }, cell, { polling: "raf", timeout: 60000 });
+      await settleInView(page, cell);
       const hb = await box(page, `[data-r="${cell}"] .hotbar`);
       // a click that opens nothing within 3 s is followed by a second click at the bar's middle; the row says so
       let clicks = 1;
@@ -165,6 +174,8 @@ async function run(browserName: "chromium" | "webkit") {
     }
     // close the three editors
     if (on("edit")) for (const [label, , cell] of CELLS) {
+      if (!(await page.locator(`[data-r="${cell}"] .hotbar`).count())) continue;
+      await settleInView(page, cell);
       const hb = await box(page, `[data-r="${cell}"] .hotbar`).catch(() => null);
       if (!hb) continue;
       row({ ...(await gesture(page, `close editor: ${label}`, `() => !document.querySelector('[data-r="${cell}"] .cm-editor')`, () => page.mouse.click(hb.x + hb.width - 20, hb.y + hb.height / 2))) });
