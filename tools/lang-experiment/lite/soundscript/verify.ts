@@ -831,6 +831,47 @@ async function memoPerModule(page: Page) {
 // result and diagnostics are this thread's; a newer request before the first reply wins; a worker that cannot start
 // leaves the check here; a fresh worker's first check of the checker takes every stored entry; the definitions of
 // one edit are defined there in one step (S8.3), against a control that sends them in two
+// a lint while the worker checks again after an edit of the checker: the editor keeps its last diagnostics and marks
+// them "rechecking" until the reply; control: a lint with no checker edit before it is not marked
+async function recheckMark(page: Page) {
+  // a committed cell the checker rejects: a checker edit rebuilds the editor's state with the same text
+  const host = await openEditor(page, TUTORIAL, "bad_attr_type");
+  if (!host) return report(false, "rechecking mark: no editor for bad_attr_type");
+  const tag = await host.getAttribute("data-verify");
+  const r = await page.evaluate(async ([src, t]) => {
+    await (0, eval)(src);
+    const H = (window as any).__MH, h = document.querySelector(`[data-verify="${t}"]`)!;
+    const EV = [...(window as any).__ojs_runtime._variables].find((v: any) => v._name === "EditorView")._value;
+    const view = EV.findFromDOM(h.querySelector(".cm-editor")), text = view.state.doc.toString();
+    const fr = () => new Promise((res) => requestAnimationFrame(res));
+    // the frame caps only turn a hang into a failure
+    const until = async (f: () => boolean) => { for (let i = 0; i < 3000 && !f(); i++) await fr(); return f(); };
+    const ranges = () => h.querySelectorAll(".cm-lintRange").length, marked = () => view.dom.getAttribute("data-e5-lint") === "rechecking";
+    const diag = await until(() => ranges() > 0);
+    // control: a lint with no checker edit is not marked
+    view.dispatch({ changes: { from: view.state.doc.length, insert: " " } });
+    const control = { settled: await until(() => !H.lang.rechecking() && ranges() > 0), marked: marked() };
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+    await until(() => ranges() > 0);
+    const L = H.varOf(H.checker, "lineIn"), ls = await H.lang.decompile([L]), w0 = H.stamp(), m0 = H.stamp.memo();
+    await H.lang.apply(ls + "\n// a comment", [L]);
+    const commentCold = H.lang.rechecking(), comment = { wide: H.stamp() !== w0, memo: H.stamp.memo() !== m0 };
+    await H.lang.apply(ls, [H.varOf(H.checker, "lineIn")]);
+    const K = H.varOf(H.checker, "checkKey"), ks = await H.lang.decompile([K]);
+    if (!ks.includes('(tsx ? "x" : "s")')) return { err: "checkKey has no key prefix to edit" };
+    await H.lang.apply(ks.replace('(tsx ? "x" : "s")', '(tsx ? "x2" : "s")'), [K]);
+    const cold = H.lang.rechecking();
+    const seen = await until(() => marked());
+    const kept = ranges(), same = EV.findFromDOM(h.querySelector(".cm-editor")) === view && view.state.doc.toString() === text;
+    const cleared = await until(() => !marked());
+    await H.lang.apply(ks, [H.varOf(H.checker, "checkKey")]);
+    await until(() => !H.lang.rechecking() && !marked());
+    return { diag, control, commentCold, comment, cold, seen, kept, same, cleared, after: ranges() };
+  }, [MEMO_HELPERS, tag] as [string, string]);
+  report(!r.err && !r.commentCold && r.comment.wide && !r.comment.memo, `memo stamp: a comment added to the checker's lineIn changes its definition (the wide stamp: ${r.comment?.wide}) and keeps the memo stamp (changed: ${r.comment?.memo}) and the worker's memo (no recheck: ${!r.commentCold})${r.err ? "; " + r.err : ""}`);
+  report(r.diag && !r.control.marked && r.cold && r.seen && r.kept > 0 && r.same && r.cleared && r.after > 0,
+    `rechecking mark: after an edit of checkKey the worker checks cold (${r.cold}); a lint then marks the editor "rechecking" (${r.seen}) and keeps the last diagnostics (${r.kept} ranges, same text: ${r.same}); the reply clears the mark (${r.cleared}) and gives ${r.after} ranges; control, no checker edit: not marked (${!r.control.marked})`);
+}
 async function lintWorker(page: Page) {
   const r = await page.evaluate(async (src) => {
     await (0, eval)(src);
@@ -921,7 +962,8 @@ async function lintWorker(page: Page) {
       const send = LW.check, hold: any[] = [];
       let called: () => void = () => {};
       const sent = new Promise<void>((res) => { called = res; });
-      LW.check = (q: any, owner: any) => new Promise((res) => { hold.push([q, owner, res]); called(); });
+      // only the apply's request (it carries keys) is held: an editor's lint sent meanwhile goes on
+      LW.check = (q: any, owner: any) => (!q.keys ? send(q, owner) : new Promise((res) => { hold.push([q, owner, res]); called(); }));
       const m0 = counts.apply.main, p = lang.apply(E, [width()]);
       await sent;
       LW.check = send;
@@ -1014,9 +1056,13 @@ async function memoNarrow() {
     await edit("checkKey", () => K);
     run();
     const v = [...rt._variables].find((x: any) => x._module === H.runtimeM && x._name === "protoOf"), orig = v._definition, ins = v._inputs.map((i: any) => i._name);
+    // a comment is not code the stamp covers (codeOf); a statement is
     H.runtimeM.redefine("protoOf", ins, (0, eval)(`(${String(orig).replace("{", "{ /* edited */")})`));
     await H.runtimeM.value("protoOf");
-    const js = { ...run(["const zz_memo_probe = () => 1;"]), ...stamps() };
+    const comment = stamps();
+    H.runtimeM.redefine("protoOf", ins, (0, eval)(`(${String(orig).replace("{", "{ void 0;")})`));
+    await H.runtimeM.value("protoOf");
+    const js = { ...run(["const zz_memo_probe = () => 1;"]), ...stamps(), comment };
     H.runtimeM.redefine("protoOf", ins, orig);
     return { s0, outside, s1, inside, js };
   }, MEMO_HELPERS);
@@ -1024,7 +1070,8 @@ async function memoNarrow() {
   const { s0, outside: o, inside: i, js: j } = r;
   report(o.memo === s0.memo && o.wide !== s0.wide && o.ran === 1 && o.found > 0 && o.found >= o.cells - 2 && o.equal, `memo stamp: an edit of type Flags (outside checkCells' inputs) keeps it (${s0.memo} -> ${o.memo}; the wide stamp changed: ${o.wide !== s0.wide}); the next check ran (${o.ran}), found ${o.found} of ${o.cells} entries in ${o.ms} ms and equals a cold check: ${o.equal}`);
   report(i.memo !== r.s1.memo && i.ran === 1 && i.found === 0 && i.equal, `memo stamp, control: an edit of checkKey (inside) changes it (${r.s1.memo} -> ${i.memo}); the next check found ${i.found} of ${i.cells} entries (${i.ms} ms) and equals a cold check: ${i.equal}`);
-  report(j.memo !== s0.memo && j.ran === 1 && j.found === 0 && j.equal, `memo stamp, control: an edit of the runtime's JavaScript cell protoOf (outside) changes it (${s0.memo} -> ${j.memo}); the next check found ${j.found} of ${j.cells} entries (${j.ms} ms) and equals a cold check: ${j.equal}`);
+  report(j.comment.memo === s0.memo && j.comment.wide !== s0.wide, `memo stamp: a comment added to protoOf keeps it (${s0.memo} -> ${j.comment.memo}; the wide stamp changed: ${j.comment.wide !== s0.wide})`);
+  report(j.memo !== s0.memo && j.ran === 1 && j.found === 0 && j.equal, `memo stamp, control: a statement added to the runtime's JavaScript cell protoOf (outside) changes it (${s0.memo} -> ${j.memo}); the next check found ${j.found} of ${j.cells} entries (${j.ms} ms) and equals a cold check: ${j.equal}`);
 }
 // cross-module types: a plain reader that an apply makes in the tutorial lints the same in the lint worker as on this
 // thread, and the worker's request carries the import records. A module with no name that takes runtime cells holds no
@@ -2914,6 +2961,7 @@ await pickRejected(file);
 await mandelZoom(A.page);
 await memoStored(A.page, "original");
 await memoPerModule(A.page);
+await recheckMark(A.page);
 await lintWorker(A.page);
 await treesDropped(A.page);
 await optionsSave(A.page);

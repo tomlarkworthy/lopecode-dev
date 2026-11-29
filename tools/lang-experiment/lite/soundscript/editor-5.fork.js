@@ -1487,6 +1487,13 @@ const _125gzhe = function _editor_manager(editedCell,globalThis,codemirror,liter
     try {
       // a language may answer with a Promise (SoundScript's lint worker); its failure is shown as a throw is
       const r = lang.lint(view.state.doc.toString(), editedCell.variables, editedCell) ?? [];
+      // the language's checker is checking again after an edit of it: the last diagnostics stay, marked, until this reply
+      if (typeof r?.then === "function") {
+        // a lint a newer one replaced never settles; the newest one clears the mark
+        const mine = (view.__e5Recheck = (view.__e5Recheck ?? 0) + 1);
+        if (lang.rechecking?.()) view.dom.setAttribute("data-e5-lint", "rechecking");
+        r.finally(() => { if (view.__e5Recheck === mine) view.dom.removeAttribute("data-e5-lint"); });
+      }
       return typeof r?.then === "function" ? r.then((d) => d ?? [], (e) => [{ from: 0, to: Math.min(1, view.state.doc.length), severity: 'error', message: String(e?.message ?? e) }]) : r;
     } catch (e) {
       return [{ from: 0, to: Math.min(1, view.state.doc.length), severity: 'error', message: String(e?.message ?? e) }];
@@ -1573,13 +1580,22 @@ const _125gzhe = function _editor_manager(editedCell,globalThis,codemirror,liter
         '.cm-lintRange.cm-lintRange-error': {
           textDecoration: 'underline wavy #e11',
           textUnderlineOffset: '3px'
+        },
+        '&[data-e5-lint=rechecking] .cm-lintRange': { opacity: '0.5' },
+        '&[data-e5-lint=rechecking]::after': {
+          content: '"rechecking: the checker was edited"', position: 'absolute', right: '6px', top: '2px',
+          fontSize: '11px', color: 'var(--theme-foreground-faint, #a60)', pointerEvents: 'none', zIndex: '5'
         }
       }),
       codemirror.basicSetup,
       myDefaultTheme
     ]
   });
+  // a rebuild with the same text (the language's checker was edited) keeps the last diagnostics until its next lint
+  const last = [];
+  if (code_editor_view.state.doc.toString() === state.doc.toString()) codemirror.forEachDiagnostic?.(code_editor_view.state, (d, from, to) => last.push({ ...d, from, to }));
   code_editor_view.setState(state);
+  if (last.length) code_editor_view.dispatch(codemirror.setDiagnostics(code_editor_view.state, last));
   states.set(key, state);
 };
 const _65mlp5 = function _divToCell(){return(

@@ -295,12 +295,25 @@ ss_memoStamp = {
   // (a miss) until classify(isSs) gives the test of a SoundScript variable
   const own = () => [...runtime._variables].filter((v) => (v._module === ss_checkerModule || v._module === ss_runtimeModule) && typeof v._definition === "function");
   const fnv = (x, s) => { for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return x; };
-  const hash = (vs) => {
+  const hash = (vs, code = String) => {
     let x = 0x811c9dc5;
-    for (const m of [ss_checkerModule, ss_runtimeModule]) for (const p of vs.filter((v) => v._module === m).map((v) => `${v._name}\u0000${v._definition}`).sort()) x = fnv(x, p);
+    for (const m of [ss_checkerModule, ss_runtimeModule]) for (const p of vs.filter((v) => v._module === m).map((v) => `${v._name}\u0000${code(v._definition)}`).sort()) x = fnv(x, p);
     return (x >>> 0).toString(36);
   };
   let defs = [], h = "", isSs = null, mdefs = [], mins = [], mh = null, parser = null;
+  // memo(): a definition as the code that runs, its tokens without the comments (the compiled definition keeps the
+  // cell's source and types in comments), by acorn's tokenizer from the parser attachment, whose bytes are in the
+  // stamp; its text when it does not tokenize. Once per definition text
+  const codes = new Map();
+  const codeOf = (d) => {
+    const s = String(d);
+    let c = codes.get(s);
+    if (c === undefined) {
+      try { c = "t" + [...ss_acorn.tokenizer(s, { ecmaVersion: "latest" })].map((t) => `${t.type.label}\u0001${typeof t.value === "object" ? JSON.stringify(t.value) : t.value}`).join("\u0000"); } catch { c = s; }
+      codes.set(s, c);
+    }
+    return c;
+  };
   const stamp = () => {
     const now = own();
     if (now.length === defs.length && now.every((v, i) => v._definition === defs[i])) return h;
@@ -325,7 +338,7 @@ ss_memoStamp = {
     const root = now.find((v) => v._module === ss_checkerModule && v._name === "checkCells"), up = new Set(), todo = root ? [root] : [];
     while (todo.length) { const v = todo.pop(); if (!up.has(v)) { up.add(v); todo.push(...v._inputs); } }
     parser ??= parserHash();
-    return (mh = `m${hash(root ? now.filter((v) => up.has(v) || !isSs(v)) : now)}.${parser}`);
+    return (mh = `m${hash(root ? now.filter((v) => up.has(v) || !isSs(v)) : now, codeOf)}.${parser}`);
   };
   return Object.assign(stamp, { memo, classify: (f) => { if (f !== isSs) { isSs = f; mdefs = []; } } });
 }
@@ -455,7 +468,8 @@ ss_lintPort = {
   const stats = { starts: 0, failed: null, superseded: 0, resent: 0, queued: 0, replies: 0, bootMs: null, readyMs: null, bytes: 0, defines: 0, lastHits: null, ms: [] };
   const control = { off: false, breakInit: false };
   const log = [], watchers = new Map();
-  let W = null, seq = 0, expected = ss_memoStamp();
+  // coldFrom: after an edit that drops the worker's memo, the first request it answers checks cold; until then rechecking
+  let W = null, seq = 0, expected = ss_memoStamp(), coldFrom = Infinity;
   const fail = (w, why) => {
     if (w.failed) return;
     w.failed = why;
@@ -485,6 +499,7 @@ ss_lintPort = {
         if (m.t === "watched") { watchers.get(m.name)?.(m.value); return; }
         // one request is computed at a time (a newer one sent while it computes would throw its work away); the next
         // queued one goes when it replies. A reply whose editor has a newer request queued gives null
+        if (m.seq >= coldFrom) coldFrom = Infinity;
         const x = w.waiting.get(m.seq);
         if (!x) return;
         w.waiting.delete(m.seq);
@@ -546,6 +561,7 @@ ss_lintPort = {
     stats.defines++;
     stats.lastDefs = defs.length;
     expected = ss_memoStamp();
+    if (drop && W && !W.failed) coldFrom = seq + 1;
     if (W && !W.failed) { W.worker.postMessage({ t: "define", defs, drop }); W.modules.clear(); W.sent = null; }
   };
   // at idle after load: start the worker, which computes the checker there (lintReply of no request)
@@ -554,7 +570,8 @@ ss_lintPort = {
   const watch = (module, name, f) => { watchers.set(name, f); start()?.worker.postMessage({ t: "watch", module, name }); };
   // no request computing or waiting (a worker not started has none)
   const idle = () => !W || (!W.busy && !W.queue.length);
-  return { check, define, warm, watch, idle, stats, control, usable: () => !control.off && inStep() && !(W && W.failed), restart: () => { if (W) fail(W, "restarted"); W = null; } };
+  const rechecking = () => coldFrom !== Infinity;
+  return { check, define, warm, watch, idle, rechecking, stats, control, usable: () => !control.off && inStep() && !(W && W.failed), restart: () => { if (W) fail(W, "restarted"); W = null; } };
 }
 // %%
 ss_lintPortMain = function lintPortMain() {
@@ -566,12 +583,15 @@ ss_lintPortMain = function lintPortMain() {
   const load = new Function("u", ["return im", "port(u)"].join(""));
   const blobUrl = (s) => URL.createObjectURL(new Blob([s], { type: "text/javascript" }));
   const dec = (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
-  let runtime = null, mods = null, memos = null, last = 0, early = null, ready = false;
+  let runtime = null, mods = null, memos = null, last = 0, early = null, ready = false, posted = 0;
   const defineAll = (defs, drop = true) => {
     // every definition is made before any is defined, then all are defined in one step: the Runtime computes after
     const made = defs.map((d) => ({ ...d, fn: (0, eval)(`(${d.definition})`) }));
     for (const d of made) { if (!mods.has(d.module)) mods.set(d.module, runtime.module()); const m = mods.get(d.module); try { m.redefine(d.name, d.inputs, d.fn); } catch { m.variable().define(d.name, d.inputs, d.fn); } }
     if (drop) for (const mm of memos.values()) mm.clear();
+    // a request already answered is not checked again with the new definitions (with the memo dropped, a cold check
+    // whose reply nobody reads); the next request makes that check, and fills the memo
+    if (posted === last && mods.has("ck")) mods.get("ck").redefine("lintRequest", [], () => null);
   };
   const lastBefore = new Map();
   const request = (m) => {
@@ -617,7 +637,7 @@ ss_lintPortMain = function lintPortMain() {
     memos = await mods.get("ck").value("lintMemos");
     for (const defs of m.defines) defineAll(defs);
     mods.get("ck").variable({
-      fulfilled: (x) => { if (x) self.postMessage({ t: "result", seq: x.seq, ms: x.ms, hits: x.hits, r: x.r }); else self.postMessage({ t: "computed" }); },
+      fulfilled: (x) => { if (x) posted = x.seq; if (x) self.postMessage({ t: "result", seq: x.seq, ms: x.ms, hits: x.hits, r: x.r }); else self.postMessage({ t: "computed" }); },
       rejected: (e) => self.postMessage({ t: "result", seq: last, error: String(e?.stack ?? e) }),
     }).define(["lintReply"], (x) => x);
     ready = true;
@@ -1397,6 +1417,8 @@ ss_language = {
     tuning,
     workerTakes,
     countsOf,
+    // the lint worker checks again after an edit of the checker or the runtime: an editor marks its diagnostics so
+    rechecking: () => ss_lintPort.rechecking(),
     typesInWorker,
     warmUp,
     recompile,
@@ -1874,7 +1896,7 @@ import { codemirror } from "@tomlarkworthy/codemirror-6-v2"
 // %%
 import { lezerhighlight } from "@tomlarkworthy/observablehq-lezer"
 // %%
-import { soundscript } from "@tomlarkworthy/soundscript-checker"
+import { soundscript, acorn as ss_acorn } from "@tomlarkworthy/soundscript-checker"
 // %%
 import { getFileAttachmentsMap } from "@tomlarkworthy/fileattachments"
 // %%

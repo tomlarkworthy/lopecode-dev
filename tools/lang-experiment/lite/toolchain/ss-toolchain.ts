@@ -72,6 +72,23 @@ export function toolchainOf(L: TcCalls) {
   const langOf = (js: string): string | null => remembered(langs, js, () => L.tcLangOf(js));
   const parseCompiled = (d: string): Compiled | null => remembered(parsed, d, () => { const p = L.tcParseCompiled(d); return p === null ? null : { ...p, ...(p.hasFn ? callAt(d, p.headerEnd) : { call: null, fn: null }) }; });
   const rec = (m: Map<string, string>) => Object.fromEntries(m);
+  // compileCell remembered: its result is a function of the text, tsx, the hint, the context's inputs and module, and
+  // what the context holds for the names the build looks up (tcBuild, tcCompileChecked, tcAssemble): the names of the
+  // variables it gives and the hint. An entry keeps those names; a hit needs the same holdings for them now
+  const compiled = new Map<string, { names: string[]; slice: string; vars: Variable[] }>(), wide = new WeakMap<Context, string>();
+  const sliceOf = (c: Context | undefined, names: string[]): string => !c ? "-" : JSON.stringify(names.map((n) => [c.accepted ? c.accepted.has(n) : null, c.events.has(n), c.why?.get(n) ?? null, factsOf(c.facts)?.get(n) ?? null]));
+  const compileCell = (t: string, tsx: boolean, c?: Context, nameHint: string | null = null): Variable[] => {
+    let w = c ? wide.get(c) : "-";
+    if (w === undefined && c) wide.set(c, (w = JSON.stringify([c.inputs ?? null, c.module ?? null, c.accepted === null, !!c.facts, !!c.why])));
+    const k = `${tsx}\u0000${nameHint}\u0000${w}\u0000${t}`, hit = compiled.get(k);
+    const copy = (vs: Variable[]) => vs.map((v) => ({ ...v, inputs: [...v.inputs] }));
+    if (hit && hit.slice === sliceOf(c, hit.names)) return copy(hit.vars);
+    const vars = L.tcCompileCell(t, tsx, toTc(c), nameHint);
+    const names = [...new Set([...vars.map((v) => L.tcKeyOfVariable(v.name)), ...(nameHint === null ? [] : [nameHint])])];
+    if (compiled.size > 4096) compiled.delete(compiled.keys().next().value!);
+    compiled.set(k, { names, slice: sliceOf(c, names), vars: copy(vars) });
+    return vars;
+  };
   return {
     LANG: L.tcLANG, STATE_VALUE: L.tcSTATE_VALUE, RUNTIME_CELLS: L.tcRuntimeCells, INPUTS: rec(L.tcINPUTS),
     inputsIn: (runtimeModule: boolean) => rec(L.tcInputsIn(runtimeModule)),
@@ -82,7 +99,7 @@ export function toolchainOf(L: TcCalls) {
     contextFromCheck: (r: CheckLike, _source?: string, _tsx = true): Context => fromTc(L.tcContextFromCheck(toCheck(r)), r.facts ?? null),
     cellStates: (r: CheckLike): Map<string, CellState> => L.tcCellStates(toCheck(r)),
     variableName: L.tcVariableName, keyOfVariable: L.tcKeyOfVariable, isDuplicateKey: L.tcIsDuplicateKey, handleName: L.tcHandleName, cellOfVariable: L.tcCellOfVariable,
-    compileCell: (t: string, tsx: boolean, c?: Context, nameHint: string | null = null): Variable[] => L.tcCompileCell(t, tsx, toTc(c), nameHint),
+    compileCell,
     compileCellText: (t: string, tsx: boolean, c?: Context, nameHint: string | null = null): string => L.tcCompileCellText(t, tsx, toTc(c), nameHint),
     compileModule: (src: string, tsx: boolean, accepted: ReadonlySet<string> | null = null): Variable[] => L.tcCompileModule(src, tsx, accepted ? new Set(accepted) : null),
     langOf, parseCompiled,
