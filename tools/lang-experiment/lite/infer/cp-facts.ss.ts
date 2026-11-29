@@ -41,3 +41,5 @@ export const cpGlobalRefs = (mdRebinds, cpNamedKey, kidsOf) => (fn: AstNode, nam
   }
   return out;
 };
+// the cells facts.ts calls, as one record (cp-diff.ts hands a copy with one cell replaced); ported from facts.ts, 2026-11-29
+export const cpFactCalls = (cpCellsOf, cpGlobalRefs, mdFactsOf, mdPreludeCalls) => ({ cpCellsOf, cpGlobalRefs, mdFactsOf, mdPreludeCalls });

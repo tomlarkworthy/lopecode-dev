@@ -12,7 +12,8 @@ import { SsMap, SsSet, SsURL, out, deepFreeze, closure, methods } from "../freez
 import { compileModule, compileCell, contextOf, splitCells, parseCompiled } from "../toolchain/ss-toolchain.ts";
 import { cast as castCheck } from "../boundary.ts";
 import { island, type IslandSpec } from "../island.ts";
-import { CAPABILITIES, PRELUDE_FNS } from "../intrinsics.ts";
+import { PRELUDE_FNS } from "../intrinsics.ts";
+import { tcCAPABILITIES } from "../toolchain/tc-index.ts";
 import { cellsOf, on, events, listen, nameAction, release, guard, generatorish, type CellInfo } from "./cells.ts";
 export { cellsOf, on, guard, generatorish, type CellInfo };
 import { pagePool, runHere, type Pool } from "./workers.ts";
@@ -24,7 +25,7 @@ export type Capabilities = { now?: (cell: string) => () => number; random?: (cel
 // The checker's verdict per cell, as checkSources returns it; compile refuses an island that is not all ok.
 export type Verdicts = { cells: { name: string; status: string; errors: unknown[] }[] };
 
-const CAPS = new Set(Object.keys(CAPABILITIES));
+const CAPS = new Set(Object.keys(tcCAPABILITIES));
 // Map and Set in a cell are the freezable subclasses (freeze.ts), as in a compiled cell
 const PRELUDE_VALUES: Record<string, unknown> = { Map: SsMap, Set: SsSet, URL: SsURL, state: P.state, action: P.action, mut: P.mut, freeze: P.freeze, borrow: P.borrow, snapshot: P.snapshot, equals: P.equals, messageOf: P.messageOf, memo: P.memo, cast: castCheck, on, read: P.read, h };
 const PRELUDE = [...PRELUDE_FNS, "h", "Map", "Set", "URL"];

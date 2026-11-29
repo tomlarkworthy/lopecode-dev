@@ -18,7 +18,7 @@ import { checkSources } from "../core.ts";
 import { parse } from "../infer/frozen/ts/parse.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
 import { linkTc, TC_FILES, type TcLinked } from "./tc-index.ts";
-import { toolchainOf, TOOLCHAIN, TC as SHIPPED } from "./ss-toolchain.ts";
+import { toolchainOf, TOOLCHAIN, tcCALLS as SHIPPED } from "./ss-toolchain.ts";
 import { blocks, blockContent } from "../../../lib/notebook-blocks.ts";
 import { CORPUS, EXTRA, OUTSIDE } from "../../ojs-roundtrip/corpus.ts";
 import { checkCells } from "../stdlib/runtime.ts";

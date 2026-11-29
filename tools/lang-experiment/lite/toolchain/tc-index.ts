@@ -29,7 +29,7 @@ export const TC_CELLS = { ...text, ...cuts, ...free, ...build, ...ctxCells, ...d
 const paramShape = (cell: string): Shape => firstParamShape(["../acorn/acorn-types.ss.ts", "tc-types.ss.ts", "tc-text.ss.ts"].map((f) => readFileSync(join(import.meta.dir, f), "utf8")).join("\n"), cell);
 const TAKERS: Record<string, string> = {
   tcLex: "tcLexed", tcFirstComment: "tcFirstOf", tcJsError: "tcJsErrorOf", tcDeclaredName: "tcNameOf", tcLower: "tcLowered",
-  tcCellsOf: "tcInfosOf", tcIsIdentifier: "tcIdentOk", tcCapNames: "tcCaps", tcPreludeFns: "tcPrelude", tcOjsGlobals: "tcOjsInputGlobals",
+  tcCellsOf: "tcInfosOf", tcIsIdentifier: "tcIdentOk", tcPreludeFns: "tcPrelude",
 };
 export const crossedShell = (plain = false): Record<string, unknown> =>
   Object.fromEntries(Object.entries(TAKERS).map(([n, taker]) => [n, plain ? (shell as Record<string, unknown>)[n] : cross((shell as Record<string, unknown>)[n], paramShape(taker), `${taker}.${n}`)]));
@@ -45,5 +45,5 @@ export const {
   tcLANG, tcSTATE_VALUE, tcPrelude, tcRuntimeCells, tcINPUTS, tcInputsIn, tcSplitCells, tcContextOf, tcAcceptedOf, tcWhyOf, tcContextFromCheck, tcCellStates,
   tcVariableName, tcKeyOfVariable, tcIsDuplicateKey, tcHandleName, tcCellOfVariable, tcCompileCell, tcCompileCellText, tcCompileModule, tcLangOf,
   tcParseCompiled, tcKinds, tcDecompileVariable, tcDecompileModule, tcEsc, tcUnesc, tcCommentTypes, tcUncommentTypes, tcCompileTypes, tcDecompileTypes,
-  tcErase, tcModuleJs, tcSyntaxStub, tcFromObservableVariables, tcCaps, tcOjsInputGlobals,
+  tcErase, tcModuleJs, tcSyntaxStub, tcFromObservableVariables, tcCaps, tcOjsInputGlobals, tcCALLS, tcCAPABILITIES, tcOJS_INPUT_GLOBALS, tcPRELUDE_HOME,
 } = linkTc();

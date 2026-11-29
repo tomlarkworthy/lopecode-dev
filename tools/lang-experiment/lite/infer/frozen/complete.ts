@@ -9,7 +9,8 @@ import { checkSources, type Outside } from "./core.ts";
 import type { Checker, Env, Scope } from "./infer.ts";
 import { Registry } from "./ts/registry.ts";
 import { type Ty, show, named, isNamed, propT, members, UNKNOWN } from "../../types.ts";
-import { CAPABILITIES, PRELUDE_FNS, PRELUDE_DECLS, JSX_DECLS } from "../../intrinsics.ts";
+import { PRELUDE_FNS, PRELUDE_DECLS, JSX_DECLS } from "../../intrinsics.ts";
+import { tcCAPABILITIES as CAPABILITIES } from "../../toolchain/tc-index.ts";
 import type { Node } from "./ts/parse.ts";
 
 export type Completion = { label: string; type: string; detail?: string; apply?: string };

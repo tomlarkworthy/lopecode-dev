@@ -19,7 +19,7 @@ import { parse, type Node } from "../parse.ts";
 import { erase } from "../browser/erase.ts";
 import { splitCells, compileCell, compileCellText, contextFromCheck, acceptedOf, inputsIn, INPUTS, RUNTIME_CELLS } from "../toolchain/ss-toolchain.ts";
 import { checkSources } from "../core.ts";
-import { PRELUDE_HOME } from "../intrinsics.ts";
+import { tcPRELUDE_HOME as PRELUDE_HOME } from "../toolchain/tc-index.ts";
 import { IX_FILES, OW_FILES, MD_FILES, RG_FILES, CP_FILES } from "../infer-ss.ts";
 import { TC_FILES } from "../toolchain/tc-index.ts";
 

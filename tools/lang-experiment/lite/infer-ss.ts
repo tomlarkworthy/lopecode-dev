@@ -95,13 +95,14 @@ export const linkIx = (over: Record<string, (...inputs: never[]) => unknown> = {
 export const linkMd = (over: Record<string, (...inputs: never[]) => unknown> = {}, given: Record<string, unknown> = {}) =>
   link({ ...IX_CELLS, ...MD_CELLS, ...over } as typeof IX_CELLS & typeof MD_CELLS, prelude, { ...MD_GIVEN, ...given });
 // the registry cells (over: lite/infer/rg-diff.ts's controls)
-export const linkRg = (over: Record<string, (...inputs: never[]) => unknown> = {}) => link({ ...RG_CELLS, ...over } as typeof RG_CELLS, prelude, GIVEN);
+export const linkRg = (over: Record<string, (...inputs: never[]) => unknown> = {}) => link({ ...RG_CELLS, ...over } as typeof RG_CELLS, prelude, { ...GIVEN, parseTree: A.parseTree });
 // the completion and facts cells, with the ix and md cells they take (over: lite/infer/cp-diff.ts's controls)
 export const linkCp = (over: Record<string, (...inputs: never[]) => unknown> = {}) =>
   link({ ...IX_CELLS, ...MD_CELLS, ...CP_CELLS, ...over } as typeof IX_CELLS & typeof MD_CELLS & typeof CP_CELLS, prelude, MD_GIVEN);
 export const { mdCheckSources, ixHidden, ixActionIn, owIter, mdProtoMembers, PROTO_MEMBER_MSG } = linkMd();
-export const { cpCompletionsAt, cpMembersOf, cpAnnotationOf, cpAddParameter, cpTypeNames, cpPH, cpCellsOf, cpGlobalRefs, mdFactsOf, mdPreludeCalls } = linkCp();
+export const { cpCompletionsAt, cpMembersOf, cpAnnotationOf, cpAddParameter, cpTypeNames, cpPH, cpCellsOf, cpGlobalRefs, mdFactsOf, mdPreludeCalls, cpFactCalls } = linkCp();
 export const {
   rgFreshCtl, rgConvert, rgExpand, rgIfaceRec, rgSig, rgLiteral, rgQuietGo, rgSub, rgFresh, rgPeekOpen, rgPeekClose, rgLoad, rgTake,
   rgIsTypedArray, rgOriginOf, rgHasTypeQuery, rgBuiltin, rgGlobals, rgRestOf, rgForeignValues, rgSkip, rgPeekType, rgMayHide,
+  rgRecord, rgMustParse, rgMissingUser, rgUserDeclSpans, RG_GAP_RULE, RG_CONVERSION_MEMBERS,
 } = linkRg();

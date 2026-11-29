@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Glob } from "bun";
-import { checkSources, runCheck, mdRegistry, RG, GAP_RULE, type Sources } from "../core.ts";
+import { checkSources, runCheck, mdRegistry, rgRecord as RG, RG_GAP_RULE as GAP_RULE, type Sources } from "../core.ts";
 import { linkMd, mdCheckSources } from "../infer-ss.ts";
 import { parseTree, type AstNode, type Parse } from "../acorn/index.ts";
 import { parse, type Node } from "../parse.ts";

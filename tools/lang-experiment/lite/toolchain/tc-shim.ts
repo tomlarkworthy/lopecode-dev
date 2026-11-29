@@ -1,7 +1,7 @@
 // The exports of ss-toolchain.ts, comment-types.ts, module-js.ts and ../browser/erase.ts over a linked copy of the tc
 // cells, one of them broken when TC_CONTROL is set, for tc-preload.ts: a test that passes on the shipped files and fails
 // here runs on the cells. Until 2026-11-22 this put the cells in place of the shipped functions.
-import { toolchainOf, TC } from "./ss-toolchain.ts";
+import { toolchainOf, tcCALLS as TC } from "./ss-toolchain.ts";
 import { linkTc } from "./tc-index.ts";
 
 // TC_CONTROL=<name>: one broken cell, to show a test runs on the cells

@@ -281,3 +281,15 @@ export const tcFnRegs = (parseTree, tcRegWalk, tcRegAt, tcGuardEdits, tcHoleSite
   const uses = ["closure", "methods", "out"].filter((u) => es.some((e) => e.use === u));
   return { edits: es.map((e) => ({ from: e.at - 1, to: e.at - 1, text: e.text })), uses };
 };
+
+// the cells ss-toolchain.ts calls, as one record (tc-diff.ts hands a linked copy with one cell replaced); ported from
+// ss-toolchain.ts, 2026-11-29
+export const tcCALLS = (tcLANG, tcSTATE_VALUE, tcRuntimeCells, tcINPUTS, tcInputsIn, tcSplitCells, tcContextOf, tcAcceptedOf, tcWhyOf, tcContextFromCheck, tcCellStates,
+  tcVariableName, tcKeyOfVariable, tcIsDuplicateKey, tcHandleName, tcCellOfVariable, tcCompileCell, tcCompileCellText, tcCompileModule, tcLangOf,
+  tcParseCompiled, tcKinds, tcDecompileVariable, tcDecompileModule, tcEsc, tcUnesc, tcCommentTypes, tcUncommentTypes, tcCompileTypes, tcDecompileTypes,
+  tcErase, tcModuleJs, tcSyntaxStub, tcFromObservableVariables) => ({
+  tcLANG, tcSTATE_VALUE, tcRuntimeCells, tcINPUTS, tcInputsIn, tcSplitCells, tcContextOf, tcAcceptedOf, tcWhyOf, tcContextFromCheck, tcCellStates,
+  tcVariableName, tcKeyOfVariable, tcIsDuplicateKey, tcHandleName, tcCellOfVariable, tcCompileCell, tcCompileCellText, tcCompileModule, tcLangOf,
+  tcParseCompiled, tcKinds, tcDecompileVariable, tcDecompileModule, tcEsc, tcUnesc, tcCommentTypes, tcUncommentTypes, tcCompileTypes, tcDecompileTypes,
+  tcErase, tcModuleJs, tcSyntaxStub, tcFromObservableVariables,
+});

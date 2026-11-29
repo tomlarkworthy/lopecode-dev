@@ -125,7 +125,8 @@ async function run(browserName: "chromium" | "webkit") {
       const openIt = async () => { await page.mouse.click(hb.x + hb.width - 20, hb.y + hb.height / 2);
         const ok = await page.waitForFunction((c) => !!document.querySelector(`[data-r="${c}"] .cm-editor`), cell, { timeout: 3000 }).then(() => true, () => false);
         if (!ok) { clicks = 2; await page.mouse.click(hb.x + hb.width / 2, hb.y + hb.height / 2); } };
-      row({ ...(await gesture(page, `open editor: ${label}`, `() => !!document.querySelector('[data-r="${cell}"] .cm-editor')`, openIt)), clicks });
+      // the open's result is the editor with its first diagnostics (diag: the time from the click to them)
+      row({ ...(await gesture(page, `open editor: ${label}`, `() => !!document.querySelector('[data-r="${cell}"] .cm-editor') && ${LINTED}`, openIt)), clicks });
       const line = await box(page, `[data-r="${cell}"] .cm-line`);
       await page.mouse.click(line.x + 4, line.y + line.height / 2);
       await page.keyboard.press("End");

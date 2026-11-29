@@ -10,20 +10,15 @@ import {
   tcLANG, tcSTATE_VALUE, tcRuntimeCells, tcINPUTS, tcInputsIn, tcSplitCells, tcContextOf, tcAcceptedOf, tcWhyOf, tcContextFromCheck, tcCellStates,
   tcVariableName, tcKeyOfVariable, tcIsDuplicateKey, tcHandleName, tcCellOfVariable, tcCompileCell, tcCompileCellText, tcCompileModule, tcLangOf,
   tcParseCompiled, tcKinds, tcDecompileVariable, tcDecompileModule, tcEsc, tcUnesc, tcCommentTypes, tcUncommentTypes, tcCompileTypes, tcDecompileTypes,
-  tcErase, tcModuleJs, tcSyntaxStub, tcFromObservableVariables,
+  tcErase, tcModuleJs, tcSyntaxStub, tcFromObservableVariables, tcCALLS,
 } from "./tc-index.ts";
 import type { CellInfo } from "../facts.ts";
 import type { TcCtx, TcInfo, TcCheck, TcCompiled, TcShape } from "./tc-index.ts";
 export { declaredNameAt, declaredName, tokensOf, paramsOf, type Token } from "./tc-shell.ts";
 
-// the cells this file calls, as one record (lite/toolchain/tc-diff.ts hands a linked copy with one cell replaced)
-export const TC = {
-  tcLANG, tcSTATE_VALUE, tcRuntimeCells, tcINPUTS, tcInputsIn, tcSplitCells, tcContextOf, tcAcceptedOf, tcWhyOf, tcContextFromCheck, tcCellStates,
-  tcVariableName, tcKeyOfVariable, tcIsDuplicateKey, tcHandleName, tcCellOfVariable, tcCompileCell, tcCompileCellText, tcCompileModule, tcLangOf,
-  tcParseCompiled, tcKinds, tcDecompileVariable, tcDecompileModule, tcEsc, tcUnesc, tcCommentTypes, tcUncommentTypes, tcCompileTypes, tcDecompileTypes,
-  tcErase, tcModuleJs, tcSyntaxStub, tcFromObservableVariables,
-};
-export type TcCalls = typeof TC;
+// the cells this file calls, as one record (TC, tc-reg.ss.ts)
+export { tcCALLS };
+export type TcCalls = typeof tcCALLS;
 export type Variable = { name: string; inputs: string[]; definition: string };
 export type Context = { generators: ReadonlySet<string>; events: ReadonlySet<string>; accepted: ReadonlySet<string> | null; facts?: ReadonlyMap<string, CellInfo> | null; why?: ReadonlyMap<string, string[]> | null; inputs?: Record<string, string>; module?: string | null };
 export type CellState = { state: "ok" | "rejected" | "blocked"; why: string[]; blockedBy: string[] };
@@ -103,7 +98,7 @@ export function toolchainOf(L: TcCalls) {
     erase: L.tcErase, moduleJs: L.tcModuleJs, syntaxStub: L.tcSyntaxStub,
   };
 }
-export const TOOLCHAIN = toolchainOf(TC);
+export const TOOLCHAIN = toolchainOf(tcCALLS);
 export const LANG = TOOLCHAIN.LANG;
 export const STATE_VALUE = TOOLCHAIN.STATE_VALUE;
 export const RUNTIME_CELLS = TOOLCHAIN.RUNTIME_CELLS;

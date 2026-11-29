@@ -58,3 +58,22 @@ export const rgMayHide = () => {
   }
   return (R: RgHideR, t: Ty): boolean => go(R, new Set(), t, 0);
 };
+
+// core.ts's glue that reads no runtime state (ported from core.ts, 2026-11-29): the registry cells and the parser of
+// declaration texts as one record (rg-diff.ts hands a copy with one cell replaced, rg.test.ts one whose parser holds
+// an Other node), a parse's tree or its error, the spans of a tree's top-level type and interface statements, the rule of a gap, and the members a conversion calls
+export const rgRecord = (parseTree, rgFreshCtl, rgConvert, rgExpand, rgIfaceRec, rgSig, rgLiteral, rgQuietGo, rgSub, rgFresh, rgPeekOpen, rgPeekClose, rgLoad, rgTake,
+  rgIsTypedArray, rgOriginOf, rgHasTypeQuery, rgBuiltin, rgGlobals, rgRestOf, rgForeignValues, rgSkip, rgPeekType, rgMayHide) => ({
+  parseTree, rgFreshCtl, rgConvert, rgExpand, rgIfaceRec, rgSig, rgLiteral, rgQuietGo, rgSub, rgFresh, rgPeekOpen, rgPeekClose, rgLoad, rgTake,
+  rgIsTypedArray, rgOriginOf, rgHasTypeQuery, rgBuiltin, rgGlobals, rgRestOf, rgForeignValues, rgSkip, rgPeekType, rgMayHide,
+});
+export const rgMustParse = () => (p: Parse): Ast => { if (!p.ok) throw new Error(p.message); return p.ast; };
+export const rgMissingUser = () => (): never => { throw new Error("the user's declarations are not loaded"); };
+export const rgUserDeclSpans = () => (ast: Ast): [number, number][] => (ast.program.type === "Program" ? ast.program.body : []).flatMap((st): [number, number][] => {
+  const d = st.type === "ExportNamedDeclaration" && st.declaration !== null ? st.declaration : st;
+  return d.type === "TSTypeAliasDeclaration" || d.type === "TSInterfaceDeclaration" ? [[st.start, st.end]] : [];
+});
+export const RG_GAP_RULE = () => "registry-gap";
+// w1 (2026-11-24, Step 2): the members a conversion calls that are not Object.prototype's: toJSON (JSON.stringify)
+// and then (await, Promise.resolve). No declared member and no object literal key may have one of these names
+export const RG_CONVERSION_MEMBERS = () => ["toJSON", "then"];

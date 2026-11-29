@@ -7,13 +7,13 @@
 // or cell each report goes to; a form the registry cells do not read (a gap) as a rejection; and the result as
 // LiteResult.
 import { cloneProblemWith, type Ty } from "./types.ts";
-import { CAPABILITIES, ALLOWED_GLOBALS, PRELUDE_FNS, PRELUDE_HOME } from "./intrinsics.ts";
-import { tcPrelude, tcCaps, tcOjsInputGlobals } from "./toolchain/tc-index.ts";
+import { ALLOWED_GLOBALS, PRELUDE_FNS } from "./intrinsics.ts";
+import { tcPrelude, tcCaps, tcOjsInputGlobals, tcCAPABILITIES, tcPRELUDE_HOME } from "./toolchain/tc-index.ts";
 import { parseTree } from "./acorn/index.ts";
 import {
   mdCheckSources, rgFreshCtl, rgConvert, rgExpand, rgIfaceRec, rgSig, rgLiteral, rgQuietGo, rgSub, rgFresh, rgPeekOpen, rgPeekClose, rgLoad, rgTake,
   rgIsTypedArray, rgOriginOf, rgHasTypeQuery, rgBuiltin, rgGlobals, rgRestOf, rgForeignValues, rgSkip, rgPeekType, rgMayHide,
-  mdProtoMembers, PROTO_MEMBER_MSG,
+  mdProtoMembers, PROTO_MEMBER_MSG, rgRecord, rgMustParse, rgMissingUser, rgUserDeclSpans, RG_GAP_RULE, RG_CONVERSION_MEMBERS,
 } from "./infer-ss.ts";
 import type { CellInfo } from "./facts.ts";
 import type { Shape } from "./boundary.ts";
@@ -29,10 +29,10 @@ import { rgRegistryOf, declTreesOf, type RgCells, type RgRegistry } from "./infe
 // (tcOjsInputGlobals), and each global an intrinsic is declared for (ALLOWED_GLOBALS); and Object.prototype's own
 // names, read here, for the members no optional member may be named after (B-1)
 export const RESERVED_INPUTS: ReadonlySet<string> = new Set([...tcCaps, ...tcOjsInputGlobals, ...ALLOWED_GLOBALS]);
-// w1 (2026-11-24, Step 2): and the members a conversion calls that are not Object.prototype's: toJSON (JSON.stringify)
-// and then (await, Promise.resolve). No declared member and no object literal key may have one of these names
-export const CONVERSION_MEMBERS = ["toJSON", "then"];
-export const PROTO_MEMBERS: ReadonlySet<string> = new Set([...Object.getOwnPropertyNames(Object.prototype), ...CONVERSION_MEMBERS]);
+// w1 (2026-11-24, Step 2): and the members a conversion calls that are not Object.prototype's (RG_CONVERSION_MEMBERS,
+// rg-view.ss.ts)
+export { RG_CONVERSION_MEMBERS };
+export const PROTO_MEMBERS: ReadonlySet<string> = new Set([...Object.getOwnPropertyNames(Object.prototype), ...RG_CONVERSION_MEMBERS]);
 export type LiteError = { rule: string; line: number; msg: string };
 export type LiteCell = {
   name: string; status: "ok" | "rejected" | "unsupported" | "blocked"; line: number;
@@ -65,12 +65,8 @@ type Entry = (R: MdReg, S: MdSources) => MdResult;
 // entries (incr2): every checked cell's entry, by name; empty when no memo was given
 export type CheckRun = { result: LiteResult; gap: string | null; rgGap: string | null; spans: { at: number; ch: string[]; chUnsup: string[] }[]; entries: Map<string, MdEntry> };
 
-// the registry cells and the parser of declaration texts, as one record (lite/infer/rg-diff.ts hands a copy with one
-// cell replaced, rg.test.ts one whose parser holds an Other node)
-export const RG = {
-  parseTree, rgFreshCtl, rgConvert, rgExpand, rgIfaceRec, rgSig, rgLiteral, rgQuietGo, rgSub, rgFresh, rgPeekOpen, rgPeekClose, rgLoad, rgTake,
-  rgIsTypedArray, rgOriginOf, rgHasTypeQuery, rgBuiltin, rgGlobals, rgRestOf, rgForeignValues, rgSkip, rgPeekType, rgMayHide,
-};
+// the registry cells and the parser of declaration texts, as one record (rgRecord, rg-view.ss.ts)
+export { rgRecord };
 export type { RgCells, RgRegistry };
 
 // Browser-safe: no file system. check.ts checkPort reads a port directory and calls this.
@@ -82,14 +78,13 @@ export function checkRun(src: Sources, opts: CheckOpts = {}): CheckRun {
   return runCheck(mdCheckSources, src, opts);
 }
 
-const mustParse = (p: Parse): Ast => { if (!p.ok) throw new Error(p.message); return p.ast; };
 // the declaration texts are constants, so they are parsed once
 let DECL_TREES: [Ast, RgOrigin][] | null = null;
 const declTrees = (): [Ast, RgOrigin][] => (DECL_TREES ??= declTreesOf(parseTree));
 // a registry over the cells L (the shipped ones by default), the three declaration texts loaded
-export const rgRegistry = (L: RgCells = RG, strictIndex = true): RgRegistry => rgRegistryOf(L, strictIndex, declTrees());
+export const rgRegistry = (L: RgCells = rgRecord, strictIndex = true): RgRegistry => rgRegistryOf(L, strictIndex, declTrees());
 // the type names the registry knows before a module's own declarations, sorted (registry.ts's until 2026-11-22)
-export const builtinTypeNames = (): string[] => [...RG.rgBuiltin(rgRegistry().types)].sort();
+export const builtinTypeNames = (): string[] => [...rgRecord.rgBuiltin(rgRegistry().types)].sort();
 
 // core with each method run inside around
 function regAround(core: IxRegCore, around: <X>(f: () => X) => X): IxRegCore {
@@ -109,7 +104,7 @@ export type RgGapAt = { at: number | null; what: string };
 // The Registry as the record mdCheckSources is handed. foreign.d.ts's reports and the user declarations' are kept with
 // their lines; each cell gets its own view. onCell: called for each cell's view. gaps: every gap, where it was met.
 export type MdRegGlue = MdReg & { finish: () => void; R: RgRegistry; gaps: RgGapAt[]; order: number[] };
-export function mdRegistry(strictIndex = true, onCell: (() => void) | null = null, L: RgCells = RG): MdRegGlue {
+export function mdRegistry(strictIndex = true, onCell: (() => void) | null = null, L: RgCells = rgRecord): MdRegGlue {
   const R = rgRegistry(L, strictIndex);
   const gaps: RgGapAt[] = [], order: number[] = [];
   let user: Ast | null = null, sink: Sink = null, cur: number | null = null;
@@ -121,7 +116,7 @@ export function mdRegistry(strictIndex = true, onCell: (() => void) | null = nul
   const rkey = (r: RgReport) => `${r.start}:${r.end}:${r.rule}:${r.msg}`;
   const flush = () => { noteGap(); const rs = R.take(); if (sink !== null) { if ("load" in sink) sink.load.push(...rs); else sink.diag.push(...rs.filter((r) => !early.has(rkey(r))).map(toDiag)); } };
   const swap = (s: Sink) => { flush(); sink = s; };
-  const userAst = (): Ast => user ?? missingUser();
+  const userAst = (): Ast => user ?? rgMissingUser();
   const ctx = (tps: string[], look: Map<string, Ty> | null): RgCtx => ({ tps: new Set(tps), look, ast: userAst(), origin: "user" });
   const view = (): IxReg & { requeue: (ds: IxDiag[]) => void } => {
     const buf: IxDiag[] = [];
@@ -140,10 +135,10 @@ export function mdRegistry(strictIndex = true, onCell: (() => void) | null = nul
   };
   const loadInto = (f: () => void): RgReport[] => { swap(null); cur = null; const got: RgReport[] = []; sink = { load: got }; f(); flush(); sink = { load: [] }; return got; };
   return {
-    R, gaps, order, builtin: L.rgBuiltin(R.types), ops: R.ops, globals: L.rgGlobals(R.values, PRELUDE_FNS, ALLOWED_GLOBALS), allowed: ALLOWED_GLOBALS, capabilities: new Map(Object.entries(CAPABILITIES)),
+    R, gaps, order, builtin: L.rgBuiltin(R.types), ops: R.ops, globals: L.rgGlobals(R.values, PRELUDE_FNS, ALLOWED_GLOBALS), allowed: ALLOWED_GLOBALS, capabilities: new Map(Object.entries(tcCAPABILITIES)),
     proto: new Set(PROTO_MEMBERS), inputs: new Set(RESERVED_INPUTS),
     loadForeign: (text): MdForeign => {
-      const ast = mustParse(L.parseTree(text, false));
+      const ast = rgMustParse(L.parseTree(text, false));
       let rest: AstNode[] = [];
       const reports = loadInto(() => { rest = R.load(ast, "foreign"); });
       // t1 (B-1): a banned member declared in foreign.d.ts rejects the module
@@ -164,7 +159,7 @@ export function mdRegistry(strictIndex = true, onCell: (() => void) | null = nul
     },
     peekType: (n) => R.peek(() => L.rgPeekType(R.G, R.types, R.expandMemo, R.ifaceMemo, R.Q, n, userAst())),
     declDiags: () => {
-      const spans = userDeclSpans(userAst());
+      const spans = rgUserDeclSpans(userAst());
       const got = loadInto(() => {
         for (const [n, d] of R.types) {
           if (d.origin !== "user") continue;
@@ -179,14 +174,8 @@ export function mdRegistry(strictIndex = true, onCell: (() => void) | null = nul
     finish: () => swap(null),
   };
 }
-const missingUser = (): never => { throw new Error("the user's declarations are not loaded"); };
-// the spans of the top-level type and interface statements of a tree
-const userDeclSpans = (ast: Ast): [number, number][] => (ast.program.type === "Program" ? ast.program.body : []).flatMap((st): [number, number][] => {
-  const d = st.type === "ExportNamedDeclaration" && st.declaration !== null ? st.declaration : st;
-  return d.type === "TSTypeAliasDeclaration" || d.type === "TSInterfaceDeclaration" ? [[st.start, st.end]] : [];
-});
 
-export const GAP_RULE = "registry-gap";
+export { RG_GAP_RULE };
 // A gap is a form the registry cells do not read; its type is the error type, which hides later reports, and a memo
 // keeps it for the cells after. So the cell it was met in and every cell checked after it is rejected, and a gap met
 // while loading declarations is a module error with every cell rejected.
@@ -194,7 +183,7 @@ function rejectAfterGaps(cells: LiteCell[], ats: number[], order: number[], gaps
   const first = gaps[0];
   if (first === undefined) return;
   const atLoad = gaps.find((g) => g.at === null);
-  if (atLoad !== undefined) module.push({ rule: GAP_RULE, line: 0, msg: `the checker cannot read a declaration (${atLoad.what}), so no cell of this module is checked` });
+  if (atLoad !== undefined) module.push({ rule: RG_GAP_RULE, line: 0, msg: `the checker cannot read a declaration (${atLoad.what}), so no cell of this module is checked` });
   const from = atLoad !== undefined ? 0 : Math.max(0, order.indexOf(first.at ?? -1));
   const after = new Set(atLoad !== undefined ? ats : order.slice(from));
   const where = cells[ats.indexOf(first.at ?? -1)]?.name ?? null;
@@ -206,19 +195,19 @@ function rejectAfterGaps(cells: LiteCell[], ats: number[], order: number[], gaps
       : atLoad !== undefined ? `not checked: the checker cannot read a declaration of this module (${atLoad.what})`
       : `not checked: it is checked after ${where ?? "a cell"}, where the checker could not read a type (${first.what})`;
     c.status = "rejected";
-    c.errors.push({ rule: GAP_RULE, line: c.line, msg });
+    c.errors.push({ rule: RG_GAP_RULE, line: c.line, msg });
   });
 }
 
 // checkSources by entry (mdCheckSources, or a copy with cells replaced: lite/infer/diff.ts's controls) and the registry
 // cells L. spans: each cell's Checker lists with positions, for the differential
-export function runCheck(entry: Entry, src: Sources, opts: CheckOpts = {}, L: RgCells = RG): CheckRun {
+export function runCheck(entry: Entry, src: Sources, opts: CheckOpts = {}, L: RgCells = rgRecord): CheckRun {
   const t0 = performance.now();
   const R = mdRegistry(opts.strictIndex ?? true, opts.onCell ?? null, L);
   let r: MdResult;
   const S: MdSources = { cells: src.cells, tsx: !!src.tsx, foreign: src.foreign ?? null, shell: src.shell ?? null, name: src.name ?? null, outside: (src.outside ?? []).map((o) => ({ name: o.name, view: !!o.view })), probe: opts.probe ?? null,
     // d1: the toolchain's prelude names, which the module that defines the prelude keeps as its own cells
-    bound: src.home === PRELUDE_HOME ? [] : tcPrelude, prior: (opts.strictIndex ?? true) ? opts.memo ?? null : null,
+    bound: src.home === tcPRELUDE_HOME ? [] : tcPrelude, prior: (opts.strictIndex ?? true) ? opts.memo ?? null : null,
     parts: opts.memo ? opts.parts ?? null : null, trees: opts.memo ? opts.trees ?? null : null };
   try { r = entry(R, S); } finally { R.finish(); }
   if (S.prior !== null && (r.gap !== null || R.gaps.length > 0)) return runCheck(entry, src, { ...opts, memo: null, parts: null, trees: null }, L);

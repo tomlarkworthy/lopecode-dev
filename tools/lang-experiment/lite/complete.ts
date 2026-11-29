@@ -9,7 +9,8 @@ import { checkSources, rgRegistry, type Outside, type Sources, type CheckOpts, t
 import { cpCompletionsAt, cpMembersOf, cpAnnotationOf, cpAddParameter, cpTypeNames, cpPH } from "./infer-ss.ts";
 import type { CpReg, CpHost, CpConst } from "./infer-ss.ts";
 import type { Ty } from "./types.ts";
-import { CAPABILITIES, PRELUDE_FNS, PRELUDE_DECLS, JSX_DECLS } from "./intrinsics.ts";
+import { PRELUDE_FNS, PRELUDE_DECLS, JSX_DECLS } from "./intrinsics.ts";
+import { tcCAPABILITIES } from "./toolchain/tc-index.ts";
 import { cpLezerAt } from "./infer/cp-lezer.ts";
 
 export type Completion = { label: string; type: string; detail?: string; apply?: string };
@@ -43,7 +44,7 @@ const consts = new WeakMap<CpCalls, CpConst>();
 // the capabilities and type names, once per record
 export const constOf = (C: CpCalls): CpConst => {
   let c = consts.get(C);
-  if (!c) consts.set(C, (c = { caps: new Map(Object.entries(CAPABILITIES)), typeNames: C.cpTypeNames(PRELUDE_DECLS, JSX_DECLS) }));
+  if (!c) consts.set(C, (c = { caps: new Map(Object.entries(tcCAPABILITIES)), typeNames: C.cpTypeNames(PRELUDE_DECLS, JSX_DECLS) }));
   return c;
 };
 // outside: the module's cells in other languages (core.ts Outside), so a parameter that reads one has its annotated type.

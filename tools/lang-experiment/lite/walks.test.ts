@@ -1,7 +1,7 @@
 // Unit tests for the checker's walks over a recursive alias (holdsWith, owIter, ixHidden, Registry.sub): what
 // each finds, and the work it does, counted as calls of the registry cell rgExpand (registry.ts's Registry.expand until
 // 2026-11-22). Run: bun lite/walks.test.ts
-import { runCheck, mdRegistry, RG, type Sources } from "./core.ts";
+import { runCheck, mdRegistry, rgRecord as RG, type Sources } from "./core.ts";
 import { parseTree } from "./acorn/index.ts";
 import { holdsWith, named, UNKNOWN, type Ty } from "./types.ts";
 import { ixHidden, ixActionIn, owIter, mdCheckSources } from "./infer-ss.ts";

@@ -10,7 +10,8 @@ import { parse, kids, type Node } from "../parse.ts";
 import { lowerJsx } from "../jsx/lower.ts";
 import { cellsOf, preludeCalls, globalRefs, type CellInfo } from "../facts.ts";
 import { commentTypes, langOf, LANG, esc, unesc } from "./comment-types.ts";
-import { CAPABILITIES, PRELUDE_FNS, OJS_INPUT_GLOBALS } from "../../../../intrinsics.ts";
+import { PRELUDE_FNS } from "../../../../intrinsics.ts";
+import { tcCAPABILITIES as CAPABILITIES, tcOJS_INPUT_GLOBALS as OJS_INPUT_GLOBALS } from "../../../../toolchain/tc-index.ts";
 import { fnRegEdits, applyRegEdits, regUses, holeEdits } from "../../../../fnreg.ts";
 
 export type Variable = { name: string; inputs: string[]; definition: string };

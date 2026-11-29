@@ -12,9 +12,9 @@
 import { parse, type Node, type Parsed } from "./parse.ts";
 import { Registry } from "./registry.ts";
 import { ERR, UNDEF, cloneProblemWith, type Ty } from "../../../types.ts";
-import { CAPABILITIES, ALLOWED_GLOBALS, PRELUDE_FNS, PRELUDE_HOME } from "../../../intrinsics.ts";
+import { ALLOWED_GLOBALS, PRELUDE_FNS } from "../../../intrinsics.ts";
 // DELIBERATE CHANGE (2026-11-24, d1): the md cells take the prelude names a compiled cell binds (F)
-import { tcPrelude } from "../../../toolchain/tc-index.ts";
+import { tcPrelude, tcCAPABILITIES as CAPABILITIES, tcPRELUDE_HOME as PRELUDE_HOME } from "../../../toolchain/tc-index.ts";
 // DELIBERATE CHANGE (2026-11-24, t1): the registry record carries Object.prototype's names and the reserved input names (live core.ts)
 import { PROTO_MEMBERS, RESERVED_INPUTS } from "../../../core.ts";
 import { protoMembersT1, protoMsgT1 } from "../core.ts";

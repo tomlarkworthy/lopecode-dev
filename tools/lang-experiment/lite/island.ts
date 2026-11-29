@@ -3,12 +3,12 @@
 // calling cell runs). Shared by the checker (core.ts) and the runner (browser/run.ts). The order is
 // island.ss.ts; this file reads the call's arguments.
 import { kids } from "./parse.ts";
-import { CAPABILITIES } from "./intrinsics.ts";
+import { tcCAPABILITIES } from "./toolchain/tc-index.ts";
 import { islandWith, type IslandSpec } from "./types.ts";
 
 export type { IslandCell, IslandSpec, Island } from "./island.ss.ts";
 
-export const ISLAND_CAPABILITIES = new Set(Object.keys(CAPABILITIES));
+export const ISLAND_CAPABILITIES = new Set(Object.keys(tcCAPABILITIES));
 // the order and problems of an island (island.ss.ts)
 export const island = islandWith(ISLAND_CAPABILITIES);
 

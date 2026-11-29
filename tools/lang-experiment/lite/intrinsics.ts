@@ -18,9 +18,7 @@ export const ALLOWED_GLOBALS = new Set(
     "ArrayBuffer DataView TextEncoder TextDecoder Infinity NaN undefined isNaN isFinite parseInt parseFloat " +
     "encodeURIComponent decodeURIComponent encodeURI decodeURI atob btoa structuredClone URL URLSearchParams").split(" ").concat(TYPED_ARRAYS),
 );
-// the allowed globals Observable's parser does not know, so a compiled cell takes each one it uses as an input
-// (the runtime resolves it to the global); ojs-roundtrip.test.ts checks this list against the parser
-export const OJS_INPUT_GLOBALS = ["structuredClone", "URLSearchParams"];
+// OJS_INPUT_GLOBALS, CAPABILITIES and PRELUDE_HOME are cells of toolchain/tc-text.ss.ts (since 2026-11-29)
 
 const typedArray = (N: string) => `
 interface ${N} {
@@ -313,9 +311,6 @@ declare function memo<F>(f: F): F;
 // e1 (2026-11-23): cast<T>(v) checks v against T at run time (S9.8); the checker types and refuses each call itself
 type Cast<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly path: string; readonly error: string };
 `;
-export const CAPABILITIES: Record<string, string> = { now: "Clock", random: "Random", fetch: "Fetch", log: "Log", invalidation: "Invalidation", compile: "Compile", pool: "Pool" };
-// d1 (2026-11-24): the module that defines the prelude functions as its own cells (a cell there may take their names)
-export const PRELUDE_HOME = "@tomlarkworthy/soundscript-runtime";
 export const PRELUDE_FNS = new Set(["state", "action", "snapshot", "equals", "on", "read", "messageOf", "memo", "cast"]);
 
 // JSX: an element is a value. A renderer outside the checked cells turns it into DOM nodes; event

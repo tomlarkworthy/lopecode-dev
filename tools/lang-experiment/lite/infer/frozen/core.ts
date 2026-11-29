@@ -8,6 +8,8 @@
 // (walks.ss.ts), so this fixture took its change with it: a type argument (Map<string, () => number>), an open type
 // (unknown, object, a type parameter) and nesting deeper than 8 are now uncloneable. 0 rule-count changes on
 // diff.ts --module-only.
+// Changed since (2026-11-29, port): CAPABILITIES, OJS_INPUT_GLOBALS and PRELUDE_HOME are imported from tc-index.ts,
+// where they are now SoundScript cells (tc-text.ss.ts, tcCAPABILITIES and so on); the values are the same.
 // The lite checker without file access: module shape, syntax bans, injection, a per-cell type
 // check (infer.ts) and the ownership rules (own.ts). Each cell ends ok, rejected, unsupported (a
 // construct lite does not model) or blocked (a dependency has no usable type).
@@ -17,9 +19,7 @@ import { Checker } from "./infer.ts";
 import { ownership, actionEscapes, iterIn, mutIn, stripMut } from "./own.ts";
 import { type Ty, ERR, UNKNOWN, isNamed, named, show, rec, union, reservedName, RESERVED_MSG, reservedCellName, RESERVED_CELL_MSG, reservedText, RESERVED_TEXT_MSG, captureMessage, uncloneableWith, admitsUndefinedWith, holdsWith, hasErrWith, forgotWith, extraParamsWith } from "../../types.ts";
 // DELIBERATE CHANGE (2026-11-24, d1): the prelude names a compiled cell binds, from the toolchain's own cell (F)
-import { PRELUDE_HOME } from "../../intrinsics.ts";
-import { tcPrelude } from "../../toolchain/tc-index.ts";
-import { CAPABILITIES } from "../../intrinsics.ts";
+import { tcPrelude, tcPRELUDE_HOME as PRELUDE_HOME, tcCAPABILITIES as CAPABILITIES } from "../../toolchain/tc-index.ts";
 import { island, specOf, compileCalls } from "./ts/island.ts";
 import { factsOf, type CellInfo } from "./ts/facts.ts";
 import { captures, opaqueCaptures } from "./capture.ts";
