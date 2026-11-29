@@ -755,7 +755,8 @@ const MEMO_HELPERS = `(async () => {
   H.varOf = (mod, key) => [...rt._variables].find((v) => v._module === mod && H.ss.langOf(String(v._definition)) === "ss" && H.ss.keyOfVariable(v._name) === key);
   H.whole = (mod) => H.ss.checkSources({ cells: H.cellsOf(mod).map((c) => c.text).join("\\n\\n"), tsx: true, outside: H.outsideOf(mod) });
   H.same = (a, b) => JSON.stringify({ c: a.cells, m: a.module }) === JSON.stringify({ c: b.cells, m: b.module });
-  H.hits = (mod) => { const s = H.store(H.nameOf(mod)); let h = 0, n = 0; for (const c of H.cellsOf(mod)) { if (!s?.has(c.key)) continue; n++; if (c.definition?.[Symbol.for("soundscript.incr.entry")]?.entry === s.get(c.key)) h++; } return { h, n }; };
+  // a stored entry taken: the kept entry holds its record (a hit keeps the record and adds the text facts, r8)
+  H.hits = (mod) => { const s = H.store(H.nameOf(mod)); let h = 0, n = 0; for (const c of H.cellsOf(mod)) { if (!s?.has(c.key)) continue; n++; if (c.definition?.[Symbol.for("soundscript.incr.entry")]?.entry?.own === s.get(c.key).own) h++; } return { h, n }; };
   await H.fresh();
   window.__MH = H;
 })()`;

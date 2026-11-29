@@ -23,7 +23,8 @@ export async function pageStore(html: string): Promise<{ stamp: string; modules:
         // a module with no name of its own (ss_instance's test copies) is named anew on each load: nothing to store
         if (!cells.length || nameOf(m).startsWith("~")) continue;
         check(m);
-        const got = cells.flatMap((c: any) => { const e = c.definition?.[ENTRY]; return e?.name === c.key ? [[c.key, e.entry]] : []; });
+        // the text facts are not stored (core.ojs ss_memoSave does the same)
+        const got = cells.flatMap((c: any) => { const e = c.definition?.[ENTRY]; return e?.name === c.key ? [[c.key, e.entry.t ? { ...e.entry, t: null } : e.entry]] : []; });
         modules[nameOf(m)] = JSON.stringify(got, enc);
         counts.push(`${nameOf(m).replace("@tomlarkworthy/", "")} ${got.length}/${cells.length}`);
       }

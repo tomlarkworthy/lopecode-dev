@@ -254,7 +254,8 @@ ss_memoSave = {
     for (const c of cells) {
       const e = c.definition?.[ENTRY];
       const entry = e?.name === c.key && ss_entryStamps.get(e.entry) === stamp ? e.entry : store?.get(c.key) ?? null;
-      if (entry) got.push([c.key, entry]);
+      // the text facts are not stored: they are as big as the rest of the entry and a load finds them again
+      if (entry) got.push([c.key, entry.t ? { ...entry, t: null } : entry]);
     }
     if (!got.length) return null;
     const text = JSON.stringify({ stamp, module: name, entries: JSON.stringify(got, enc) });

@@ -326,11 +326,37 @@ const keyNoEvents = (): unknown => {
   const cut = `(${text})`.slice(0, found[0].start) + `(${text})`.slice(found[0].end);
   return (0, eval)(cut);
 };
+// r8: mdTextOf with the test that the entry was made for the same text cut to e !== null (found on the cell's AST)
+const textAnyText = (): unknown => {
+  const src = `(${String((MD_CELLS as any).mdTextOf)})`;
+  const found: any[] = [];
+  const walk = (n: any) => { if (!n || typeof n !== "object") return; if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (n.type === "IfStatement" && n.test.type === "LogicalExpression" && n.consequent.type === "ReturnStatement" && n.consequent.argument?.type === "MemberExpression" && n.consequent.argument.property.name === "t") found.push(n.test);
+    for (const k in n) if (k !== "loc") walk(n[k]); };
+  walk(acorn.parse(src, { ecmaVersion: "latest" }));
+  if (found.length !== 1) throw new Error(`mdTextOf: ${found.length} reuse tests`);
+  return (0, eval)(src.slice(0, found[0].start) + src.slice(found[0].left.start, found[0].left.end) + src.slice(found[0].end));
+};
+// r8: mdStep with e.dg === dg, the test before an entry's digests go in the cache, cut to e !== null (found on the cell's AST)
+const digestsAnyDecls = (): unknown => {
+  const src = `(${String((MD_CELLS as any).mdStep)})`;
+  const found: any[] = [];
+  const walk = (n: any) => { if (!n || typeof n !== "object") return; if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (n.type === "IfStatement" && n.consequent.type === "ForOfStatement" && n.test.type === "LogicalExpression" && n.test.right.type === "BinaryExpression" && n.test.right.left.type === "MemberExpression" && n.test.right.left.property.name === "dg") found.push(n.test);
+    for (const k in n) if (k !== "loc") walk(n[k]); };
+  walk(acorn.parse(src, { ecmaVersion: "latest" }));
+  if (found.length !== 1) throw new Error(`mdStep: ${found.length} digest tests`);
+  return (0, eval)(src.slice(0, found[0].start) + src.slice(found[0].left.start, found[0].left.end) + src.slice(found[0].end));
+};
 test.if(!ONLY || ONLY === "controls")("controls: a key without a part hides changes", () => {
   const cases: [string, Record<string, unknown>][] = [
     ["no declaration digest", { mdDigest: (mdHash: unknown) => (D: unknown, texts: unknown, memo: unknown, n: string) => null }],
     ["no interface of a named cell", { mdIface: (typeKey: unknown, mdTyNames: unknown) => (X: unknown, M: unknown, n: string, K: unknown) => "x" }],
     ["no Events part", { mdKeyOf: keyNoEvents() }],
+    // r8: a cell's text facts taken from its entry without the test that the entry was made for the same text
+    ["text facts whatever the text", { mdTextOf: textAnyText() }],
+    // r8: the declaration digests of an entry taken without the test that the declarations are the same
+    ["declaration digests whatever the declarations", { mdStep: digestsAnyDecls() }],
   ];
   for (const [label, over] of cases) {
     const T: Tally = tally();

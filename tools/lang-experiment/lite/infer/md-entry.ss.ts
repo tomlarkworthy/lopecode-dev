@@ -76,6 +76,6 @@ export const mdCheckSources = (mdParseOf, mdShellNames, lineAt, mdModuleLevel, m
   const cells = ml.defs.flatMap((d) => { const c = rn.out.get(d.name); return c === undefined ? [] : [c]; });
   const module = [...ml.module, ...rn.module];
   const bounds = M.boundaries;
-  const facts = ml.defs.map((d) => mdFactsOf(rn.shown.get(d.name) ?? d.name, d, bounds.get(d.name) ?? null, M.out.get(d.name)?.casts ?? [], M.out.get(d.name)?.holes ?? [], M.out.get(d.name)?.promises ?? null));
+  const facts = ml.defs.map((d) => mdFactsOf(rn.shown.get(d.name) ?? d.name, d, bounds.get(d.name) ?? null, M.out.get(d.name)?.casts ?? [], M.out.get(d.name)?.holes ?? [], M.out.get(d.name)?.promises ?? null, entries.get(d.name)?.t?.ref ?? null));
   return { port: S.name ?? "cells", file: S.tsx ? "cells.tsx" : "cells.ts", ok: module.length === 0 && cells.every((c) => c.status === "ok"), module, cells, facts, gap, probe: M.probe, entries };
 };

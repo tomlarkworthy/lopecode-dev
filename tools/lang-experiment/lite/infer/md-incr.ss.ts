@@ -52,6 +52,14 @@ export const mdDigest = (mdHash) => (D: Map<string, MdDecl>, cache: Mut<Map<stri
   cache.set(`g:${n}`, g);
   return g;
 };
+// r8: the digest of every declaration's name and text, once per check (cache: the "a:" entry)
+export const mdAllDigest = (mdHash) => (D: Map<string, MdDecl>, cache: Mut<Map<string, string>>): string => {
+  const hit = cache.get("a:");
+  if (hit !== undefined) return hit;
+  const a = mdHash([...D.keys()].toSorted().map((n) => `${n}\u0002${D.get(n)?.text ?? ""}`).join("\u0001"));
+  cache.set("a:", a);
+  return a;
+};
 // what the tables hold for the cell n as a check starts: its status, its value and inner types (each with the digests
 // of the declarations they name), whether it is a listener, why it is stateful or fed a function; "unchecked" before
 // its own check
@@ -71,18 +79,25 @@ export const mdIface = (typeKey, mdTyNames, mdDigest) => (X: MdCtx, M: MdMod, n:
   cache.set(`i:${n}`, s);
   return s;
 };
-// the cells a compile(...) call in d may run: the cell names its strings hold, and the cells those take, again and
-// again; none when d calls no compile
-export const mdIslandOf = (childrenOf) => (X: MdCtx, d: MdDef): string[] => {
+// what d's key reads of its own text: e's when e was made for the same text, else found on d's statement
+export const mdTextOf = (mdNamesIn, childrenOf, mdReturnsRef) => (X: MdCtx, d: MdDef, e: MdEntry | null): MdText => {
+  const text = X.src.slice(d.stmt.start, d.stmt.end);
+  if (e !== null && e.t !== null && e.t.text === text) return e.t;
   const strs: Mut<string[]> = [];
   let calls = false;
   const walk = (x: AstNode): void => {
     if (x.type === "CallExpression" && x.callee.type === "Identifier" && x.callee.name === "compile") calls = true;
-    if (x.type === "Literal" && typeof x.value === "string" && X.cellNames.has(x.value)) strs.push(x.value);
+    if (x.type === "Literal" && typeof x.value === "string") strs.push(x.value);
     for (const k of childrenOf(x)) walk(k.node);
   };
   walk(d.stmt);
-  if (!calls) return [];
+  return { text, names: mdNamesIn(d.stmt), calls, strs: calls ? [...new Set(strs)] : [], ref: mdReturnsRef(d.fn) };
+};
+// the cells a compile(...) call in d may run: the cell names its strings hold, and the cells those take, again and
+// again; none when d calls no compile
+export const mdIslandOf = () => (X: MdCtx, t: MdText): string[] => {
+  if (!t.calls) return [];
+  const strs: Mut<string[]> = t.strs.filter((s) => X.cellNames.has(s));
   const seen: Mut<Set<string>> = new Set();
   while (strs.length) {
     const n = strs.pop() ?? "";
@@ -94,11 +109,11 @@ export const mdIslandOf = (childrenOf) => (X: MdCtx, d: MdDef): string[] => {
 };
 // the key of d as its check starts: the settings, its text and the errors its fresh record holds (lines from its own),
 // then for each name it holds what that name is to the module, and the cells its compile calls may run
-export const mdKeyOf = (mdHash, mdIface, mdIslandOf, typeKey, mdDigest) => (X: MdCtx, M: MdMod, d: MdDef, names: Set<string>, K: MdKeyCtx, cache: Mut<Map<string, string>>): string => {
+export const mdKeyOf = (mdHash, mdIface, mdIslandOf, typeKey, mdDigest) => (X: MdCtx, M: MdMod, d: MdDef, t: MdText, K: MdKeyCtx, cache: Mut<Map<string, string>>): string => {
   const line = X.line(d.stmt.start);
   const fresh = (M.out.get(d.name)?.errors ?? []).map((e) => `${e.rule}@${e.line - line}:${e.msg}`);
-  const parts: Mut<string[]> = [K.settings, X.src.slice(d.stmt.start, d.stmt.end), ...fresh];
-  for (const n of [...names].toSorted()) {
+  const parts: Mut<string[]> = [K.settings, t.text, ...fresh];
+  for (const n of [...t.names].toSorted()) {
     const p: Mut<string[]> = [];
     if (X.cellNames.has(n)) p.push(`pre:${mdIface(X, M, n, cache)}`);
     const vt = M.viewTypes.get(n);
@@ -111,7 +126,7 @@ export const mdKeyOf = (mdHash, mdIface, mdIslandOf, typeKey, mdDigest) => (X: M
     if (o !== undefined) p.push(`outside:${o.view}`);
     parts.push(`${n}=${p.length ? p.join(";") : "absent"}`);
   }
-  for (const n of mdIslandOf(X, d)) {
+  for (const n of mdIslandOf(X, t)) {
     const c = X.byName.get(n);
     parts.push(`island:${n}:${c === undefined ? "-" : mdHash(X.src.slice(c.stmt.start, c.stmt.end))}:${mdIface(X, M, n, cache)}`);
   }
@@ -144,23 +159,29 @@ export const mdRestore = () => (M: MdMod, d: MdDef, w: MdWrites): void => {
 };
 // one step of the cell loop: d from its entry when the key is the entry's, else checked; its record goes in M.out with
 // the declarations' problems of this check added; its entry goes in entries (none when a memo is not given)
-export const mdStep = (mdCell, mdDeclDiagsOf, mdNamesIn, mdDeclAdd, mdKeyOf, mdShift, mdWritesOf, mdRestore) => (X: MdCtx, M: MdMod, d: MdDef, K: MdKeyCtx | null, cache: Mut<Map<string, string>>, entries: Mut<Map<string, MdEntry>>): string | null => {
+// r8: the declaration digests of the names t holds, as the cache holds them once a key is made
+export const mdGsOf = () => (t: MdText, cache: Map<string, string>): [string, string][] =>
+  [...t.names].flatMap((n): [string, string][] => { const g = cache.get(`g:${n}`); return g === undefined ? [] : [[n, g]]; });
+export const mdStep = (mdCell, mdDeclDiagsOf, mdTextOf, mdDeclAdd, mdKeyOf, mdShift, mdWritesOf, mdRestore, mdAllDigest, mdGsOf) => (X: MdCtx, M: MdMod, d: MdDef, K: MdKeyCtx | null, cache: Mut<Map<string, string>>, entries: Mut<Map<string, MdEntry>>): string | null => {
   if (M.value.has(d.name) || !M.out.has(d.name)) return null;
-  const names = mdNamesIn(d.stmt), ds = mdDeclDiagsOf(X.decls, names);
   const prior = X.prior, pos = d.stmt.start, line = X.line(pos);
-  const key = K === null || prior === null || K.dups.has(d.name) ? null : mdKeyOf(X, M, d, names, K, cache);
-  const e = key === null || prior === null ? null : prior(d.name);
+  const e = K !== null && prior !== null && !K.dups.has(d.name) ? prior(d.name) : null;
+  const t = mdTextOf(X, d, e), ds = mdDeclDiagsOf(X.decls, t.names), dg = mdAllDigest(X.decls, cache);
+  if (e !== null && e.dg === dg) for (const [n, g] of e.gs) cache.set(`g:${n}`, g);
+  const key = K !== null && prior !== null && !K.dups.has(d.name) ? mdKeyOf(X, M, d, t, K, cache) : null;
   if (e !== null && e.key === key) {
     mdRestore(M, d, e.w);
     M.out = new Map([...M.out, [d.name, mdDeclAdd(X, mdShift(e.own, pos, line), ds)]]);
-    entries.set(d.name, e);
+    // an entry loaded without its text facts, or made under other declarations, is kept with this check's (on a hit
+    // the text is the entry's, so an entry's own text facts are t)
+    entries.set(d.name, e.t !== null && e.dg === dg ? e : { ...e, t, dg, gs: mdGsOf(t, cache) });
     return null;
   }
   const views0 = new Set(M.viewTypes.keys());
   const run = mdCell(X, M, d, ds);
   if (run === null) return null;
   M.out = new Map([...M.out, [d.name, mdDeclAdd(X, run.own, ds)]]);
-  if (key !== null) entries.set(d.name, { key, own: mdShift(run.own, -pos, -line), w: mdWritesOf(M, d, views0) });
+  if (key !== null) entries.set(d.name, { key, own: mdShift(run.own, -pos, -line), w: mdWritesOf(M, d, views0), t, dg, gs: mdGsOf(t, cache) });
   return run.gap;
 };
 // the cell loop: each cell of order in turn; the first gap met, and the entries (an empty map when no memo is given)

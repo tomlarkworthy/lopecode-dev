@@ -96,8 +96,13 @@ export type MdWrites = {
   readonly value: Ty | null; readonly refInner: Ty | null; readonly eventsInner: Ty | null; readonly stateful: string | null; readonly fnFed: string | null;
   readonly listener: boolean; readonly boundaries: Map<string, MdBoundary> | null; readonly views: [string, { readonly ty: Ty; readonly cell: string }][];
 };
-// incr2: a cell's entry: its key, its record with each position and line relative to the cell's statement, its writes
-export type MdEntry = { readonly key: string; readonly own: MdCellRec; readonly w: MdWrites };
+// incr2 (r8): what a key reads of a cell's own text, kept in its entry and taken again while the text is the same: the
+// text, the names it holds, whether it calls compile and, if so, its string literals; and the facts' returnsRef
+export type MdText = { readonly text: string; readonly names: Set<string>; readonly calls: boolean; readonly strs: string[]; readonly ref: boolean };
+// incr2: a cell's entry: its key, its record with each position and line relative to the cell's statement, its writes,
+// its text facts (null in a stored memo); r8: the digest of all the module's declarations as its key was made (dg) and
+// the declaration digests of the names its text holds then (gs), taken by a later check whose dg is the same
+export type MdEntry = { readonly key: string; readonly own: MdCellRec; readonly w: MdWrites; readonly t: MdText | null; readonly dg: string; readonly gs: [string, string][] };
 export type MdMemo = (name: string) => MdEntry | null;
 // incr2: what every cell's key reads of the module that is made once per check
 export type MdKeyCtx = { readonly settings: string; readonly dups: Set<string> };
