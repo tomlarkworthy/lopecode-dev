@@ -31,6 +31,8 @@ export const CHECKER = "@tomlarkworthy/soundscript-checker";
 export const WORKERS = "@tomlarkworthy/soundscript-workers";
 // the add-on's roots: ss_pool = pagePool()
 const WORKERS_ROOTS = ["pagePool"];
+// the checker's cells the lint worker observes in its copy of the checker (core.ojs ss_lintPort), which no other cell takes
+const CHECKER_ROOTS = ["lintReply"];
 // the inputs compiled SoundScript cells take for runtime cells (ss_freeze ...), each to the runtime cell it imports
 const RUNTIME_INPUTS = new Map(RUNTIME_CELLS.map((n) => [INPUTS[n], n]));
 // in dependency order; where each declaration goes is decided in generate() ("module placement")
@@ -57,7 +59,7 @@ const SS_GROUPS = [INFER, TOOLCHAIN];
 const SS_SHELL: Record<string, string[]> = { "acorn/acorn.ss.ts": ["acorn/acorn-shell.ts"], "acorn/syntax.ss.ts": ["acorn/acorn-shell.ts"], ...Object.fromEntries(INFER.map((f) => [f, ["acorn/acorn-shell.ts"]])),
   ...Object.fromEntries(TOOLCHAIN.map((f) => [f, ["acorn/acorn-shell.ts", "toolchain/tc-shell.ts"]])) };
 const BOOTSTRAP = ["types.ts", "runtime-ss.ts", "shape-ss.ts", "checks-ss.ts", "link.ts", "fnreg.ts", "acorn/index.ts", "infer-ss.ts", "toolchain/tc-index.ts"];
-const CHECKER_FILES = ["parse.ts", "intrinsics.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "island.ts", "facts.ts", "messages.ss.ts", "acorn/acorn-rows.ts", "acorn/acorn-shell.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts", ...INFER, "infer/rg-registry.ts", "core.ts", "infer/cp-lezer.ts", "complete.ts", "jsx/lower.ts", "browser/erase.ts", "toolchain/ss-toolchain.ts", "toolchain/tc-shell.ts", ...TOOLCHAIN];
+const CHECKER_FILES = ["parse.ts", "intrinsics.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "island.ts", "facts.ts", "messages.ss.ts", "acorn/acorn-rows.ts", "acorn/acorn-shell.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts", ...INFER, "infer/rg-registry.ts", "core.ts", "stdlib/lint.ts", "infer/cp-lezer.ts", "complete.ts", "jsx/lower.ts", "browser/erase.ts", "toolchain/ss-toolchain.ts", "toolchain/tc-shell.ts", ...TOOLCHAIN];
 // the third-party imports, and the cells of the checker module that provide them
 const THIRD_PARTY: Record<string, { namespace?: string; names?: string[] }> = { acorn: { namespace: "acorn" }, "@sveltejs/acorn-typescript": { names: ["tsPlugin"] } };
 export const PARSER_FILE = "acorn-typescript.js.gz";
@@ -120,6 +122,7 @@ const SECTIONS: Record<string, { title: string; checkerTitle?: string; runtime?:
   "island.ts": { title: "Islands", checker: "Reads a `compile(...)` call from a cell and gives it to `islandWith`." },
   "facts.ts": { title: "Cell facts", checker: "`cellsOf` and `factsOf` give what the compiler reads from a cell's function as the cells of the section \"Completion and cell facts over typed trees\" find it, and throw a parse error." },
   "messages.ss.ts": { title: "Reserved names and the action-capture message", checker: "Which names a cell may not use, and the wording of the message for an action that uses a value depending on state. These cells are SoundScript." },
+  "stdlib/lint.ts": { title: "The editor's lint check", checker: "`lintCore` checks an edit of one cell: the module as edited and as stored, the compile of the cell and the problems on its lines. The editor runs it on the page or in the lint worker, whose copy of this module computes `lintReply` for each `lintRequest`." },
   "core.ts": { title: "Checking a module", checker: "`checkSources` checks every cell of a module and gives each one ok, rejected, unsupported or blocked. The cells before `checkSources` are SoundScript; it hands them a registry built from the cells of the section \"Declarations over typed trees\" as a record of functions, and rejects every cell checked after the registry met a form it does not read." },
   "complete.ts": { title: "Completion", checker: "`completionsAt` runs the module checks the cells of the section \"Completion and cell facts over typed trees\" ask for and gives them the registry those checks built; `annotationOf` reads a value's prototype and own properties for them." },
   "jsx/lower.ts": { title: "Lowering JSX", checker: "Replaces each JSX element with `h(...)` calls and leaves the rest of the text unchanged." },
@@ -359,7 +362,7 @@ export function generate(compile: Compile, ssKeys: string[]): Generated {
   const runtimeSide = (g: Group) => (RUNTIME_FILES.includes(g.file) || g.file === SPLIT) && !reaches(g);
   const inRuntime = closure([...rootsOf(ssKeys).filter(runtimeSide), ...rootsOf(tests[RUNTIME].inputs)]);
   // a SoundScript section is kept whole: the notebook checks its cells against its type declarations
-  const kept = closure([...rootsOf(ssKeys), ...rootsOf(tests[CHECKER].inputs), ...inRuntime, ...groups.filter((g) => SS_FILES.has(g.file) && SS_HOME[g.file] !== WORKERS)]);
+  const kept = closure([...rootsOf(ssKeys), ...rootsOf(CHECKER_ROOTS), ...rootsOf(tests[CHECKER].inputs), ...inRuntime, ...groups.filter((g) => SS_FILES.has(g.file) && SS_HOME[g.file] !== WORKERS)]);
   for (const g of kept) g.module = inRuntime.has(g) || SS_HOME[g.file] === RUNTIME ? RUNTIME : CHECKER;
   for (const g of closure([...rootsOf(WORKERS_ROOTS), ...groups.filter((g) => SS_HOME[g.file] === WORKERS)])) if (!kept.has(g)) { g.module = WORKERS; kept.add(g); }
   for (const g of groups) if (SS_HOME[g.file] === WORKERS && g.module !== WORKERS) throw new Error(`${g.stmts[0].names[0]} of ${g.file} is taken by the ${g.module} module; the add-on's cells stay in the add-on`);

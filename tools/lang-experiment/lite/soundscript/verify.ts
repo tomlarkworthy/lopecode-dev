@@ -478,7 +478,7 @@ async function speed() {
     const computed = () => [...rt._variables].reduce((n: number, x: any) => n + (typeof x._definition === "function" && ss.langOf(String(x._definition)) === "ss" ? x._version : 0), 0);
     const c0 = ss.checksRun(), e0 = computed();
     // the check on this thread (the lint worker off): the worker's checks are counted in its own thread
-    const LW = core._scope.get("ss_lintWorker")._value;
+    const LW = core._scope.get("ss_lintPort")._value;
     LW.control.off = true;
     for (let i = 0; i < 30; i++) { const a = performance.now(); lang.lint(src.replace(/\d+/, String(600 + i)), [v]); t.push(performance.now() - a); }
     LW.control.off = false;
@@ -811,14 +811,15 @@ async function memoPerModule(page: Page) {
   }, MEMO_HELPERS);
   report(r.had && !r.inCall && r.tut && !r.checker && r.saved?.modules === 1, `stored memo: saving the tutorial module writes its file after the call (in the call: ${r.inCall}; after: ${r.tut}) and leaves the checker's file (${r.checker ? "rewritten" : "unchanged"}): ${JSON.stringify(r.saved)}`);
 }
-// the lint worker (core.ojs ss_lintWorker): for a sequence of edits its result and diagnostics are this thread's; a
-// newer request of the same editor before the first reply wins; a worker that cannot start leaves the check here;
-// a fresh worker's first check of the checker takes every stored entry
+// the lint worker (core.ojs ss_lintPort, the checker's lintReply in the worker's Runtime): for a sequence of edits its
+// result and diagnostics are this thread's; a newer request before the first reply wins; a worker that cannot start
+// leaves the check here; a fresh worker's first check of the checker takes every stored entry; the definitions of
+// one edit are defined there in one step (S8.3), against a control that sends them in two
 async function lintWorker(page: Page) {
   const r = await page.evaluate(async (src) => {
     await (0, eval)(src);
     const H = (window as any).__MH, rt = (window as any).__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
-    const LW = await core.value("ss_lintWorker"), lang = H.lang;
+    const LW = await core.value("ss_lintPort"), lang = H.lang;
     const tut = rt.mains.get("@tomlarkworthy/soundscript-tutorial");
     const of = (mod: any, key: string) => { const v = H.varOf(mod, key); return { v, src: H.ss.decompileVariable(String(v._definition)) }; };
     const pick = (x: any) => JSON.stringify(x && { problems: x.problems, effect: x.effect, key: x.key, ok: x.ok, store: x.store, state: x.state });
@@ -836,26 +837,64 @@ async function lintWorker(page: Page) {
       const dm = JSON.stringify(await lang.lint(text, [v]));
       LW.control.off = false;
       const dw = JSON.stringify(await lang.lint(text, [v]));
-      rows.push({ what, same: pick(main) === pick(w), diags: dm === dw, ok: main.ok, problems: main.problems.length, effect: main.effect !== "" });
+      rows.push({ what, same: pick(main) === pick(w), diags: dm === dw, ok: main.ok, problems: main.problems.length, effect: main.effect !== "", worker: LW.stats.replies });
     }
     // two requests of one editor before the first reply: the first gives null, the second this thread's result
-    const d0 = LW.stats.dropped;
+    const d0 = LW.stats.superseded;
     // one editor is one variables array
     const vs = [L.v], a = lang.checkAsync(L.src + "  ", vs), b = lang.checkAsync(L.src + "   ", vs);
     const ra = await a, rb = await b;
-    const stale = { first: ra, second: pick(rb) === pick(lang.check(L.src + "   ", [L.v])), dropped: LW.stats.dropped - d0 };
-    // a worker whose start fails (a definition that throws): the check is made here, the same result
+    const stale = { first: ra, second: pick(rb) === pick(lang.check(L.src + "   ", [L.v])), dropped: LW.stats.superseded - d0 };
+    // two editors' requests before a reply: each gets this thread's result (the older one is sent again)
+    // (both requests are prepared first, then sent in one task, so neither is computed before the other is sent)
+    const send = LW.check, held: any[] = [];
+    LW.check = (q: any, owner: any) => new Promise((res) => held.push([q, owner, res]));
+    const e0 = LW.stats.resent, x = lang.checkAsync(L.src + "    ", [L.v]), y = lang.checkAsync(Wd.src + "  ", [Wd.v]);
+    LW.check = send;
+    for (const [q, owner, res] of held) send(q, owner).then(res);
+    const two = { x: pick(await x) === pick(lang.check(L.src + "    ", [L.v])), y: pick(await y) === pick(lang.check(Wd.src + "  ", [Wd.v])), resent: LW.stats.resent - e0 };
+    // S8.3: c takes a and b. The definitions of a and b in one message: c never sees a new a with an old b.
+    // Control: the same two in two messages, the second after c has computed with the first
+    const T = "@test/lint-define";
+    const seen: number[][] = [];
+    let wake: (() => void) | null = null;
+    const saw = (n: number) => new Promise<void>((res) => { wake = () => { if (seen.length >= n) { wake = null; res(); } }; wake(); });
+    LW.define([{ module: T, name: "a", inputs: [], definition: "() => 1" }, { module: T, name: "b", inputs: [], definition: "() => 1" }, { module: T, name: "c", inputs: ["a", "b"], definition: "(a, b) => [a, b]" }], false);
+    LW.watch(T, "c", (v: number[]) => { seen.push(v); wake?.(); });
+    await saw(1);
+    LW.define([{ module: T, name: "a", inputs: [], definition: "() => 2" }, { module: T, name: "b", inputs: [], definition: "() => 2" }], false);
+    await saw(2);
+    const together = seen.slice();
+    LW.define([{ module: T, name: "a", inputs: [], definition: "() => 3" }], false);
+    await saw(3);
+    LW.define([{ module: T, name: "b", inputs: [], definition: "() => 3" }], false);
+    await saw(4);
+    const apart = seen.slice(2);
+    // the edit path: an edit of the checker is one message with all its definitions, and the worker gives this
+    // thread's result after it
+    const n0 = LW.stats.defines;
+    await lang.apply(L.src + "\n", [L.v]);
+    const lineDefs = LW.stats.lastDefs;
+    const L2 = of(H.checker, "lineIn");
+    const after = await lang.checkAsync(L2.src + " ", [L2.v]);
+    const edited = { messages: LW.stats.defines - n0, defs: lineDefs, same: pick(after) === pick(lang.check(L2.src + " ", [L2.v])), usable: LW.usable(), w: pick(after), m: pick(lang.check(L2.src + " ", [L2.v])) };
+    await lang.apply(L.src, [L2.v]);
+    // a worker whose start fails: the check is made here, the same result
     LW.control.breakInit = true; LW.restart();
     const fb = await lang.checkAsync(L.src + " ", [L.v]);
     const fallback = { same: pick(fb) === pick(lang.check(L.src + " ", [L.v])), failed: String(LW.stats.failed ?? "").slice(0, 80), usable: LW.usable() };
     LW.control.breakInit = false; LW.restart();
     const off = (() => { LW.control.off = true; const d = lang.lint(L.src, [L.v]); LW.control.off = false; return Array.isArray(d); })();
-    return { rows, first, stale, fallback, off };
+    return { rows, first, stale, two, together, apart, edited, fallback, off };
   }, MEMO_HELPERS);
-  for (const x of r.rows) report(x.same && x.diags, `lint worker: ${x.what} edit: the worker's result ${x.same ? "is" : "is NOT"} this thread's, its diagnostics ${x.diags ? "are" : "are NOT"} (ok ${x.ok}, ${x.problems} problems, effect ${x.effect})`);
-  report(r.rows.some((x) => !x.ok) && r.rows.some((x) => x.effect), `lint worker: the edits include a rejected cell and an effect on other cells`);
+  for (const x of r.rows) report(x.same && x.diags, `lint worker: ${x.what} edit: the worker's result ${x.same ? "is" : "is NOT"} this thread's, its diagnostics ${x.diags ? "are" : "are NOT"} (ok ${x.ok}, ${x.problems} problems, effect ${x.effect}; ${x.worker} worker replies)`);
+  report(r.rows.some((x) => !x.ok) && r.rows.some((x) => x.effect) && r.rows.at(-1)!.worker > 0, `lint worker: the edits include a rejected cell and an effect on other cells, and the worker answered them`);
   report(r.first?.primed > 0 && r.first.hits === r.first.found && r.first.found >= r.first.primed, `lint worker: a fresh worker's first request (two module checks, as edited and as stored) took ${r.first?.hits} of the ${r.first?.found} entries it found; ${r.first?.primed} were read from the memo file`);
-  report(r.stale.first === null && r.stale.second && r.stale.dropped >= 1, `lint worker: of two requests of one editor before a reply the first gives ${r.stale.first}, the second this thread's result: ${r.stale.second} (dropped ${r.stale.dropped})`);
+  report(r.stale.first === null && r.stale.second && r.stale.dropped >= 1, `lint worker: of two requests before a reply the first gives ${r.stale.first}, the second this thread's result: ${r.stale.second} (superseded ${r.stale.dropped})`);
+  report(r.two.x && r.two.y && r.two.resent >= 1, `lint worker: requests of two editors before a reply each get this thread's result (${r.two.x}, ${r.two.y}); the older was sent again ${r.two.resent} time(s)`);
+  const pairs = (xs: number[][]) => JSON.stringify(xs);
+  report(pairs(r.together) === "[[1,1],[2,2]]" && pairs(r.apart) === "[[3,2],[3,3]]" && r.apart.some(([a, b]: number[]) => a !== b), `lint worker: S8.3, a and b defined in one message: c saw ${pairs(r.together)} (no new a with an old b); the control in two messages: ${pairs(r.apart)}`);
+  report(r.edited.messages === 1 && r.edited.defs > 0 && r.edited.same && r.edited.usable, `lint worker: an applied edit of the checker's lineIn sent ${r.edited.messages} message (${r.edited.defs} definitions), and the worker's next check is this thread's: ${r.edited.same}${r.edited.same ? "" : ` ${r.edited.w?.slice(0, 300)} vs ${r.edited.m?.slice(0, 300)}`}`);
   report(r.fallback.same && r.fallback.failed.includes("broken") && !r.fallback.usable, `lint worker: a worker that fails to start (${r.fallback.failed.split("\n")[0]}) leaves the check on this thread, the same result: ${r.fallback.same}`);
   report(r.off, `lint worker: with the worker off, lint gives its diagnostics at once (an array)`);
 }
@@ -2738,8 +2777,8 @@ if (!uiOnly && !speedOnly && !process.argv.includes("--no-variant")) {
     const addon = blockFacts(blockContent(readFileSync(file, "utf8"), WORKERS) ?? "");
     const rt = blockFacts(blockContent(vhtml, "@tomlarkworthy/soundscript-runtime")!);
     const shared = rt.names.filter((n) => n !== null && addon.names.includes(n));
-    // the core's own lint worker (core.ojs ss_lintWorker, one per start) is not the add-on's pool
-    const { made, lint } = await C.page.evaluate(async () => { const w = window as any; const LW = await w.__ojs_runtime.mains.get("@tomlarkworthy/soundscript").value("ss_lintWorker"); return { made: w.__workersMade, lint: LW.stats.starts }; });
+    // the core's own lint worker (core.ojs ss_lintPort, one per start) is not the add-on's pool
+    const { made, lint } = await C.page.evaluate(async () => { const w = window as any; const LW = await w.__ojs_runtime.mains.get("@tomlarkworthy/soundscript").value("ss_lintPort"); return { made: w.__workersMade, lint: LW.stats.starts }; });
     report(!ids(vhtml).has(WORKERS) && addon.names.includes("ss_pool") && !shared.length && rt.newWorker === 0 && made === lint,
       `core-only: no ${WORKERS} block (the full notebook's defines ${addon.names.filter((n) => n !== null).length} named variables), the runtime module defines none of them (${JSON.stringify(shared)}) and has ${rt.newWorker} new Worker, and the page constructed ${made} Workers after the core tests and the editor, all of them the lint worker's (${lint})`);
   }

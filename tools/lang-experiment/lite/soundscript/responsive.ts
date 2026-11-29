@@ -25,7 +25,7 @@ const TYPED = "//abcdefgh";
 // __ssLintDone), so a key's latency is the time from the key to its diagnostics
 // A page without the lint hook (before the lint worker) checks on the main thread: there the key's diagnostics are
 // ready when the last long task after the key ends (diag below), and the key's result is the text only
-const LINTED = "(window.__R.lintHook === false || window.__R.lint.some((x) => x.at >= window.__R.input))";
+const LINTED = "(!window.__R.lintHook || window.__R.lint.some((x) => x.at >= window.__R.input))";
 // --throttle n: the CPU slowed n times (CDP Emulation.setCPUThrottlingRate) from the first gesture after the load
 const THROTTLE = Number(arg("--throttle") ?? 1);
 
@@ -158,7 +158,7 @@ async function run(browserName: "chromium" | "webkit") {
     const page = await open(LAYOUT);
     await page.waitForFunction(() => { const V = [...(window as any).__ojs_runtime?._variables ?? []]; const ed = V.find((v: any) => v._name === "editors" && v._value instanceof Map)?._value;
       return !!ed && [...ed.values()].some((h: any) => h.isConnected && h.querySelector(".hotbar")) && V.some((v: any) => v._name === "ss_language" && v._value?.apply); }, null, { timeout: 240000, polling: 100 });
-    await page.evaluate(() => { (window as any).__R.lintHook = [...(window as any).__ojs_runtime._variables].some((v: any) => v._name === "ss_lintWorker"); });
+    await page.evaluate(() => { (window as any).__R.lintHook = ["ss_lintPort", "ss_lintWorker"].find((n) => [...(window as any).__ojs_runtime._variables].some((v: any) => v._name === n)) ?? null; });
     const interactive = Math.round(await page.evaluate(() => performance.now()));
     const idle = await page.evaluate(async () => { const t = performance.now(); await new Promise((r) => setTimeout(r, 30000)); return [t, performance.now()]; });
     const { frames: fr, tasks: tk } = await page.evaluate(() => ({ frames: (window as any).__R.frames, tasks: (window as any).__R.tasks }));
@@ -181,8 +181,8 @@ async function run(browserName: "chromium" | "webkit") {
     if (THROTTLE > 1) { const cdp = await page.context().newCDPSession(page); await cdp.send("Emulation.setCPUThrottlingRate", { rate: THROTTLE }); row({ gesture: `CPU throttled ${THROTTLE}x from here` }); }
     if (on("edit")) for (const [label, module, cell] of CELLS) await editing(page, label, module, cell, label === "tutorial cell");
     // a page before the lint worker has none
-    if (on("edit") && (await page.evaluate(() => (window as any).__R.lintHook))) row({ gesture: "lint worker", ...(await page.evaluate(async () => { const s = (await (window as any).__ojs_runtime.mains.get("@tomlarkworthy/soundscript").value("ss_lintWorker")).stats;
-      const ms = [...s.ms].sort((a: number, b: number) => a - b); return { starts: s.starts, failed: s.failed, replies: s.replies, dropped: s.dropped, bootMs: Math.round(s.bootMs ?? -1), firstMs: Math.round(s.ms[0] ?? -1), medianMs: Math.round(ms[ms.length >> 1] ?? -1) }; })) });
+    if (on("edit") && (await page.evaluate(() => (window as any).__R.lintHook))) row({ gesture: "lint worker", ...(await page.evaluate(async () => { const s = (await (window as any).__ojs_runtime.mains.get("@tomlarkworthy/soundscript").value((window as any).__R.lintHook)).stats;
+      const ms = [...s.ms].sort((a: number, b: number) => a - b); return { starts: s.starts, failed: s.failed, replies: s.replies, dropped: s.dropped ?? s.superseded, readyMs: Math.round(s.readyMs ?? -1), bootMs: Math.round(s.bootMs ?? -1), firstMs: Math.round(s.ms[0] ?? -1), medianMs: Math.round(ms[ms.length >> 1] ?? -1) }; })) });
     // the language picker on the tutorial cell, both ways
     const sel = `[data-r="width"] select.e5-cell-language`;
     if (on("edit")) for (const to of ["ojs", "ss"]) {
