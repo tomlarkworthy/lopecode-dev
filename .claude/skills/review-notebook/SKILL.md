@@ -471,3 +471,7 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   What the author had not seen: the new `run.sh` summarize step's spend reached no cost event (one is now written, role
   `summarizer`), a revoke justified by a 7 d count the tool itself marked sampled, and 18 dry-run answer files left beside
   the journal the brief points the next run at.
+- 2026-11-29 `plan/retros/2026-11-29.md`, authored by the spawning session: FIX, 8 findings (7 confirmed, 1 plausible),
+  all taken, 2 already fixed in the draft before the report came. 109k subagent tokens, 11m32s. What the author had not
+  seen: the 7 d call count was said to have dropped an 11-21 spike that is the 11-22 bucket and still in the window, and
+  the `arxiv` zeros were put down to a holiday on the wrong day.
