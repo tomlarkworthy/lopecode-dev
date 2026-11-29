@@ -53,7 +53,7 @@ const measure = (what: string) => { console.log(`measure ${what}`); measurements
 const power = Bun.spawnSync(["pmset", "-g", "batt"], { stdout: "pipe" }).stdout.toString().match(/'([^']+)'/)?.[1] ?? "unknown";
 console.log(`power: ${power}`);
 
-const CORE_TESTS = ["test_ss_roundtrip", "test_ss_example_checks", "test_ss_unchanged_source_checks", "test_ss_wrong_type_is_stored_and_rejected", "test_ss_breaking_edit_names_its_cells", "test_ss_copy_keeps_its_name", "test_ss_failed_apply_changes_nothing", "test_ss_instance_keeps_user_ids", "test_ss_deleted_state_is_not_inherited", "test_ss_ref_handle", "ss_registration"];
+const CORE_TESTS = ["test_ss_roundtrip", "test_ss_example_checks", "test_ss_unchanged_source_checks", "test_ss_wrong_type_is_stored_and_rejected", "test_ss_breaking_edit_names_its_cells", "test_ss_copy_keeps_its_name", "test_ss_failed_apply_changes_nothing", "test_ss_instance_keeps_user_ids", "test_ss_deleted_state_is_not_inherited", "test_ss_ref_handle", "test_ss_typed_import", "test_ss_typed_import_plain", "test_ss_typed_import_saved", "test_ss_typed_import_cycle", "ss_registration"];
 const TUTORIAL_TESTS = ["test_shop_total", "test_ss_roundtrip", "test_ss_module_checks", "test_ss_counter", "test_half", "test_async_click",
   "test_examples_check_as_expected", "test_compile_pool_matches_main", "test_compile_refuses_unchecked", "test_breakout_listener", "test_breakout_memo", "benchmark"];
 
@@ -1023,6 +1023,50 @@ async function memoNarrow() {
   report(o.memo === s0.memo && o.wide !== s0.wide && o.ran === 1 && o.found > 0 && o.found >= o.cells - 2 && o.equal, `memo stamp: an edit of type Flags (outside checkCells' inputs) keeps it (${s0.memo} -> ${o.memo}; the wide stamp changed: ${o.wide !== s0.wide}); the next check ran (${o.ran}), found ${o.found} of ${o.cells} entries in ${o.ms} ms and equals a cold check: ${o.equal}`);
   report(i.memo !== r.s1.memo && i.ran === 1 && i.found === 0 && i.equal, `memo stamp, control: an edit of checkKey (inside) changes it (${r.s1.memo} -> ${i.memo}); the next check found ${i.found} of ${i.cells} entries (${i.ms} ms) and equals a cold check: ${i.equal}`);
   report(j.memo !== s0.memo && j.ran === 1 && j.found === 0 && j.equal, `memo stamp, control: an edit of the runtime's JavaScript cell protoOf (outside) changes it (${s0.memo} -> ${j.memo}); the next check found ${j.found} of ${j.cells} entries (${j.ms} ms) and equals a cold check: ${j.equal}`);
+}
+// cross-module types: a plain reader that an apply makes in the tutorial lints the same in the lint worker as on this
+// thread, and the worker's request carries the import records. A module with no name that takes runtime cells holds no
+// import cell (runtime-sdk isImportCell), so module-map has nothing it cannot place.
+async function crossLint() {
+  const A = await open(file);
+  const r = await A.page.evaluate(async (src) => {
+    await (0, eval)(src);
+    const H = (window as any).__MH, rt = (window as any).__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
+    const LW = await core.value("ss_lintPort"), tut = rt.mains.get("@tomlarkworthy/soundscript-tutorial");
+    const isImp = [...rt._variables].find((v: any) => v._name === "isImportCell" && typeof v._value === "function")._value;
+    const pick = (x: any) => JSON.stringify(x && { problems: x.problems, effect: x.effect, key: x.key, ok: x.ok, store: x.store, state: x.state });
+    const o = H.outsideOf(tut).find((x: any) => x.imp && x.imp.t !== null && x.imp.why === null);
+    if (!o) return { none: true };
+    const text = `const zz_xmod_reader = (${o.name}) => ${o.name};`;
+    if (await H.lang.apply(text, [], { module: { module: tut } }) === undefined) return { notStored: true };
+    const v = tut._scope.get("zz_xmod_reader"), hidden = v._inputs.map((i: any) => i._name).filter((n: string) => n.startsWith("ss_imp_"));
+    const send = LW.check;
+    let sent = -1;
+    LW.check = (q: any, owner: any) => { sent = (q.outside ?? []).filter((x: any) => x.imp && x.imp.key).length; return send(q, owner); };
+    const r0 = LW.stats.replies, edited = text + " ";
+    const w = await H.lang.checkAsync(edited, [v]);
+    LW.check = send;
+    const main = H.lang.check(edited, [v]);
+    LW.control.off = true;
+    const dm = JSON.stringify(await H.lang.lint(edited, [v]));
+    LW.control.off = false;
+    const dw = JSON.stringify(await H.lang.lint(edited, [v]));
+    const lint = { cell: o.name, hidden: hidden.length, same: pick(w) === pick(main), diags: dm === dw, ok: main.ok, sent, replies: LW.stats.replies - r0 };
+    v.delete();
+    // a module with no name: an apply of a cell that takes a runtime cell (State) makes no import cell
+    const m = rt.module();
+    m.define(H.ss.INPUTS.rejected, [], () => H.ss.rejected);
+    const stored = await H.lang.apply("const zz_count = (): StateCell<number> => state(0);", [], { module: { module: m } }) !== undefined;
+    const vars = [...rt._variables].filter((x: any) => x._module === m);
+    const unnamed = { stored, vars: vars.length, imports: vars.filter((x: any) => isImp(x)).map((x: any) => x._name), value: await m.value("zz_count").then((x: any) => x?.constructor?.name ?? typeof x, (e: any) => `throws ${e?.message ?? e}`) };
+    for (const x of vars) x.delete();
+    return { lint, unnamed };
+  }, MEMO_HELPERS);
+  await A.page.close();
+  if (r.none || r.notStored) { report(false, `cross-module lint: ${r.none ? "the tutorial has no plain import of a checked cell" : "the reader was not stored"}`); return; }
+  const l = r.lint, u = r.unnamed;
+  report(l.hidden === 1 && l.same && l.diags && l.ok && l.sent > 0 && l.replies > 0, `cross-module lint: a plain reader of ${l.cell} (reads ${l.hidden} hidden import) lints the same in the worker as on this thread: result ${l.same}, diagnostics ${l.diags}, ok ${l.ok}; the request carried ${l.sent} import records; ${l.replies} worker replies`);
+  report(u.stored && u.vars > 1 && u.imports.length === 0, `a module with no name that takes a runtime cell holds no import cell: stored ${u.stored}, ${u.vars} variables, import cells [${u.imports.join(", ")}], zz_count ${u.value}`);
 }
 // a checker edit drops the stored memo (another stamp); the memo made after it is saved by an exporter-3 export, and
 // the reopened export's first check of the checker takes every entry from it
@@ -2830,6 +2874,7 @@ await A.page.close();
 enter("stored memo");
 await memoSaved();
 await memoNarrow();
+await crossLint();
 if (QUICK) throw new QuickDone();
 enter("reopened export");
 

@@ -33,7 +33,7 @@ export type MdReg = {
   readonly proto: Set<string>;
   readonly inputs: Set<string>;
 };
-export type MdOutside = { readonly name: string; readonly view: boolean };
+export type MdOutside = { readonly name: string; readonly view: boolean; readonly imp?: ImportedCell | null };
 export type MdSources = {
   readonly cells: string; readonly tsx: boolean; readonly foreign: string | null; readonly shell: string | null;
   readonly name: string | null; readonly outside: MdOutside[]; readonly probe: IxProbeAsk | null;
@@ -46,7 +46,8 @@ export type MdSources = {
   // incr2 (D3): the parts' trees kept between checks (lite/stdlib/runtime.ts; null: none kept)
   readonly trees: PartTrees | null;
 };
-export type MdBoundary = { readonly shape: TypeShape; readonly ref: boolean };
+// imp: the parameter reads the variable of that name, the compiler's import of a cell of another module, as it is
+export type MdBoundary = { readonly shape: TypeShape; readonly ref: boolean; readonly imp?: string };
 export type MdCellRec = {
   readonly name: string; readonly status: MdStatus; readonly line: number; readonly errors: MdErr[]; readonly unsupported: MdErr[];
   readonly blockedBy: string[]; readonly value: string | null;
@@ -70,7 +71,10 @@ export type MdInfo = {
   readonly strict: boolean | null;
 };
 // gap: what the port does not implement that this module met (its result is NOT COVERED)
-export type MdResult = { readonly port: string; readonly file: string; readonly ok: boolean; readonly module: MdErr[]; readonly cells: MdCellRec[]; readonly facts: MdInfo[]; readonly gap: string | null; readonly probe: IxProbe | null; readonly entries: Map<string, MdEntry> };
+export type MdResult = { readonly port: string; readonly file: string; readonly ok: boolean; readonly module: MdErr[]; readonly cells: MdCellRec[]; readonly facts: MdInfo[]; readonly gap: string | null; readonly probe: IxProbe | null; readonly entries: Map<string, MdEntry>;
+  // cross-module types (2026-11-29): the module's type declarations, which a consumer of its cells loads, and each
+  // cell's value type
+  readonly decls: Map<string, MdDecl>; readonly values: Map<string, Ty | null> };
 
 // a cell of the module: its name (a stand-in for a name declared again), function and statement
 export type MdDef = { readonly name: string; readonly fn: FnNode; readonly stmt: AstNode };
@@ -80,7 +84,9 @@ export type MdDup = { readonly ph: string; readonly name: string; readonly pos: 
 export type MdCtx = {
   readonly R: MdReg; readonly src: string; readonly count: number; readonly line: (pos: number) => number;
   readonly defs: MdDef[]; readonly byName: Map<string, MdDef>; readonly cellNames: Set<string>; readonly shellNames: Set<string>;
-  readonly foreign: Map<string, MdForeignValue>; readonly outside: Map<string, MdOutside>; readonly takenAsEvents: Set<string>; readonly probe: IxProbeAsk | null;
+  readonly foreign: Map<string, MdForeignValue>; readonly outside: Map<string, MdOutside>;
+  // cross-module types: the texts the imported cells give each type declaration name
+  readonly importTexts: Map<string, Set<string>>; readonly takenAsEvents: Set<string>; readonly probe: IxProbeAsk | null;
   readonly bound: string[];
   // incr2 (D1): the module's type declarations by name, each with what converting it reports
   readonly decls: Map<string, MdDecl>;

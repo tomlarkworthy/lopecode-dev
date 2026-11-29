@@ -80,6 +80,59 @@ export const mdInjectBoundary = (mdDiag, mdBoundaryRules, hasErrWith, isNamed, i
   M.boundaries = new Map([...M.boundaries, [cell, new Map([...mine, [name, b]])]]);
   return want;
 };
+// cross-module types (2026-11-29): the declarations of the imported cell o whose names another declaration of the
+// module holds: one of its own, or another import's with a different text
+export const mdImportClash = () => (X: MdCtx, o: ImportedCell): string[] => o.decls.flatMap(([n]) =>
+  X.decls.has(n) || (X.importTexts.get(n)?.size ?? 0) > 1 ? [n] : []);
+// a parameter that names a cell imported from a checked SoundScript module: the cell's type there, which an annotation
+// must take; the value crosses as a value from another language does (S11.4, S11.5)
+export const mdInjectImport = (mdDiag, mdImportClash, mdInjectAnn, mdBoundaryRules, importName, show, ERR) => (K: IxK, C: IxCtls, X: MdCtx, M: MdMod, L: MdL, cell: string, p: Identifier, ann: AstNode | null, o: ImportedCell): Ty => {
+  const at = `${o.cell} of ${o.from}`;
+  if (o.why === "absent") { mdDiag(X, L, p, "import-unknown", `${p.name}: ${o.from} has no cell ${o.cell}`); return ERR; }
+  if (o.why !== null && o.why.startsWith("cycle ")) { mdDiag(X, L, p, "import-cycle", `${p.name}: ${at} is read through a cycle of imports, ${o.why.slice(6)}; the checker gives no types across a cycle: break it`); return ERR; }
+  if (o.t === null) { L.blockedBy = [...L.blockedBy, `${at} (${o.why ?? "not ok"} there)`]; return ERR; }
+  const clash = mdImportClash(X, o);
+  if (clash.length) { mdDiag(X, L, p, "import-type-clash", `${p.name}: the type ${clash.join(", ")} of ${o.from} has the name of another type of this module; rename one`); return ERR; }
+  const want = ann === null ? null : K.reg.convert(ann, [], null);
+  if (want !== null && !K.reg.sub(o.t, want)) { mdDiag(X, L, p, "import-type", `${p.name}: ${show(o.t)}, the type of ${at}, is not assignable to ${show(want)}`); return ERR; }
+  const t = mdInjectAnn(K, C, X, L, p, ann, o.t);
+  const b: MdBoundary | null = o.plain ? { shape: { k: "unknown" }, ref: false, imp: importName(o.from, o.cell) } : mdBoundaryRules(K, X, M, L, cell, p, t, false);
+  if (b === null) return ERR;
+  const mine: Map<string, MdBoundary> = M.boundaries.get(cell) ?? new Map();
+  M.boundaries = new Map([...M.boundaries, [cell, new Map([...mine, [p.name, b]])]]);
+  return t;
+};
+// the name of the compiler's import of the cell `cell` of the module `from`, in a module that reads it plainly: an
+// identifier, ss_imp_ and then "<from> <cell>" with each character other than a letter, a digit or _ written $<hex>$
+export const importName = () => (from: string, cell: string): string =>
+  "ss_imp_" + [...`${from} ${cell}`].map((ch) => {
+    const c = ch.charCodeAt(0);
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 ? ch : `$${c.toString(16)}$`;
+  }).join("");
+// what a consumer is given for the cell `cell` of the module `from`, from that module's latest check: its type when it
+// is ok, and the texts of the type declarations the type reaches by name (Fn.decl too), in the module's order
+export const importOf = (mdHash, tyTextOf) => (from: string, cell: string, status: string | null, t: Ty | null, decls: Map<string, MdDecl>, plain: boolean): ImportedCell => {
+  if (status === null) return { from, cell, t: null, why: "absent", decls: [], key: mdHash(JSON.stringify([from, cell, "absent", plain])), plain };
+  if (status !== "ok" || t === null) return { from, cell, t: null, why: status, decls: [], key: mdHash(JSON.stringify([from, cell, status, plain])), plain };
+  const names: Mut<Set<string>> = new Set(), seen: Mut<Set<string>> = new Set();
+  const todo: Mut<Ty[]> = [t];
+  for (let x = todo.pop(); x !== undefined; x = todo.pop()) {
+    if (x.k === "named") { names.add(x.n); todo.push(...x.args); }
+    else if (x.k === "arr") todo.push(x.el);
+    else if (x.k === "tup" || x.k === "union") todo.push(...(x.k === "tup" ? x.els : x.ts));
+    else if (x.k === "fn") todo.push(...x.ps.map((q) => q.t), x.ret, ...(x.rest === undefined ? [] : [x.rest]), ...(x.decl === undefined ? [] : [x.decl]));
+    else if (x.k === "rec") todo.push(...[...x.props.values()].map((q) => q.t), ...(x.index === undefined ? [] : [x.index]), ...(x.calls ?? []), ...(x.ctors ?? []));
+  }
+  const reach = [...names];
+  for (let n = reach.pop(); n !== undefined; n = reach.pop()) {
+    const d = decls.get(n);
+    if (d === undefined || seen.has(n)) continue;
+    seen.add(n);
+    reach.push(...d.refs);
+  }
+  const texts = [...decls.values()].filter((d) => seen.has(d.name)).toSorted((a, b) => a.start - b.start).map((d): [string, string] => [d.name, d.text]);
+  return { from, cell, t, why: null, decls: texts, key: mdHash(JSON.stringify([from, cell, tyTextOf(t), texts, plain])), plain };
+};
 // the annotation of a parameter given a value type: the value must be assignable to it, and not hide an Action
 export const mdInjectAnn = (mdDiag, ixHides, isNamed, show, forgotWith, extraParamsWith) => (K: IxK, C: IxCtls, X: MdCtx, L: MdL, p: Identifier, ann: AstNode | null, vt: Ty): Ty => {
   if (ann === null) return vt;
@@ -95,7 +148,7 @@ export const mdInjectAnn = (mdDiag, ixHides, isNamed, show, forgotWith, extraPar
 };
 // one parameter's injected type, by what it names: a cell, a foreign value, a shell cell, a capability, a cell in
 // another language; a handle (State, Events) only of a cell
-export const mdInjectParam = (mdAnn, mdRefName, mdDiag, mdInjectCell, mdInjectForeign, mdShellFn, mdInjectBoundary, mdInjectAnn, named, UNKNOWN, ERR) => (K: IxK, C: IxCtls, X: MdCtx, M: MdMod, L: MdL, cell: string, p: AstNode): Ty => {
+export const mdInjectParam = (mdAnn, mdRefName, mdDiag, mdInjectCell, mdInjectForeign, mdShellFn, mdInjectBoundary, mdInjectImport, mdInjectAnn, named, UNKNOWN, ERR) => (K: IxK, C: IxCtls, X: MdCtx, M: MdMod, L: MdL, cell: string, p: AstNode): Ty => {
   if (p.type !== "Identifier") { mdDiag(X, L, p, "inject-pattern", "an injected parameter must be a plain identifier"); return ERR; }
   const name = p.name, ann = mdAnn(p), ref = mdRefName(ann);
   if (ref === "Source" || ref === "Sub") {
@@ -109,10 +162,11 @@ export const mdInjectParam = (mdAnn, mdRefName, mdDiag, mdInjectCell, mdInjectFo
     if (r.done) return r.t;
     vt = r.t;
   } else {
-    const fv = X.foreign.get(name), cap = X.R.capabilities.get(name), shell = X.shellNames.has(name);
+    const fv = X.foreign.get(name), cap = X.R.capabilities.get(name), shell = X.shellNames.has(name), imp = X.outside.get(name)?.imp ?? null;
     if (fv !== undefined) vt = mdInjectForeign(K, X, L, p, fv);
     else if (shell && !mdShellFn(X, ann, wrapper)) vt = UNKNOWN;
     else if (cap !== undefined && !shell) vt = named(cap);
+    else if (imp !== null && wrapper === null) return mdInjectImport(K, C, X, M, L, cell, p, ann, imp);
     else if (X.outside.has(name) || shell) return mdInjectBoundary(K, C, X, M, L, cell, p, ann, wrapper);
     else { mdDiag(X, L, p, "inject-unknown", `parameter ${name} names no cell, foreign or capability`); return ERR; }
   }

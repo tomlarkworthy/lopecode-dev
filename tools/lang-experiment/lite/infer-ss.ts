@@ -21,9 +21,10 @@ import type * as C8 from "./infer/rg-expand.ss.ts";
 import type * as C9 from "./infer/rg-load.ss.ts";
 import type * as C10 from "./infer/rg-sig.ss.ts";
 import type * as C11 from "./infer/rg-view.ss.ts";
-declare const cells: Linked<typeof C0> & Linked<typeof C1> & Linked<typeof C2> & Linked<typeof C3> & Linked<typeof C4> & Linked<typeof C5> & Linked<typeof C6> & Linked<typeof C7> & Linked<typeof C8> & Linked<typeof C9> & Linked<typeof C10> & Linked<typeof C11>;
+import type * as C12 from "./infer/md-inject.ss.ts";
+declare const cells: Linked<typeof C0> & Linked<typeof C1> & Linked<typeof C2> & Linked<typeof C3> & Linked<typeof C4> & Linked<typeof C5> & Linked<typeof C6> & Linked<typeof C7> & Linked<typeof C8> & Linked<typeof C9> & Linked<typeof C10> & Linked<typeof C11> & Linked<typeof C12>;
 export const { cpFactCalls, cpMembersOf, cpPH, cpCompletionsAt, cpTypeNames, cpAddParameter, cpAnnotationOf,
   PROTO_MEMBER_MSG, mdProtoMembers, mdCheckSources, rgConvert, rgFresh, rgFreshCtl, rgPeekClose, rgPeekOpen,
   rgTake, rgExpand, rgIfaceRec, rgQuietGo, rgSub, rgLoad, rgSkip, rgLiteral, rgSig, RG_CONVERSION_MEMBERS,
   RG_GAP_RULE, rgBuiltin, rgForeignValues, rgGlobals, rgHasTypeQuery, rgIsTypedArray, rgMayHide, rgMissingUser,
-  rgMustParse, rgOriginOf, rgPeekType, rgRecord, rgRestOf, rgUserDeclSpans } = cells;
+  rgMustParse, importOf, importName, rgOriginOf, rgPeekType, rgRecord, rgRestOf, rgUserDeclSpans } = cells;

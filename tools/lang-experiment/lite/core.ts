@@ -6,7 +6,7 @@
 // The glue left in TypeScript: the registry (infer/rg-registry.ts) as the record each cell's check is handed; which load
 // or cell each report goes to; a form the registry cells do not read (a gap) as a rejection; and the result as
 // LiteResult.
-import { cloneProblemWith, ALLOWED_GLOBALS, PRELUDE_FNS, type Ty } from "./types.ts";
+import { cloneProblemWith, ALLOWED_GLOBALS, PRELUDE_FNS, type Ty, type ImportedCell } from "./types.ts";
 import { tcPrelude, tcCaps, tcOjsInputGlobals, tcCAPABILITIES, tcPRELUDE_HOME } from "./toolchain/tc-index.ts";
 import { parseTree } from "./acorn/index.ts";
 import {
@@ -18,7 +18,7 @@ import type { CellInfo } from "./facts.ts";
 import type { Shape } from "./boundary.ts";
 import type { Ast, AstNode, Parse } from "./acorn/acorn-types.ss.ts";
 import type { IxReg, IxRegCore, IxDiag, IxProbe, IxProbeAsk } from "./infer/ix-types.ss.ts";
-import type { MdReg, MdResult, MdReport, MdCompiled, MdForeign, MdSources, MdMemo, MdEntry } from "./infer/md-types.ss.ts";
+import type { MdReg, MdResult, MdReport, MdCompiled, MdForeign, MdSources, MdMemo, MdEntry, MdDecl } from "./infer/md-types.ss.ts";
 import type { PartTrees } from "./acorn/acorn.ss.ts";
 import type { RgCtx, RgReport, RgOrigin } from "./infer/rg-types.ss.ts";
 import { rgRegistryOf, declTreesOf, type RgCells, type RgRegistry } from "./infer/rg-registry.ts";
@@ -42,12 +42,14 @@ export type LiteCell = {
 export type LiteResult = {
   port: string; file: string; ok: boolean; module: LiteError[]; cells: LiteCell[]; ms: number;
   readonly facts?: ReadonlyMap<string, CellInfo>; readonly probe?: { found: IxProbe | null; reg: RgRegistry };
+  readonly exports?: { types: Map<string, { status: string; t: Ty | null }>; decls: Map<string, MdDecl> };
 };
 
 // outside: the module's cells in other languages (Observable JavaScript, raw), by name; view when the
 // module also has `viewof <name>` (an Observable JavaScript view, or a SoundScript state cell imported with its
 // viewof). A SoundScript cell takes one through an annotated parameter (boundary.ts).
-export type Outside = { name: string; view?: boolean };
+// imp (cross-module types, 2026-11-29): the variable is imported from a checked SoundScript module (importOf)
+export type Outside = { name: string; view?: boolean; imp?: ImportedCell | null };
 // home (d1): the identity of the module the cells are in (PRELUDE_HOME's cells may take the prelude's names)
 export type Sources = { cells: string; tsx?: boolean; foreign?: string | null; shell?: string | null; name?: string; outside?: readonly Outside[] | null; home?: string | null };
 // per parameter that names an outside cell: its value's shape, and whether it is taken as State (its viewof)
@@ -204,7 +206,7 @@ export function runCheck(entry: Entry, src: Sources, opts: CheckOpts = {}, L: Rg
   const t0 = performance.now();
   const R = mdRegistry(opts.strictIndex ?? true, opts.onCell ?? null, L);
   let r: MdResult;
-  const S: MdSources = { cells: src.cells, tsx: !!src.tsx, foreign: src.foreign ?? null, shell: src.shell ?? null, name: src.name ?? null, outside: (src.outside ?? []).map((o) => ({ name: o.name, view: !!o.view })), probe: opts.probe ?? null,
+  const S: MdSources = { cells: src.cells, tsx: !!src.tsx, foreign: src.foreign ?? null, shell: src.shell ?? null, name: src.name ?? null, outside: (src.outside ?? []).map((o) => ({ name: o.name, view: !!o.view, imp: o.imp ?? null })), probe: opts.probe ?? null,
     // d1: the toolchain's prelude names, which the module that defines the prelude keeps as its own cells
     bound: src.home === tcPRELUDE_HOME ? [] : tcPrelude, prior: (opts.strictIndex ?? true) ? opts.memo ?? null : null,
     parts: opts.memo ? opts.parts ?? null : null, trees: opts.memo ? opts.trees ?? null : null };
@@ -222,6 +224,9 @@ export function runCheck(entry: Entry, src: Sources, opts: CheckOpts = {}, L: Rg
     params: f.params.map((p) => ({ name: p.name, refTyped: p.refTyped, eventsTyped: p.eventsTyped, ...(p.boundary ? { boundary: p.boundary } : {}) })),
   }]));
   Object.defineProperty(result, "facts", { value: facts, enumerable: false });
+  // cross-module types: each cell's status and type, and the type declarations, for importOf
+  const types = new Map(r.cells.map((c) => [c.name, { status: c.status, t: r.values.get(c.name) ?? null }]));
+  Object.defineProperty(result, "exports", { value: { types, decls: r.decls }, enumerable: false });
   if (opts.probe) Object.defineProperty(result, "probe", { value: { found: r.probe, reg: R.R }, enumerable: false });
   const fmt = (d: IxDiag) => `${d.rule} @${d.start}-${d.end} ${d.msg}`;
   return { result, gap: r.gap, rgGap: R.gaps[0]?.what ?? null, spans: r.cells.map((c) => ({ at: c.at, ch: c.ch.map(fmt), chUnsup: c.chUnsup.map(fmt) })), entries: r.entries };

@@ -79,6 +79,7 @@ export const tcArgParts = (tcCaps, tcIn, tcT, tcR) => (p: TcParam, cell: string,
     return [tcR(tcIn(IN, "compileFor")), tcT("("), tcR(input), tcT(`, ${JSON.stringify(cell)}, {`), ...refs.flatMap((x, i) => [tcT(`${i > 0 ? ", " : ""}${JSON.stringify(x)}: `), tcR(x)]), tcT("})")];
   const b = p.boundary;
   if (b === null) return [tcR(input)];
+  if (b.imp !== undefined) return [tcR(b.imp)];
   const shape = JSON.stringify([b.shape]).slice(1, -1);
   if (b.ref) return [tcR(tcIn(IN, "viewRef")), tcT("("), tcR(input), tcT(`, ${shape}, ${JSON.stringify(p.name)})`)];
   return [tcR(tcIn(IN, "cross")), tcT("("), tcR(input), tcT(`, ${shape}, ${JSON.stringify(`${cell}.${p.name}`)}, ${mod})`)];

@@ -92,7 +92,7 @@ ss_memoStore(name)                     // the stored entries of a module (its at
 ss_memoFile(name)                      // the attachment that holds a module's stored entries, memo-<name>.json.gz
 ss_memoSave(module?)                   // writes a module's live memo into its attachment (in an idle callback), or every module's now; an export saves them
 ss_source(module)                      // those cells' source, joined in runtime order
-ss_outside(module)                     // the module's cells in other languages: [{name, view?}]
+ss_outside(module)                     // the module's cells in other languages: [{name, view?, imp?}]
 ss_check(module)                       // checkSources over ss_source(module), with ss_outside(module)
 ss_lintPort                            // the editor's lint check, an apply's check and plan, a recompile's plan, in a worker; .check, .define, .warm, .stats, .control
 ss_roundtrip(module)                   // decompile and recompile every cell; throws on a difference
@@ -335,18 +335,93 @@ ss_keepEntry = (def, name, entry) => {
   try { Object.defineProperty(def, Symbol.for("soundscript.incr.entry"), { value: { name, entry }, configurable: true, writable: true }); } catch {}
 }
 // %%
-ss_outside = (module) => {
+ss_outside = {
   // the module's cells in other languages (Observable JavaScript, raw, imports), by name, sorted: a
   // SoundScript cell may take one through an annotated parameter, checked when its value crosses.
   // view: the module also has viewof <name> (a view, or an imported state cell's handle), so the cell can
   // be taken as State.
+  // imp (cross-module types, 2026-11-29): a plain import of a SoundScript cell of a module that holds them
+  // gives that cell's type in that module's check (soundscript.importOf). An import with `with` reads a copy
+  // (module.derive, which sets _source), whose injections can change its values: it gets none.
+  const identity = () => ss_module._scope.get("soundscript")?._definition;
+  const sourceOf = (v) => {
+    if (!v || v._definition !== identity() || v._inputs.length !== 1) return null;
+    const w = v._inputs[0], from = w._module;
+    if (from === v._module || from._source != null || ss_instances.has(from)) return null;
+    if (from !== ss_runtimeModule && !from._scope.has(soundscript.INPUTS.rejected)) return null;
+    return ss_keyOf(w._name) === w._name && soundscript.langOf(String(w._definition)) === "ss" ? { from, cell: w._name } : null;
+  };
+  // visiting: the modules being checked for their readers, in order; an import back into one of them closes a cycle
+  // of imports, which gives the reader [import-cycle] (soundscript.importOf's status "cycle <path>") with the modules named
+  const visiting = new Set(), made = new WeakMap(), sources = new Map(), after = new Map();
+  let lastCycle = null;
+  // a source module's check, kept while its SoundScript definitions (the key typesOf keeps its types by) and its own
+  // imports' records are the same; after: the texts an edit of that module will store (apply checks its readers with
+  // them, before it defines anything), never kept
+  const checks = new WeakMap();
+  // round: the checks made in one call of outside, each module's once
+  let round = new Map();
+  const checkOf = (from) => {
+    if (round.has(from)) return round.get(from);
+    const defs = [];
+    for (const v of from._scope.values()) if (ss_isSs(v)) defs.push(v._definition);
+    const os = outside(from), key = JSON.stringify(os.map((o) => [o.name, !!o.view, o.imp?.key ?? null]));
+    const hit = checks.get(from);
+    if (!after.has(from) && hit && hit.key === key && hit.defs.length === defs.length && hit.defs.every((d, i) => d === defs[i])) { round.set(from, hit.r); return hit.r; }
+    const texts = after.get(from) ?? ss_moduleCells(from).map((c) => c.text);
+    const r = soundscript.checkCells(texts, true, os, ss_memo(from, texts)).result;
+    if (!after.has(from)) checks.set(from, { defs, key, r });
+    round.set(from, r);
+    return r;
+  };
+  const importOf = (v) => {
+    const src = sourceOf(v);
+    if (src === null) return null;
+    const name = ss_moduleName(src.from);
+    sources.set(name, src.from);
+    if (visiting.has(src.from)) {
+      const path = [...visiting].slice([...visiting].indexOf(src.from));
+      lastCycle = [...path, src.from].map(ss_moduleName).join(" -> ");
+      return soundscript.importOf(name, src.cell, `cycle ${lastCycle}`, null, new Map(), true);
+    }
+    const r = checkOf(src.from);
+    // made once per check of the source and cell (its key hashes the declaration texts)
+    if (!made.has(r)) made.set(r, new Map());
+    const mine = made.get(r);
+    if (!mine.has(src.cell)) {
+      const e = r.exports?.types.get(src.cell) ?? null;
+      const c = r.cells.find((x) => x.name === src.cell);
+      // a cell rejected because it reads through the cycle: its readers are told of the cycle too
+      const cyc = lastCycle !== null && c && c.errors.some((x) => x.rule === "import-cycle") ? `cycle ${lastCycle}` : null;
+      mine.set(src.cell, soundscript.importOf(name, src.cell, cyc ?? e?.status ?? null, cyc ? null : e?.t ?? null, r.exports?.decls ?? new Map(), true));
+    }
+    return mine.get(src.cell);
+  };
+  const outside = (module) => {
+    if (!visiting.size) { lastCycle = null; round = new Map(); }
+    visiting.add(module);
+    try { return ss_outsideNames(module).map((o) => { const imp = o.view ? null : importOf(module._scope.get(o.name)); return imp ? { ...o, imp } : o; }); }
+    finally { visiting.delete(module); }
+  };
+  // the modules with a plain import of a cell of module, which a change of module checks again
+  outside.consumersOf = (module) => new Set([...runtime._variables].filter((v) => sourceOf(v)?.from === module).map((v) => v._module));
+  // a variable, or a snapshot of one (onCodeChange's previous), that is a named import (module.value's own reader has no name)
+  // the module an import record names, and the texts apply is about to store in a module
+  outside.sourceNamed = (name) => sources.get(name) ?? null;
+  outside.after = after;
+  outside.isImport = (v) => !!v && v._definition === identity() && typeof v._name === "string";
+  return outside;
+}
+// %%
+ss_outsideNames = (module) => {
+  // ss_outside without imp
   const names = new Map();
   for (const v of runtime._variables) {
     if (v._module !== module || typeof v._name !== "string" || typeof v._definition !== "function") continue;
     if (ss_isSs(v)) continue;
     const view = v._name.startsWith("viewof ");
     const name = view ? v._name.slice(7) : v._name;
-    if (!/^[\w$]+$/.test(name) || soundscript.RUNTIME_CELLS.some((n) => soundscript.INPUTS[n] === name)) continue;
+    if (!/^[\w$]+$/.test(name) || name.startsWith("ss_imp_") || soundscript.RUNTIME_CELLS.some((n) => soundscript.INPUTS[n] === name)) continue;
     names.set(name, view || !!names.get(name));
   }
   return [...names].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, view]) => (view ? { name, view } : { name }));
@@ -634,7 +709,9 @@ ss_lifecycle = {
   const off = onCodeChange(({ variable, previous }) => {
     const module = variable?._module ?? previous?._module;
     // a cell in another language added, deleted or renamed changes what its SoundScript readers check against
-    const outsideNamed = !isSs(variable) && !isSs(previous) && variable?._name !== previous?._name && ss_language.hosts(module) && !ss_instances.has(module);
+    // and an import made, redefined or removed changes the type a reader takes from it (cross-module types)
+    const importChanged = ss_outside.isImport(variable) || ss_outside.isImport(previous);
+    const outsideNamed = !isSs(variable) && !isSs(previous) && (variable?._name !== previous?._name || importChanged) && ss_language.hosts(module) && !ss_instances.has(module);
     if (outsideNamed) touched.add(module);
     else if (!isSs(variable) && !isSs(previous)) return;
     if (variable === null && !outsideNamed) ss_deleted(previous.variable);
@@ -645,7 +722,9 @@ ss_lifecycle = {
       scheduled = false;
       soundscript.sweep(new Set([...runtime._variables].map((x) => x._value)));
       soundscript.listenerOrderChanged();
-      for (const m of touched) ss_language.settle(m).catch((e) => console.error(e));
+      // a module's readers in other modules are checked again once it is settled (cross-module types)
+      const now = new Set(touched);
+      for (const m of now) ss_language.settle(m).then(() => Promise.all([...ss_outside.consumersOf(m)].filter((c) => !now.has(c)).map((c) => ss_language.settle(c)))).catch((e) => console.error(e));
       touched.clear();
     });
   });
@@ -835,21 +914,35 @@ ss_language = {
   ss_memoStamp.classify(ss_isSs);
   let memoAt = ss_memoStamp.memo();
   const importInputs = async (module, defs, tx) => {
+    // a plain reader of a cell of another module reads it through an import of its own (soundscript importName)
+    for (const i of new Set(defs.flatMap((d) => d.inputs))) {
+      if (!i.startsWith("ss_imp_") || module._scope.has(i)) continue;
+      const text = i.slice(7).replace(/\$([0-9a-f]+)\$/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+      const at = text.lastIndexOf(" "), from = ss_outside.sourceNamed(text.slice(0, at));
+      // no such module known: the reader reads an undefined name and throws
+      if (from) { const v = module.import(text.slice(at + 1), i, from); tx?.made.push(v); }
+    }
     const want = [...new Set(defs.flatMap((d) => d.inputs))].filter((i) => RUNTIME.has(i) && !module._scope.has(i));
     if (!want.length) return;
     const fns = await realize(want.map((i) => `(_, v) => v.import(${JSON.stringify(RUNTIME.get(i))}, ${JSON.stringify(i)}, _)`), runtime);
-    if (!module._scope.has(MV)) tx?.made.push(module.variable().define(MV, [], ss_module._scope.get(MV)._definition));
+    // a module with no name (a test's or a probe's) is not in the page's module map: its MV holds the runtime module
+    // and loads nothing, so the map finds no import cell there to place (module-map's "error building module dependancy map")
+    const mv = ss_moduleName(module).startsWith("~") ? () => ss_runtimeModule : ss_module._scope.get(MV)._definition;
+    if (!module._scope.has(MV)) tx?.made.push(module.variable().define(MV, [], mv));
     tx?.made.push(...want.map((i, k) => module.variable().define(i, [MV, "@variable"], fns[k])));
   };
-  const defineAll = async (module, batches, tx = null, afterFirst = null) => {
+  // others [{module, batches}]: the readers of module in other modules, defined in the same synchronous step
+  const defineAll = async (module, batches, tx = null, afterFirst = null, others = []) => {
     await importInputs(module, batches.flatMap((b) => b.defs), tx);
-    const all = await realize(batches.flatMap((b) => b.defs.map((d) => d.definition)), runtime);
+    for (const o of others) await importInputs(o.module, o.batches.flatMap((b) => b.defs), tx);
+    const all = await realize([...batches, ...others.flatMap((o) => o.batches)].flatMap((b) => b.defs.map((d) => d.definition)), runtime);
     let k = 0;
     const out = batches.map((b, i) => {
       const vs = defineNow(module, b.defs, b.old, b.anchor, tx, all.slice(k, (k += b.defs.length)), b.entry ?? null);
       if (i === 0) afterFirst?.();
       return vs;
     });
+    for (const o of others) for (const b of o.batches) defineNow(o.module, b.defs, b.old, b.anchor, tx, all.slice(k, (k += b.defs.length)));
     // an edit of the checker or the runtime goes to the lint worker's copy too, all its definitions in one message
     if (module === ss_checkerModule || module === ss_runtimeModule) {
       const name = module === ss_checkerModule ? "@tomlarkworthy/soundscript-checker" : "@tomlarkworthy/soundscript-runtime";
@@ -909,10 +1002,13 @@ ss_language = {
   const tuning = { workerFrom: 300 };
   const big = (module) => !!module && ss_moduleCells(module).length >= tuning.workerFrom;
   // where applies and recompiles were checked and compiled
-  const counts = { apply: { worker: 0, main: 0 }, recompile: { worker: 0, main: 0, skipped: 0 }, types: 0, warm: 0 };
+  const counts = { apply: { worker: 0, main: 0 }, recompile: { worker: 0, main: 0, skipped: 0 }, readers: { checked: 0, skipped: 0 }, types: 0, warm: 0 };
+  const workerTakes = (module) => big(module) && ![...ss_outside.consumersOf(module)].some((m) => m !== module);
   const applyInWorker = async (source, variables, cell) => {
     const P = prep(source, variables, cell), keys = () => ss_moduleCells(P.module).map((c) => c.key);
-    if (P.q.takesOther || !big(P.module)) return null;
+    // an apply with readers in other modules (cross-module types) takes this thread: it checks and compiles them with
+    // the texts it stores, which the worker's reply does not give
+    if (P.q.takesOther || !workerTakes(P.module)) return null;
     const C = await inWorker({ ...P.q, keys: keys() }, () => ({ ...prep(source, variables, cell).q, keys: keys() }));
     if (!C || (!C.early && !C.plan)) return null;
     const states = (xs) => new Map(xs.map(([n, state]) => [n, { state }]));
@@ -943,8 +1039,26 @@ ss_language = {
       const fam = family(module, c.key);
       if (!same(fam, defs)) plan.push({ defs, fam });
     }
+    // and each reader of module in another module, checked with the texts this edit stores (cross-module types): a
+    // plain reader takes the value with no boundary, so it must not run once on a value of the type it was not checked for
+    // a reader whose import records (type key, status, plain) the edit leaves as they were compiles as before: skipped
+    const readers = [], recs = (m) => JSON.stringify(ss_outside(m).flatMap((o) => (o.imp ? [[o.name, o.imp.key ?? null, o.imp.why ?? null, !!o.imp.plain]] : [])));
+    const others = [...ss_outside.consumersOf(module)].filter((m) => m !== module), was = new Map(others.map((m) => [m, recs(m)]));
+    ss_outside.after.set(module, r.texts);
+    try {
+      for (const m of others) {
+        if (recs(m) === was.get(m)) { counts.readers.skipped++; continue; }
+        counts.readers.checked++;
+        const cells = ss_moduleCells(m), rctx = ss_context(cells.map((c) => c.text), m), batches = [];
+        for (const c of cells) {
+          const defs = soundscript.compileCell(c.text, tsx, rctx, c.key), fam = family(m, c.key);
+          if (!same(fam, defs)) batches.push({ defs, old: new Set(fam), anchor: fam.at(-1) });
+        }
+        if (batches.length) readers.push({ module: m, batches });
+      }
+    } finally { ss_outside.after.delete(module); }
     // then all of it is defined; if any step throws, every variable touched gets its old definition back
-    const touchedVars = new Set([...old, ...plan.flatMap((p) => p.fam)]);
+    const touchedVars = new Set([...old, ...plan.flatMap((p) => p.fam), ...readers.flatMap((x) => x.batches.flatMap((b) => [...b.old]))]);
     const saved = [...touchedVars].map((v) => ({ v, name: v._name, inputs: v._inputs.map((i) => i._name), definition: v._definition }));
     const tx = { made: [], doomed: [] };
     // what the edit does is known before anything is defined; it is recorded now, so a lint that runs while
@@ -957,7 +1071,7 @@ ss_language = {
       const draft = variables[OVERLAY]?.get(r.key);
       [next] = await defineAll(module, [{ defs: r.defs, old, anchor, entry: draft ? { name: r.key, entry: draft } : null }, ...plan.map((p) => ({ defs: p.defs, old: new Set(p.fam), anchor: p.fam.at(-1) }))], tx, () => {
         if (faults.afterEditDefine === module) throw new Error("injected fault after the edited cell was defined");
-      });
+      }, readers);
     } catch (e) {
       lastEffect.get(module).delete(r.key);
       for (const v of tx.made) v.delete();
@@ -1261,6 +1375,7 @@ ss_language = {
     faults,
     counts,
     tuning,
+    workerTakes,
     typesInWorker,
     warmUp,
     recompile,
@@ -1496,6 +1611,195 @@ test_ss_instance_keeps_user_ids = {
   } finally { end(); }
 }
 // %%
+ss_testSerial = {
+  // the typed-import tests run one at a time: they read ss_language.counts, one count for the page, around an apply
+  let tail = Promise.resolve();
+  return (f) => { const r = tail.then(f); tail = r.catch(() => {}); return r; };
+}
+// %%
+test_ss_typed_import = ss_testSerial(async () => {
+  ss_tests_on;
+  // cross-module types (2026-11-29): a plain import of a SoundScript cell gives its type with no annotation; an
+  // import with `with` does not; an edit of the source module, or a redefinition of the import, checks the reader again
+  const made = [];
+  const mod = async (texts, setup = () => {}) => {
+    const m = runtime.module();
+    made.push(m);
+    m.define(soundscript.INPUTS.rejected, [], () => soundscript.rejected);
+    setup(m);
+    for (const t of texts) if (await ss_language.apply(t, [], { module: { module: m } }) === undefined) throw new Error(`not stored: ${t}`);
+    return m;
+  };
+  const frames = async (f) => { for (let i = 0; i < 600 && !(await f()); i++) await new Promise((r) => requestAnimationFrame(r)); return f(); };
+  const value = async (m, n) => { try { return await m.value(n); } catch (e) { return `throws: ${e?.message ?? e}`; } };
+  const verdict = (m, n) => { const c = ss_check(m).result.cells.find((x) => x.name === n); return `${c.status} ${[...c.errors, ...c.unsupported].map((e) => e.rule).join(",")}`.trim(); };
+  const READER = "const total = (rows) => rows.reduce((a, r) => a + r.v, 0);";
+  try {
+    const S = await mod(["type Row = { v: number };", "const rows = (): Row[] => [{ v: 1 }, { v: 2 }];"]);
+    const M = await mod([READER], (m) => m.import("rows", S));
+    if (verdict(M, "total") !== "ok" || (await value(M, "total")) !== 3) throw new Error(`plain import: ${verdict(M, "total")}, ${await value(M, "total")}`);
+    const W = await mod([READER], (m) => m.import("rows", S.derive([], m)));
+    if (!verdict(W, "total").startsWith("rejected boundary-unannotated")) throw new Error(`with import: ${verdict(W, "total")}`);
+    const R = await mod([READER], (m) => m.import("rows", S));
+    if ((await value(R, "total")) !== 3) throw new Error("R.total is not 3");
+    R._scope.get("rows").define("rows", [], () => [{ v: 5 }]);
+    if (!(await frames(async () => String(await value(R, "total")).startsWith("throws")))) throw new Error(`a redefined import was not checked again: ${verdict(R, "total")}, ${await value(R, "total")}`);
+    if (await ss_language.apply('const rows = (): string[] => ["a"];', [S._scope.get("rows")], { module: { module: S } }) === undefined) throw new Error("the edit of rows was not stored");
+    if (!(await frames(async () => String(await value(M, "total")).startsWith("throws")))) throw new Error(`an edit of the source was not checked again in the reader: ${verdict(M, "total")}`);
+    if (verdict(M, "total").startsWith("ok")) throw new Error(`after the edit: ${verdict(M, "total")}`);
+    return "a plain import is typed from its module; with `with`, a redefined import and an edit of the source the reader is checked again";
+  } finally {
+    const all = new Set(made);
+    for (const v of [...runtime._variables]) if (all.has(v._module) || v._module?._source != null && all.has(v._module._source)) { soundscript.release(v._value); v.delete(); }
+  }
+});
+// %%
+test_ss_typed_import_plain = ss_testSerial(async () => {
+  ss_tests_on;
+  // cross-module types (2026-11-29): a plain reader of a cell of another module reads the compiler's own import of
+  // that cell, with no boundary, so a function cell crosses (S11.3 would refuse its type). A redefinition of the user's
+  // import does not reach the reader; an edit of the source through apply defines the reader again in the same step.
+  const made = [];
+  const mod = async (texts, setup = () => {}) => {
+    const m = runtime.module();
+    made.push(m);
+    m.define(soundscript.INPUTS.rejected, [], () => soundscript.rejected);
+    setup(m);
+    for (const t of texts) if ((at = `apply ${t}`) && await hang(ss_language.apply(t, [], { module: { module: m } })) === undefined) throw new Error(`not stored: ${t}`);
+    return m;
+  };
+  let at = "start";
+  const hang = (p) => Promise.race([p, (async () => { for (let i = 0; i < 300; i++) await new Promise((r) => requestAnimationFrame(r)); throw new Error(`hung at ${at}`); })()]);
+  const frames = async (f) => { for (let i = 0; i < 600 && !(await f()); i++) await new Promise((r) => requestAnimationFrame(r)); return f(); };
+  const value = async (m, n) => { at = `value ${n}`; try { return await hang(m.value(n)); } catch (e) { return `throws: ${e?.message ?? e}`; } };
+  const verdict = (m, n) => { const c = ss_check(m).result.cells.find((x) => x.name === n); return `${c.status} ${[...c.errors, ...c.unsupported].map((e) => e.rule).join(",")}`.trim(); };
+  const READER = "const six = (curried) => curried(2)(3);";
+  try {
+    const S = await mod(["const curried = () => (k: number) => (x: number): number => k * x;"]);
+    const M = await mod([READER], (m) => m.import("curried", S));
+    const hidden = soundscript.importName(ss_moduleName(S), "curried");
+    if (verdict(M, "six") !== "ok" || (await value(M, "six")) !== 6) throw new Error(`plain reader: ${verdict(M, "six")}, ${await value(M, "six")}`);
+    const ins = M._scope.get("six")._inputs.map((i) => i._name);
+    if (!ins.includes(hidden) || ins.includes("curried")) throw new Error(`six reads ${ins.join(", ")}`);
+    const W = await mod([READER], (m) => m.import("curried", S.derive([], m)));
+    if (!verdict(W, "six").startsWith("rejected boundary-unannotated")) throw new Error(`with import: ${verdict(W, "six")}`);
+    const R = await mod([READER], (m) => m.import("curried", S));
+    const seen = [];
+    R._scope.get("curried").define("curried", [], () => { seen.push("redefined"); return () => () => "not a number"; });
+    if (!(await frames(async () => String(await value(R, "six")).startsWith("throws")))) throw new Error(`a redefined import: ${verdict(R, "six")}, ${await value(R, "six")}`);
+    const B = await mod(["const curried = (): number => 1;"]);
+    await ss_language.apply('const curried = (): number => "a";', [B._scope.get("curried")], { module: { module: B } });
+    const N = await mod([READER], (m) => m.import("curried", B));
+    if (verdict(N, "six") !== "blocked") throw new Error(`a reader of a cell that is not ok: ${verdict(N, "six")}`);
+    // an edit of the source that keeps the type of what the reader imports does not check the reader again
+    const k0 = { ...ss_language.counts.readers };
+    await ss_language.apply("const curried = () => (k: number) => (x: number): number => x * k + 0;", [S._scope.get("curried")], { module: { module: S } });
+    if (ss_language.counts.readers.skipped <= k0.skipped || ss_language.counts.readers.checked !== k0.checked) throw new Error(`a same-type edit checked its readers: ${JSON.stringify(ss_language.counts.readers)}`);
+    const before = M._scope.get("six")._definition;
+    // even where the lint worker would check this apply (workerFrom 0), an apply with readers in other modules takes this thread
+    const L = await mod(["const lone = 1;"]), from0 = ss_language.tuning.workerFrom, c0 = { ...ss_language.counts.apply };
+    ss_language.tuning.workerFrom = 0;
+    try {
+      if (ss_language.workerTakes(S) || !ss_language.workerTakes(L)) throw new Error(`worker would take: the source of a reader ${ss_language.workerTakes(S)}, a module with no readers ${ss_language.workerTakes(L)}`);
+      if (await ss_language.apply("const curried = () => (k: number) => (x: string): string => x;", [S._scope.get("curried")], { module: { module: S } }) === undefined) throw new Error("the edit was not stored");
+    } finally { ss_language.tuning.workerFrom = from0; }
+    if (ss_language.counts.apply.main !== c0.main + 1 || ss_language.counts.apply.worker !== c0.worker) throw new Error(`the apply was not on this thread: ${JSON.stringify(ss_language.counts.apply)}`);
+    const workerUsable = ss_lintPort.usable();
+    // no frame has passed: the reader was defined again in the edit's own step
+    if (M._scope.get("six")._definition === before) throw new Error(`the reader was not defined again with the edit: ${verdict(M, "six")}`);
+    if (verdict(M, "six").startsWith("ok")) throw new Error(`after the edit: ${verdict(M, "six")}`);
+    return `a plain reader takes a curried function from another module with no boundary; an import with "with" keeps it; a redefined import does not reach the reader; a reader of a cell that is not ok is blocked; an edit of the source defines the reader again in the same step, on this thread (lint worker usable: ${workerUsable})`;
+  } finally {
+    const all = new Set(made);
+    for (const v of [...runtime._variables]) if (all.has(v._module) || v._module?._source != null && all.has(v._module._source)) { soundscript.release(v._value); v.delete(); }
+  }
+});
+// %%
+test_ss_typed_import_saved = ss_testSerial(async () => {
+  ss_tests_on;
+  // cross-module types (2026-11-29): a module with a plain reader, serialised by exporter-3 and loaded again in a
+  // fresh Runtime, reads the source cell through the compiler's import, which the export writes as an import cell
+  const made = [];
+  const mod = async (texts, setup = () => {}) => {
+    const m = runtime.module();
+    made.push(m);
+    m.define(soundscript.INPUTS.rejected, [], () => soundscript.rejected);
+    setup(m);
+    for (const t of texts) if (await ss_language.apply(t, [], { module: { module: m } }) === undefined) throw new Error(`not stored: ${t}`);
+    return m;
+  };
+  const value = async (m, n) => { try { return await m.value(n); } catch (e) { return `throws: ${e?.message ?? e}`; } };
+  const cellOf = (m, n) => ss_check(m).result.cells.find((x) => x.name === n);
+  const verdict = (m, n) => { const c = cellOf(m, n); return `${c.status} ${[...c.errors, ...c.unsupported].map((e) => e.rule).join(",")}`.trim(); };
+  const { load, namesOf } = exporterRoundTrip;
+  try {
+    const S = await mod(["const curried = () => (k: number) => (x: number): number => k * x;"]);
+    const M = await mod([], (m) => {
+      m.define("module @me/source", [], () => S);
+      m.define("curried", ["module @me/source", "@variable"], (_, v) => v.import("curried", _));
+    });
+    await M.value("curried");
+    if (await ss_language.apply("const six = (curried) => curried(2)(3);", [], { module: { module: M } }) === undefined) throw new Error("six not stored");
+    if (verdict(M, "six") !== "ok" || (await value(M, "six")) !== 6) throw new Error(`before the save: ${verdict(M, "six")}, ${await value(M, "six")}`);
+    const hidden = M._scope.get("six")._inputs.map((i) => i._name).find((n) => n.startsWith("ss_imp_"));
+    if (!hidden) throw new Error("six reads no import of its own");
+    const names = namesOf([[M, "@me/reader"], [S, "@me/source"], [ss_runtimeModule, "@tomlarkworthy/soundscript-runtime"]]);
+    const { source } = await exportModuleJS("@me/reader", { runtime, moduleNamesFn: names });
+    const line = source.split("\n").find((l) => l.includes(`"${hidden}"`) && l.includes("main.define("));
+    if (!line || !line.includes(`["module @me/source", "@variable"]`)) throw new Error(`the export writes ${hidden} as ${line ?? "nothing"}`);
+    const rt2 = new runtime.constructor();
+    try {
+      const lib2 = rt2.module();
+      lib2.define("curried", [], () => (k) => (x) => k * x);
+      const rtm2 = rt2.module();
+      for (const n of soundscript.RUNTIME_CELLS) rtm2.define(n, [], () => soundscript[n]);
+      const app2 = rt2.module(load(source));
+      const put = (n, m) => { if (app2._scope.has(n)) app2.redefine(n, [], () => m); else app2.define(n, [], () => m); };
+      put("module @me/source", lib2);
+      put("module @tomlarkworthy/soundscript-runtime", rtm2);
+      const six = await value(app2, "six");
+      if (six !== 6) throw new Error(`after loading the export again six is ${six}`);
+    } finally { rt2.dispose(); }
+    return `the export writes ${hidden} as an import of curried from module @me/source; loaded again in a fresh Runtime six is 6`;
+  } finally {
+    const all = new Set(made);
+    for (const v of [...runtime._variables]) if (all.has(v._module) || v._module?._source != null && all.has(v._module._source)) { soundscript.release(v._value); v.delete(); }
+  }
+});
+// %%
+test_ss_typed_import_cycle = ss_testSerial(async () => {
+  ss_tests_on;
+  // cross-module types (2026-11-29): two modules that read each other's cells give [import-cycle] that names both
+  const made = [];
+  const mod = async (texts, setup = () => {}) => {
+    const m = runtime.module();
+    made.push(m);
+    m.define(soundscript.INPUTS.rejected, [], () => soundscript.rejected);
+    setup(m);
+    for (const t of texts) if (await ss_language.apply(t, [], { module: { module: m } }) === undefined) throw new Error(`not stored: ${t}`);
+    return m;
+  };
+  const value = async (m, n) => { try { return await m.value(n); } catch (e) { return `throws: ${e?.message ?? e}`; } };
+  const cellOf = (m, n) => ss_check(m).result.cells.find((x) => x.name === n);
+  const verdict = (m, n) => { const c = cellOf(m, n); return `${c.status} ${[...c.errors, ...c.unsupported].map((e) => e.rule).join(",")}`.trim(); };
+  try {
+    // the cells first: an import first would put an implicit b in B, and the edit would be stored as "b (2)"
+    const A = await mod(["const a = (b) => 1;"]), B = await mod(["const b = (a) => a;"]);
+    A.import("b", B);
+    B.import("a", A);
+    const nA = ss_moduleName(A), nB = ss_moduleName(B);
+    for (const [m, n] of [[A, "a"], [B, "b"]]) {
+      if (verdict(m, n) !== "rejected import-cycle") throw new Error(`${n}: ${verdict(m, n)}`);
+      const msg = cellOf(m, n).errors[0].msg;
+      if (!msg.includes(nA) || !msg.includes(nB)) throw new Error(`${n}: the message names not both modules: ${msg}`);
+    }
+    return `a and b read each other across two modules: both [import-cycle], ${cellOf(B, "b").errors[0].msg}`;
+  } finally {
+    const all = new Set(made);
+    for (const v of [...runtime._variables]) if (all.has(v._module) || v._module?._source != null && all.has(v._module._source)) { soundscript.release(v._value); v.delete(); }
+  }
+});
+// %%
 test_ss_deleted_state_is_not_inherited = {
   ss_tests_on;
   // a state cell deleted outside apply (the editor's delete button) while a cell with the same text lives in
@@ -1558,3 +1862,5 @@ import { lezerhighlight } from "@tomlarkworthy/observablehq-lezer"
 import { soundscript } from "@tomlarkworthy/soundscript-checker"
 // %%
 import { getFileAttachmentsMap } from "@tomlarkworthy/fileattachments"
+// %%
+import { exportModuleJS, exporterRoundTrip } from "@tomlarkworthy/exporter-3"

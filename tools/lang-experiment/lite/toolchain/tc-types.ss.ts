@@ -11,7 +11,7 @@ export type TcBuilt = { readonly text: string; readonly vars: TcVar[]; readonly 
 export type TcEdit = { readonly from: number; readonly to: number; readonly text: string };
 export type TcToken = { readonly label: string; readonly start: number; readonly end: number };
 // facts.ts CellInfo, the fields the compiler reads
-export type TcBoundary = { readonly shape: unknown; readonly ref: boolean };
+export type TcBoundary = { readonly shape: unknown; readonly ref: boolean; readonly imp?: string };
 export type TcParam = { readonly name: string; readonly refTyped: boolean; readonly eventsTyped: boolean; readonly boundary: TcBoundary | null };
 export type TcInfo = { readonly name: string; readonly params: TcParam[]; readonly returnsRef: boolean; readonly generator: boolean; readonly compiles: { readonly refs: string[] }[]; readonly casts: readonly unknown[]; readonly holes: readonly boolean[]; readonly strict: boolean | null };
 // ss-toolchain.ts Context with its optional fields as null

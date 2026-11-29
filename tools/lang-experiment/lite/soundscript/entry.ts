@@ -10,3 +10,4 @@ export { completionsAt, annotationOf, addParameter } from "../complete.ts";
 export { builtinTypeNames } from "../core.ts";
 export { lintCore } from "../stdlib/lint.ts";
 export { parseTree } from "../acorn/index.ts";
+export { importOf, importName } from "../infer-ss.ts";

@@ -6,9 +6,9 @@
 
 export type Flags = { mutates?: boolean; fresh?: boolean; view?: boolean; retains?: boolean; banned?: boolean; intrinsic?: boolean; plain?: boolean };
 export type Param = { n: string; t: Ty; opt: boolean };
-export type Fn = { k: "fn"; tps: string[]; ps: Param[]; rest?: Ty | undefined; ret: Ty; flags?: Flags; decl?: Fn };
-export type Prop = { t: Ty; opt: boolean; flags?: Flags };
-export type Rec = { k: "rec"; props: Map<string, Prop>; index?: Ty | undefined; calls?: Fn[] | undefined; ctors?: Fn[] | undefined; exact?: boolean; without?: string[] };
+export type Fn = { k: "fn"; tps: string[]; ps: Param[]; rest?: Ty | undefined; ret: Ty; flags?: Flags | undefined; decl?: Fn | undefined };
+export type Prop = { t: Ty; opt: boolean; flags?: Flags | undefined };
+export type Rec = { k: "rec"; props: Map<string, Prop>; index?: Ty | undefined; calls?: Fn[] | undefined; ctors?: Fn[] | undefined; exact?: boolean | undefined; without?: string[] | undefined };
 export type Named = { k: "named"; n: string; args: Ty[] };
 export type Ty =
   | { k: "num" } | { k: "str" } | { k: "bigint" } | { k: "null" } | { k: "undef" } | { k: "void" }
@@ -100,6 +100,76 @@ export const typeKey = () => {
   }
   return (t: Ty): string => key(t, 0);
 };
+// cross-module types (2026-11-29): the text form of a type is tyTextOf(t) = JSON.stringify(tyJson(t)), and tyOfJson(JSON.parse(text))
+// is t again. A record's props are [name, prop] pairs in their order. A number literal JSON cannot hold (-0, NaN,
+// Infinity, -Infinity) keeps its text in s. A field that is undefined is left out by JSON (no checker cell tests whether a field is there).
+export type PropJ = { n: string; t: TyJ; opt: boolean; flags?: Flags | undefined };
+export type ParamJ = { n: string; t: TyJ; opt: boolean };
+export type FnJ = { k: "fn"; tps: string[]; ps: ParamJ[]; rest?: TyJ | undefined; ret: TyJ; flags?: Flags | undefined; decl?: FnJ | undefined };
+export type RecJ = { k: "rec"; props: PropJ[]; index?: TyJ | undefined; calls?: FnJ[] | undefined; ctors?: FnJ[] | undefined; exact?: boolean | undefined; without?: string[] | undefined };
+export type TyJ =
+  | { k: "num" } | { k: "str" } | { k: "bigint" } | { k: "null" } | { k: "undef" } | { k: "void" }
+  | { k: "never" } | { k: "unknown" } | { k: "object" } | { k: "symbol" } | { k: "err" }
+  | { k: "lit"; v: string | number | boolean; s?: string }
+  | RecJ | { k: "arr"; el: TyJ } | { k: "tup"; els: TyJ[] } | FnJ | { k: "union"; ts: TyJ[] }
+  | { k: "named"; n: string; args: TyJ[] } | { k: "tv"; n: string };
+export const tyJson = () => {
+  const fnJ = (f: Fn): FnJ => ({
+    k: "fn", tps: [...f.tps], ps: f.ps.map((p): ParamJ => ({ n: p.n, t: go(p.t), opt: p.opt })), ret: go(f.ret),
+    rest: f.rest === undefined ? undefined : go(f.rest), flags: f.flags, decl: f.decl === undefined ? undefined : fnJ(f.decl),
+  });
+  const recJ = (t: Rec): RecJ => ({
+    k: "rec", props: [...t.props].map(([n, p]): PropJ => ({ n, t: go(p.t), opt: p.opt, flags: p.flags })),
+    index: t.index === undefined ? undefined : go(t.index), calls: t.calls === undefined ? undefined : t.calls.map(fnJ),
+    ctors: t.ctors === undefined ? undefined : t.ctors.map(fnJ), exact: t.exact, without: t.without === undefined ? undefined : [...t.without],
+  });
+  const odd = (v: number): string | null => (v !== v ? "NaN" : v - v !== 0 ? (v > 0 ? "Infinity" : "-Infinity") : v === 0 && 1 / v < 0 ? "-0" : null);
+  function go(t: Ty): TyJ {
+    switch (t.k) {
+      case "lit": { const s = typeof t.v === "number" ? odd(t.v) : null; return s === null ? { k: "lit", v: t.v } : { k: "lit", v: 0, s }; }
+      case "rec": return recJ(t);
+      case "arr": return { k: "arr", el: go(t.el) };
+      case "tup": return { k: "tup", els: t.els.map(go) };
+      case "fn": return fnJ(t);
+      case "union": return { k: "union", ts: t.ts.map(go) };
+      case "named": return { k: "named", n: t.n, args: t.args.map(go) };
+      default: return t;
+    }
+  }
+  return (t: Ty): TyJ => go(t);
+};
+export const tyOfJson = () => {
+  const fnOf = (f: FnJ): Fn => ({
+    k: "fn", tps: [...f.tps], ps: f.ps.map((p): Param => ({ n: p.n, t: go(p.t), opt: p.opt })), ret: go(f.ret),
+    rest: f.rest === undefined ? undefined : go(f.rest), flags: f.flags, decl: f.decl === undefined ? undefined : fnOf(f.decl),
+  });
+  const recOf = (t: RecJ): Rec => ({
+    k: "rec", props: new Map(t.props.map((p): [string, Prop] => [p.n, { t: go(p.t), opt: p.opt, flags: p.flags }])),
+    index: t.index === undefined ? undefined : go(t.index), calls: t.calls === undefined ? undefined : t.calls.map(fnOf),
+    ctors: t.ctors === undefined ? undefined : t.ctors.map(fnOf), exact: t.exact, without: t.without === undefined ? undefined : [...t.without],
+  });
+  function go(t: TyJ): Ty {
+    switch (t.k) {
+      case "lit": return t.s === undefined ? { k: "lit", v: t.v } : { k: "lit", v: t.s === "-0" ? -0 : Number(t.s) };
+      case "rec": return recOf(t);
+      case "arr": return { k: "arr", el: go(t.el) };
+      case "tup": return { k: "tup", els: t.els.map(go) };
+      case "fn": return fnOf(t);
+      case "union": return { k: "union", ts: t.ts.map(go) };
+      case "named": return { k: "named", n: t.n, args: t.args.map(go) };
+      default: return t;
+    }
+  }
+  return (j: TyJ): Ty => go(j);
+};
+export const tyTextOf = (tyJson) => (t: Ty): string => JSON.stringify(tyJson(t));
+// a parameter that names a variable imported from a checked SoundScript module (cross-module types, 2026-11-29): the
+// module, the cell's name there, its type in that module's latest check (null when it has no such cell, why
+// "absent", or the cell is not ok, why its status), and the text of each type declaration of that module the type
+// reaches, by name; key is the digest of all of these, made once (importOf), which a check is remembered by. plain:
+// the page found the variable is that cell's value (an import with no `with`), so the value does not cross a boundary
+// and the cell reads it through its own import of the cell (MdBoundary.imp)
+export type ImportedCell = { readonly from: string; readonly cell: string; readonly t: Ty | null; readonly why: string | null; readonly decls: readonly (readonly [string, string])[]; readonly key: string; readonly plain: boolean };
 // t with no closed record type: what a Mut or a state cell holds may be replaced or written by other values
 export const inexact = () => {
   function go(t: Ty, d: number): Ty {

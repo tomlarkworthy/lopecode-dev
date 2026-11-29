@@ -50,11 +50,18 @@ export const mdRenamed = (mdShownNames, mdUnPh, mdDupErrs) => (X: MdCtx, dups: M
   return { module: errs.module, out: renamed, shown };
 };
 // the module's context for its cells' checks
-export const mdContext = (mdAnn, mdRefName) => (R: MdReg, src: string, count: number, line: (pos: number) => number, defs: MdDef[], shellNames: Set<string>, F: MdForeign | null, outside: MdOutside[], probe: IxProbeAsk | null, bound: string[], decls: Map<string, MdDecl>, prior: MdMemo | null): MdCtx => ({
+// cross-module types: the texts the imported cells give each type declaration name
+export const mdImportTexts = () => (outside: MdOutside[]): Map<string, Set<string>> => {
+  const m: Mut<Map<string, Set<string>>> = new Map();
+  for (const o of outside) for (const [n, t] of o.imp?.decls ?? []) m.set(n, new Set([...(m.get(n) ?? []), t]));
+  return m;
+};
+export const mdContext = (mdAnn, mdRefName, mdImportTexts) => (R: MdReg, src: string, count: number, line: (pos: number) => number, defs: MdDef[], shellNames: Set<string>, F: MdForeign | null, outside: MdOutside[], probe: IxProbeAsk | null, bound: string[], decls: Map<string, MdDecl>, prior: MdMemo | null): MdCtx => ({
   R, src, count, line, defs, shellNames, probe, bound, decls, prior,
   byName: new Map(defs.map((d): [string, MdDef] => [d.name, d])), cellNames: new Set(defs.map((d) => d.name)),
   foreign: new Map((F?.values ?? []).map((v): [string, MdForeignValue] => [v.name, v])),
   outside: new Map(outside.map((o): [string, MdOutside] => [o.name, o])),
+  importTexts: mdImportTexts(outside),
   takenAsEvents: new Set(defs.flatMap((d) => d.fn.params.flatMap((p) => (p.type === "Identifier" && mdRefName(mdAnn(p)) === "Events" ? [p.name] : [])))),
 });
 // checkSources: the module level, the order, every cell in it, the renaming and the facts
@@ -63,6 +70,10 @@ export const mdCheckSources = (mdParseOf, mdShellNames, lineAt, mdModuleLevel, m
   const p = dist.parse;
   if (!p.ok) throw new Error(p.message);
   const F = S.foreign !== null && S.foreign !== "" ? R.loadForeign(S.foreign) : null;
+  // cross-module types: the declarations the imported cells' types reach, loaded before the module's own (which win
+  // by name; mdInjectImport rejects a parameter whose type then reads another declaration)
+  const imported = [...new Map(S.outside.flatMap((o) => o.imp?.decls ?? [])).values()].join("\n");
+  if (imported !== "") R.loadForeign(imported);
   const shellNames = S.shell !== null && S.shell !== "" ? mdShellNames(S.shell) : new Set<string>();
   const line = lineAt(dist.text);
   const ml = mdModuleLevel(R, p.ast, dist.text, S.tsx, F, shellNames, line);
@@ -77,5 +88,5 @@ export const mdCheckSources = (mdParseOf, mdShellNames, lineAt, mdModuleLevel, m
   const module = [...ml.module, ...rn.module];
   const bounds = M.boundaries;
   const facts = ml.defs.map((d) => mdFactsOf(rn.shown.get(d.name) ?? d.name, d, bounds.get(d.name) ?? null, M.out.get(d.name)?.casts ?? [], M.out.get(d.name)?.holes ?? [], M.out.get(d.name)?.promises ?? null, entries.get(d.name)?.t?.ref ?? null));
-  return { port: S.name ?? "cells", file: S.tsx ? "cells.tsx" : "cells.ts", ok: module.length === 0 && cells.every((c) => c.status === "ok"), module, cells, facts, gap, probe: M.probe, entries };
+  return { port: S.name ?? "cells", file: S.tsx ? "cells.tsx" : "cells.ts", ok: module.length === 0 && cells.every((c) => c.status === "ok"), module, cells, facts, gap, probe: M.probe, entries, decls: X.decls, values: M.value };
 };

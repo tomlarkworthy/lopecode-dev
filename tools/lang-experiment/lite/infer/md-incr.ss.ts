@@ -109,7 +109,7 @@ export const mdIslandOf = () => (X: MdCtx, t: MdText): string[] => {
 };
 // the key of d as its check starts: the settings, its text and the errors its fresh record holds (lines from its own),
 // then for each name it holds what that name is to the module, and the cells its compile calls may run
-export const mdKeyOf = (mdHash, mdIface, mdIslandOf, typeKey, mdDigest) => (X: MdCtx, M: MdMod, d: MdDef, t: MdText, K: MdKeyCtx, cache: Mut<Map<string, string>>): string => {
+export const mdKeyOf = (mdHash, mdIface, mdIslandOf, typeKey, mdDigest, mdImportClash) => (X: MdCtx, M: MdMod, d: MdDef, t: MdText, K: MdKeyCtx, cache: Mut<Map<string, string>>): string => {
   const line = X.line(d.stmt.start);
   const fresh = (M.out.get(d.name)?.errors ?? []).map((e) => `${e.rule}@${e.line - line}:${e.msg}`);
   const parts: Mut<string[]> = [K.settings, t.text, ...fresh];
@@ -122,8 +122,12 @@ export const mdKeyOf = (mdHash, mdIface, mdIslandOf, typeKey, mdDigest) => (X: M
     if (K.dups.has(n)) p.push("dup");
     const g = mdDigest(X.decls, cache, n);
     if (g !== null) p.push(`type:${g}`);
+    // cross-module types: a type declaration an import brings, by its texts
+    const it = X.importTexts.get(n);
+    if (it !== undefined) p.push(`imptype:${[...it].toSorted().join("\u0002")}`);
     const o = X.outside.get(n);
-    if (o !== undefined) p.push(`outside:${o.view}`);
+    const i = o?.imp ?? null;
+    if (o !== undefined) p.push(`outside:${o.view}` + (i === null ? "" : `:import:${i.key}:${mdImportClash(X, i).join(",")}`));
     parts.push(`${n}=${p.length ? p.join(";") : "absent"}`);
   }
   for (const n of mdIslandOf(X, t)) {
