@@ -898,7 +898,9 @@ async function lintWorker(page: Page) {
     // apply in the worker: an apply's check and the compile of the other cells (and the recompile after it) come from
     // the worker; the module is then the one an apply made here gives (worker off), and ss_roundtrip holds. A reply is
     // not used when the module's cells in other languages changed, or a checker edit was sent, before it came
-    const cellsOf = await core.value("ss_moduleCells"), rtrip = await core.value("ss_roundtrip"), counts = lang.counts;
+    const cellsOf = await core.value("ss_moduleCells"), rtrip = await core.value("ss_roundtrip");
+    // the tutorial's own apply and recompile counts (countsOf), and the page's types and warm-ups
+    const counts = { get apply() { return lang.countsOf(tut).apply; }, get recompile() { return lang.countsOf(tut).recompile; }, get types() { return lang.counts.types; }, get warm() { return lang.counts.warm; } };
     // the tutorial is below the size the worker is used from; the test takes every module there
     const from0 = lang.tuning.workerFrom, mainTypes0 = counts.types;
     lang.tuning.workerFrom = 0;
@@ -1982,7 +1984,8 @@ async function afterReload(page: Page) {
   });
   report(w === 600 && q === 2400 && text === QUADRUPLED && imported, `reload after save: width ${w}, quadrupled ${q}, as typed source ${JSON.stringify(text)}; ss_equals imported from the runtime module: ${imported}`);
 }
-// deleting the listener cell stops delivery (the runtime does not resolve its invalidation)
+// deleting the listener cell stops delivery (the runtime does not resolve its invalidation). The counts are of the
+// Breakout module's own events cells: other modules on the page (the specification's examples) start and stop their own
 async function deleteStops(page: Page) {
   const r = await page.evaluate(async () => {
     const rt = (window as any).__ojs_runtime, mod = rt.mains.get("@tomlarkworthy/soundscript-breakout");
@@ -1991,21 +1994,24 @@ async function deleteStops(page: Page) {
     const frame = () => new Promise((res) => requestAnimationFrame(res));
     // the frame cap only turns a hang into a failure
     const until = async (f: () => boolean, n = 300) => { for (let i = 0; i < n && !f(); i++) await frame(); return f(); };
-    const r0 = ss.running(), p0 = ss.pulling();
+    const hs = [...rt._variables].filter((v: any) => v._module === mod && ss.isEvents(v._value)).map((v: any) => v._value);
+    const r0 = ss.running(hs), p0 = ss.pulling(hs), g0 = { r: ss.running(), p: ss.pulling() };
     get("toggle")._value();
-    await until(() => ss.pulling() - p0 === 1);
-    const playing = ss.pulling() - p0;
+    await until(() => ss.pulling(hs) - p0 === 1);
+    const playing = ss.pulling(hs) - p0;
     get("onTick").delete();
-    await until(() => ss.pulling() === p0 && ss.running() === r0 - 1);
+    await until(() => ss.pulling(hs) === p0 && ss.running(hs) === r0 - 1);
     for (let i = 0; i < 2; i++) await frame();
     const w1 = get("world")._value;
     let still = true;
     for (let i = 0; i < 20; i++) { await frame(); still &&= get("world")._value === w1; }
-    return { playing, after: ss.pulling() - p0, listeners: ss.running() - r0, still };
+    return { handles: hs.length, playing, after: ss.pulling(hs) - p0, listeners: ss.running(hs) - r0, still, page: { listeners: ss.running() - g0.r, pulled: ss.pulling() - g0.p } };
   });
-  report(r.playing === 1 && r.after === 0 && r.listeners === -1 && r.still, `deleting onTick while playing stops the clock: clocks pulled +${r.playing} -> +${r.after}, listeners ${r.listeners}, world unchanged ${r.still}`);
+  report(r.playing === 1 && r.after === 0 && r.listeners === -1 && r.still, `deleting onTick while playing stops the clock (the module's ${r.handles} events cells): clocks pulled +${r.playing} -> +${r.after}, listeners ${r.listeners}, world unchanged ${r.still}; the whole page meanwhile ${JSON.stringify(r.page)}`);
 }
-// disposing a copy of the game (ss_instance's invalidation) while it plays stops its clock and its listener
+// disposing a copy of the game (ss_instance's invalidation) while it plays stops its clock and its listener. The counts
+// are of the copy's own events cells (a listener on them is counted while they are released): other modules on the
+// page start and stop their own
 async function instanceStops(page: Page) {
   const r = await page.evaluate(async () => {
     const rt = (window as any).__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript"), bm = rt.mains.get("@tomlarkworthy/soundscript-breakout");
@@ -2014,20 +2020,21 @@ async function instanceStops(page: Page) {
     // the frame cap only turns a hang into a failure
     const until = async (f: () => boolean, n = 300) => { for (let i = 0; i < n && !f(); i++) await frame(); return f(); };
     let done!: () => void;
-    const r0 = ss.running(), p0 = ss.pulling();
+    const g0 = { r: ss.running(), p: ss.pulling() };
     const inst = await ss_instance(bm, new Promise<void>((res) => (done = res)));
     for (const n of ["toggle", "world", "onTick"]) await inst.value(n);
+    const hs = [...rt._variables].filter((v: any) => v._module === inst && ss.isEvents(v._value)).map((v: any) => v._value);
     const w0 = inst._scope.get("world")._value;
     inst._scope.get("toggle")._value();
     await until(() => inst._scope.get("world")._value.ball.y !== w0.ball.y);
-    const playing = { listeners: ss.running() - r0, pulled: ss.pulling() - p0, moved: inst._scope.get("world")._value.ball.y !== w0.ball.y };
+    const playing = { listeners: ss.running(hs), pulled: ss.pulling(hs), moved: inst._scope.get("world")._value.ball.y !== w0.ball.y };
     done();
-    await until(() => ss.running() === r0 && ss.pulling() === p0);
-    const after = { listeners: ss.running() - r0, pulled: ss.pulling() - p0, vars: [...rt._variables].filter((v: any) => v._module === inst).length };
-    return { playing, after };
+    await until(() => ss.running(hs) === 0 && ss.pulling(hs) === 0);
+    const after = { listeners: ss.running(hs), pulled: ss.pulling(hs), vars: [...rt._variables].filter((v: any) => v._module === inst).length };
+    return { handles: hs.length, playing, after, page: { listeners: ss.running() - g0.r, pulled: ss.pulling() - g0.p } };
   });
-  report(r.playing.listeners === 1 && r.playing.pulled === 1 && r.playing.moved && r.after.listeners === 0 && r.after.pulled === 0,
-    `disposing a playing copy of the game stops its clock and its listener: playing ${JSON.stringify(r.playing)}, disposed ${JSON.stringify(r.after)}`);
+  report(r.handles > 0 && r.playing.listeners === 1 && r.playing.pulled === 1 && r.playing.moved && r.after.listeners === 0 && r.after.pulled === 0,
+    `disposing a playing copy of the game stops its clock and its listener (the copy's ${r.handles} events cells): playing ${JSON.stringify(r.playing)}, disposed ${JSON.stringify(r.after)}; the whole page from before the copy to after it ${JSON.stringify(r.page)}`);
 }
 // Exactly once, on real animation frames: a probe module of cells applied to the core. nums yields
 // 1..N, record counts each value and every value that is not the last plus one (a gap).
