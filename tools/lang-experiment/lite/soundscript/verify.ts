@@ -775,6 +775,22 @@ async function memoStored(page: Page, label: string) {
   }, MEMO_HELPERS);
   report(!r.none && r.n > 0 && r.h === r.n && r.equal, `${label}: stored memo: the first check of the checker module took ${r.h} of ${r.n} stored entries (${r.ms?.toFixed(0)} ms) and equals a whole check: ${r.equal}`);
 }
+// the parts' trees (stdlib/runtime.ts kept) go when the parser changes: after an edit of acornParse that reads the
+// literal 1 as "1", a check through the memo path types a as the cold check does (string), not from the old tree
+async function treesDropped(page: Page) {
+  const r = await page.evaluate(async () => {
+    const rt = (window as any).__ojs_runtime, ck = [...rt._variables].find((x: any) => x._name === "parser_lib")._module;
+    const texts = ["const a = () => 1;", "const b = (a: () => number) => a() + 1;"], none = () => ({ find: () => null, keep: () => {} });
+    const typeA = (res: any) => res.cells.find((c: any) => c.name === "a")?.value ?? null;
+    const both = async () => ({ memo: typeA((await ck.value("checkCells"))(texts, true, null, none()).result), cold: typeA((await ck.value("checkSources"))({ cells: texts.join("\n\n"), tsx: true })) });
+    const v = [...rt._variables].find((x: any) => x._module === ck && x._name === "acornParse"), orig = v._definition, ins = v._inputs.map((i: any) => i._name);
+    const before = await both(), keptBefore = (await ck.value("partTrees")).size();
+    const lit = (n: any) => { if (!n || typeof n !== "object") return; if (n.type === "Literal" && n.value === 1) { n.value = "1"; n.raw = '"1"'; } for (const k in n) lit(n[k]); };
+    ck.redefine("acornParse", ins, function (...a: any[]) { const f = orig(...a); return (...b: any[]) => { const q = f(...b); if (q?.ok) lit(q.ast.program); return q; }; });
+    try { return { before, keptBefore, after: await both() }; } finally { ck.redefine("acornParse", ins, orig); await ck.value("checkCells"); }
+  });
+  report(r.keptBefore > 0 && r.before.memo === "number" && r.before.cold === "number" && r.after.memo === "string" && r.after.cold === "string", `kept trees: after an edit of the parser the memo path types a as the cold check does: ${JSON.stringify(r)}`);
+}
 // an editor option (pinned, on each open and close) is saved into editor-5's attachment map, not by setFileAttachment:
 // no variable named FileAttachment is defined again, and the map's cell_options.json holds the options
 async function optionsSave(page: Page) {
@@ -964,6 +980,50 @@ async function lintWorker(page: Page) {
   report(r.fallback.same && r.fallback.failed.includes("broken") && !r.fallback.usable, `lint worker: a worker that fails to start (${r.fallback.failed.split("\n")[0]}) leaves the check on this thread, the same result: ${r.fallback.same}`);
   report(r.off, `lint worker: with the worker off, lint gives its diagnostics at once (an array)`);
 }
+// the memo stamp (core.ojs ss_memoStamp.memo): an edit of a SoundScript type cell of the checker that checkCells does not
+// reach keeps the memo, and the next check of the checker takes its entries and equals a cold checkSources; controls:
+// an edit of a cell checkCells reaches (checkKey), and of a JavaScript cell of the runtime module it does not reach
+// (protoOf), each drop it
+async function memoNarrow() {
+  const A = await open(file);
+  const r = await A.page.evaluate(async (src) => {
+    await (0, eval)(src);
+    const H = (window as any).__MH, rt = (window as any).__ojs_runtime;
+    const memoOf = await rt.mains.get("@tomlarkworthy/soundscript").value("ss_memo");
+    // extra: a cell added to the texts, so the check is not the last one remembered (checksRun_cells' 2 sources)
+    const run = (extra: string[] = []) => {
+      let found = 0, cells = 0;
+      const texts = [...H.cellsOf(H.checker).map((c: any) => c.text), ...extra], outside = H.outsideOf(H.checker), m = memoOf(H.checker, texts);
+      const n0 = H.ss.checksRun(), a = performance.now();
+      const res = H.ss.checkCells(texts, true, outside, { find: (k: string) => { const e = m.find(k); if (e) found++; return e; }, keep: (es: Map<string, any>) => { cells = es.size; m.keep(es); } }).result;
+      const ms = Math.round(performance.now() - a), ran = H.ss.checksRun() - n0;
+      return { ms, ran, found, cells, equal: H.same(res, H.ss.checkSources({ cells: texts.join("\n\n"), tsx: true, outside })) };
+    };
+    const stamps = () => ({ wide: H.stamp(), memo: H.stamp.memo() });
+    const edit = async (key: string, f: (t: string) => string) => { const v = H.varOf(H.checker, key), t = await H.lang.decompile([v]); await H.lang.apply(f(t), [v]); await H.fresh(); return t; };
+    run();
+    const s0 = stamps();
+    const F = await edit("type Flags", (t) => t.replace("{ ", "{ extra?: boolean; "));
+    const outside = { ...run(), ...stamps() };
+    await edit("type Flags", () => F);
+    const s1 = stamps();
+    const K = await edit("checkKey", (t) => t.replace('(tsx ? "x" : "s")', '(tsx ? "x1" : "s")'));
+    const inside = { ...run(), ...stamps() };
+    await edit("checkKey", () => K);
+    run();
+    const v = [...rt._variables].find((x: any) => x._module === H.runtimeM && x._name === "protoOf"), orig = v._definition, ins = v._inputs.map((i: any) => i._name);
+    H.runtimeM.redefine("protoOf", ins, (0, eval)(`(${String(orig).replace("{", "{ /* edited */")})`));
+    await H.runtimeM.value("protoOf");
+    const js = { ...run(["const zz_memo_probe = () => 1;"]), ...stamps() };
+    H.runtimeM.redefine("protoOf", ins, orig);
+    return { s0, outside, s1, inside, js };
+  }, MEMO_HELPERS);
+  await A.page.close();
+  const { s0, outside: o, inside: i, js: j } = r;
+  report(o.memo === s0.memo && o.wide !== s0.wide && o.ran === 1 && o.found > 0 && o.found >= o.cells - 2 && o.equal, `memo stamp: an edit of type Flags (outside checkCells' inputs) keeps it (${s0.memo} -> ${o.memo}; the wide stamp changed: ${o.wide !== s0.wide}); the next check ran (${o.ran}), found ${o.found} of ${o.cells} entries in ${o.ms} ms and equals a cold check: ${o.equal}`);
+  report(i.memo !== r.s1.memo && i.ran === 1 && i.found === 0 && i.equal, `memo stamp, control: an edit of checkKey (inside) changes it (${r.s1.memo} -> ${i.memo}); the next check found ${i.found} of ${i.cells} entries (${i.ms} ms) and equals a cold check: ${i.equal}`);
+  report(j.memo !== s0.memo && j.ran === 1 && j.found === 0 && j.equal, `memo stamp, control: an edit of the runtime's JavaScript cell protoOf (outside) changes it (${s0.memo} -> ${j.memo}); the next check found ${j.found} of ${j.cells} entries (${j.ms} ms) and equals a cold check: ${j.equal}`);
+}
 // a checker edit drops the stored memo (another stamp); the memo made after it is saved by an exporter-3 export, and
 // the reopened export's first check of the checker takes every entry from it
 async function memoSaved() {
@@ -971,13 +1031,13 @@ async function memoSaved() {
   const r = await A.page.evaluate(async (src) => {
     await (0, eval)(src);
     const H = (window as any).__MH;
-    const stamp0 = H.stamp(), before = !!H.store(H.nameOf(H.checker));
+    const stamp0 = H.stamp.memo(), before = !!H.store(H.nameOf(H.checker));
     const v = H.varOf(H.checker, "checkKey");
     const text = await H.lang.decompile([v]);
     if (!text.includes('(tsx ? "x" : "s")')) return { err: "checkKey has no key prefix to edit" };
     await H.lang.apply(text.replace('(tsx ? "x" : "s")', '(tsx ? "x0" : "s")'), [v]);
     await H.fresh();
-    const stamp1 = H.stamp(), dropped = H.store(H.nameOf(H.checker)) === null && H.store(H.nameOf(H.runtimeM)) === null;
+    const stamp1 = H.stamp.memo(), dropped = H.store(H.nameOf(H.checker)) === null && H.store(H.nameOf(H.runtimeM)) === null;
     const equal = H.same(H.check(H.checker).result, H.whole(H.checker));
     const saved = await H.save();
     return { stamp0, stamp1, before, dropped, equal, saved };
@@ -999,7 +1059,7 @@ async function memoSaved() {
     const text = await H.lang.decompile([v]);
     const a = performance.now(); const first = H.check(H.checker).result; const ms = performance.now() - a;
     const hits = H.hits(H.checker);
-    return { edited: text.includes('(tsx ? "x0" : "s")'), stamp: H.stamp(), ms, ...hits, equal: H.same(first, H.whole(H.checker)) };
+    return { edited: text.includes('(tsx ? "x0" : "s")'), stamp: H.stamp.memo(), ms, ...hits, equal: H.same(first, H.whole(H.checker)) };
   }, MEMO_HELPERS);
   report(q.edited && q.stamp === r.stamp1 && q.n > 0 && q.h === q.n && q.equal, `stored memo: the reopened export (the edit in it: ${q.edited}, stamp ${q.stamp}): the first check of the checker took ${q.h} of ${q.n} stored entries (${q.ms.toFixed(0)} ms) and equals a whole check: ${q.equal}`);
   await B.page.close();
@@ -2747,6 +2807,7 @@ await mandelZoom(A.page);
 await memoStored(A.page, "original");
 await memoPerModule(A.page);
 await lintWorker(A.page);
+await treesDropped(A.page);
 await optionsSave(A.page);
 
 // --- 4: export, reopen, export again
@@ -2768,6 +2829,7 @@ requests("original page", A);
 await A.page.close();
 enter("stored memo");
 await memoSaved();
+await memoNarrow();
 if (QUICK) throw new QuickDone();
 enter("reopened export");
 

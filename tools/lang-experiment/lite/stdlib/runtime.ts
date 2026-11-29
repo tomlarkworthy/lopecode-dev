@@ -45,10 +45,11 @@ const kept = new Map<string, Parse>();
 let keptCap = 4096;
 // found: trees taken from kept; crossed: trees that crossed and were kept; size: trees kept now
 export const partTrees = { found: 0, crossed: 0, size: () => kept.size };
-const trees: PartTrees = {
+// kept outlives this cell, which is computed again when the parser, the crossing or the check changes: the trees go then
+const trees: PartTrees = (kept.clear(), {
   find: (key) => { const p = kept.get(key); if (p === undefined) return null; kept.delete(key); kept.set(key, p); partTrees.found++; return p; },
   keep: (key, p) => { kept.set(key, p); partTrees.crossed++; if (kept.size > keptCap) kept.delete(kept.keys().next().value!); return p; },
-};
+});
 // outside: the module's cells in other languages (core.ts Outside), part of the key; parts: the cells joined to source
 export function check(source: string, tsx = true, outside: readonly Outside[] | null = null, memo: IncrMemo | null = null, parts: string[] | null = null): ReturnType<typeof checkSources> {
   const key = checkKey(source, tsx, outside);

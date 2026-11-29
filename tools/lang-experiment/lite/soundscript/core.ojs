@@ -176,8 +176,10 @@ ss_memo = (module, texts, overlay = null) => {
   // changes ss_memoStamp, and every entry made before it is a miss. Off (null) when module is null or
   // SS_MEASURE_INCR is 0.
   if (!module || !soundscript.incrOn()) return null;
+  ss_memoStamp.classify(ss_isSs);
   const ENTRY = Symbol.for("soundscript.incr.entry");
-  const stamp = ss_memoStamp();
+  const stamp = ss_memoStamp.memo();
+  if (stamp === null) return null;
   const fresh = (e) => (e && ss_entryStamps.get(e) === stamp ? e : null);
   const cells = new Map(ss_moduleCells(module).map((c) => [c.key, c]));
   const committed = new Set([...cells.values()].map((c) => c.text));
@@ -225,10 +227,10 @@ ss_memoStore = {
   const dec = (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
   const parsed = new Map();
   // raw(name): the module's entries as the file holds them (JSON), for the lint worker; null as above
-  const raw = (name) => { const top = tops.get(name); return top === undefined || top.stamp !== ss_memoStamp() ? null : top.entries; };
+  const raw = (name) => { const top = tops.get(name); return top === undefined || top.stamp !== ss_memoStamp.memo() ? null : top.entries; };
   return Object.assign((name) => {
     const top = tops.get(name);
-    if (top === undefined || top.stamp !== ss_memoStamp()) return null;
+    if (top === undefined || top.stamp !== ss_memoStamp.memo()) return null;
     if (!parsed.has(name)) {
       const m = new Map(JSON.parse(top.entries, dec));
       for (const e of m.values()) ss_entryStamps.set(e, top.stamp);
@@ -270,7 +272,8 @@ ss_memoSave = {
     return { bytes: text.length, gzip: gz.size };
   };
   const writeAll = async (ms) => {
-    const stamp = ss_memoStamp();
+    const stamp = ss_memoStamp.memo();
+    if (stamp === null) return { stamp, modules: 0, bytes: 0, gzip: 0 };
     let modules = 0, bytes = 0, gzip = 0;
     for (const m of ms) { const r = await writeOne(m, stamp); if (r) { modules++; bytes += r.bytes; gzip += r.gzip; } }
     return { stamp, modules, bytes, gzip };
@@ -285,19 +288,46 @@ ss_memoSave = {
 // %%
 ss_memoStamp = {
   // FNV-1a (32 bits) over the name and definition of every variable of the checker and runtime modules; worked out
-  // again only when one of their definitions changed
-  let defs = [], h = "";
-  return () => {
-    const now = [...runtime._variables].filter((v) => (v._module === ss_checkerModule || v._module === ss_runtimeModule) && typeof v._definition === "function");
+  // again only when one of their definitions changed. It guards what the compile gives too (the worker, fixed).
+  // memo(): the stamp of the memo (its entries, their files, the worker's memo): the same without the SoundScript
+  // variables that checkCells does not reach through its inputs, plus the parser attachment's bytes. Such a variable
+  // cannot write what a check reads (S2.6, S3.1, S3.3, S4.3, S4.6, S4.10); every JavaScript variable stays in. null
+  // (a miss) until classify(isSs) gives the test of a SoundScript variable
+  const own = () => [...runtime._variables].filter((v) => (v._module === ss_checkerModule || v._module === ss_runtimeModule) && typeof v._definition === "function");
+  const fnv = (x, s) => { for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return x; };
+  const hash = (vs) => {
+    let x = 0x811c9dc5;
+    for (const m of [ss_checkerModule, ss_runtimeModule]) for (const p of vs.filter((v) => v._module === m).map((v) => `${v._name}\u0000${v._definition}`).sort()) x = fnv(x, p);
+    return (x >>> 0).toString(36);
+  };
+  let defs = [], h = "", isSs = null, mdefs = [], mins = [], mh = null, parser = null;
+  const stamp = () => {
+    const now = own();
     if (now.length === defs.length && now.every((v, i) => v._definition === defs[i])) return h;
     defs = now.map((v) => v._definition);
-    let x = 0x811c9dc5;
-    for (const m of [ss_checkerModule, ss_runtimeModule]) {
-      const parts = now.filter((v) => v._module === m).map((v) => `${v._name}\u0000${v._definition}`).sort();
-      for (const p of parts) for (let i = 0; i < p.length; i++) { x ^= p.charCodeAt(i); x = Math.imul(x, 16777619); }
-    }
-    return (h = (x >>> 0).toString(36));
+    return (h = hash(now));
   };
+  // the parser the page loaded (parser_lib reads the attachment once)
+  const parserHash = () => {
+    const c = globalThis.lopecode?.contentSync?.("@tomlarkworthy/soundscript-checker/acorn-typescript.js.gz");
+    if (!c || c.status !== 200) return "-";
+    let x = 0x811c9dc5;
+    for (let i = 0; i < c.bytes.length; i++) { x ^= c.bytes[i]; x = Math.imul(x, 16777619); }
+    return (x >>> 0).toString(36);
+  };
+  const memo = () => {
+    if (!isSs) return null;
+    const now = own();
+    if (now.length === mdefs.length && now.every((v, i) => v._definition === mdefs[i] && v._inputs === mins[i])) return mh;
+    mdefs = now.map((v) => v._definition);
+    mins = now.map((v) => v._inputs);
+    // the variables checkCells reaches through its inputs (_inputs: a private field, read here with the others)
+    const root = now.find((v) => v._module === ss_checkerModule && v._name === "checkCells"), up = new Set(), todo = root ? [root] : [];
+    while (todo.length) { const v = todo.pop(); if (!up.has(v)) { up.add(v); todo.push(...v._inputs); } }
+    parser ??= parserHash();
+    return (mh = `m${hash(root ? now.filter((v) => up.has(v) || !isSs(v)) : now)}.${parser}`);
+  };
+  return Object.assign(stamp, { memo, classify: (f) => { if (f !== isSs) { isSs = f; mdefs = []; } } });
 }
 // %%
 ss_keepEntry = (def, name, entry) => {
@@ -422,12 +452,13 @@ ss_lintPort = {
   };
   // defs: [{module, name, inputs, definition}] of one edit, defined in the worker in one step (S8.3); a module the
   // worker does not have is made there. keep: false for a test's definitions, which a later worker does not get
-  const define = (defs, keep = true) => {
+  // drop: the memo stamp changed (ss_language's defineAll), so the worker's memo goes too
+  const define = (defs, keep = true, drop = true) => {
     if (keep) log.push(defs);
     stats.defines++;
     stats.lastDefs = defs.length;
     expected = ss_memoStamp();
-    if (W && !W.failed) { W.worker.postMessage({ t: "define", defs }); W.modules.clear(); W.sent = null; }
+    if (W && !W.failed) { W.worker.postMessage({ t: "define", defs, drop }); W.modules.clear(); W.sent = null; }
   };
   // at idle after load: start the worker, which computes the checker there (lintReply of no request)
   const warm = () => { if (!W && !control.off && inStep()) start(); };
@@ -448,11 +479,11 @@ ss_lintPortMain = function lintPortMain() {
   const blobUrl = (s) => URL.createObjectURL(new Blob([s], { type: "text/javascript" }));
   const dec = (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
   let runtime = null, mods = null, memos = null, last = 0, early = null, ready = false;
-  const defineAll = (defs) => {
+  const defineAll = (defs, drop = true) => {
     // every definition is made before any is defined, then all are defined in one step: the Runtime computes after
     const made = defs.map((d) => ({ ...d, fn: (0, eval)(`(${d.definition})`) }));
     for (const d of made) { if (!mods.has(d.module)) mods.set(d.module, runtime.module()); const m = mods.get(d.module); try { m.redefine(d.name, d.inputs, d.fn); } catch { m.variable().define(d.name, d.inputs, d.fn); } }
-    for (const mm of memos.values()) mm.clear();
+    if (drop) for (const mm of memos.values()) mm.clear();
   };
   const lastBefore = new Map();
   const request = (m) => {
@@ -515,7 +546,7 @@ ss_lintPortMain = function lintPortMain() {
       else held.push(m);
       return;
     }
-    if (m.t === "define") defineAll(m.defs);
+    if (m.t === "define") defineAll(m.defs, m.drop !== false);
     else if (m.t === "watch") mods.get(m.module).variable({ fulfilled: (value) => self.postMessage({ t: "watched", name: m.name, value }) }).define([m.name], (x) => x);
     else if (m.t === "memo") {
       if (typeof m.entries !== "string") return;
@@ -800,6 +831,9 @@ ss_language = {
   // rejects would otherwise run once on the edited input). afterFirst runs after the first batch.
   // the runtime cells the definitions take that module lacks are imported first, as the build imports them (freeze as ss_freeze)
   const RUNTIME = new Map(soundscript.RUNTIME_CELLS.map((n) => [soundscript.INPUTS[n], n])), MV = "module @tomlarkworthy/soundscript-runtime";
+  // the memo stamp when the worker was last sent definitions: an edit that leaves it keeps the worker's memo
+  ss_memoStamp.classify(ss_isSs);
+  let memoAt = ss_memoStamp.memo();
   const importInputs = async (module, defs, tx) => {
     const want = [...new Set(defs.flatMap((d) => d.inputs))].filter((i) => RUNTIME.has(i) && !module._scope.has(i));
     if (!want.length) return;
@@ -819,7 +853,9 @@ ss_language = {
     // an edit of the checker or the runtime goes to the lint worker's copy too, all its definitions in one message
     if (module === ss_checkerModule || module === ss_runtimeModule) {
       const name = module === ss_checkerModule ? "@tomlarkworthy/soundscript-checker" : "@tomlarkworthy/soundscript-runtime";
-      ss_lintPort.define(batches.flatMap((b) => b.defs.map((d) => ({ module: name, name: d.name, inputs: d.inputs, definition: d.definition }))));
+      const memo = ss_memoStamp.memo();
+      ss_lintPort.define(batches.flatMap((b) => b.defs.map((d) => ({ module: name, name: d.name, inputs: d.inputs, definition: d.definition }))), true, memo === null || memo !== memoAt);
+      memoAt = memo;
     }
     return out;
   };

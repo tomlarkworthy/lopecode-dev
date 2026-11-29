@@ -1,6 +1,6 @@
 // incr2: the stored memo of a built notebook, made from its page. build.ts calls pageStore when memo-store.json was
 // made for another checker. It opens the page, checks every named module that holds SoundScript cells (ss_check) and
-// reads each cell's entry off its compiled definition: {stamp: ss_memoStamp(), modules: {name: JSON with Maps and
+// reads each cell's entry off its compiled definition: {stamp: ss_memoStamp.memo(), modules: {name: JSON with Maps and
 // Sets tagged}, counts}.
 import { chromium } from "../../../../node_modules/playwright/index.mjs";
 
@@ -28,7 +28,7 @@ export async function pageStore(html: string): Promise<{ stamp: string; modules:
         modules[nameOf(m)] = JSON.stringify(got, enc);
         counts.push(`${nameOf(m).replace("@tomlarkworthy/", "")} ${got.length}/${cells.length}`);
       }
-      return { stamp: stampOf(), modules, counts };
+      return { stamp: stampOf.memo(), modules, counts };
     });
   } finally { await browser.close(); }
 }
