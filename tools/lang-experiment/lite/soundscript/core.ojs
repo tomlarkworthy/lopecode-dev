@@ -349,12 +349,16 @@ ss_outside = {
     const w = v._inputs[0], from = w._module;
     if (from === v._module || from._source != null || ss_instances.has(from)) return null;
     if (from !== ss_runtimeModule && !from._scope.has(soundscript.INPUTS.rejected)) return null;
+    // an import of a name the checked module does not define (an implicit variable, _type 2, also after the cell
+    // was deleted): the reader is told the module has no such cell ([import-unknown])
+    if (w._type === 2) return { from, cell: w._name, absent: true };
     return ss_keyOf(w._name) === w._name && soundscript.langOf(String(w._definition)) === "ss" ? { from, cell: w._name } : null;
   };
-  // visiting: the modules being checked for their readers, in order; an import back into one of them closes a cycle
-  // of imports, which gives the reader [import-cycle] (soundscript.importOf's status "cycle <path>") with the modules named
-  const visiting = new Set(), made = new WeakMap(), sources = new Map(), after = new Map();
-  let lastCycle = null;
+  // stack: the modules being checked for their readers, in order; an import back into one of them closes a cycle of
+  // imports. A cell that reads through it is [import-cycle] (soundscript.importOf's status "cycle <path>"), with the
+  // modules named from the reader's own
+  const stack = [], made = new WeakMap(), sources = new Map(), after = new Map();
+  let lastCycle = null, partial = false;
   // a source module's check, kept while its SoundScript definitions (the key typesOf keeps its types by) and its own
   // imports' records are the same; after: the texts an edit of that module will store (apply checks its readers with
   // them, before it defines anything), never kept
@@ -362,14 +366,16 @@ ss_outside = {
   // round: the checks made in one call of outside, each module's once
   let round = new Map();
   const checkOf = (from) => {
-    if (round.has(from)) return round.get(from);
+    if (!partial && round.has(from)) return round.get(from);
     const defs = [];
     for (const v of from._scope.values()) if (ss_isSs(v)) defs.push(v._definition);
     const os = outside(from), key = JSON.stringify(os.map((o) => [o.name, !!o.view, o.imp?.key ?? null]));
     const hit = checks.get(from);
-    if (!after.has(from) && hit && hit.key === key && hit.defs.length === defs.length && hit.defs.every((d, i) => d === defs[i])) { round.set(from, hit.r); return hit.r; }
+    if (!after.has(from) && hit && hit.key === key && hit.defs.length === defs.length && hit.defs.every((d, i) => d === defs[i])) { if (!partial) round.set(from, hit.r); return hit.r; }
     const texts = after.get(from) ?? ss_moduleCells(from).map((c) => c.text);
     const r = soundscript.checkCells(texts, true, os, ss_memo(from, texts)).result;
+    // a check made inside a partial one saw cycles that its own check would not: it is not kept
+    if (partial) return r;
     if (!after.has(from)) checks.set(from, { defs, key, r });
     round.set(from, r);
     return r;
@@ -379,10 +385,17 @@ ss_outside = {
     if (src === null) return null;
     const name = ss_moduleName(src.from);
     sources.set(name, src.from);
-    if (visiting.has(src.from)) {
-      const path = [...visiting].slice([...visiting].indexOf(src.from));
-      lastCycle = [...path, src.from].map(ss_moduleName).join(" -> ");
-      return soundscript.importOf(name, src.cell, `cycle ${lastCycle}`, null, new Map(), true);
+    if (src.absent) return soundscript.importOf(name, src.cell, null, null, new Map());
+    if (stack.includes(src.from)) {
+      const cycle = () => { lastCycle = [...stack.slice(stack.lastIndexOf(src.from)), src.from].map(ss_moduleName).join(" -> "); return soundscript.importOf(name, src.cell, `cycle ${lastCycle}`, null, new Map()); };
+      if (partial) return cycle();
+      // the module is being checked: it is checked once more, with each import back into the modules on the stack a
+      // cycle, so a cell that does not itself read through the cycle still gives its type (no memo: its entries are kept)
+      partial = true;
+      let r;
+      try { r = soundscript.checkCells(ss_moduleCells(src.from).map((c) => c.text), true, outside(src.from), null).result; } finally { partial = false; }
+      const c = r.cells.find((x) => x.name === src.cell), e = r.exports?.types.get(src.cell) ?? null;
+      return c && !c.errors.some((x) => x.rule === "import-cycle") ? soundscript.importOf(name, src.cell, e?.status ?? null, e?.t ?? null, r.exports?.decls ?? new Map()) : cycle();
     }
     const r = checkOf(src.from);
     // made once per check of the source and cell (its key hashes the declaration texts)
@@ -393,15 +406,15 @@ ss_outside = {
       const c = r.cells.find((x) => x.name === src.cell);
       // a cell rejected because it reads through the cycle: its readers are told of the cycle too
       const cyc = lastCycle !== null && c && c.errors.some((x) => x.rule === "import-cycle") ? `cycle ${lastCycle}` : null;
-      mine.set(src.cell, soundscript.importOf(name, src.cell, cyc ?? e?.status ?? null, cyc ? null : e?.t ?? null, r.exports?.decls ?? new Map(), true));
+      mine.set(src.cell, soundscript.importOf(name, src.cell, cyc ?? e?.status ?? null, cyc ? null : e?.t ?? null, r.exports?.decls ?? new Map()));
     }
     return mine.get(src.cell);
   };
   const outside = (module) => {
-    if (!visiting.size) { lastCycle = null; round = new Map(); }
-    visiting.add(module);
+    if (!stack.length) { lastCycle = null; round = new Map(); }
+    stack.push(module);
     try { return ss_outsideNames(module).map((o) => { const imp = o.view ? null : importOf(module._scope.get(o.name)); return imp ? { ...o, imp } : o; }); }
-    finally { visiting.delete(module); }
+    finally { stack.pop(); }
   };
   // the modules with a plain import of a cell of module, which a change of module checks again
   outside.consumersOf = (module) => new Set([...runtime._variables].filter((v) => sourceOf(v)?.from === module).map((v) => v._module));
@@ -913,23 +926,26 @@ ss_language = {
   // the memo stamp when the worker was last sent definitions: an edit that leaves it keeps the worker's memo
   ss_memoStamp.classify(ss_isSs);
   let memoAt = ss_memoStamp.memo();
+  // a name an earlier definition read before it was defined is an implicit variable (_type 2): the import replaces it
+  const defined = (module, i) => module._scope.has(i) && module._scope.get(i)._type !== 2;
   const importInputs = async (module, defs, tx) => {
     // a plain reader of a cell of another module reads it through an import of its own (soundscript importName)
     for (const i of new Set(defs.flatMap((d) => d.inputs))) {
-      if (!i.startsWith("ss_imp_") || module._scope.has(i)) continue;
+      if (!i.startsWith("ss_imp_") || defined(module, i)) continue;
       const text = i.slice(7).replace(/\$([0-9a-f]+)\$/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
       const at = text.lastIndexOf(" "), from = ss_outside.sourceNamed(text.slice(0, at));
       // no such module known: the reader reads an undefined name and throws
       if (from) { const v = module.import(text.slice(at + 1), i, from); tx?.made.push(v); }
     }
-    const want = [...new Set(defs.flatMap((d) => d.inputs))].filter((i) => RUNTIME.has(i) && !module._scope.has(i));
+    const want = [...new Set(defs.flatMap((d) => d.inputs))].filter((i) => RUNTIME.has(i) && !defined(module, i));
     if (!want.length) return;
     const fns = await realize(want.map((i) => `(_, v) => v.import(${JSON.stringify(RUNTIME.get(i))}, ${JSON.stringify(i)}, _)`), runtime);
     // a module with no name (a test's or a probe's) is not in the page's module map: its MV holds the runtime module
     // and loads nothing, so the map finds no import cell there to place (module-map's "error building module dependancy map")
     const mv = ss_moduleName(module).startsWith("~") ? () => ss_runtimeModule : ss_module._scope.get(MV)._definition;
-    if (!module._scope.has(MV)) tx?.made.push(module.variable().define(MV, [], mv));
-    tx?.made.push(...want.map((i, k) => module.variable().define(i, [MV, "@variable"], fns[k])));
+    // made first, then recorded: tx?.made.push(f()) would not call f when there is no transaction (a recompile)
+    const made = [...(defined(module, MV) ? [] : [module.variable().define(MV, [], mv)]), ...want.map((i, k) => module.variable().define(i, [MV, "@variable"], fns[k]))];
+    tx?.made.push(...made);
   };
   // others [{module, batches}]: the readers of module in other modules, defined in the same synchronous step
   const defineAll = async (module, batches, tx = null, afterFirst = null, others = []) => {
@@ -1045,8 +1061,8 @@ ss_language = {
     }
     // and each reader of module in another module, checked with the texts this edit stores (cross-module types): a
     // plain reader takes the value with no boundary, so it must not run once on a value of the type it was not checked for
-    // a reader whose import records (type key, status, plain) the edit leaves as they were compiles as before: skipped
-    const readers = [], recs = (m) => JSON.stringify(ss_outside(m).flatMap((o) => (o.imp ? [[o.name, o.imp.key ?? null, o.imp.why ?? null, !!o.imp.plain]] : [])));
+    // a reader whose import records (type key, status) the edit leaves as they were compiles as before: skipped
+    const readers = [], recs = (m) => JSON.stringify(ss_outside(m).flatMap((o) => (o.imp ? [[o.name, o.imp.key ?? null, o.imp.why ?? null]] : [])));
     const others = [...ss_outside.consumersOf(module)].filter((m) => m !== module), was = new Map(others.map((m) => [m, recs(m)]));
     ss_outside.after.set(module, r.texts);
     try {

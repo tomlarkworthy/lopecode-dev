@@ -10,9 +10,9 @@ const C = await cells();
 
 // a module's check and what a consumer is given for its cells
 const checked = (cells: string) => C.checkSources({ cells, tsx: true });
-const imp = (r: any, from: string, cell: string, local = cell, plain = false) => {
+const imp = (r: any, from: string, cell: string, local = cell) => {
   const e = r.exports.types.get(cell) ?? null;
-  return { name: local, imp: C.importOf(from, cell, e === null ? null : e.status, e === null ? null : e.t, r.exports.decls, plain) };
+  return { name: local, imp: C.importOf(from, cell, e === null ? null : e.status, e === null ? null : e.t, r.exports.decls) };
 };
 const consumer = (cells: string, outside: any[], opts: any = {}) => C.checkRun({ cells, tsx: true, outside }, opts);
 const cellOf = (r: any, n: string) => r.result.cells.find((c: any) => c.name === n);
@@ -57,8 +57,8 @@ test("an imported cell takes its type with no annotation, and an annotation that
   expect(cellOf(r, "total").status).toBe("ok");
   expect(cellOf(r, "total").value).toBe("number[]");
   expect(cellOf(r, "same").status).toBe("ok");
-  // the value still crosses checked (S11.4): the parameter has a boundary shape
-  expect(!!r.result.facts.get("total").params[0].boundary).toBe(true);
+  // the value does not cross: the cell reads its own import of the cell (S11.15)
+  expect(r.result.facts.get("total").params[0].boundary.imp).toBe("ss_imp_$40$me$2f$data$20$rows");
 });
 test("control: without imp the same parameter is a cell in another language with no annotation", () => {
   const r = consumer("const total = (rows) => rows.map((r) => r.v * 2);", [{ name: "rows" }]);
@@ -85,6 +85,7 @@ test("[import-type-clash]: two imports that give one type name different texts",
   const r = consumer("const a = (rows) => rows.length;\nconst b = (more) => more.length;", [imp(data, "@me/data", "rows"), imp(other, "@me/other", "more")]);
   expect(rulesOf(r, "a")).toEqual(["import-type-clash"]);
   expect(rulesOf(r, "b")).toEqual(["import-type-clash"]);
+  expect(cellOf(r, "b").errors[0].msg).toContain("a type another import gives with another text");
   // control: the same declaration text from two modules is one type
   const same = checked("type Row = { v: number };\nconst more = (): Row[] => [];");
   const r2 = consumer("const a = (rows) => rows.length;\nconst b = (more) => more.length;", [imp(data, "@me/data", "rows"), imp(same, "@me/same", "more")]);
@@ -95,30 +96,24 @@ test("a cell removed from the source rejects the consumer, and the message names
   expect(rulesOf(r, "total")).toEqual(["import-unknown"]);
   expect(cellOf(r, "total").errors[0].msg).toBe("rows: @me/data has no cell rows");
 });
-test("a function type crosses only in the form S11.3 accepts, as from another language", () => {
-  const fns = checked("const scale = () => (k: number): number => k * 2;\nconst curried = () => (k: number) => (x: number): number => k * x;");
-  const r = consumer("const a = (scale) => scale(2);\nconst b = (curried) => curried(2)(3);", [imp(fns, "@me/fns", "scale"), imp(fns, "@me/fns", "curried")]);
-  expect(cellOf(r, "a").status).toBe("ok");
-  expect(rulesOf(r, "b")).toEqual(["boundary-type"]);
-});
-test("a plain import (plain: the page found the variable is the cell's value) reads its own import, with no boundary", () => {
+test("an import reads its own import of the cell, with no boundary: a function type S11.3 refuses can be imported", () => {
   const fns = checked("const curried = () => (k: number) => (x: number): number => k * x;");
   const src = "const six = (curried) => curried(2)(3);";
-  const plain = consumer(src, [imp(fns, "@me/fns", "curried", "curried", true)]);
+  const plain = consumer(src, [imp(fns, "@me/fns", "curried")]);
   expect(cellOf(plain, "six").status).toBe("ok");
   expect(plain.result.facts.get("six").params[0].boundary.imp).toBe("ss_imp_$40$me$2f$fns$20$curried");
   const defs = C.compileCell(src, true, { ...C.contextFromCheck(plain.result), module: "@me/reader" });
   expect(defs[0].inputs).toContain("ss_imp_$40$me$2f$fns$20$curried");
   (0, eval)(`(${defs[0].definition})`);
   expect(defs[0].inputs).not.toContain("curried");
-  // control: the same record not plain keeps the boundary, which S11.3 refuses for this type
-  expect(rulesOf(consumer(src, [imp(fns, "@me/fns", "curried")]), "six")).toEqual(["boundary-type"]);
-  // a cell that is not ok there still blocks, plain or not
+  // control: with no record (an import with \`with\`, which the page gives none) the boundary refuses this type (S11.3)
+  expect(rulesOf(consumer("const six = (curried: (k: number) => (x: number) => number) => curried(2)(3);", [{ name: "curried" }]), "six")).toEqual(["boundary-type"]);
+  // a cell that is not ok there still blocks
   const bad = checked("const curried = (): number => \"a\";");
-  expect(cellOf(consumer(src, [imp(bad, "@me/fns", "curried", "curried", true)]), "six").status).toBe("blocked");
+  expect(cellOf(consumer(src, [imp(bad, "@me/fns", "curried")]), "six").status).toBe("blocked");
 });
 test("[import-cycle]: a record the page made for an import that closes a cycle; the message names the modules", () => {
-  const o = C.importOf("@me/a", "a", "cycle @me/a -> @me/b -> @me/a", null, new Map(), true);
+  const o = C.importOf("@me/a", "a", "cycle @me/a -> @me/b -> @me/a", null, new Map());
   const r = consumer("const b = (a) => a;", [{ name: "a", imp: o }]);
   expect(rulesOf(r, "b")).toEqual(["import-cycle"]);
   expect(cellOf(r, "b").errors[0].msg).toContain("@me/a -> @me/b -> @me/a");

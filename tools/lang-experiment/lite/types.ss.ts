@@ -166,10 +166,10 @@ export const tyTextOf = (tyJson) => (t: Ty): string => JSON.stringify(tyJson(t))
 // a parameter that names a variable imported from a checked SoundScript module (cross-module types, 2026-11-29): the
 // module, the cell's name there, its type in that module's latest check (null when it has no such cell, why
 // "absent", or the cell is not ok, why its status), and the text of each type declaration of that module the type
-// reaches, by name; key is the digest of all of these, made once (importOf), which a check is remembered by. plain:
-// the page found the variable is that cell's value (an import with no `with`), so the value does not cross a boundary
-// and the cell reads it through its own import of the cell (MdBoundary.imp)
-export type ImportedCell = { readonly from: string; readonly cell: string; readonly t: Ty | null; readonly why: string | null; readonly decls: readonly (readonly [string, string])[]; readonly key: string; readonly plain: boolean };
+// reaches, by name; key is the digest of all of these, made once (importOf), which a check is remembered by. The page
+// makes one only for a plain import (S11.14): the value does not cross a boundary, and the cell reads it through its
+// own import of the cell (MdBoundary.imp)
+export type ImportedCell = { readonly from: string; readonly cell: string; readonly t: Ty | null; readonly why: string | null; readonly decls: readonly (readonly [string, string])[]; readonly key: string };
 // t with no closed record type: what a Mut or a state cell holds may be replaced or written by other values
 export const inexact = () => {
   function go(t: Ty, d: number): Ty {

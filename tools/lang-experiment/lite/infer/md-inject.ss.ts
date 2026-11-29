@@ -85,19 +85,19 @@ export const mdInjectBoundary = (mdDiag, mdBoundaryRules, hasErrWith, isNamed, i
 export const mdImportClash = () => (X: MdCtx, o: ImportedCell): string[] => o.decls.flatMap(([n]) =>
   X.decls.has(n) || (X.importTexts.get(n)?.size ?? 0) > 1 ? [n] : []);
 // a parameter that names a cell imported from a checked SoundScript module: the cell's type there, which an annotation
-// must take; the value crosses as a value from another language does (S11.4, S11.5)
-export const mdInjectImport = (mdDiag, mdImportClash, mdInjectAnn, mdBoundaryRules, importName, show, ERR) => (K: IxK, C: IxCtls, X: MdCtx, M: MdMod, L: MdL, cell: string, p: Identifier, ann: AstNode | null, o: ImportedCell): Ty => {
+// must take; the value does not cross a boundary: the cell reads it through its own import of the cell (S11.15)
+export const mdInjectImport = (mdDiag, mdImportClash, mdInjectAnn, importName, show, ERR) => (K: IxK, C: IxCtls, X: MdCtx, M: MdMod, L: MdL, cell: string, p: Identifier, ann: AstNode | null, o: ImportedCell): Ty => {
   const at = `${o.cell} of ${o.from}`;
   if (o.why === "absent") { mdDiag(X, L, p, "import-unknown", `${p.name}: ${o.from} has no cell ${o.cell}`); return ERR; }
   if (o.why !== null && o.why.startsWith("cycle ")) { mdDiag(X, L, p, "import-cycle", `${p.name}: ${at} is read through a cycle of imports, ${o.why.slice(6)}; the checker gives no types across a cycle: break it`); return ERR; }
   if (o.t === null) { L.blockedBy = [...L.blockedBy, `${at} (${o.why ?? "not ok"} there)`]; return ERR; }
   const clash = mdImportClash(X, o);
-  if (clash.length) { mdDiag(X, L, p, "import-type-clash", `${p.name}: the type ${clash.join(", ")} of ${o.from} has the name of another type of this module; rename one`); return ERR; }
+  const own = clash.filter((n) => X.decls.has(n)).length, other = own === clash.length ? "a type of this module" : own ? "a type of this module or of another import" : "a type another import gives with another text";
+  if (clash.length) { mdDiag(X, L, p, "import-type-clash", `${p.name}: the type ${clash.join(", ")} of ${o.from} has the name of ${other}; rename one`); return ERR; }
   const want = ann === null ? null : K.reg.convert(ann, [], null);
   if (want !== null && !K.reg.sub(o.t, want)) { mdDiag(X, L, p, "import-type", `${p.name}: ${show(o.t)}, the type of ${at}, is not assignable to ${show(want)}`); return ERR; }
   const t = mdInjectAnn(K, C, X, L, p, ann, o.t);
-  const b: MdBoundary | null = o.plain ? { shape: { k: "unknown" }, ref: false, imp: importName(o.from, o.cell) } : mdBoundaryRules(K, X, M, L, cell, p, t, false);
-  if (b === null) return ERR;
+  const b: MdBoundary = { shape: { k: "unknown" }, ref: false, imp: importName(o.from, o.cell) };
   const mine: Map<string, MdBoundary> = M.boundaries.get(cell) ?? new Map();
   M.boundaries = new Map([...M.boundaries, [cell, new Map([...mine, [p.name, b]])]]);
   return t;
@@ -111,9 +111,9 @@ export const importName = () => (from: string, cell: string): string =>
   }).join("");
 // what a consumer is given for the cell `cell` of the module `from`, from that module's latest check: its type when it
 // is ok, and the texts of the type declarations the type reaches by name (Fn.decl too), in the module's order
-export const importOf = (mdHash, tyTextOf) => (from: string, cell: string, status: string | null, t: Ty | null, decls: Map<string, MdDecl>, plain: boolean): ImportedCell => {
-  if (status === null) return { from, cell, t: null, why: "absent", decls: [], key: mdHash(JSON.stringify([from, cell, "absent", plain])), plain };
-  if (status !== "ok" || t === null) return { from, cell, t: null, why: status, decls: [], key: mdHash(JSON.stringify([from, cell, status, plain])), plain };
+export const importOf = (mdHash, tyTextOf) => (from: string, cell: string, status: string | null, t: Ty | null, decls: Map<string, MdDecl>): ImportedCell => {
+  if (status === null) return { from, cell, t: null, why: "absent", decls: [], key: mdHash(JSON.stringify([from, cell, "absent"])) };
+  if (status !== "ok" || t === null) return { from, cell, t: null, why: status, decls: [], key: mdHash(JSON.stringify([from, cell, status])) };
   const names: Mut<Set<string>> = new Set(), seen: Mut<Set<string>> = new Set();
   const todo: Mut<Ty[]> = [t];
   for (let x = todo.pop(); x !== undefined; x = todo.pop()) {
@@ -131,7 +131,7 @@ export const importOf = (mdHash, tyTextOf) => (from: string, cell: string, statu
     reach.push(...d.refs);
   }
   const texts = [...decls.values()].filter((d) => seen.has(d.name)).toSorted((a, b) => a.start - b.start).map((d): [string, string] => [d.name, d.text]);
-  return { from, cell, t, why: null, decls: texts, key: mdHash(JSON.stringify([from, cell, tyTextOf(t), texts, plain])), plain };
+  return { from, cell, t, why: null, decls: texts, key: mdHash(JSON.stringify([from, cell, tyTextOf(t), texts])) };
 };
 // the annotation of a parameter given a value type: the value must be assignable to it, and not hide an Action
 export const mdInjectAnn = (mdDiag, ixHides, isNamed, show, forgotWith, extraParamsWith) => (K: IxK, C: IxCtls, X: MdCtx, L: MdL, p: Identifier, ann: AstNode | null, vt: Ty): Ty => {

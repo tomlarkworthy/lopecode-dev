@@ -46,7 +46,7 @@ md`**S1.7** A cell with the name of a shell cell is \`[duplicate-cell]\`. A shel
 // %%
 md`**S1.8** One \`const\` or \`let\` statement can declare several cells: \`const a = () => 1, b = () => 2;\` is two cells.`
 // %%
-md`**S1.9** A cell that takes itself is \`[cycle]\`. A cell that takes a cell that takes it back, directly or through other cells, is also \`[cycle]\` ("dependency cycle a -> b -> a"). The checker rejects every cell on the cycle. A cycle that passes through imports between modules is \`[import-cycle]\` (S11.16).`
+md`**S1.9** A cell that takes itself is \`[cycle]\`. A cell that takes a cell that takes it back, directly or through other cells, is also \`[cycle]\` ("dependency cycle a -> b -> a"). The checker rejects every cell on the cycle. Cells that read each other through imports between modules are \`[import-cycle]\` (S11.16).`
 // %%
 md`**S1.10** A top-level \`type\` or \`interface\` cannot have the name of a type of the checker. Such a declaration is \`[builtin-type-name]\`. The names are \`Array ReadonlyArray Record Js ValueOf String Number Boolean RegExp RegExpMatchArray Map Set Error Promise ArrayBuffer URL URLSearchParams Float32Array Float64Array Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Mut Borrowed State StateCell Action Events Listener Generator Iterable ArrayLike Clock Random Fetch FetchResponse Log Invalidation Compile Pool Cast Elem Child PointerData CommonProps ButtonProps InputProps CanvasProps IntrinsicElements\`. The declaration is not loaded, and the cells of the module read the type of the checker with that name.
 
@@ -2671,6 +2671,21 @@ test_spec_S8_8 = {
   } finally { E.dispose(); }
 }
 // %%
+test_spec_S8_8_import = {
+  await spec_shown;
+  // the key of a reading cell holds the imported cell's module, its name, its type and its declarations' texts
+  const kept = new Map();
+  const keyOf = (imp) => {
+    soundscript.checkCells(["const total = (rows) => rows.length;", "const other = () => 1;"], true, [{ name: "rows", imp }], { find: (n) => kept.get(n) ?? null, keep: (es) => { for (const [n, x] of es) kept.set(n, x); } });
+    return [kept.get("total")?.key, kept.get("other")?.key];
+  };
+  const base = keyOf(spec_imp(spec_xdata, "@me/data", "rows").imp);
+  const cases = [["the same record", spec_imp(spec_xdata, "@me/data", "rows"), true], ["another module", spec_imp(spec_xdata, "@me/data2", "rows"), false],
+    ["another type", spec_imp(spec_xdata.replace("(): Row[]", "(): Row[] | null"), "@me/data", "rows"), false], ["a declaration's text", spec_imp(spec_xdata.replace("{ v: number }", "{v: number}"), "@me/data", "rows"), false]];
+  const out = cases.map(([what, x, same]) => { const k = keyOf(x.imp); if ((k[0] === base[0]) !== same || k[1] !== base[1] || k[0] === undefined) throw new Error(`${what}: the key of total is ${k[0] === base[0] ? "the same" : "new"}, of other ${k[1] === base[1] ? "the same" : "new"}`); return `${what}: ${same ? "kept" : "new"}`; });
+  return `total's key, other's kept throughout: ${out.join("; ")}`;
+}
+// %%
 test_spec_S8_7 = {
   await spec_shown;
   const texts = ["const x = () => 1;", "const y = (x: number) => x + 1;", "const bad = (x: number) => x +;", "const z = (bad: number) => bad;", "const go = (compile: Compile) => compile({ inputs: [\"x\"], refs: [], outputs: [\"y\"] });"];
@@ -2897,9 +2912,9 @@ test_spec_S10_2 = {
 // %%
 md`## 11. Observable JavaScript and raw cells
 
-A SoundScript cell reads a cell in another language of the same module through a typed parameter. The notebook checks and copies the value when it arrives. A cell imported from another checked SoundScript module is not such a cell: it keeps its type (S11.12 to S11.17).`
+A SoundScript cell reads a cell in another language of the same module through a typed parameter. The notebook checks and copies the value when it arrives. A plain import of a cell of another checked SoundScript module is not such a cell: it keeps its type (S11.12 to S11.17).`
 // %%
-md`**S11.1** A parameter can name another variable of the module: an Observable JavaScript cell, a raw cell or an import other than a plain import of a checked cell (S11.12). If the parameter names no SoundScript cell, foreign declaration, shell cell or capability, it takes the value of that variable. A parameter that names none of these is \`[inject-unknown]\`.`
+md`**S11.1** A parameter can name another variable of the module: an Observable JavaScript cell, a raw cell or an import other than a plain import of a checked cell (S11.14). If the parameter names no SoundScript cell, foreign declaration, shell cell or capability, it takes the value of that variable. A parameter that names none of these is \`[inject-unknown]\`.`
 // %%
 md`**S11.2** Such a parameter must have a type annotation. Without one it is \`[boundary-unannotated]\`.`
 // %%
@@ -2954,19 +2969,19 @@ md`**S11.11** A function from another language is trusted. The notebook does not
 
 The notebook checks S11.4 to S11.9: each result has the declared type and is a frozen copy, the function gets copies, no thrown object gets to the cell as the same object, and no action captures the function. A checked cell that calls such a function is only as pure as the function. Two calls with equal arguments can give different results. An action that the function calls can run the calling cell again.`
 // %%
-md`**S11.12** A parameter that names a variable imported from another module whose cells are checked SoundScript takes the type that cell has in its own module. It needs no annotation. An annotation, if given, must accept that type; otherwise it is \`[import-type]\`, and the message names the cell and the module. When the module has no cell of that name it is \`[import-unknown]\`. When the cell is not ok in its module, the reading cell is blocked (S8.2).`
+md`**S11.12** A parameter can name a plain import (S11.14). It takes the type that the imported cell has in its own module, and needs no annotation. An annotation, if given, must accept that type; otherwise the reading cell is \`[import-type]\`, and the message names the cell and the module. When the module has no cell of that name, the reading cell is \`[import-unknown]\`. When the imported cell is not ok in its module, the reading cell is blocked (S8.2).`
 // %%
-md`**S11.13** The type declarations that the imported type names come with it, and are read before the module's own. A name that the module also declares, or that two imports declare with different text, is \`[import-type-clash]\`. The same text from two modules is one type.`
+md`**S11.13** The type declarations that the imported type names come with it. The reading cell is \`[import-type-clash]\` when its module declares a type of one of those names, also with the same text, or when two imports give one name different text. The same text from two imports is one type.`
 // %%
-md`**S11.14** An import is plain when it is \`import {x} from "…"\` of a compiled SoundScript cell, with no \`with\`, and the cell is not the value of a state cell. A plain import has no boundary: S11.2 to S11.6 do not apply, the value is not copied, and a type that S11.3 refuses, such as a function that returns a function, can be imported. The value was frozen when its cell published it (S4.6). An import with \`with\` is a cell in another language: it needs an annotation, and S11.2 to S11.6 apply.`
+md`**S11.14** A module is checked when the notebook checks its cells as SoundScript. An import is plain when it is \`import {x} from "…"\` with no \`with\`, the other module is checked, and \`x\` is a SoundScript cell there. A plain import has no boundary: S11.2 to S11.6 do not apply, the value is not copied, and a type that S11.3 refuses, such as a function that returns a function, can be imported. The value is frozen, because its cell published it (S4.6). An import that is not plain is a cell in another language: it needs an annotation, and S11.2 to S11.6 apply. An import made with \`with\`, and an import of the value of a state cell, are not plain.`
 // %%
-md`**S11.15** A cell that reads a plain import reads the cell of the other module, not the import variable. Defining the import variable again does not change what the cell reads; the cell is then checked again, and with no annotation it is \`[boundary-unannotated]\` and does not run. A saved module keeps the reading cell working when it is loaded again.`
+md`**S11.15** A cell that reads a plain import reads the cell of the other module through an import the compiler makes, not through the import variable the user wrote. When the import variable is defined again as something else, it is a cell in another language. The notebook checks the reading cell again: with no annotation it is \`[boundary-unannotated]\` and does not run. With an annotation it reads the import variable, and the value crosses as from another language (S11.2 to S11.6). A saved module, loaded again, has the compiler's import, and the reading cell works.`
 // %%
-md`**S11.16** Two modules that read each other's cells through imports form a cycle. Each cell that reads through the cycle is \`[import-cycle]\`, and the message names the modules in order. No types are given across a cycle.`
+md`**S11.16** Cells that read each other through imports between modules form a cycle, of any length. Each cell that reads through the cycle is \`[import-cycle]\`, and the message names the modules in order, from the module of the reading cell. The checker gives such a cell no type. Modules that import each other's cells with no cycle of cells are checked as usual.`
 // %%
-md`**S11.17** An edit of a cell checks again the cells of other modules that import it, and S8.3 holds across modules: the edited cell and every reading cell whose compiled form changes are defined in one step. An edit that leaves the imported type and its declarations the same does not check the reading cells again. S11.9 still holds for an imported cell: an action may not capture its value.`
+md`**S11.17** An edit made in the notebook's editor checks again each cell in another module that imports the edited cell, when the edit changes the imported type or a declaration it names; an edit that changes neither does not. S8.3 holds across modules: the edited cell and every reading cell whose compiled form changes are defined in one step. S11.9 holds for an imported cell: an action may not capture its value.`
 // %%
-md`These are the cells of this section. \`s11_rows\`, \`viewof s11_level\` and \`s11_measure\` are Observable JavaScript. \`s11_raw_area\` is raw. The \`s11_\` cells after them are SoundScript. \`s11_measured\` calls the function \`s11_measure\`.`
+md`These are the cells of this section. \`s11_rows\`, \`viewof s11_level\` and \`s11_measure\` are Observable JavaScript. \`s11_raw_area\` is raw. The \`s11_\` cells after them are SoundScript. \`s11_measured\` calls the function \`s11_measure\`. The tests of S11.12 to S11.17 make their own modules. The saved module of S11.15 is tested by \`test_ss_typed_import_saved\` of the core module.`
 // %%
 md`\`s11_late_twice\` takes \`s11_late\`, which no cell of this module defines. Thus it shows an error. It is rejected until \`test_spec_S11_10\` defines \`s11_late\` for a short time (S11.10).`
 // %%
@@ -3362,11 +3377,11 @@ test_spec_S11_11 = {
   } finally { L.dispose(); }
 }
 // %%
-spec_imp = (cells, from, cell, plain = false) => {
+spec_imp = (cells, from, cell) => {
   // the import record the page gives a parameter that names cell, imported from a module of these cells (S11.12)
   const r = soundscript.checkSources({ cells, tsx: true });
   const e = r.exports.types.get(cell) ?? null;
-  return { name: cell, imp: soundscript.importOf(from, cell, e === null ? null : e.status, e === null ? null : e.t, r.exports.decls, plain) };
+  return { name: cell, imp: soundscript.importOf(from, cell, e === null ? null : e.status, e === null ? null : e.t, r.exports.decls) };
 }
 // %%
 spec_xcheck = (cells, outside) => {
@@ -3433,16 +3448,28 @@ test_spec_S11_14 = {
   await spec_shown;
   const X = spec_modules();
   try {
-    const S = await X.mod(["const curried = () => (k: number) => (x: number): number => k * x;"]);
-    const M = await X.mod(["const six = (curried) => curried(2)(3);"], (m) => m.import("curried", S));
+    const S = await X.mod(["const curried = () => (k: number) => (x: number): number => k * x;", "const box = () => ({ n: 1 });"]);
+    const M = await X.mod(["const six = (curried) => curried(2)(3);", "const got = (box) => box;"], (m) => { m.import("curried", S); m.import("box", S); });
     const hidden = soundscript.importName(ss_moduleName(S), "curried");
     if (X.verdict(M, "six") !== "ok" || (await X.value(M, "six")) !== 6) throw new Error(`plain: ${X.verdict(M, "six")}, ${await X.value(M, "six")}`);
-    // no copy: the reader gets the value the cell published
+    // no copy: the reader gets the value the cell published, and it is frozen (S4.6)
     if ((await M.value(hidden)) !== (await S.value("curried"))) throw new Error(`${hidden} is not the value curried published`);
+    const got = await M.value("got");
+    if (got !== (await S.value("box")) || !Object.isFrozen(got)) throw new Error(`got: the same value ${got === (await S.value("box"))}, frozen ${Object.isFrozen(got)}`);
+    // with `with`: a cell in another language; the annotation is checked when the value crosses, and the value is copied
     const W = await X.mod(["const six = (curried) => curried(2)(3);"], (m) => m.import("curried", S.derive([], m)));
     const A = await X.mod(["const six = (curried: (k: number) => (x: number) => number) => curried(2)(3);"], (m) => m.import("curried", S.derive([], m)));
     if (!X.verdict(W, "six").startsWith("rejected boundary-unannotated") || !X.verdict(A, "six").startsWith("rejected boundary-type")) throw new Error(`with: ${X.verdict(W, "six")}; annotated ${X.verdict(A, "six")}`);
-    return `a plain import of a curried function crosses with no boundary and no copy (six is 6); with \`with\` it needs an annotation (${X.verdict(W, "six")}), and S11.3 refuses this one (${X.verdict(A, "six")})`;
+    let D = null;
+    const C = await X.mod(["const got = (box: { n: number }) => box;"], (m) => m.import("box", (D = S.derive([], m))));
+    const B = await X.mod(["const got = (box: { n: string }) => box.n;"], (m) => m.import("box", S.derive([], m)));
+    const copy = await X.value(C, "got"), from = await D.value("box"), bad = await X.value(B, "got");
+    if (X.verdict(C, "got") !== "ok" || copy === from || copy.n !== 1 || !String(bad).startsWith("throws")) throw new Error(`with, annotated: ${X.verdict(C, "got")}, a copy ${copy !== from}, ${JSON.stringify(copy)}; a wrong annotation ${bad}`);
+    // the value of a state cell is not a plain import: it is a cell in another language
+    const N = await X.mod(["const n = () => state(0);"]);
+    const U = await X.mod(["const f = (n) => n + 1;"], (m) => m.import("n", N)), T = await X.mod(["const f = (n: number) => n + 1;"], (m) => m.import("n", N));
+    if (!X.verdict(U, "f").startsWith("rejected boundary-unannotated") || X.verdict(T, "f") !== "ok" || (await X.value(T, "f")) !== 1) throw new Error(`a state cell's value: ${X.verdict(U, "f")}; annotated ${X.verdict(T, "f")}, ${await X.value(T, "f")}`);
+    return `a plain import has no boundary and no copy (six is 6; box is the published, frozen value); with \`with\` it needs an annotation (${X.verdict(W, "six")}), S11.3 refuses a curried function (${X.verdict(A, "six")}), the value is a copy, and a wrong annotation throws when it crosses (${String(bad).slice(0, 60)}); a state cell's value needs one too (${X.verdict(U, "f")}), and with n: number it crosses (f is 1)`;
   } finally { X.dispose(); }
 }
 // %%
@@ -3450,16 +3477,19 @@ test_spec_S11_15 = {
   await spec_shown;
   const X = spec_modules();
   try {
-    const S = await X.mod(["const curried = () => (k: number) => (x: number): number => k * x;"]);
-    const R = await X.mod(["const six = (curried) => curried(2)(3);"], (m) => m.import("curried", S));
-    if ((await X.value(R, "six")) !== 6) throw new Error("six is not 6");
-    const seen = [];
-    R._scope.get("curried").define("curried", [], () => { seen.push("ran"); return () => () => "not a number"; });
-    const after = async () => X.verdict(R, "six").startsWith("rejected boundary-unannotated") && String(await X.value(R, "six")).startsWith("throws");
-    if (!(await X.frames(after))) throw new Error(`after the import was defined again: ${X.verdict(R, "six")}, six ${await X.value(R, "six")}`);
-    const v = await X.value(R, "six");
-    if (!String(v).startsWith("throws") || seen.length) throw new Error(`six ${v}; the new definition was read: ${seen.length > 0}`);
-    return `the import defined again: six is checked again, ${X.verdict(R, "six")}, and does not run (the new value was not read); the saved module is test_ss_typed_import_saved's`;
+    const S = await X.mod(["const one = (): number => 1;"]);
+    const hidden = soundscript.importName(ss_moduleName(S), "one");
+    const inputsOf = (m) => m._scope.get("f")._inputs.map((i) => i._name);
+    const U = await X.mod(["const f = (one) => one + 1;"], (m) => m.import("one", S));
+    const A = await X.mod(["const f = (one: number) => one + 1;"], (m) => m.import("one", S));
+    for (const m of [U, A]) if ((await X.value(m, "f")) !== 2 || !inputsOf(m).includes(hidden) || inputsOf(m).includes("one")) throw new Error(`before: f ${await X.value(m, "f")}, reads ${inputsOf(m)}`);
+    // the import variable defined again as something else: a cell in another language
+    for (const m of [U, A]) m._scope.get("one").define("one", [], () => 41);
+    const settled = async () => X.verdict(U, "f").startsWith("rejected boundary-unannotated") && String(await X.value(U, "f")).startsWith("throws") && (await X.value(A, "f")) === 42;
+    if (!(await X.frames(settled))) throw new Error(`after the import was defined again: ${X.verdict(U, "f")}, f ${await X.value(U, "f")}; annotated ${X.verdict(A, "f")}, f ${await X.value(A, "f")}`);
+    // unannotated: it reads neither name; annotated: it reads the variable the user defined, across the boundary
+    if (inputsOf(U).includes(hidden) || inputsOf(U).includes("one") || !inputsOf(A).includes("one") || inputsOf(A).includes(hidden)) throw new Error(`after: unannotated reads ${inputsOf(U)}; annotated reads ${inputsOf(A)}`);
+    return `the import defined again: with no annotation f is ${X.verdict(U, "f")} and does not run (it reads ${inputsOf(U).join(", ")}); with one: number it reads one through the boundary (${inputsOf(A).join(", ")}), and f is 42; the saved module is test_ss_typed_import_saved's`;
   } finally { X.dispose(); }
 }
 // %%
@@ -3467,18 +3497,27 @@ test_spec_S11_16 = {
   await spec_shown;
   const X = spec_modules();
   try {
-    // the cells first: an import first would put an implicit b in B, and the edit would be stored as "b (2)"
-    const A = await X.mod(["const a = (b) => 1;"]), B = await X.mod(["const b = (a) => a;"]);
+    // A reads B, B reads C, C reads A. The cells first: an import first would put an implicit name in the module
+    const A = await X.mod(["const a = (b) => 1;"]), B = await X.mod(["const b = (c) => 1;"]), C = await X.mod(["const c = (a) => 1;"]);
     A.import("b", B);
-    B.import("a", A);
-    const nA = ss_moduleName(A), nB = ss_moduleName(B), msgs = [];
-    for (const [m, n] of [[A, "a"], [B, "b"]]) {
+    B.import("c", C);
+    C.import("a", A);
+    const ring = [A, B, C].map(ss_moduleName), msgs = [];
+    for (const [i, m, n] of [[0, A, "a"], [1, B, "b"], [2, C, "c"]]) {
       if (X.verdict(m, n) !== "rejected import-cycle") throw new Error(`${n}: ${X.verdict(m, n)}`);
       const msg = ss_check(m).result.cells.find((x) => x.name === n).errors[0].msg;
-      if (!msg.includes(nA) || !msg.includes(nB)) throw new Error(`${n}: the message names not both modules: ${msg}`);
+      // in order: from the reader's own module along its imports, and back to it
+      const want = [0, 1, 2, 3].map((k) => ring[(i + k) % 3]).join(" -> ");
+      if (!msg.includes(want)) throw new Error(`${n}: the message does not name ${want}: ${msg}`);
       msgs.push(msg);
     }
-    return `a and b read each other across two modules: both [import-cycle]; ${msgs[1]}`;
+    // control: two modules that import each other's cells with no cycle of cells (x reads y, y reads w): no [import-cycle]
+    const P = await X.mod(["const w = (): number => 1;", "const x = (y) => y;"]), Q = await X.mod(["const y = (w) => w + 1;"]);
+    P.import("y", Q);
+    Q.import("w", P);
+    // x was stored before the import of y: it is compiled again when the import is made
+    if (X.verdict(P, "x") !== "ok" || X.verdict(Q, "y") !== "ok" || !(await X.frames(async () => (await X.value(P, "x")) === 2))) throw new Error(`no cycle of cells: x ${X.verdict(P, "x")}, y ${X.verdict(Q, "y")}, x is ${await X.value(P, "x")}`);
+    return `three modules that read each other in a ring: each cell is [import-cycle], and its message names the modules from its own along the imports; ${msgs[0]}; two modules that import each other with no cycle of cells (x reads y, y reads w) are ok`;
   } finally { X.dispose(); }
 }
 // %%
@@ -3494,15 +3533,25 @@ test_spec_S11_17 = {
     await ss_language.apply("const rows = (): Row[] => [{ v: 2 }];", [S._scope.get("rows")], { module: { module: S } });
     const k1 = { ...ss_language.countsOf(S).readers };
     if (k1.skipped !== k0.skipped + 1 || k1.checked !== k0.checked) throw new Error(`a same-type edit: readers ${JSON.stringify(k0)} -> ${JSON.stringify(k1)}`);
-    // an edit that changes the type: the reader is defined again in the edit's own step (no frame passes)
-    const before = M._scope.get("total")._definition;
-    await ss_language.apply("const rows = (): { w: string }[] => [];", [S._scope.get("rows")], { module: { module: S } });
+    // one step: the old total never runs on the new rows (it would give NaN). Control: rows defined alone, outside the
+    // editor, gives the old total the new value once
+    const watch = (m) => { const seen = []; m.variable({ fulfilled: (v) => seen.push(v), rejected: () => seen.push("throws") }).define(null, ["total"], (t) => t); return seen; };
+    const seen = watch(M);
+    if (!(await X.frames(() => seen.length > 0))) throw new Error("the watch saw no total");
+    await ss_language.apply('const rows = (): { w: string }[] => [{ w: "a" }];', [S._scope.get("rows")], { module: { module: S } });
     const k2 = { ...ss_language.countsOf(S).readers };
-    if (M._scope.get("total")._definition === before || k2.checked !== k1.checked + 1 || X.verdict(M, "total") !== "rejected no-member") throw new Error(`a type edit: total ${X.verdict(M, "total")}, defined again ${M._scope.get("total")._definition !== before}, readers ${JSON.stringify(k2)}`);
+    if (!(await X.frames(() => seen.at(-1) === "throws"))) throw new Error(`the watch saw ${seen.join(", ")}`);
+    if (seen.some((v) => Number.isNaN(v)) || k2.checked !== k1.checked + 1 || X.verdict(M, "total") !== "rejected no-member") throw new Error(`a type edit: total ${X.verdict(M, "total")}, the watch saw ${seen.join(", ")}, readers ${JSON.stringify(k2)}`);
+    const S2 = await X.mod(["type Row = { v: number };", "const rows = (): Row[] => [{ v: 1 }];"]);
+    const M2 = await X.mod(["const total = (rows) => rows.map((r) => r.v * 2)[0];"], (m) => m.import("rows", S2));
+    const control = watch(M2);
+    if (!(await X.frames(() => control.length > 0))) throw new Error("the control's watch saw no total");
+    S2._scope.get("rows").define("rows", [], () => [{ w: "a" }]);
+    if (!(await X.frames(() => control.some((v) => Number.isNaN(v))))) throw new Error(`control: the watch saw ${control.join(", ")}`);
     // S11.9: an action may not capture an imported cell's value
     const cap = spec_xcheck("const n = () => state(0);\nconst set = (n: State<number>, rows) => action(() => n.set(rows.length));", [spec_imp(spec_xdata, "@me/data", "rows")]).of("set");
     if (!cap.rules.includes("action-capture")) throw new Error(`an action that captures rows: ${cap.status} ${cap.rules}`);
-    return `a same-type edit skips the reader (readers ${JSON.stringify(k0)} -> ${JSON.stringify(k1)}); a type edit defines it again in the same step, ${X.verdict(M, "total")}; an action that captures an imported cell is [action-capture]`;
+    return `a same-type edit skips the reader (readers ${JSON.stringify(k0)} -> ${JSON.stringify(k1)}); a type edit defines it again with rows, and total never runs on mixed definitions (the watch saw ${seen.join(", ")}; the control, rows alone, saw ${control.join(", ")}); an action that captures an imported cell is [action-capture]`;
   } finally { X.dispose(); }
 }
 // %%
@@ -3564,7 +3613,7 @@ md`- JavaScript that calls an action gives it arguments that are not checked aga
 // %%
 md`- An action taken before its state cell went into error, and called while the state cell is in error. Today it writes the last store of the state cell. The write is kept if the state cell is repaired with the same inputs.`
 // %%
-md`- The time an edit takes when it changes the type of a cell that a large module imports: the reading module is checked again on the page's thread (measured 2026-11-29: 11.9 s for an edit of \`mut\`, which the checker module imports).`
+md`- The time an edit takes when it changes the type of a cell that a large module imports: the reading module is checked again on the page's thread (measured 2026-11-29: 11.9 s for an edit of \`mut\`, a cell of the runtime module that the checker module imports).`
 // %%
 md`- An edit of an imported cell made outside the notebook's apply: the reading cells are checked again later, not in the same step.`
 // %%
