@@ -393,7 +393,8 @@ export async function pickerPaths(page: Page, h: H, label: string) {
     const claimed = get("claimedLanguage"), cell = { module: { module: mod } };
     const lang = (src: string) => claimed(src, [], cell)?.id ?? null;
     const ss = get("cellLanguagesRef").current.find((l: any) => l.id === "ss");
-    const hint = ss.lint("export const kx = () => 1;", [], cell).find((d: any) => d.severity === "hint");
+    // the lint may answer with a Promise (the lint worker)
+    const hint = (await ss.lint("export const kx = () => 1;", [], cell)).find((d: any) => d.severity === "hint");
     return { ssText: lang("const kx = () => 1"), ojsText: lang("kx = 1"), define: lang('define("kx", [], () => 1)'), fn: lang("function kx(a) { return a }"), hint: hint ? { from: hint.from, to: hint.to, message: hint.message, fix: hint.actions?.[0]?.name } : null };
   }, POLY);
   report(asked.ssText === "ss" && asked.ojsText === null && asked.define === null && asked.fn === null && asked.hint?.message === "export is not needed" && asked.hint.from === 0 && asked.hint.to === 7 && asked.hint.fix === "Remove export",

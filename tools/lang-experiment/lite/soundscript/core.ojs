@@ -94,6 +94,8 @@ ss_memoSave(module?)                   // writes a module's live memo into its a
 ss_source(module)                      // those cells' source, joined in runtime order
 ss_outside(module)                     // the module's cells in other languages: [{name, view?}]
 ss_check(module)                       // checkSources over ss_source(module), with ss_outside(module)
+ss_lintCore(S, memoFor, q)             // the edit check that reads no runtime state; the page and the lint worker run its text
+ss_lintWorker                          // the editor's lint check in a worker, started on the first lint; .check, .stats, .control
 ss_roundtrip(module)                   // decompile and recompile every cell; throws on a difference
 ss_language                            // the object registered on cell_languages; .inspect draws a value;
                                        // .hosts(module), .toBuiltin(source, …), .fromBuiltin(source, …) serve the editor's language picker
@@ -223,7 +225,9 @@ ss_memoStore = {
   }));
   const dec = (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
   const parsed = new Map();
-  return (name) => {
+  // raw(name): the module's entries as the file holds them (JSON), for the lint worker; null as above
+  const raw = (name) => { const top = tops.get(name); return top === undefined || top.stamp !== ss_memoStamp() ? null : top.entries; };
+  return Object.assign((name) => {
     const top = tops.get(name);
     if (top === undefined || top.stamp !== ss_memoStamp()) return null;
     if (!parsed.has(name)) {
@@ -232,7 +236,7 @@ ss_memoStore = {
       parsed.set(name, m);
     }
     return parsed.get(name);
-  };
+  }, { raw });
 }
 // %%
 ss_memoFile = (name) => `memo-${name.replace(/^@tomlarkworthy\//, "").replace(/[^\w.-]/g, "_")}.json.gz`   // build.ts memoFileName
@@ -317,6 +321,234 @@ ss_outside = (module) => {
     names.set(name, view || !!names.get(name));
   }
   return [...names].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, view]) => (view ? { name, view } : { name }));
+}
+// %%
+ss_lintCore = function lintCore(S, memoFor, q) {
+  // The part of ss_language's check that reads no runtime state: the checks of the module as edited and as stored,
+  // the compile of the edited cell and the problems on its lines. It takes only its arguments, so the lint worker
+  // runs the same text (ss_lintWorker): S, the checker's functions; memoFor(which, texts), the memo of the check
+  // "after" (as edited) or "before" (as stored); q, ss_language's prep. The problems of names already in the module
+  // (duplicate-cell) need the runtime and are added by finish.
+  const texts = q.before.slice();
+  let at = q.index;
+  if (at < 0) { texts.push(q.source); at = texts.length - 1; } else texts[at] = q.source;
+  // an edit that takes the name of another cell goes after the other cells, so the checker sees it as the later declaration
+  if (q.takesCell && at !== texts.length - 1) { texts.splice(at, 1); texts.push(q.source); at = texts.length - 1; }
+  let after = null, checkError = null;
+  try { after = S.checkCells(texts, true, q.outside, memoFor("after", texts)).result; } catch (e) { checkError = e; }
+  if (!after) return { early: true, problems: [{ line: 1, rule: "check", msg: `${checkError.message}; a cell that does not parse is stored only when it starts with const, let or function <name>` }] };
+  let ctx = { ...S.contextFromCheck(after), inputs: S.inputsIn(q.inputsRuntime), module: q.moduleName }, hint = q.hint, defs;
+  if (q.takesCell && S.isDuplicateKey(after.cells.at(-1)?.name)) hint = after.cells.at(-1).name;
+  if (q.takesOther) {
+    hint = q.otherHint;
+    ctx = { ...ctx, why: new Map([...(ctx.why ?? []), [hint, [`[duplicate-cell] ${q.named} is already defined in this module, in another language`]]]) };
+  }
+  try { defs = S.compileCell(q.source, true, ctx, hint); }
+  catch (e) { return { early: true, problems: [{ line: e.loc?.line ?? 1, rule: "compile", msg: e.message }] }; }
+  const key = S.keyOfVariable(defs.at(-1).name);
+  const problems = [];
+  const start = texts.slice(0, at).reduce((n, t) => n + t.split("\n").length + 1, 0);
+  const end = start + q.source.split("\n").length;
+  const rel = (e) => ({ ...e, line: Math.max(1, e.line - start) });
+  const parseMsg = after.unparsed?.get(key);
+  if (parseMsg !== undefined) problems.push({ line: Number(/\((\d+):\d+\)/.exec(parseMsg)?.[1] ?? 1), rule: "parse", msg: parseMsg });
+  for (const e of after.module) if (e.line > start && e.line <= end) problems.push(rel(e));
+  const mine = parseMsg === undefined ? after.cells.find((c) => c.name === key) : null;
+  if (q.takesOther) problems.push({ line: 1, rule: "duplicate-cell", msg: `${q.named} is already defined in this module, in another language` });
+  if (mine) {
+    for (const e of mine.errors) problems.push(rel(e));
+    for (const u of mine.unsupported) problems.push({ ...rel(u), rule: "unsupported" });
+  }
+  const statesAfter = S.cellStates(after);
+  let statesBefore = new Map();
+  try { statesBefore = S.cellStates(S.checkCells(q.before, true, q.outside, memoFor("before", q.before)).result); } catch {}
+  const state = statesAfter.get(key) ?? { state: "rejected", why: [], blockedBy: [] };
+  if (state.state === "blocked") problems.push({ line: 1, rule: "blocked", msg: `blocked by ${state.blockedBy.join(", ")}: it does not run until ${state.blockedBy.length > 1 ? "they are" : "that is"} ok` });
+  // what storing the edit does to the other cells: ok before and rejected or blocked after, or not ok before and ok after
+  const plural = (n) => `${n} cell${n === 1 ? "" : "s"}`;
+  const was = (n, f) => statesBefore.has(n) && f(statesBefore.get(n).state);
+  const breaks = [...statesAfter].filter(([n, x]) => x.state === "rejected" && was(n, (s) => s === "ok")).map(([n]) => n);
+  const blocks = [...statesAfter].filter(([n, x]) => x.state === "blocked" && was(n, (s) => s === "ok")).map(([n]) => n);
+  const repairs = [...statesAfter].filter(([n, x]) => x.state === "ok" && was(n, (s) => s !== "ok")).map(([n]) => n);
+  const parts = [];
+  if (breaks.length) parts.push(`breaks ${plural(breaks.length)}: ${breaks.join(", ")}`);
+  if (blocks.length) parts.push(`blocks ${plural(blocks.length)}: ${blocks.join(", ")}`);
+  if (repairs.length) parts.push(`repairs ${plural(repairs.length)}: ${repairs.join(", ")}`);
+  const effect = parts.length ? `applying this ${parts.join("; ")}` : "";
+  return { early: false, problems, effect, statesBefore, statesAfter, defs, defNames: defs.map((d) => d.name), key, texts, ctx, hint, state: state.state,
+    status: mine?.status ?? (parseMsg !== undefined ? "rejected" : null), type: mine?.value ?? null };
+}
+// %%
+ss_lintWorker = {
+  // The editor's lint check in a worker, so a key never waits on it. Started on the first lint (an editor opened);
+  // a classic blob worker, as soundscript-workers' pool (a module worker does not start on file://). It takes the
+  // checker as the runtime holds it: the definitions of every variable the checker's functions take, from the
+  // checker and runtime modules, evaluated there in the same order; the parser from the checker's attachment; and
+  // ss_lintCore's text. Its memo is its own: a module's stored entries (ss_memoStore.raw) when it first checks that
+  // module, then the entries its checks make; none go back (the page's memo is made by apply, on this thread).
+  // check(variables, q): the result of ss_lintCore without defs, ctx and the types, or null when a newer request of
+  // the same editor (its variables array) came before the reply, or false when the worker cannot be used (the caller
+  // checks on this thread). Made again when the checker changes (ss_memoStamp).
+  const ROOTS = ["checkCells", "contextFromCheck", "inputsIn", "isDuplicateKey", "compileCell", "keyOfVariable", "cellStates"];
+  const stats = { starts: 0, failed: null, dropped: 0, replies: 0, bootMs: null, gatherMs: null, defs: 0, bytes: 0, lastHits: null, ms: [] };
+  const control = { off: false, breakInit: false };
+  const editors = new WeakMap();
+  let W = null, editorIds = 0;
+  const gather = () => {
+    const ids = new Map(), defs = [];
+    const visit = (v) => {
+      if (ids.has(v)) return ids.get(v);
+      if (v._module === ss_checkerModule && v._name === "parser_lib") { ids.set(v, "parser"); return "parser"; }
+      // a name the runtime takes from the page's globals is the worker's global of that name; the checker's
+      // FileAttachment (only the parser, which the worker is given, reads it) is none there
+      if (v._inputs.length === 0 && typeof v._name === "string" && v._value === globalThis[v._name]) { ids.set(v, `global:${v._name === "globalThis" ? "self" : v._name}`); return ids.get(v); }
+      if (v._inputs.length === 0 && v._name === "FileAttachment") { ids.set(v, "none"); return "none"; }
+      if ((v._module !== ss_checkerModule && v._module !== ss_runtimeModule) || typeof v._definition !== "function") throw new Error(`the lint worker cannot take ${v._name}`);
+      const inputs = v._inputs.map(visit);
+      ids.set(v, defs.length);
+      defs.push({ name: v._name, inputs, src: String(v._definition) });
+      return defs.length - 1;
+    };
+    const roots = Object.fromEntries(ROOTS.map((n) => [n, visit(ss_checkerModule._scope.get(n))]));
+    if (control.breakInit) defs.push({ name: "broken", inputs: [], src: "() => { throw new Error('a broken definition (test)'); }" });
+    return { defs, roots };
+  };
+  const parserText = async () => {
+    // read from the variable: module.value would define a variable in the checker module, which changes ss_memoStamp
+    const fa = ss_checkerModule._scope.get("FileAttachment")?._value;
+    if (typeof fa !== "function") throw new Error("the checker's FileAttachment has no value");
+    const stream = (await fa("acorn-typescript.js.gz").stream()).pipeThrough(new DecompressionStream("gzip"));
+    return await new Response(stream).text();
+  };
+  const fail = (w, why) => {
+    if (w.failed) return;
+    w.failed = why;
+    stats.failed = why;
+    for (const x of w.waiting.values()) x.resolve(false);
+    w.waiting.clear();
+    try { w.worker.terminate(); } catch {}
+  };
+  const start = () => {
+    const stamp = ss_memoStamp();
+    if (W && W.stamp !== stamp) { fail(W, "the checker changed"); W = null; }
+    if (W) return W.failed ? null : W;
+    stats.starts++;
+    stats.failed = null;
+    const t0 = performance.now();
+    const w = (W = { stamp, worker: null, failed: null, seq: 0, waiting: new Map(), modules: new Set(), sent: new Map() });
+    try {
+      const g = gather();
+      stats.gatherMs = performance.now() - t0;
+      stats.defs = g.defs.length;
+      const url = URL.createObjectURL(new Blob([`(${ss_lintWorkerMain})()`], { type: "text/javascript" }));
+      w.worker = new Worker(url);
+      URL.revokeObjectURL(url);
+      w.worker.onerror = (e) => fail(w, `worker error: ${e.message ?? "unknown"}`);
+      w.worker.onmessage = (e) => {
+        const m = e.data;
+        if (m.t === "ready") { stats.bootMs = performance.now() - t0; return; }
+        if (m.t === "failed") return fail(w, m.error);
+        const x = w.waiting.get(m.editor);
+        if (!x || x.seq !== m.seq) { stats.dropped++; return; }
+        w.waiting.delete(m.editor);
+        stats.replies++;
+        stats.lastHits = m.hits ?? null;
+        stats.ms.push(m.ms);
+        x.resolve(m.error ? false : m.r);
+      };
+      parserText().then((parser) => {
+        const init = { t: "init", defs: g.defs, roots: g.roots, parser, core: String(ss_lintCore) };
+        stats.bytes = parser.length + g.defs.reduce((n, d) => n + d.src.length, 0);
+        w.worker.postMessage(init);
+      }, (e) => fail(w, `the parser: ${e.message}`));
+    } catch (e) { fail(w, String(e.message ?? e)); return null; }
+    return w;
+  };
+  invalidation.then(() => { if (W) fail(W, "invalidated"); });
+  const check = (variables, q) => {
+    if (control.off) return Promise.resolve(false);
+    const w = start();
+    if (!w) return Promise.resolve(false);
+    if (!w.modules.has(q.moduleName)) {
+      w.modules.add(q.moduleName);
+      w.worker.postMessage({ t: "memo", module: q.moduleName, entries: ss_memoStore.raw(q.moduleName) });
+    }
+    let ed = editors.get(variables);
+    if (ed === undefined) editors.set(variables, (ed = ++editorIds));
+    const seq = ++w.seq;
+    const prev = w.waiting.get(ed);
+    if (prev) { stats.dropped++; prev.resolve(null); }
+    // the stored texts go only when they are not the ones sent last for the module
+    const last = w.sent.get(q.moduleName), same = !!last && last.length === q.before.length && last.every((t, i) => t === q.before[i]);
+    w.sent.set(q.moduleName, q.before);
+    const p = new Promise((resolve) => w.waiting.set(ed, { seq, resolve }));
+    w.worker.postMessage({ t: "check", editor: ed, seq, module: q.moduleName, q: same ? { ...q, before: null } : q });
+    return p;
+  };
+  return { check, stats, control, usable: () => !control.off && !(W && W.failed && W.stamp === ss_memoStamp()), restart: () => { if (W) fail(W, "restarted"); W = null; } };
+}
+// %%
+ss_lintWorkerMain = function lintWorkerMain() {
+  // the lint worker's script (ss_lintWorker); it is this function's text, so it takes nothing from the page
+  let S = null, core = null;
+  const memos = new Map(), lastBefore = new Map(), pending = new Map();
+  const dec = (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
+  const memoOf = (module) => { let m = memos.get(module); if (!m) memos.set(module, (m = new Map())); return m; };
+  // one request at a time, the newest of each editor: the next runs after the messages already queued are read
+  const tick = new MessageChannel();
+  let ticking = false;
+  const next = () => { if (!ticking && pending.size) { ticking = true; tick.port2.postMessage(0); } };
+  tick.port1.onmessage = () => {
+    ticking = false;
+    const [ed, m] = pending.entries().next().value;
+    pending.delete(ed);
+    run(m);
+    next();
+  };
+  const run = (m) => {
+    const q = m.q.before === null ? { ...m.q, before: lastBefore.get(m.module) } : m.q;
+    lastBefore.set(m.module, q.before);
+    const mm = memoOf(m.module);
+    let found = 0, hits = 0;
+    const kept = new Set();
+    const memoFor = () => ({
+      find: (n) => { const e = mm.get(n) ?? null; if (e) { found++; kept.add(e.own); } return e; },
+      keep: (entries) => { for (const [n, e] of entries) { if (kept.has(e.own)) hits++; mm.set(n, e); } }
+    });
+    try {
+      const t0 = performance.now(), r = core(S, memoFor, q);
+      self.postMessage({ t: "result", editor: m.editor, seq: m.seq, hits: { hits, found, primed: mm.size }, ms: performance.now() - t0, r: { early: r.early, problems: r.problems, effect: r.effect, key: r.key, defNames: r.defNames, state: r.state, status: r.status } });
+    } catch (e) { self.postMessage({ t: "result", editor: m.editor, seq: m.seq, error: String(e?.stack ?? e) }); }
+  };
+  self.onmessage = async (e) => {
+    const m = e.data;
+    if (m.t === "check") { pending.set(m.editor, m); if (S) next(); return; }
+    if (m.t === "memo") {
+      if (typeof m.entries === "string") { const mm = memoOf(m.module); for (const [k, v] of JSON.parse(m.entries, dec)) if (!mm.has(k)) mm.set(k, v); }
+      return;
+    }
+    if (m.t !== "init") return;
+    try {
+      const url = URL.createObjectURL(new Blob([m.parser], { type: "text/javascript" }));
+      // the page's loader writes each import(...) of a module's text as importShim(...), which a worker has not; the
+      // worker's own import is made from a string, which the loader leaves as it is
+      const load = new Function("u", ["return im", "port(u)"].join(""));
+      const parser = await load(url);
+      URL.revokeObjectURL(url);
+      const vals = [];
+      for (const d of m.defs) {
+        let v;
+        const arg = (i) => (i === "parser" ? parser : i === "none" ? undefined : typeof i === "string" ? self[i.slice(7)] : vals[i]);
+        try { v = (0, eval)(`(${d.src})`)(...d.inputs.map(arg)); } catch (err) { throw new Error(`${d.name}: ${err?.message ?? err} in ${d.src.slice(0, 120)}`); }
+        if (v && typeof v.then === "function") v = await v;
+        vals.push(v);
+      }
+      S = Object.fromEntries(Object.entries(m.roots).map(([n, i]) => [n, vals[i]]));
+      core = (0, eval)(`(${m.core})`);
+      self.postMessage({ t: "ready" });
+      next();
+    } catch (err) { self.postMessage({ t: "failed", error: String(err?.stack ?? err) }); }
+  };
 }
 // %%
 ss_check = (module, wrapMemo = (m) => m) => {
@@ -472,66 +704,55 @@ ss_language = {
     return variables[OVERLAY];
   };
 
+  // what check reads of the runtime before the checks: the module, its stored texts, where the edit goes and the names
+  // it may take (ss_lintCore's q)
+  const prep = (source, variables = [], cell) => {
+    const module = moduleOf(variables, cell);
+    const cells = ss_moduleCells(module);
+    const oldKey = ownKey(variables);
+    // an edit that takes the name of another cell is stored as "<name> (2)" and rejected
+    const named = soundscript.declaredName(source);
+    const takesCell = !!named && named !== oldKey && cells.some((c) => c.key === named);
+    const there0 = named && named !== oldKey ? module?._scope?.get(named) : null;
+    const takesOther = !takesCell && !!there0 && !isSs(there0) && !variables.includes(there0);
+    let otherHint = null;
+    if (takesOther) {
+      let k = 2;
+      while (module._scope.has(soundscript.variableName(`${named} (${k})`))) k++;
+      otherHint = `${named} (${k})`;
+    }
+    const outside = module ? ss_outside(module).filter((o) => !(takesOther && o.name === named)) : null;
+    const q = { source, before: cells.map((c) => c.text), index: cells.findIndex((c) => c.key === oldKey), takesCell, takesOther, named, hint: oldKey, otherHint, outside,
+      inputsRuntime: !!module && module === ss_runtimeModule, moduleName: ss_moduleName(module) };
+    return { module, oldKey, q };
+  };
+  const memoOn = (P, variables) => (which, texts) => ss_memo(P.module, texts, which === "after" ? overlayOf(variables) : null);
+  // ss_lintCore's result with the problems of the names the edit would define that the module has already
+  const finish = (P, C, variables) => {
+    if (C.early) return { ok: false, store: false, problems: C.problems };
+    const own = new Set([...variables, ...(P.oldKey ? family(P.module, P.oldKey) : [])]);
+    const dups = [];
+    let store = true;
+    for (const n of C.defNames) {
+      const there = P.module?._scope?.get(n);
+      if (there && !own.has(there)) { store = false; dups.push({ line: 1, rule: "duplicate-cell", msg: `${n} is already defined in this module, so this edit is not stored` }); }
+    }
+    const problems = [...dups, ...C.problems];
+    return { ...C, ok: problems.length === 0 && C.state === "ok", store, problems };
+  };
   // {ok (the edited cell checks), store (Shift-Enter stores it), problems: [{line, rule, msg}] with lines
   // relative to source, effect, defs, texts, state}. Every edit is stored except one that names no cell;
   // one that takes the name of another cell is stored as "<name> (2)" and rejected.
   const check = (source, variables = [], cell) => {
-    const module = moduleOf(variables, cell);
-    const cells = ss_moduleCells(module);
-    const texts = cells.map((c) => c.text);
-    const oldKey = ownKey(variables);
-    let at = cells.findIndex((c) => c.key === oldKey);
-    if (at < 0) { texts.push(source); at = texts.length - 1; } else texts[at] = source;
-    // an edit that takes the name of another cell is stored as "<name> (2)" and rejected; it goes after
-    // the other cells, so the checker sees it as the later declaration
-    const named = soundscript.declaredName(source);
-    const takesCell = !!named && named !== oldKey && cells.some((c) => c.key === named);
-    if (takesCell && at !== texts.length - 1) { texts.splice(at, 1); texts.push(source); at = texts.length - 1; }
-    const there0 = named && named !== oldKey ? module?._scope?.get(named) : null;
-    const takesOther = !takesCell && !!there0 && !isSs(there0) && !variables.includes(there0);
-    // one check of the module as edited gives the verdicts, the compile context and the cell facts
-    let after = null, checkError = null;
-    const outside = module ? ss_outside(module).filter((o) => !(takesOther && o.name === named)) : null;
-    try { after = soundscript.checkCells(texts, true, outside, ss_memo(module, texts, overlayOf(variables))).result; } catch (e) { checkError = e; }
-    if (!after) return { ok: false, store: false, problems: [{ line: 1, rule: "check", msg: `${checkError.message}; a cell that does not parse is stored only when it starts with const, let or function <name>` }] };
-    let defs, ctx = { ...soundscript.contextFromCheck(after), inputs: soundscript.inputsIn(!!module && module === ss_runtimeModule), module: ss_moduleName(module) }, hint = oldKey;
-    if (takesCell && soundscript.isDuplicateKey(after.cells.at(-1)?.name)) hint = after.cells.at(-1).name;
-    if (takesOther) {
-      let k = 2;
-      while (module._scope.has(soundscript.variableName(`${named} (${k})`))) k++;
-      hint = `${named} (${k})`;
-      ctx = { ...ctx, why: new Map([...(ctx.why ?? []), [hint, [`[duplicate-cell] ${named} is already defined in this module, in another language`]]]) };
-    }
-    try { defs = soundscript.compileCell(source, tsx, ctx, hint); }
-    catch (e) { return { ok: false, store: false, problems: [{ line: e.loc?.line ?? 1, rule: "compile", msg: e.message }] }; }
-    const key = keyOf(defs.at(-1).name);
-    const own = new Set([...variables, ...(oldKey ? family(module, oldKey) : [])]);
-    const problems = [];
-    let store = true;
-    for (const d of defs) {
-      const there = module?._scope?.get(d.name);
-      if (there && !own.has(there)) { store = false; problems.push({ line: 1, rule: "duplicate-cell", msg: `${d.name} is already defined in this module, so this edit is not stored` }); }
-    }
-    const start = texts.slice(0, at).reduce((n, t) => n + t.split("\n").length + 1, 0);
-    const end = start + source.split("\n").length;
-    const rel = (e) => ({ ...e, line: Math.max(1, e.line - start) });
-    const parseMsg = after.unparsed?.get(key);
-    if (parseMsg !== undefined) problems.push({ line: Number(/\((\d+):\d+\)/.exec(parseMsg)?.[1] ?? 1), rule: "parse", msg: parseMsg });
-    for (const e of after.module) if (e.line > start && e.line <= end) problems.push(rel(e));
-    const mine = parseMsg === undefined ? after.cells.find((c) => c.name === key) : null;
-    if (takesOther) problems.push({ line: 1, rule: "duplicate-cell", msg: `${named} is already defined in this module, in another language` });
-    if (mine) {
-      for (const e of mine.errors) problems.push(rel(e));
-      for (const u of mine.unsupported) problems.push({ ...rel(u), rule: "unsupported" });
-    }
-    const statesAfter = soundscript.cellStates(after);
-    let statesBefore = new Map();
-    const before = cells.map((c) => c.text);
-    try { statesBefore = soundscript.cellStates(soundscript.checkCells(before, true, outside, ss_memo(module, before)).result); } catch {}
-    const state = statesAfter.get(key) ?? { state: "rejected", why: [], blockedBy: [] };
-    if (state.state === "blocked") problems.push({ line: 1, rule: "blocked", msg: `blocked by ${state.blockedBy.join(", ")}: it does not run until ${state.blockedBy.length > 1 ? "they are" : "that is"} ok` });
-    const effect = sayEffect(effectOf(statesBefore, statesAfter), false);
-    return { ok: problems.length === 0 && state.state === "ok", store, problems, effect, statesBefore, statesAfter, defs, key, texts, ctx, hint, state: state.state, status: mine?.status ?? (parseMsg !== undefined ? "rejected" : null), type: mine?.value ?? null };
+    const P = prep(source, variables, cell);
+    return finish(P, ss_lintCore(soundscript, memoOn(P, variables), P.q), variables);
+  };
+  // the same in the lint worker (ss_lintWorker): null when a newer request of this editor replaced it; on this thread
+  // when the worker cannot be used
+  const checkAsync = (source, variables = [], cell) => {
+    const P = prep(source, variables, cell);
+    if (!ss_lintWorker.usable()) return Promise.resolve(finish(P, ss_lintCore(soundscript, memoOn(P, variables), P.q), variables));
+    return ss_lintWorker.check(variables, P.q).then((C) => (C === null ? null : finish(P, C === false ? ss_lintCore(soundscript, memoOn(P, variables), P.q) : C, variables)));
   };
 
   // the annotation the current value of a cell in another language suggests; the value is read, never computed
@@ -552,10 +773,10 @@ ss_language = {
     }
     return { name, ann };
   };
-  const lint = (source, variables = [], cell) => {
+  // the diagnostics of a check's result r (of source)
+  const diagsOf = (source, variables, cell, r) => {
     const starts = [0];
     for (let i = 0; i < source.length; i++) if (source[i] === "\n") starts.push(i + 1);
-    const r = check(source, variables, cell);
     const module = moduleOf(variables, cell);
     const diags = r.problems.map((p) => {
       const l = Math.min(Math.max(p.line, 1), starts.length) - 1;
@@ -585,6 +806,14 @@ ss_language = {
       diags.push({ from, to, severity: "hint", message: "export is not needed", actions: [{ name: "Remove export", apply: (view, f, t) => view.dispatch({ changes: { from: f, to: t } }) }] });
     }
     return diags;
+  };
+  // in the lint worker when it can be used (a Promise; a request a newer one of the editor replaced never settles,
+  // and the editor drops it), else on this thread; __ssLintDone, when a page sets it, is told when they are ready
+  const lint = (source, variables = [], cell) => {
+    const t0 = performance.now();
+    const ready = (d, where) => { globalThis.__ssLintDone?.({ where, ms: performance.now() - t0, at: performance.now() }); return d; };
+    if (!ss_lintWorker.usable()) return ready(diagsOf(source, variables, cell, check(source, variables, cell)), "main");
+    return checkAsync(source, variables, cell).then((r) => (r === null ? new Promise(() => {}) : ready(diagsOf(source, variables, cell, r), ss_lintWorker.usable() ? "worker" : "main")));
   };
 
   // Replaces the variables in old with defs; new variables go after anchor.
@@ -917,6 +1146,7 @@ ss_language = {
     fromBuiltin,
     decompile,
     check,
+    checkAsync,
     lint,
     complete,
     header,
@@ -1069,7 +1299,7 @@ test_ss_wrong_type_is_stored_and_rejected = {
     if (source === original) throw new Error("bump has no tally: State<number> parameter to change");
     const r = ss_language.check(source, [inst._scope.get("bump")]);
     if (r.ok || !r.store || !r.problems.some((p) => p.rule === "inject-state")) throw new Error(`check: ${JSON.stringify(r.problems)}`);
-    const lint = ss_language.lint(source, [inst._scope.get("bump")]);
+    const lint = await ss_language.lint(source, [inst._scope.get("bump")]);
     if (!lint.some((d) => d.severity === "error")) throw new Error(`lint: ${JSON.stringify(lint)}`);
     const stored = await ss_language.apply(source, [inst._scope.get("bump")]);
     if (stored !== source) throw new Error(`stored ${JSON.stringify(stored)}`);

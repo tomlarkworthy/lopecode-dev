@@ -6,7 +6,7 @@
 // longest task; the longest animation-frame gap. Long tasks, not frame gaps, measure the blocked time: on this
 // machine a headless Chromium gives a near-empty page frames of about 100 ms (see "frame floor"), so a frame gap
 // does not show the page's own work. WebKit has no long-task entries; there the frame gaps are used.
-// Usage: bun responsive.ts [chromium|webkit ...] [--page file] [--out file]
+// Usage: bun responsive.ts [chromium|webkit ...] [--page file] [--out file] [--throttle n]
 import { chromium, webkit, type Page } from "/Users/tom.larkworthy/dev/lopecode-dev/node_modules/playwright/index.mjs";
 import { writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -21,9 +21,17 @@ const LAYOUT = `#view=R100(S50(${TUT}),S25(${CK}),S25(@tomlarkworthy/claude-code
 const SPEC_LAYOUT = `#view=R100(S50(${SPEC}),S50(${CK}))`;
 const CELLS = [["tutorial cell", TUT, "width"], ["checker value cell", CK, "lineIn"], ["checker type cell", CK, "$ss$type$Flags"]] as const;
 const TYPED = "//abcdefgh";
+// a key's result: the text has the key and the lint diagnostics made after the key are ready (core.ojs lint tells
+// __ssLintDone), so a key's latency is the time from the key to its diagnostics
+// A page without the lint hook (before the lint worker) checks on the main thread: there the key's diagnostics are
+// ready when the last long task after the key ends (diag below), and the key's result is the text only
+const LINTED = "(window.__R.lintHook === false || window.__R.lint.some((x) => x.at >= window.__R.input))";
+// --throttle n: the CPU slowed n times (CDP Emulation.setCPUThrottlingRate) from the first gesture after the load
+const THROTTLE = Number(arg("--throttle") ?? 1);
 
 // in the page: every animation frame's time, and a result condition tested once per frame
-const RECORDER = `(() => { const w = window; if (w.__R) return; const R = w.__R = { frames: [], tasks: null, input: null, cond: null, hit: null };
+const RECORDER = `(() => { const w = window; if (w.__R) return; const R = w.__R = { frames: [], tasks: null, input: null, cond: null, hit: null, lint: [] };
+  w.__ssLintDone = (x) => R.lint.push(x);
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) R.tasks.push([e.startTime, e.duration]); }).observe({ type: "longtask", buffered: true }); R.tasks = []; } catch {}
   const tick = (t) => { const now = performance.now(); R.frames.push(now);
     if (R.cond) { let ok = false; try { ok = !!R.cond(); } catch (e) { R.err = String(e); } if (ok) { R.hit = now; R.cond = null; } }
@@ -68,9 +76,11 @@ async function run(browserName: "chromium" | "webkit") {
       await act();
       await page.waitForFunction(() => (window as any).__R.hit !== null, null, { timeout: 60000, polling: 50 }).catch(() => {});
       const settle = await quiet(page, cap);
-      const r = await page.evaluate(() => { const R = (window as any).__R; const e = R.err; R.err = undefined; return { input: R.input, hit: R.hit, err: e, frames: R.frames.slice(-20000), tasks: R.tasks, now: performance.now() }; });
+      const r = await page.evaluate(() => { const R = (window as any).__R; const e = R.err; R.err = undefined; return { input: R.input, hit: R.hit, err: e, frames: R.frames.slice(-20000), tasks: R.tasks, now: performance.now(), lint: R.lint.filter((x: any) => x.at >= (R.input ?? Infinity)).map((x: any) => x.at), hook: R.lintHook }; });
       const t0 = r.input !== null && r.input >= start - 1000 ? r.input : start;
-      const out = { gesture: name, latency: r.hit === null ? null : Math.round(r.hit - t0), ...blockedIn(r.frames, start, r.now, r.tasks), settle, ...(r.err ? { err: r.err.slice(0, 200) } : {}) };
+      const ends = (r.tasks ?? []).filter(([t]: number[]) => t >= t0).map(([t, d]: number[]) => t + d);
+      const diag = r.hook === false ? (ends.length ? Math.round(Math.max(...ends) - t0) : null) : r.lint.length ? Math.round(r.lint[0] - t0) : null;
+      const out = { gesture: name, latency: r.hit === null ? null : Math.round(r.hit - t0), diag, ...blockedIn(r.frames, start, r.now, r.tasks), settle, ...(r.err ? { err: r.err.slice(0, 200) } : {}) };
       return out;
     };
     const host = (page: Page, module: string, cell: string) => page.evaluate(([module, cell]) => {
@@ -121,7 +131,7 @@ async function run(browserName: "chromium" | "webkit") {
       await page.keyboard.press("End");
       const len0 = await page.evaluate(docLen(cell));
       const keys: any[] = [];
-      for (let i = 0; i < TYPED.length; i++) keys.push(await gesture(page, "key", `() => ${docLen(cell)} === ${len0 + i + 1}`, () => page.keyboard.press(TYPED[i]!), 10000));
+      for (let i = 0; i < TYPED.length; i++) keys.push(await gesture(page, "key", `() => ${docLen(cell)} === ${len0 + i + 1} && ${LINTED}`, () => page.keyboard.press(TYPED[i]!), 10000));
       row(summarise(`type 10 keys: ${label}`, keys));
       if (apply) {
         const cur = `String(window.__rv[${JSON.stringify(cell)}]._module._scope.get(${JSON.stringify(cell)})?._definition)`;
@@ -129,13 +139,14 @@ async function run(browserName: "chromium" | "webkit") {
         row({ ...(await gesture(page, `apply (Shift-Enter): ${label}`, `() => ${cur} !== ${JSON.stringify(def0)}`, () => page.keyboard.press("Shift+Enter"))) });
       }
       const dels: any[] = [];
-      for (let i = 0; i < TYPED.length; i++) dels.push(await gesture(page, "key", `() => ${docLen(cell)} === ${len0 + TYPED.length - i - 1}`, () => page.keyboard.press("Backspace"), 10000));
+      for (let i = 0; i < TYPED.length; i++) dels.push(await gesture(page, "key", `() => ${docLen(cell)} === ${len0 + TYPED.length - i - 1} && ${LINTED}`, () => page.keyboard.press("Backspace"), 10000));
       row(summarise(`delete 10 keys: ${label}`, dels));
       if (apply) row({ ...(await gesture(page, `apply again (restore): ${label}`, `() => true`, () => page.keyboard.press("Shift+Enter"))) });
     };
     const summarise = (name: string, ks: any[]) => {
       const lat = ks.map((k) => k.latency ?? Infinity).sort((a, b) => a - b);
-      return { gesture: name, latency: lat[lat.length >> 1], latencyMax: lat.at(-1), misses: ks.filter((k) => k.latency === null).length, err: ks.find((k) => k.err)?.err, blocked: ks.reduce((s, k) => s + k.blocked, 0), longest: Math.max(...ks.map((k) => k.longest)), settle: ks.reduce((s, k) => s + k.settle, 0) };
+      const dg = ks.map((k) => k.diag ?? Infinity).sort((a, b) => a - b);
+      return { gesture: name, latency: lat[lat.length >> 1], latencyMax: lat.at(-1), diag: dg[dg.length >> 1], diagMax: dg.at(-1), misses: ks.filter((k) => k.latency === null).length, err: ks.find((k) => k.err)?.err, blocked: ks.reduce((s, k) => s + k.blocked, 0), longest: Math.max(...ks.map((k) => k.longest)), settle: ks.reduce((s, k) => s + k.settle, 0) };
     };
 
     // load, first interactive, idle
@@ -146,6 +157,7 @@ async function run(browserName: "chromium" | "webkit") {
     const page = await open(LAYOUT);
     await page.waitForFunction(() => { const V = [...(window as any).__ojs_runtime?._variables ?? []]; const ed = V.find((v: any) => v._name === "editors" && v._value instanceof Map)?._value;
       return !!ed && [...ed.values()].some((h: any) => h.isConnected && h.querySelector(".hotbar")) && V.some((v: any) => v._name === "ss_language" && v._value?.apply); }, null, { timeout: 240000, polling: 100 });
+    await page.evaluate(() => { (window as any).__R.lintHook = [...(window as any).__ojs_runtime._variables].some((v: any) => v._name === "ss_lintWorker"); });
     const interactive = Math.round(await page.evaluate(() => performance.now()));
     const idle = await page.evaluate(async () => { const t = performance.now(); await new Promise((r) => setTimeout(r, 30000)); return [t, performance.now()]; });
     const { frames: fr, tasks: tk } = await page.evaluate(() => ({ frames: (window as any).__R.frames, tasks: (window as any).__R.tasks }));
@@ -165,7 +177,11 @@ async function run(browserName: "chromium" | "webkit") {
       row(summarise(`scroll pane ${i + 1} to the bottom (${steps.length} wheel steps; ${p.name})`, steps));
       await page.evaluate((i) => { document.querySelectorAll(".lp2-pane")[i]!.scrollTop = 0; }, i);
     }
+    if (THROTTLE > 1) { const cdp = await page.context().newCDPSession(page); await cdp.send("Emulation.setCPUThrottlingRate", { rate: THROTTLE }); row({ gesture: `CPU throttled ${THROTTLE}x from here` }); }
     if (on("edit")) for (const [label, module, cell] of CELLS) await editing(page, label, module, cell, label === "tutorial cell");
+    // a page before the lint worker has none
+    if (on("edit") && (await page.evaluate(() => (window as any).__R.lintHook))) row({ gesture: "lint worker", ...(await page.evaluate(async () => { const s = (await (window as any).__ojs_runtime.mains.get("@tomlarkworthy/soundscript").value("ss_lintWorker")).stats;
+      const ms = [...s.ms].sort((a: number, b: number) => a - b); return { starts: s.starts, failed: s.failed, replies: s.replies, dropped: s.dropped, bootMs: Math.round(s.bootMs ?? -1), firstMs: Math.round(s.ms[0] ?? -1), medianMs: Math.round(ms[ms.length >> 1] ?? -1) }; })) });
     // the language picker on the tutorial cell, both ways
     const sel = `[data-r="width"] select.e5-cell-language`;
     if (on("edit")) for (const to of ["ojs", "ss"]) {

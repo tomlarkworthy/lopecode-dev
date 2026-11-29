@@ -1476,7 +1476,9 @@ const _125gzhe = function _editor_manager(editedCell,globalThis,codemirror,liter
     if (unloaded && !lang) return [{ from: 0, to: head, severity: 'error', message: `This is a "${unloaded}" cell and that language is not loaded yet, so its typed source is not shown and Shift-Enter does not save it.` }];
     if (!lang?.lint) return lintSource(view);
     try {
-      return lang.lint(view.state.doc.toString(), editedCell.variables, editedCell) ?? [];
+      // a language may answer with a Promise (SoundScript's lint worker); its failure is shown as a throw is
+      const r = lang.lint(view.state.doc.toString(), editedCell.variables, editedCell) ?? [];
+      return typeof r?.then === "function" ? r.then((d) => d ?? [], (e) => [{ from: 0, to: Math.min(1, view.state.doc.length), severity: 'error', message: String(e?.message ?? e) }]) : r;
     } catch (e) {
       return [{ from: 0, to: Math.min(1, view.state.doc.length), severity: 'error', message: String(e?.message ?? e) }];
     }

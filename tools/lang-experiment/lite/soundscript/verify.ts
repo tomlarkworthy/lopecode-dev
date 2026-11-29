@@ -477,7 +477,11 @@ async function speed() {
     // computations of the page's SoundScript variables: the runtime's count of each variable's runs
     const computed = () => [...rt._variables].reduce((n: number, x: any) => n + (typeof x._definition === "function" && ss.langOf(String(x._definition)) === "ss" ? x._version : 0), 0);
     const c0 = ss.checksRun(), e0 = computed();
+    // the check on this thread (the lint worker off): the worker's checks are counted in its own thread
+    const LW = core._scope.get("ss_lintWorker")._value;
+    LW.control.off = true;
     for (let i = 0; i < 30; i++) { const a = performance.now(); lang.lint(src.replace(/\d+/, String(600 + i)), [v]); t.push(performance.now() - a); }
+    LW.control.off = false;
     const checks = ss.checksRun() - c0, evals = computed() - e0;
     t.sort((x, y) => x - y);
     const cells = core._scope.get("ss_moduleCells")._value(tut).length;
@@ -806,6 +810,54 @@ async function memoPerModule(page: Page) {
     return { had: !!t0 && !!c0, inCall, tut: url(tut) !== t0, checker: url(H.checker) !== c0, saved };
   }, MEMO_HELPERS);
   report(r.had && !r.inCall && r.tut && !r.checker && r.saved?.modules === 1, `stored memo: saving the tutorial module writes its file after the call (in the call: ${r.inCall}; after: ${r.tut}) and leaves the checker's file (${r.checker ? "rewritten" : "unchanged"}): ${JSON.stringify(r.saved)}`);
+}
+// the lint worker (core.ojs ss_lintWorker): for a sequence of edits its result and diagnostics are this thread's; a
+// newer request of the same editor before the first reply wins; a worker that cannot start leaves the check here;
+// a fresh worker's first check of the checker takes every stored entry
+async function lintWorker(page: Page) {
+  const r = await page.evaluate(async (src) => {
+    await (0, eval)(src);
+    const H = (window as any).__MH, rt = (window as any).__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
+    const LW = await core.value("ss_lintWorker"), lang = H.lang;
+    const tut = rt.mains.get("@tomlarkworthy/soundscript-tutorial");
+    const of = (mod: any, key: string) => { const v = H.varOf(mod, key); return { v, src: H.ss.decompileVariable(String(v._definition)) }; };
+    const pick = (x: any) => JSON.stringify(x && { problems: x.problems, effect: x.effect, key: x.key, ok: x.ok, store: x.store, state: x.state });
+    LW.restart();
+    const L = of(H.checker, "lineIn"), F = of(H.checker, "type Flags"), Wd = of(tut, "width");
+    const edits: [string, any, string][] = [["body", L.v, L.src + " "], ["type", F.v, F.src.replace("{ ", "{ extra?: boolean; ")],
+      ["rejects", Wd.v, "const width = () => missing_name_xyz;"], ["repairs", Wd.v, Wd.src], ["tutorial", Wd.v, Wd.src + " "]];
+    const rows: any[] = [];
+    let first = null;
+    for (const [what, v, text] of edits) {
+      const main = lang.check(text, [v]);
+      const w = await lang.checkAsync(text, [v]);
+      if (first === null) first = { ...LW.stats.lastHits };
+      LW.control.off = true;
+      const dm = JSON.stringify(await lang.lint(text, [v]));
+      LW.control.off = false;
+      const dw = JSON.stringify(await lang.lint(text, [v]));
+      rows.push({ what, same: pick(main) === pick(w), diags: dm === dw, ok: main.ok, problems: main.problems.length, effect: main.effect !== "" });
+    }
+    // two requests of one editor before the first reply: the first gives null, the second this thread's result
+    const d0 = LW.stats.dropped;
+    // one editor is one variables array
+    const vs = [L.v], a = lang.checkAsync(L.src + "  ", vs), b = lang.checkAsync(L.src + "   ", vs);
+    const ra = await a, rb = await b;
+    const stale = { first: ra, second: pick(rb) === pick(lang.check(L.src + "   ", [L.v])), dropped: LW.stats.dropped - d0 };
+    // a worker whose start fails (a definition that throws): the check is made here, the same result
+    LW.control.breakInit = true; LW.restart();
+    const fb = await lang.checkAsync(L.src + " ", [L.v]);
+    const fallback = { same: pick(fb) === pick(lang.check(L.src + " ", [L.v])), failed: String(LW.stats.failed ?? "").slice(0, 80), usable: LW.usable() };
+    LW.control.breakInit = false; LW.restart();
+    const off = (() => { LW.control.off = true; const d = lang.lint(L.src, [L.v]); LW.control.off = false; return Array.isArray(d); })();
+    return { rows, first, stale, fallback, off };
+  }, MEMO_HELPERS);
+  for (const x of r.rows) report(x.same && x.diags, `lint worker: ${x.what} edit: the worker's result ${x.same ? "is" : "is NOT"} this thread's, its diagnostics ${x.diags ? "are" : "are NOT"} (ok ${x.ok}, ${x.problems} problems, effect ${x.effect})`);
+  report(r.rows.some((x) => !x.ok) && r.rows.some((x) => x.effect), `lint worker: the edits include a rejected cell and an effect on other cells`);
+  report(r.first?.primed > 0 && r.first.hits === r.first.found && r.first.found >= r.first.primed, `lint worker: a fresh worker's first request (two module checks, as edited and as stored) took ${r.first?.hits} of the ${r.first?.found} entries it found; ${r.first?.primed} were read from the memo file`);
+  report(r.stale.first === null && r.stale.second && r.stale.dropped >= 1, `lint worker: of two requests of one editor before a reply the first gives ${r.stale.first}, the second this thread's result: ${r.stale.second} (dropped ${r.stale.dropped})`);
+  report(r.fallback.same && r.fallback.failed.includes("broken") && !r.fallback.usable, `lint worker: a worker that fails to start (${r.fallback.failed.split("\n")[0]}) leaves the check on this thread, the same result: ${r.fallback.same}`);
+  report(r.off, `lint worker: with the worker off, lint gives its diagnostics at once (an array)`);
 }
 // a checker edit drops the stored memo (another stamp); the memo made after it is saved by an exporter-3 export, and
 // the reopened export's first check of the checker takes every entry from it
@@ -2589,6 +2641,7 @@ await pickRejected(file);
 await mandelZoom(A.page);
 await memoStored(A.page, "original");
 await memoPerModule(A.page);
+await lintWorker(A.page);
 await optionsSave(A.page);
 
 // --- 4: export, reopen, export again
