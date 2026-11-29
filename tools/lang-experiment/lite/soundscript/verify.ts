@@ -2738,9 +2738,10 @@ if (!uiOnly && !speedOnly && !process.argv.includes("--no-variant")) {
     const addon = blockFacts(blockContent(readFileSync(file, "utf8"), WORKERS) ?? "");
     const rt = blockFacts(blockContent(vhtml, "@tomlarkworthy/soundscript-runtime")!);
     const shared = rt.names.filter((n) => n !== null && addon.names.includes(n));
-    const made = await C.page.evaluate(() => (window as any).__workersMade);
-    report(!ids(vhtml).has(WORKERS) && addon.names.includes("ss_pool") && !shared.length && rt.newWorker === 0 && made === 0,
-      `core-only: no ${WORKERS} block (the full notebook's defines ${addon.names.filter((n) => n !== null).length} named variables), the runtime module defines none of them (${JSON.stringify(shared)}) and has ${rt.newWorker} new Worker, and the page constructed ${made} Workers after the core tests and the editor`);
+    // the core's own lint worker (core.ojs ss_lintWorker, one per start) is not the add-on's pool
+    const { made, lint } = await C.page.evaluate(async () => { const w = window as any; const LW = await w.__ojs_runtime.mains.get("@tomlarkworthy/soundscript").value("ss_lintWorker"); return { made: w.__workersMade, lint: LW.stats.starts }; });
+    report(!ids(vhtml).has(WORKERS) && addon.names.includes("ss_pool") && !shared.length && rt.newWorker === 0 && made === lint,
+      `core-only: no ${WORKERS} block (the full notebook's defines ${addon.names.filter((n) => n !== null).length} named variables), the runtime module defines none of them (${JSON.stringify(shared)}) and has ${rt.newWorker} new Worker, and the page constructed ${made} Workers after the core tests and the editor, all of them the lint worker's (${lint})`);
   }
   // the editor commands on a SoundScript cell with the language registered; guard_probe is made for it, and deleted by it
   await addCell(C.page, CORE, "doubled", "const guard_probe = (tally: number) => tally * 2;", true);
