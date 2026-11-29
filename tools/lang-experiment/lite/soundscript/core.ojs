@@ -94,7 +94,7 @@ ss_memoSave(module?)                   // writes a module's live memo into its a
 ss_source(module)                      // those cells' source, joined in runtime order
 ss_outside(module)                     // the module's cells in other languages: [{name, view?}]
 ss_check(module)                       // checkSources over ss_source(module), with ss_outside(module)
-ss_lintPort                            // the editor's lint check in a worker (soundscript.lintCore there); .check, .define, .warm, .stats, .control
+ss_lintPort                            // the editor's lint check, an apply's check and plan, a recompile's plan, in a worker; .check, .define, .warm, .stats, .control
 ss_roundtrip(module)                   // decompile and recompile every cell; throws on a difference
 ss_language                            // the object registered on cell_languages; .inspect draws a value;
                                        // .hosts(module), .toBuiltin(source, …), .fromBuiltin(source, …) serve the editor's language picker
@@ -334,7 +334,7 @@ ss_lintPort = {
   // changed another way (a deleted variable, undo), the stamp differs from the one the edits give, and the check
   // stays on this thread (check gives false). Started by warm() at idle after load, or by the first check.
   const RT = "@observablehq/runtime@6.0.0", CK = "@tomlarkworthy/soundscript-checker", RTM = "@tomlarkworthy/soundscript-runtime";
-  const stats = { starts: 0, failed: null, superseded: 0, resent: 0, replies: 0, bootMs: null, readyMs: null, bytes: 0, defines: 0, lastHits: null, ms: [] };
+  const stats = { starts: 0, failed: null, superseded: 0, resent: 0, queued: 0, replies: 0, bootMs: null, readyMs: null, bytes: 0, defines: 0, lastHits: null, ms: [] };
   const control = { off: false, breakInit: false };
   const log = [], watchers = new Map();
   let W = null, seq = 0, expected = ss_memoStamp();
@@ -342,8 +342,9 @@ ss_lintPort = {
     if (w.failed) return;
     w.failed = why;
     stats.failed = why;
-    for (const x of w.waiting.values()) x.resolve(false);
+    for (const x of [...w.waiting.values(), ...w.queue]) x.resolve(false);
     w.waiting.clear();
+    w.queue = [];
     try { w.worker.terminate(); } catch {}
   };
   const text = (id) => { const c = window.lopecode.contentSync(id); if (c.status !== 200) throw new Error(`${id}: ${c.status}`); return new TextDecoder().decode(c.bytes); };
@@ -352,7 +353,7 @@ ss_lintPort = {
     stats.starts++;
     stats.failed = null;
     const t0 = performance.now();
-    const w = (W = { worker: null, failed: null, waiting: new Map(), modules: new Set(), sent: null });
+    const w = (W = { worker: null, failed: null, waiting: new Map(), modules: new Set(), sent: null, busy: false, queue: [] });
     try {
       const url = URL.createObjectURL(new Blob([`(${ss_lintPortMain})()`], { type: "text/javascript" }));
       w.worker = new Worker(url);
@@ -364,18 +365,17 @@ ss_lintPort = {
         if (m.t === "failed") return fail(w, m.error);
         if (m.t === "computed") { stats.readyMs ??= performance.now() - t0; return; }
         if (m.t === "watched") { watchers.get(m.name)?.(m.value); return; }
-        // an older request of the same editor gives null; one of another editor is sent again
-        for (const [n, x] of w.waiting) if (n < m.seq) {
-          w.waiting.delete(n);
-          if (x.owner === w.waiting.get(m.seq)?.owner) { stats.superseded++; x.resolve(null); } else { stats.resent++; send(w, x); }
-        }
-        const resolve = w.waiting.get(m.seq)?.resolve;
-        if (!resolve) return;
+        // one request is computed at a time (a newer one sent while it computes would throw its work away); the next
+        // queued one goes when it replies. A reply whose editor has a newer request queued gives null
+        const x = w.waiting.get(m.seq);
+        if (!x) return;
         w.waiting.delete(m.seq);
+        w.busy = false;
         stats.replies++;
         stats.lastHits = m.hits ?? null;
         stats.ms.push(m.ms);
-        resolve(m.error ? false : m.r);
+        if (x.owner !== null && w.queue.some((y) => y.owner === x.owner)) { stats.superseded++; x.resolve(null); } else x.resolve(m.error ? false : m.r);
+        if (w.queue.length) post(w, w.queue.shift());
       };
       window.lopecode.dvfBytes(RT).then((rt) => {
         const parser = `${CK}/acorn-typescript.js.gz`;
@@ -393,7 +393,15 @@ ss_lintPort = {
   if (typeof globalThis.requestIdleCallback === "function") globalThis.requestIdleCallback(() => warm());
   // the checker as the edits since load made it; another change leaves the check on this thread
   const inStep = () => ss_memoStamp() === expected;
+  // a request waits while another computes; a newer request of the same editor replaces its queued one (null)
   const send = (w, x) => {
+    if (!w.busy) return post(w, x);
+    for (const y of w.queue.filter((y) => x.owner !== null && y.owner === x.owner)) { stats.superseded++; y.resolve(null); w.queue.splice(w.queue.indexOf(y), 1); }
+    stats.queued++;
+    w.queue.push(x);
+  };
+  const post = (w, x) => {
+    w.busy = true;
     // the stored texts go only when they are not the ones sent last
     const same = !!w.sent && w.sent.module === x.q.moduleName && w.sent.before.length === x.q.before.length && w.sent.before.every((t, i) => t === x.q.before[i]);
     w.sent = { module: x.q.moduleName, before: x.q.before };
@@ -437,7 +445,7 @@ ss_lintPortMain = function lintPortMain() {
   const load = new Function("u", ["return im", "port(u)"].join(""));
   const blobUrl = (s) => URL.createObjectURL(new Blob([s], { type: "text/javascript" }));
   const dec = (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
-  let runtime = null, mods = null, memos = null, last = 0, early = null, defineQueue = [], ready = false;
+  let runtime = null, mods = null, memos = null, last = 0, early = null, ready = false;
   const defineAll = (defs) => {
     // every definition is made before any is defined, then all are defined in one step: the Runtime computes after
     const made = defs.map((d) => ({ ...d, fn: (0, eval)(`(${d.definition})`) }));
@@ -494,14 +502,15 @@ ss_lintPortMain = function lintPortMain() {
     ready = true;
     self.postMessage({ t: "ready" });
   };
-  let booting = null;
+  let booting = null, held = [];
   self.onmessage = (e) => {
     const m = e.data;
-    if (m.t === "init") { booting = boot(m).then(() => { for (const d of defineQueue) defineAll(d); defineQueue = []; if (early) request(early); early = null; }, (err) => self.postMessage({ t: "failed", error: String(err?.stack ?? err) })); return; }
+    // what comes during the boot is applied after it in the order it came: a module's stored entries before the
+    // request that was sent after them (else the first check finds an empty memo and checks every cell)
+    if (m.t === "init") { booting = boot(m).then(() => { for (const x of held) self.onmessage({ data: x }); held = []; if (early) request(early); early = null; }, (err) => self.postMessage({ t: "failed", error: String(err?.stack ?? err) })); return; }
     if (!ready) {
       if (m.t === "check") early = m;
-      else if (m.t === "define") defineQueue.push(m.defs);
-      else if (m.t === "memo" || m.t === "watch") booting?.then(() => self.onmessage({ data: m }));
+      else held.push(m);
       return;
     }
     if (m.t === "define") defineAll(m.defs);
@@ -707,10 +716,11 @@ ss_language = {
   // {ok (the edited cell checks), store (Shift-Enter stores it), problems: [{line, rule, msg}] with lines
   // relative to source, effect, defs, texts, state}. Every edit is stored except one that names no cell;
   // one that takes the name of another cell is stored as "<name> (2)" and rejected.
-  const check = (source, variables = [], cell) => {
+  const checkWith = (source, variables = [], cell) => {
     const P = prep(source, variables, cell);
-    return finish(P, soundscript.lintCore(memoOn(P, variables), P.q), variables);
+    return { P, r: finish(P, soundscript.lintCore(memoOn(P, variables), P.q), variables) };
   };
+  const check = (source, variables = [], cell) => checkWith(source, variables, cell).r;
   // the same in the lint worker (ss_lintPort): null when a newer request replaced it; on this thread when the worker
   // cannot be used
   const checkAsync = (source, variables = [], cell) => {
@@ -841,12 +851,44 @@ ss_language = {
     return v && String(v._definition) === d.definition && JSON.stringify(v._inputs.map((i) => i._name)) === JSON.stringify(d.inputs);
   });
 
+  // the lint worker's reply to a request q is used only when it is for the texts and the checker this thread has when
+  // it comes: the request again (again()) gives the same q and the same keys, the checker's stamp is the same and no
+  // checker edit was sent to the worker in between; else null, and the work is done on this thread
+  const sameQ = (a, b) => Object.keys({ ...a, ...b }).every((k) => Array.isArray(a[k]) && Array.isArray(b[k])
+    ? a[k].length === b[k].length && a[k].every((x, i) => (k === "outside" ? JSON.stringify(x) === JSON.stringify(b[k][i]) : x === b[k][i])) : a[k] === b[k]);
+  const inWorker = async (q, again) => {
+    if (!ss_lintPort.usable()) return null;
+    const stamp = ss_memoStamp(), sent = ss_lintPort.stats.defines;
+    const C = await ss_lintPort.check(q, {});
+    if (!C || !ss_lintPort.usable() || ss_memoStamp() !== stamp || ss_lintPort.stats.defines !== sent || !sameQ(q, again())) return null;
+    return C;
+  };
+  // apply's check and the compile of every other cell in the worker: {r, plan}; null when the edit takes the name of a
+  // cell in another language (its compile context is not the module's) or the reply cannot be used
+  // a module of at least workerFrom cells is checked and compiled in the worker on apply, recompile and types; a smaller
+  // one on this thread, as before, so its apply does not wait on the worker (measured on this page: the tutorial, 47
+  // cells, applies in 33-60 ms here; the checker, 1,255 cells, takes about 2 s here and blocks for it)
+  const tuning = { workerFrom: 300 };
+  const big = (module) => !!module && ss_moduleCells(module).length >= tuning.workerFrom;
+  // where applies and recompiles were checked and compiled
+  const counts = { apply: { worker: 0, main: 0 }, recompile: { worker: 0, main: 0, skipped: 0 }, types: 0 };
+  const applyInWorker = async (source, variables, cell) => {
+    const P = prep(source, variables, cell), keys = () => ss_moduleCells(P.module).map((c) => c.key);
+    if (P.q.takesOther || !big(P.module)) return null;
+    const C = await inWorker({ ...P.q, keys: keys() }, () => ({ ...prep(source, variables, cell).q, keys: keys() }));
+    if (!C || (!C.early && !C.plan)) return null;
+    const states = (xs) => new Map(xs.map(([n, state]) => [n, { state }]));
+    const r = finish(P, C.early ? C : { ...C, statesBefore: states(C.statesBefore), statesAfter: states(C.statesAfter) }, variables);
+    return { P, r, plan: C.plan ?? null };
+  };
   // Stores the edit whatever its verdict (not stored, returning undefined: no cell name; another cell's
   // name is stored as "<name> (2)"). A cell the checker does not accept compiles to a definition that raises its messages.
   // Every other cell whose compiled form the edit changes is compiled again too: one that becomes, or
   // stops being, accepted; a generator that became, or stopped being, taken as Events.
   const applyNow = async (source, variables = [], cell) => {
-    const r = check(source, variables, cell);
+    const W = await applyInWorker(source, variables, cell);
+    counts.apply[W ? "worker" : "main"]++;
+    const { P, r } = W ?? checkWith(source, variables, cell), stamp = ss_memoStamp();
     if (!r.store) return undefined;
     const module = moduleOf(variables, cell);
     const oldKey = ownKey(variables);
@@ -854,12 +896,12 @@ ss_language = {
     const old = new Set([...variables.flatMap((v) => [v, ...(v._shadow?.values() ?? [])]), ...(oldKey ? family(module, oldKey) : [])]);
     const order = [...runtime._variables];
     const anchor = [...old].sort((a, b) => order.indexOf(a) - order.indexOf(b)).at(-1) ?? cell?.variables?.at(-1);
-    // every other cell whose compiled form the edit changes is compiled before anything is defined
-    const ctx = ss_context(r.texts, module);
+    // every other cell whose compiled form the edit changes is compiled before anything is defined (in the worker, W)
+    const ctx = W ? null : ss_context(r.texts, module);
     const plan = [];
-    for (const c of ss_moduleCells(module)) {
+    for (const [i, c] of ss_moduleCells(module).entries()) {
       if (c.key === r.key || c.key === oldKey) continue;
-      const defs = soundscript.compileCell(c.text, tsx, ctx, c.key);
+      const defs = W ? W.plan[i] : soundscript.compileCell(c.text, tsx, ctx, c.key);
       const fam = family(module, c.key);
       if (!same(fam, defs)) plan.push({ defs, fam });
     }
@@ -889,6 +931,14 @@ ss_language = {
     // a reused Kit head no longer has shadows; theirs were deleted with the rest of old
     for (const v of next) v._shadow?.clear?.();
     variables.splice(0, variables.length, ...next);
+    // the module is at the fixpoint a recompile would make when its texts are the ones the plan was made for
+    const q = P.q;
+    if (module && !q.takesOther && !q.takesCell && q.index >= 0 && r.key === oldKey) {
+      const want = q.before.slice();
+      want[q.index] = source;
+      const now = ss_moduleCells(module);
+      if (now.length === want.length && now.every((c, i) => c.text === want[i])) fixed.set(module, { defs: defsOf(module), outside: JSON.stringify(q.outside), stamp });
+    }
     const stored = await decompile(next);
     lastEffect.get(module).set(r.key, { text: stored, msg });
     return stored;
@@ -896,17 +946,36 @@ ss_language = {
   // test hook: set afterEditDefine to a module, and an apply there fails after defining the edited cell
   const faults = { afterEditDefine: null };
   // compiles again every cell of module (but skip) whose form the rest of the module changed
-  const recompileNow = async (module, skip) => {
-    const cells = ss_moduleCells(module);
-    const ctx = ss_context(cells.map((c) => c.text), module);
+  // the plan of a recompile in the worker (as inWorker): [defs or null per cell of ss_moduleCells(module)] or null
+  const recompileInWorker = (module, skip) => {
+    if (!big(module)) return Promise.resolve(null);
+    const q = () => { const cells = ss_moduleCells(module); return { whole: true, before: cells.map((c) => c.text), keys: cells.map((c) => c.key), skip: [skip ?? null],
+      outside: ss_outside(module), inputsRuntime: module === ss_runtimeModule, moduleName: ss_moduleName(module) }; };
+    return inWorker(q(), q).then((C) => C?.plan ?? null);
+  };
+  // per module, its definitions, cells in other languages and checker stamp when an apply or a recompile left it at
+  // the fixpoint of a recompile; a settle of the module as it was then compiles nothing
+  const fixed = new WeakMap();
+  const atFixpoint = (module) => {
+    const f = fixed.get(module), defs = defsOf(module);
+    return !!f && f.stamp === ss_memoStamp() && f.outside === JSON.stringify(ss_outside(module)) && f.defs.length === defs.length && f.defs.every((d, i) => d === defs[i]);
+  };
+  const recompileNow = async (module, skip, settling = false) => {
+    if (settling && !skip && atFixpoint(module)) { counts.recompile.skipped++; return 0; }
+    const W = await recompileInWorker(module, skip);
+    counts.recompile[W ? "worker" : "main"]++;
+    const cells = ss_moduleCells(module), stamp = ss_memoStamp(), outside = JSON.stringify(ss_outside(module));
+    const ctx = W ? null : ss_context(cells.map((c) => c.text), module);
     const batches = [];
-    for (const c of cells) {
+    for (const [i, c] of cells.entries()) {
       if (c.key === skip) continue;
-      const defs = soundscript.compileCell(c.text, tsx, ctx, c.key);
+      const defs = W ? W[i] : soundscript.compileCell(c.text, tsx, ctx, c.key);
       const fam = family(module, c.key);
       if (!same(fam, defs)) batches.push({ defs, old: new Set(fam), anchor: fam.at(-1) });
     }
     if (batches.length) await defineAll(module, batches);
+    const after = ss_moduleCells(module);
+    if (!skip && after.length === cells.length && after.every((c, i) => c.text === cells[i].text)) fixed.set(module, { defs: defsOf(module), outside, stamp });
     return batches.length;
   };
 
@@ -943,6 +1012,20 @@ ss_language = {
     const hit = typeCache.get(module);
     return hit && hit.defs.length === defs.length && hit.defs.every((d, i) => d === defs[i]) ? hit.types : null;
   };
+  // the types of a module's cells from a check in the lint worker, kept as typesOf keeps its own; false when the
+  // reply cannot be used (inWorker) or the definitions changed while it was made
+  const typesInWorker = async (module) => {
+    if (!big(module)) return false;
+    const defs = defsOf(module);
+    const q = () => { const cells = ss_moduleCells(module); return { whole: true, before: cells.map((c) => c.text), outside: ss_outside(module), inputsRuntime: module === ss_runtimeModule, moduleName: ss_moduleName(module) }; };
+    const C = await inWorker(q(), q);
+    const now = defsOf(module);
+    if (!C?.types || now.length !== defs.length || !now.every((d, i) => d === defs[i])) return false;
+    typeStats.set(ss_moduleName(module), { worker: true });
+    typeCache.set(module, { defs, types: new Map(C.types) });
+    counts.types++;
+    return true;
+  };
   const typesOf = (module) => {
     if (!module) return new Map();
     const defs = defsOf(module);
@@ -969,6 +1052,9 @@ ss_language = {
       const all = [...waiting];
       const [module, redraws] = all.find(([, r]) => [...r.keys()].some(inView)) ?? all[0];
       waiting.delete(module);
+      // the check is made in the lint worker when it can be (typesInWorker); else the first decompile of a module's
+      // cells (remembered per definition) is one task and its check the next
+      if (!cachedTypes(module, defsOf(module)) && !(await typesInWorker(module))) { ss_moduleCells(module); await frame(); }
       typesOf(module);
       tested.delete(module);
       let t0 = performance.now();
@@ -1105,7 +1191,7 @@ ss_language = {
   const settle = (module) => {
     if (pending.has(module)) return queue;
     pending.add(module);
-    return serial(() => { pending.delete(module); return recompileNow(module); });
+    return serial(() => { pending.delete(module); return recompileNow(module, undefined, true); });
   };
   return {
     id: "ss",
@@ -1124,6 +1210,9 @@ ss_language = {
     typeStats,
     apply,
     faults,
+    counts,
+    tuning,
+    typesInWorker,
     recompile,
     settle,
     highlight: (text) => ss_highlight(text),

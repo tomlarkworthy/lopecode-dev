@@ -84,6 +84,24 @@ export const lintCore = (memoFor: MemoFor, q: LintQ) => {
     status: mine?.status ?? (parseMsg !== undefined ? "rejected" : null), type: mine?.value ?? null };
 };
 
+// apply's plan (core.ojs ss_language): the compile of each cell of a module under ctx, null for a cell whose key is in
+// skip; keys[i] is the key of texts[i]
+export const lintPlan = (ctx: any, texts: string[], keys: string[], skip: (string | null)[]): (any[] | null)[] =>
+  texts.map((t, i) => (skip.includes(keys[i] ?? null) ? null : compileCell(t, true, ctx, keys[i] ?? null)));
+// one check of a module's cells (q.before): each cell's type, and with q.keys the plan of a recompile under the compile
+// context of that check (core.ojs ss_context), skipping the cells in q.skip
+export const lintWhole = (memoFor: MemoFor, q: any): any => {
+  const after = checkCells(q.before, true, q.outside, memoFor("before", q.before)).result;
+  const ctx = { ...contextFromCheck(after), inputs: inputsIn(q.inputsRuntime), module: q.moduleName };
+  return { types: after.cells.map((c: any) => [c.name, c.value ?? null]), plan: q.keys ? lintPlan(ctx, q.before, q.keys, q.skip) : null };
+};
+// what apply reads of lintCore's result r besides the lint's part: the definitions, the states before and after (as
+// [name, state] pairs) and the plan of the other cells; only when the edit does not take a name of another language
+export const lintApplyPart = (r: any, q: LintQ & { keys: string[] }): any => ({
+  defs: r.defs, statesBefore: [...r.statesBefore].map(([n, x]: [string, any]) => [n, x.state]), statesAfter: [...r.statesAfter].map(([n, x]: [string, any]) => [n, x.state]),
+  plan: lintPlan(r.ctx, q.before, q.keys, [r.key, q.hint]),
+});
+
 // --- the lint worker's cells: in the worker's copy of the checker, the page redefines lintRequest for each request
 // and observes lintReply. lintMemos is the worker's memo, per module, kept between requests (the stored entries of a
 // module are put in before its first request); unused on the page, where nothing observes these cells.
@@ -94,13 +112,16 @@ export const lintRun = (x: { seq: number; q: LintQ }) => {
   let mm = lintMemos.get(x.q.moduleName ?? "");
   if (!mm) lintMemos.set(x.q.moduleName ?? "", (mm = new Map()));
   const memo = mm, kept = new Set();
-  let found = 0, hits = 0;
+  let found = 0, hits = 0, checked = 0;
   const memoFor = () => ({
     find: (n: string) => { const e = memo.get(n) ?? null; if (e) { found++; kept.add(e.own); } return e; },
-    keep: (entries: Map<string, any>) => { for (const [n, e] of entries) { if (kept.has(e.own)) hits++; memo.set(n, e); } },
+    keep: (entries: Map<string, any>) => { for (const [n, e] of entries) { if (kept.has(e.own)) hits++; else checked++; memo.set(n, e); } },
   });
-  const t0 = performance.now(), r: any = lintCore(memoFor, x.q);
-  const out = { early: r.early, problems: r.problems, effect: r.effect, key: r.key, defNames: r.defNames, state: r.state, status: r.status };
-  return { seq: x.seq, ms: performance.now() - t0, hits: { hits, found, primed: memo.size }, r: out };
+  // q.whole: a check of the module, its types and (q.keys) a recompile's plan; else an edit's lint, and with q.keys apply's plan
+  const t0 = performance.now(), q: any = x.q;
+  if (q.whole) { const w = lintWhole(memoFor, q); return { seq: x.seq, ms: performance.now() - t0, hits: { hits, found, checked, primed: memo.size }, r: w }; }
+  const r: any = lintCore(memoFor, q);
+  const out = { early: r.early, problems: r.problems, effect: r.effect, key: r.key, defNames: r.defNames, state: r.state, status: r.status, ...(q.keys && !r.early && !q.takesOther ? lintApplyPart(r, q) : {}) };
+  return { seq: x.seq, ms: performance.now() - t0, hits: { hits, found, checked, primed: memo.size }, r: out };
 };
 export const lintReply = lintRequest === null ? null : lintRun(lintRequest);

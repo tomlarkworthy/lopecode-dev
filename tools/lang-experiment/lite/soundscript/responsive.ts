@@ -21,6 +21,12 @@ const LAYOUT = `#view=R100(S50(${TUT}),S25(${CK}),S25(@tomlarkworthy/claude-code
 const SPEC_LAYOUT = `#view=R100(S50(${SPEC}),S50(${CK}))`;
 const CELLS = [["tutorial cell", TUT, "width"], ["checker value cell", CK, "lineIn"], ["checker type cell", CK, "$ss$type$Flags"]] as const;
 const TYPED = "//abcdefgh";
+// --profile dir: a CPU profile of the load and of each gesture (not of single keys or wheel steps) is written there
+const PROFILE = arg("--profile");
+const cdps = new WeakMap<Page, any>();
+const profStart = async (page: Page) => { if (!PROFILE) return; let c = cdps.get(page); if (!c) { c = await page.context().newCDPSession(page); cdps.set(page, c); await c.send("Profiler.enable"); await c.send("Profiler.setSamplingInterval", { interval: 200 }); } await c.send("Profiler.start"); };
+const profStop = async (page: Page, name: string) => { if (!PROFILE) return; const { profile } = await cdps.get(page).send("Profiler.stop");
+  mkdirSync(PROFILE, { recursive: true }); writeFileSync(join(PROFILE, name.replace(/[^a-z0-9]+/gi, "-") + ".cpuprofile"), JSON.stringify(profile)); };
 // a key's result: the text has the key and the lint diagnostics made after the key are ready (core.ojs lint tells
 // __ssLintDone), so a key's latency is the time from the key to its diagnostics
 // A page without the lint hook (before the lint worker) checks on the main thread: there the key's diagnostics are
@@ -59,6 +65,7 @@ async function run(browserName: "chromium" | "webkit") {
     const open = async (hash: string) => {
       const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
       await page.addInitScript(RECORDER);
+      await profStart(page);
       await page.goto(`file://${FILE}${hash}`);
       return page;
     };
@@ -72,10 +79,13 @@ async function run(browserName: "chromium" | "webkit") {
     };
     // one gesture: arm the condition, act, wait for the condition's frame, then quiet; frame stats from the input on
     const gesture = async (page: Page, name: string, cond: string, act: () => Promise<void>, cap = 30000) => {
+      const prof = name !== "key" && name !== "wheel";
+      if (prof) await profStart(page);
       const start = await page.evaluate((c) => { const R = (window as any).__R; R.input = null; R.hit = null; R.cond = (0, eval)(c); return performance.now(); }, cond);
       await act();
       await page.waitForFunction(() => (window as any).__R.hit !== null, null, { timeout: 60000, polling: 50 }).catch(() => {});
       const settle = await quiet(page, cap);
+      if (prof) await profStop(page, name);
       const r = await page.evaluate(() => { const R = (window as any).__R; const e = R.err; R.err = undefined; return { input: R.input, hit: R.hit, err: e, frames: R.frames.slice(-20000), tasks: R.tasks, now: performance.now(), lint: R.lint.filter((x: any) => x.at >= (R.input ?? Infinity)).map((x: any) => x.at), hook: R.lintHook }; });
       const t0 = r.input !== null && r.input >= start - 1000 ? r.input : start;
       const ends = (r.tasks ?? []).filter(([t]: number[]) => t >= t0).map(([t, d]: number[]) => t + d);
@@ -160,6 +170,7 @@ async function run(browserName: "chromium" | "webkit") {
       return !!ed && [...ed.values()].some((h: any) => h.isConnected && h.querySelector(".hotbar")) && V.some((v: any) => v._name === "ss_language" && v._value?.apply); }, null, { timeout: 240000, polling: 100 });
     await page.evaluate(() => { (window as any).__R.lintHook = ["ss_lintPort", "ss_lintWorker"].find((n) => [...(window as any).__ojs_runtime._variables].some((v: any) => v._name === n)) ?? null; });
     const interactive = Math.round(await page.evaluate(() => performance.now()));
+    await profStop(page, "load");
     const idle = await page.evaluate(async () => { const t = performance.now(); await new Promise((r) => setTimeout(r, 30000)); return [t, performance.now()]; });
     const { frames: fr, tasks: tk } = await page.evaluate(() => ({ frames: (window as any).__R.frames, tasks: (window as any).__R.tasks }));
     row({ gesture: "load to first interactive", latency: interactive, ...blockedIn(fr, 0, interactive, tk) });
@@ -212,6 +223,7 @@ async function run(browserName: "chromium" | "webkit") {
     const sp2 = await open(SPEC_LAYOUT);
     await sp2.waitForFunction(() => { const V = [...(window as any).__ojs_runtime?._variables ?? []]; return V.some((v: any) => v._name === "ss_language" && v._value?.apply) && !!V.find((v: any) => v._name === "editors" && v._value instanceof Map)?._value.size; }, null, { timeout: 240000, polling: 100 });
     const t1 = Math.round(await sp2.evaluate(() => performance.now()));
+    await profStop(sp2, "spec load");
     row({ gesture: "spec layout: quiet after load", settle: t1 + (await quiet(sp2, 240000)) });
     await editing(sp2, "spec cell", SPEC, "s1_declared", false);
     await sp2.close();

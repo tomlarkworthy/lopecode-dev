@@ -80,7 +80,7 @@ spec_rejects_1 = [
   { statement: "S1.10", rule: "type-cycle", source: "type Box<T> = T;\ntype K = Box<K>;" }
 ]
 // %%
-spec_rejects_1_view = spec_rejectsTable(spec_rejects_1)
+spec_rejects_1_view = spec_shown && spec_rejectsTable(spec_rejects_1)
 // %%
 spec_rejects = [...spec_rejects_1, ...spec_rejects_2, ...spec_rejects_3, ...spec_rejects_4, ...spec_rejects_5, ...spec_rejects_6, ...spec_rejects_7, ...spec_rejects_9, ...spec_rejects_10, ...spec_rejects_11]
 // %%
@@ -661,7 +661,7 @@ spec_rejects_2 = [
   { statement: "S2.13", rule: "member-write", source: "const f = () => {\n  const get = memo((r: { readonly n: number }) => r.n);\n  const m = { n: 1 };\n  get({ ...m });\n  get(m);\n  m.n = 2;\n  return 1;\n};" }
 ]
 // %%
-spec_rejects_2_view = spec_rejectsTable(spec_rejects_2)
+spec_rejects_2_view = spec_shown && spec_rejectsTable(spec_rejects_2)
 // %%
 test_spec_S2_1 = {
   await spec_shown;
@@ -979,7 +979,7 @@ spec_rejects_3 = [
   { statement: "S3.21", rule: "type", source: "const a = () => Array(3);" }
 ]
 // %%
-spec_rejects_3_view = spec_rejectsTable(spec_rejects_3)
+spec_rejects_3_view = spec_shown && spec_rejectsTable(spec_rejects_3)
 // %%
 test_spec_S3_1 = spec_shown && (`${spec_rejectsFor("S3.1")}; ${spec_acceptsFor("S3.1")}`)
 // %%
@@ -1318,7 +1318,7 @@ spec_rejects_4 = [
   { statement: "S4.1", rule: "mutating-method", source: "type R = readonly number[];\nconst a = () => {\n  const c: R = [1];\n  c.push(2);\n  return c.length;\n};" }
 ]
 // %%
-spec_rejects_4_view = spec_rejectsTable(spec_rejects_4)
+spec_rejects_4_view = spec_shown && spec_rejectsTable(spec_rejects_4)
 // %%
 test_spec_S4_1 = {
   await spec_shown;
@@ -1547,7 +1547,7 @@ spec_rejects_5 = [
   { statement: "S5.2", rule: "inject-type", source: "const frames = function* () {\n  for (let k = 0; k < 2; k++) {\n    const buf = new Float32Array(2);\n    buf[0] = k;\n    yield buf.slice();\n  }\n};\nconst w = (frames: string) => frames.length;" }
 ]
 // %%
-spec_rejects_5_view = spec_rejectsTable(spec_rejects_5)
+spec_rejects_5_view = spec_shown && spec_rejectsTable(spec_rejects_5)
 // %%
 test_spec_S5_1 = {
   await spec_shown;
@@ -1883,7 +1883,7 @@ spec_rejects_6 = [
   { statement: "S6.20", rule: "type", source: "const v = () => {\n  const C = (p: { readonly k: number }) => ({ tag: \"b\", children: [] });\n  return <C k={1} />;\n};" }
 ]
 // %%
-spec_rejects_6_view = spec_rejectsTable(spec_rejects_6)
+spec_rejects_6_view = spec_shown && spec_rejectsTable(spec_rejects_6)
 // %%
 test_spec_S6_1 = {
   await spec_shown;
@@ -2307,7 +2307,7 @@ spec_rejects_7 = [
   { statement: "S7.8", rule: "type", source: "const ticks = function* () {\n  yield 1;\n};\nconst n = (ticks: Events<number>) => {\n  const { events } = ticks;\n  return events;\n};" }
 ]
 // %%
-spec_rejects_7_view = spec_rejectsTable(spec_rejects_7)
+spec_rejects_7_view = spec_shown && spec_rejectsTable(spec_rejects_7)
 // %%
 spec_stream = (n, { throwEvery = 0 } = {}) => [
   // the cells of a module whose listener records each value of nums: count, last, gaps (a value that is
@@ -2787,7 +2787,7 @@ spec_rejects_9 = [
   { statement: "S9.8", rule: "member-write", source: "const g = () => {\n  const r = cast<{ n: number }>(JSON.parse(\"{}\"));\n  if (r.ok) r.value.n = 2;\n  return 1;\n};" },
 ]
 // %%
-spec_rejects_9_view = spec_rejectsTable(spec_rejects_9)
+spec_rejects_9_view = spec_shown && spec_rejectsTable(spec_rejects_9)
 // %%
 test_spec_S9_1 = {
   await spec_shown;
@@ -2875,7 +2875,7 @@ spec_rejects_10 = [
   { statement: "S10.1", rule: "free-name", source: "const test_log = () => console;" }
 ]
 // %%
-spec_rejects_10_view = spec_rejectsTable(spec_rejects_10)
+spec_rejects_10_view = spec_shown && spec_rejectsTable(spec_rejects_10)
 // %%
 test_spec_S10_1 = {
   await spec_shown;
@@ -3006,7 +3006,7 @@ spec_rejects_11 = [
   { statement: "S11.9", rule: "forgets", source: "function* ev(g: () => number): Generator<{}> { yield g; }", outside: [{ name: "g" }] }
 ]
 // %%
-spec_rejects_11_view = spec_rejectsTable(spec_rejects_11)
+spec_rejects_11_view = spec_shown && spec_rejectsTable(spec_rejects_11)
 // %%
 spec_load = async (source, outside) => {
   // source's SoundScript cells compiled and run in a module of their own beside outside, {name: [inputs,

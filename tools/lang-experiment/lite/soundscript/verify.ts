@@ -849,10 +849,10 @@ async function lintWorker(page: Page) {
     // (both requests are prepared first, then sent in one task, so neither is computed before the other is sent)
     const send = LW.check, held: any[] = [];
     LW.check = (q: any, owner: any) => new Promise((res) => held.push([q, owner, res]));
-    const e0 = LW.stats.resent, x = lang.checkAsync(L.src + "    ", [L.v]), y = lang.checkAsync(Wd.src + "  ", [Wd.v]);
+    const e0 = LW.stats.queued, x = lang.checkAsync(L.src + "    ", [L.v]), y = lang.checkAsync(Wd.src + "  ", [Wd.v]);
     LW.check = send;
     for (const [q, owner, res] of held) send(q, owner).then(res);
-    const two = { x: pick(await x) === pick(lang.check(L.src + "    ", [L.v])), y: pick(await y) === pick(lang.check(Wd.src + "  ", [Wd.v])), resent: LW.stats.resent - e0 };
+    const two = { x: pick(await x) === pick(lang.check(L.src + "    ", [L.v])), y: pick(await y) === pick(lang.check(Wd.src + "  ", [Wd.v])), queued: LW.stats.queued - e0 };
     // S8.3: c takes a and b. The definitions of a and b in one message: c never sees a new a with an old b.
     // Control: the same two in two messages, the second after c has computed with the first
     const T = "@test/lint-define";
@@ -879,22 +879,82 @@ async function lintWorker(page: Page) {
     const after = await lang.checkAsync(L2.src + " ", [L2.v]);
     const edited = { messages: LW.stats.defines - n0, defs: lineDefs, same: pick(after) === pick(lang.check(L2.src + " ", [L2.v])), usable: LW.usable(), w: pick(after), m: pick(lang.check(L2.src + " ", [L2.v])) };
     await lang.apply(L.src, [L2.v]);
+    // apply in the worker: an apply's check and the compile of the other cells (and the recompile after it) come from
+    // the worker; the module is then the one an apply made here gives (worker off), and ss_roundtrip holds. A reply is
+    // not used when the module's cells in other languages changed, or a checker edit was sent, before it came
+    const cellsOf = await core.value("ss_moduleCells"), rtrip = await core.value("ss_roundtrip"), counts = lang.counts;
+    // the tutorial is below the size the worker is used from; the test takes every module there
+    const from0 = lang.tuning.workerFrom, mainTypes0 = counts.types;
+    lang.tuning.workerFrom = 0;
+    const snap = (m: any) => JSON.stringify(cellsOf(m).map((c: any) => [c.key, String(c.definition)]));
+    const width = () => cellsOf(tut).find((c: any) => c.key === "width").variable;
+    const applied = async (text: string, off = false) => { LW.control.off = off; await lang.apply(text, [width()]); LW.control.off = false; await lang.settle(tut); return snap(tut); };
+    // the edit rejects width, so the cells that read it are compiled again (blocked): the plan is not empty
+    const E = "const width = () => missing_name_xyz;", s0 = snap(tut);
+    const c0 = JSON.stringify(counts);
+    const inW = await applied(E), rtW = rtrip(tut), cW = JSON.parse(JSON.stringify(counts));
+    const planned = JSON.parse(inW).filter(([k, d]: string[], i: number) => k !== "width" && d !== JSON.parse(s0)[i]?.[1]).map(([k]: string[]) => k);
+    // a recompile asked for (not a settle) is planned in the worker too and finds nothing to compile again
+    const again = await lang.recompile(tut), cR = JSON.parse(JSON.stringify(counts));
+    await applied(Wd.src);
+    const onMain = await applied(E, true);
+    await applied(Wd.src);
+    const heldApply = async (between: () => void) => {
+      const send = LW.check, hold: any[] = [];
+      let called: () => void = () => {};
+      const sent = new Promise<void>((res) => { called = res; });
+      LW.check = (q: any, owner: any) => new Promise((res) => { hold.push([q, owner, res]); called(); });
+      const m0 = counts.apply.main, p = lang.apply(E, [width()]);
+      await sent;
+      LW.check = send;
+      between();
+      for (const [q, owner, res] of hold) send(q, owner).then(res);
+      await p; await lang.settle(tut);
+      const out = { main: counts.apply.main - m0, same: snap(tut) === inW, rt: rtrip(tut) };
+      await applied(Wd.src);
+      return out;
+    };
+    let probe: any = null;
+    const outsideChanged = await heldApply(() => { probe = tut.variable().define("zz_outside_probe", [], () => 1); });
+    probe.delete();
+    const checkerSent = await heldApply(() => LW.define([], false));
+    // the visualizer's types: checked in the worker (counts.types), each the type this thread's check gives
+    const tookTypes = await lang.typesInWorker(tut);
+    const chk = await core.value("ss_check");
+    const mainTypes = new Map(chk(tut).result.cells.map((c: any) => [c.name, c.value]));
+    const typed = cellsOf(tut).map((c: any) => { const h = lang.header([c.variable]); return h?.name && h.type !== null ? [h.name, h.type === mainTypes.get(h.name)] : null; }).filter(Boolean);
+    const types = { took: tookTypes, n: counts.types - mainTypes0, cells: typed.length, same: typed.every(([, ok]: any) => ok) };
+    lang.tuning.workerFrom = from0;
+    const viaWorker = { types, c0, counts: cW, same: inW === onMain, rt: rtW, planned, again, cR, outsideChanged, checkerSent };
+    // a fresh worker's first check, sent while it boots: the checker's types from the stored memo, no cell checked
+    LW.restart();
+    const freshTypes = { took: await lang.typesInWorker(H.checker), hits: { ...LW.stats.lastHits } };
     // a worker whose start fails: the check is made here, the same result
     LW.control.breakInit = true; LW.restart();
     const fb = await lang.checkAsync(L.src + " ", [L.v]);
     const fallback = { same: pick(fb) === pick(lang.check(L.src + " ", [L.v])), failed: String(LW.stats.failed ?? "").slice(0, 80), usable: LW.usable() };
     LW.control.breakInit = false; LW.restart();
     const off = (() => { LW.control.off = true; const d = lang.lint(L.src, [L.v]); LW.control.off = false; return Array.isArray(d); })();
-    return { rows, first, stale, two, together, apart, edited, fallback, off };
+    return { rows, first, stale, two, together, apart, edited, viaWorker, freshTypes, fallback, off };
   }, MEMO_HELPERS);
   for (const x of r.rows) report(x.same && x.diags, `lint worker: ${x.what} edit: the worker's result ${x.same ? "is" : "is NOT"} this thread's, its diagnostics ${x.diags ? "are" : "are NOT"} (ok ${x.ok}, ${x.problems} problems, effect ${x.effect}; ${x.worker} worker replies)`);
   report(r.rows.some((x) => !x.ok) && r.rows.some((x) => x.effect) && r.rows.at(-1)!.worker > 0, `lint worker: the edits include a rejected cell and an effect on other cells, and the worker answered them`);
   report(r.first?.primed > 0 && r.first.hits === r.first.found && r.first.found >= r.first.primed, `lint worker: a fresh worker's first request (two module checks, as edited and as stored) took ${r.first?.hits} of the ${r.first?.found} entries it found; ${r.first?.primed} were read from the memo file`);
   report(r.stale.first === null && r.stale.second && r.stale.dropped >= 1, `lint worker: of two requests before a reply the first gives ${r.stale.first}, the second this thread's result: ${r.stale.second} (superseded ${r.stale.dropped})`);
-  report(r.two.x && r.two.y && r.two.resent >= 1, `lint worker: requests of two editors before a reply each get this thread's result (${r.two.x}, ${r.two.y}); the older was sent again ${r.two.resent} time(s)`);
+  report(r.two.x && r.two.y && r.two.queued >= 1, `lint worker: requests of two editors before a reply each get this thread's result (${r.two.x}, ${r.two.y}); the later one waited in the queue (${r.two.queued})`);
   const pairs = (xs: number[][]) => JSON.stringify(xs);
   report(pairs(r.together) === "[[1,1],[2,2]]" && pairs(r.apart) === "[[3,2],[3,3]]" && r.apart.some(([a, b]: number[]) => a !== b), `lint worker: S8.3, a and b defined in one message: c saw ${pairs(r.together)} (no new a with an old b); the control in two messages: ${pairs(r.apart)}`);
   report(r.edited.messages === 1 && r.edited.defs > 0 && r.edited.same && r.edited.usable, `lint worker: an applied edit of the checker's lineIn sent ${r.edited.messages} message (${r.edited.defs} definitions), and the worker's next check is this thread's: ${r.edited.same}${r.edited.same ? "" : ` ${r.edited.w?.slice(0, 300)} vs ${r.edited.m?.slice(0, 300)}`}`);
+  const vw = r.viaWorker, c0 = JSON.parse(vw.c0);
+  report(vw.counts.apply.worker > c0.apply.worker && vw.planned.length > 0 && vw.same && vw.rt > 0,
+    `lint worker: an apply that rejects the tutorial's width was checked and planned in the worker (applies ${c0.apply.worker} -> ${vw.counts.apply.worker}); it compiled again ${vw.planned.join(", ")}; the module is the one an apply here gives: ${vw.same}; ss_roundtrip: ${vw.rt}`);
+  report(vw.types.took && vw.types.n > 0 && vw.types.cells > 0 && vw.types.same, `lint worker: the visualizer's types were checked in the worker ${vw.types.n} time(s); the ${vw.types.cells} typed tutorial cells have this thread's types: ${vw.types.same}`);
+  report(vw.counts.recompile.skipped > c0.recompile.skipped && vw.again === 0 && vw.cR.recompile.worker > vw.counts.recompile.worker,
+    `lint worker: the settle after that apply compiled nothing (skipped ${c0.recompile.skipped} -> ${vw.counts.recompile.skipped}); a recompile asked for after it was planned in the worker and changed ${vw.again} cells`);
+  for (const [what, x] of [["the module's cells in other languages changed", vw.outsideChanged], ["a checker edit was sent", vw.checkerSent]] as const)
+    report(x.main === 1 && x.same && x.rt > 0, `lint worker: a reply that came after ${what} was not used: the apply was made here (${x.main}), the same module: ${x.same}; ss_roundtrip: ${x.rt}`);
+  const ft = r.freshTypes;
+  report(ft.took && ft.hits.primed > 0 && ft.hits.found === ft.hits.primed && ft.hits.checked === 0, `lint worker: a fresh worker's first check of the checker (sent during its boot) took the stored memo: ${ft.hits.found} of ${ft.hits.primed} entries found, ${ft.hits.checked} cells checked`);
   report(r.fallback.same && r.fallback.failed.includes("broken") && !r.fallback.usable, `lint worker: a worker that fails to start (${r.fallback.failed.split("\n")[0]}) leaves the check on this thread, the same result: ${r.fallback.same}`);
   report(r.off, `lint worker: with the worker off, lint gives its diagnostics at once (an array)`);
 }
