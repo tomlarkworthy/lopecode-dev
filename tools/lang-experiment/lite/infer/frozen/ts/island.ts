@@ -5,8 +5,9 @@
 // calling cell runs). Shared by the checker (core.ts) and the runner (browser/run.ts). The order is
 // island.ss.ts; this file reads the call's arguments.
 import { kids } from "./parse.ts";
-import { tcCAPABILITIES as CAPABILITIES } from "../../../toolchain/tc-index.ts";
-import { islandWith, type IslandSpec } from "../../../types.ts";
+import type { IslandSpec } from "../../../types.ts";
+import { cells as rtCells } from "../../../rt.ts";
+const { tcCAPABILITIES: CAPABILITIES, islandWith } = await rtCells();
 
 export type { IslandCell, IslandSpec, Island } from "../../../island.ss.ts";
 

@@ -14,28 +14,24 @@ import { join, resolve, dirname } from "node:path";
 import { Glob } from "bun";
 import * as acorn from "acorn";
 import { runCheck, globalsOf, type Sources } from "./frozen/ts/core.ts";
-import { PRELUDE_FNS, ALLOWED_GLOBALS } from "../types.ts";
-import { mdCheckSources } from "../infer-ss.ts";
 import { Registry } from "./frozen/ts/registry.ts";
 import { parse, TS, TSX, type Parsed, type Node } from "./frozen/ts/parse.ts";
 import { splitCells } from "./frozen/ts/toolchain/ss-toolchain.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
-import { named } from "../types.ts";
-import { linkAcorn } from "../acorn/index.ts";
-import { IX_FILES, OW_FILES, MD_FILES } from "../infer-ss.ts";
 import { MODULE_PROBES } from "./probes/module.ts";
 import { REGISTRY_PROBES } from "./probes/registry.ts";
-import { linkRg, rgRegistry, RG_FILES, RG, type RgLinked, type RgRegistry, type RgCells } from "./rg-index.ts";
-import { runCheck as shippedRunCheck } from "../core.ts";
-import { TS as LIVE_TS, TSX as LIVE_TSX } from "../parse.ts";
+import { rgRegistry, RG_FILES, RG, type RgLinked, type RgRegistry, type RgCells } from "./rg-index.ts";
 import type { Ty } from "../types.ts";
 import type { Ast, AstNode } from "../acorn/acorn-types.ss.ts";
+import { IX_FILES, OW_FILES, MD_FILES } from "../cell-files.ts";
+import { cells as rtCells, cellsWith } from "../rt.ts";
+const { PRELUDE_FNS, ALLOWED_GLOBALS, mdCheckSources, named, runCheck: shippedRunCheck, TS: LIVE_TS, TSX: LIVE_TSX } = await rtCells();
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1] ?? ""; };
 const ONLY = arg("--only"), SHOW = Number(arg("--show") ?? 8), ROUNDS = Number(arg("--rounds") ?? 1);
 const OUT = arg("--out") ?? join(import.meta.dir, "../soundscript/.scratch/rg-port/rg-diff.json");
 const ROOT = resolve(import.meta.dir, "../..");
-const A = linkAcorn();
+const A = await rtCells();
 
 // ---- the corpus: diff.ts jobs() and moduleJobs(), copied (diff.ts runs on import) ----
 type Job = { key: string; src: Sources | null; opts: { strictIndex?: boolean } };
@@ -404,7 +400,7 @@ function census(js: Job[]) {
   for (const [k, n] of [...c].sort()) console.log(`${String(n).padStart(6)} ${k}`);
 }
 // ---- run ----
-const L = linkRg();
+const L = await rtCells();
 const MJ = moduleJobs(jobs());
 if (process.argv.includes("--census")) { census(MJ); process.exit(0); }
 console.log(`rg files ${RG_FILES.map((f) => `${f}:${Bun.hash(readFileSync(join(import.meta.dir, f), "utf8")).toString(36)}`).join(" ")}`);
@@ -447,7 +443,7 @@ if (ROUNDS > 1) {
 if (process.argv.includes("--controls")) {
   const CJ = MJ.filter((j) => j.key !== "module:lite/infer");
   for (const [what, name, text] of CONTROLS) {
-    const LC = linkRg({ [name]: new Function(`return (${text});`)() });
+    const LC = await cellsWith({ [name]: new Function(`return (${text});`)() });
     const us: Unit[] = [];
     registryPass(LC, CJ, us);
     const a = unitReport(us, `control (${what}) registry level`, 0);

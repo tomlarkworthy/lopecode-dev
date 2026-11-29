@@ -1,8 +1,9 @@
 // bun lite/infer/stats.ts: the Checker's methods and their lines, and the ix cells' sizes, read from the parse.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parse } from "../parse.ts";
 import { IX_FILES, OW_FILES } from "./index.ts";
+import { cells as rtCells } from "../rt.ts";
+const { parse } = await rtCells();
 const LITE = join(import.meta.dir, "..");
 const P = parse(readFileSync(join(LITE, "infer.ts"), "utf8"));
 const cls = P.program.body.map((s: any) => (s.type === "ExportNamedDeclaration" ? s.declaration : s)).find((d: any) => d?.type === "ClassDeclaration" && d.id.name === "Checker");

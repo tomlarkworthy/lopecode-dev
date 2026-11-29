@@ -1,7 +1,8 @@
 // w1 (2026-11-24, C-1): each checkSources call the harnesses (run-sets.ts, drive-run.ts, drive-rt.ts) make that threw on
 // a program that parses, as "<program>: <message>"; a harness that saw one prints them and exits 1, since the checker
 // is to report, never throw. A program the parser (lite/parse.ts) refuses is a parse error, counted apart
-import { parse } from "../../parse.ts";
+import { cells as rtCells } from "../../rt.ts";
+const { parse } = await rtCells();
 export const checkerThrows: string[] = [];
 export let parseErrors = 0;
 export const noteThrow = (name: string, x: unknown, src: string | null): string => {

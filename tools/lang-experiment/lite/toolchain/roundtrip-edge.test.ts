@@ -1,10 +1,12 @@
 // bun lite/toolchain/roundtrip-edge.test.ts — compile/decompile edge cases: Sub-typed cells, plain cells and ids,
 // TS constructs the eraser must not break, comment terminators and control characters in source.
-import { out, SsMap, SsSet } from "../freeze.ts";
 import * as acorn from "acorn";
-import * as toolchain from "./ss-toolchain.ts";
-import { compileCell, decompileVariable, contextFromCheck } from "./ss-toolchain.ts";
-import { checkSources } from "../core.ts";
+import { cells as rtCells } from "../rt.ts";
+import { exportedNames } from "../soundscript/ts-cells.ts";
+import { join } from "node:path";
+
+const { out, SsMap, SsSet, compileCell, decompileVariable, contextFromCheck, checkSources } = await rtCells();
+const toolchain = await rtCells();
 // an events cell's compiled definition, read on its parse: a function named _<name> that calls
 // ss_events(<module name or null>, "<name>", [inputs], fn, invalidation)
 const passesModule = (def: string, name: string, module: string | null = null) => {
@@ -71,7 +73,8 @@ const def = (src: string, tsx = false) => compileCell(src, tsx).at(-1)!.definiti
 
 // C4: a definition carries no compiler id, and a user's `id:` property is untouched. A checked plain cell is its
 // typed function applied to its inputs, with no ss; it decompiles to its source and runs with no stdlib.
-expect(!("idOf" in toolchain) && !("withId" in toolchain), "C4 ss-toolchain has no idOf or withId");
+const shipped = exportedNames(join(import.meta.dir, "ss-toolchain.ts"));
+expect(!shipped.includes("idOf") && !shipped.includes("withId"), "C4 ss-toolchain has no idOf or withId");
 {
   const src = `const user = () => ({ id: "anon", n: 1 });`;
   const d = def(src);
@@ -192,7 +195,7 @@ for (const src of [
 // E2: the edit model's name rule. A cell that does not parse is stored under the name at its start,
 // `const <name>`, `let <name>` or `function <name>`, after comments, with or without `export`
 {
-  const { checkCells } = await import("../stdlib/runtime.ts");
+  const { checkCells } = await rtCells();
   for (const [text, want] of [
     ["const k = (a: number) => a +;", "k"],
     ["let k = (", "k"],

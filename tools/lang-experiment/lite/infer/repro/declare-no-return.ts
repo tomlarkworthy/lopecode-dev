@@ -4,12 +4,10 @@
 // The declaration is inside a string, so lite/acorn/census.ts does not parse it as code.
 // Fixed 2026-11-22 (lite/acorn/synthetic.ts, census.ts, gen.ts): the row's returnType is nullable; rg gap prints null.
 // bun lite/infer/repro/declare-no-return.ts
-import { checkSources } from "../../core.ts";
-import { runCheck } from "../../core.ts";
-import { mdCheckSources } from "../../infer-ss.ts";
-import { linkAcorn } from "../../acorn/index.ts";
+import { cells as rtCells } from "../../rt.ts";
+const { checkSources, runCheck, mdCheckSources } = await rtCells();
 const src = { cells: "export const a = (nr) => 1;", foreign: "declare function nr(x: number);" };
-const p: any = linkAcorn().parseTree(src.foreign, false);
+const p: any = (await rtCells()).parseTree(src.foreign, false);
 console.log("typed node:", p.ast.program.body[0].type, p.ast.program.body[0].kind ?? "");
 console.log("checkSources:", JSON.stringify(checkSources(src).cells));
 console.log("rg gap:", runCheck(mdCheckSources, src).rgGap);

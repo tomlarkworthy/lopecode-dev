@@ -27,13 +27,15 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compiler, splitSeed } from "../../../spec-notebook.ts";
 import { blockContent, blockSpans, findSpan } from "../../../lib/notebook-blocks.ts";
-import { compileCell, contextOf, contextFromCheck, splitCells, declaredName, INPUTS, RUNTIME_CELLS, type Variable } from "../toolchain/ss-toolchain.ts";
+import type { Variable } from "../toolchain/ss-toolchain.ts";
 import { syntaxStub } from "../toolchain/module-js.ts";
-import { checkSources } from "../core.ts";
 import { checkHtml } from "../../../lope-preflight.ts";
 import { importNotebookModule } from "../../../notebook-import.ts";
 import * as acorn from "acorn";
-import { generate, ENTRY, RUNTIME, CHECKER, WORKERS, PARSER_FILE, PARSER_ENTRY } from "./ts-cells.ts";
+import { generate, entryKeys, kitOf, RUNTIME, CHECKER, WORKERS, PARSER_FILE, PARSER_ENTRY } from "./ts-cells.ts";
+import { cells } from "../rt.ts";
+// stage 1: the page is compiled by the page's own (compiled, boundary-crossing) checker
+const { compileCell, contextOf, contextFromCheck, splitCells, declaredName, INPUTS, RUNTIME_CELLS, checkSources } = await cells(1);
 
 process.on("unhandledRejection", () => {});
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -261,7 +263,9 @@ function buildModule(name: string, ojs: string, files: File[], given?: string[])
 let memoBlocks = "", memoStale = false;
 let core, tutorial, rawCells, spec, sections: ReturnType<typeof buildModule>[] = [], runtimeMod, checkerMod, workersMod, generated;
 // the keys of ss: what entry.ts exports
-const ssKeys = Object.keys(await import(ENTRY)).filter((k) => k !== "default").sort();
+const ssKeys = entryKeys();
+// the checker that compiles the generated modules: the same sources' modules on a Runtime (rt.ts), stage 1
+const KIT = kitOf(await cells(1));
 try {
   rawCells = buildModule(RAW_CELLS, "raw-cells.ojs", []);
   {
@@ -271,7 +275,7 @@ try {
     const m = await importNotebookModule(path, { overrides: { acorn } });
     rawCompile = await m.value("raw_compile");
   }
-  generated = generate(compile, ssKeys);
+  generated = generate(compile, ssKeys, KIT);
   runtimeMod = buildModule(RUNTIME, "(generated runtime)", [], generated.runtime);
   checkerMod = buildModule(CHECKER, "(generated checker)", [{ name: PARSER_FILE, mime: "application/gzip", base64: true, data: Buffer.from(gz).toString("base64") }], generated.checker);
   memoBlocks = sha(`${blockContent(checkerMod.html, CHECKER)}\u0000${blockContent(runtimeMod.html, RUNTIME)}`);

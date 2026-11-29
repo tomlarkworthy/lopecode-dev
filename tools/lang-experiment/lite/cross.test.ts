@@ -1,18 +1,18 @@
 // Unit tests for the cells of cross.ss.ts, called with plain shapes and descriptions; each control links a mutant of one
 // cell and must fail at least one of the same checks. Run: bun lite/cross.test.ts
-import * as rtCells from "./runtime.ss.ts";
-import { freeze } from "./freeze.ts";
-import * as crossCells from "./cross.ss.ts";
+import type * as rtCells from "./runtime.ss.ts";
+import type * as crossCells from "./cross.ss.ts";
 import type { Shape } from "./runtime.ss.ts";
-import { link } from "./link.ts";
+import { cellsWith, type Linked } from "./rt.ts";
 
-const linkCross = (over: Record<string, (...inputs: never[]) => unknown> = {}) => link({ ...rtCells, ...crossCells, ...over } as typeof rtCells & typeof crossCells, { mut: rtCells.mut(), freeze });
+const linkCross = async (over: Record<string, (...inputs: never[]) => unknown> = {}) => (await cellsWith(over)) as Linked<typeof rtCells & typeof crossCells>;
+const { freeze } = await linkCross();
 const eq = (a: unknown, b: unknown) => Bun.deepEquals(a, b, true);
 const rec = (...ps: [string, Shape, boolean?][]): Shape => ({ k: "rec", props: ps.map(([n, s, o]) => [n, s, !!o]) });
 const lit = (v: string | number | boolean): Shape => ({ k: "lit", v });
 const NUM: Shape = { k: "num" }, STR: Shape = { k: "str" };
 
-function checks(S: ReturnType<typeof linkCross>): [string, boolean][] {
+function checks(S: Awaited<ReturnType<typeof linkCross>>): [string, boolean][] {
   const out: [string, boolean][] = [];
   const ok = (name: string, cond: boolean) => out.push([name, cond]);
   ok("describeSeen: a long string is cut at 40 characters", S.describeSeen({ t: "string", s: "x".repeat(50) }) === `string "${"x".repeat(40)}…"`);
@@ -48,7 +48,7 @@ function checks(S: ReturnType<typeof linkCross>): [string, boolean][] {
 }
 
 let fail = 0;
-const real = checks(linkCross());
+const real = checks(await linkCross());
 for (const [name, cond] of real) { console.log(`${cond ? "pass" : "FAIL"} ${name}`); if (!cond) fail++; }
 const mutants: [string, Record<string, (...inputs: never[]) => unknown>][] = [
   ["tagTable accepts a shared literal", { tagTable: () => (ms: readonly Shape[], key: string) => new Map(ms.map((m) => [(m as any).props.find((q: any) => q[0] === key)?.[1].v, m])) }],
@@ -56,7 +56,7 @@ const mutants: [string, Record<string, (...inputs: never[]) => unknown>][] = [
   ["primFits compares a literal with ===", { primFits: () => (s: any, v: unknown) => (s.k === "lit" ? v === s.v : s.k === "num" ? typeof v === "number" : null) }],
 ];
 for (const [name, over] of mutants) {
-  const failed = checks(linkCross(over)).filter(([, c]) => !c).length;
+  const failed = checks(await linkCross(over)).filter(([, c]) => !c).length;
   console.log(`${failed ? "pass" : "FAIL"} control (${name}): ${failed} of ${real.length} checks fail`);
   if (!failed) fail++;
 }

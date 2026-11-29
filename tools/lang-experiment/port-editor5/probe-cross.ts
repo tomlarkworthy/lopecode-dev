@@ -1,6 +1,7 @@
 // S11.4/S11.5 at run time: a record annotation given a class instance (an EditorView stand-in) and a
 // Variable stand-in, as editor-5 would hand them over.
-import { cross } from "../lite/boundary.ts";
+import { cells as rtCells } from "../lite/rt.ts";
+const { cross } = await rtCells();
 class EditorView { state = { doc: "x = 1" }; dispatch() {} }
 class Variable { _name = "x"; _inputs = []; _definition = () => 1; }
 const rec = { k: "rec", props: [["state", { k: "rec", props: [["doc", { k: "str" }, false]] }, false]] } as const;

@@ -13,7 +13,8 @@ import type { Page } from "../../../../node_modules/playwright/index.mjs";
 import { blockContent } from "../../../lib/notebook-blocks.ts";
 import * as acorn from "acorn";
 import * as acornWalk from "acorn-walk";
-import { INPUTS, langOf } from "../toolchain/ss-toolchain.ts";
+import { cells as rtCells } from "../rt.ts";
+const { INPUTS, langOf } = await rtCells();
 
 export const RAW_CELLS = "@tomlarkworthy/raw-cells";
 export const POLY = "@tomlarkworthy/soundscript-polyglot";

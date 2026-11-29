@@ -4,12 +4,12 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Glob } from "bun";
-import { checkSources } from "../core.ts";
-import { parse, type Node } from "../parse.ts";
-import { splitCells } from "../toolchain/ss-toolchain.ts";
+import type { Node } from "../parse.ts";
 import { IX_FILES, OW_FILES, MD_FILES } from "./index.ts";
 import { RG_FILES } from "./rg-index.ts";
 import { CP_FILES } from "./cp-index.ts";
+import { cells as rtCells } from "../rt.ts";
+const { checkSources, parse, splitCells } = await rtCells();
 
 const LITE = join(import.meta.dir, "..");
 function headerEnd(src: string): number {

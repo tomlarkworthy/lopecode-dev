@@ -2,8 +2,8 @@
 import { Glob } from "bun";
 import * as acorn from "acorn";
 import { compile, decompile, langOf } from "./comment-types.ts";
-import { erase } from "../browser/erase.ts";
-import { lowerJsx } from "../jsx/lower.ts";
+import { cells as rtCells } from "../rt.ts";
+const { erase, lowerJsx } = await rtCells();
 
 const root = new URL("../..", import.meta.url).pathname;
 const files = [...new Glob("lite/notebook/examples/*.ts*").scanSync(root), ...new Glob("fixtures/*/*/cells.ts*").scanSync(root)];

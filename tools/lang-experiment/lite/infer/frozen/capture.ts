@@ -8,7 +8,8 @@
 // and locals) are not the cell's, whatever they are called.
 import { kids, isFn, type Node } from "./ts/parse.ts";
 import type { Checker, Binding } from "./infer.ts";
-import { isNamed, unwrap } from "../../types.ts";
+import { cells as rtCells } from "../../rt.ts";
+const { isNamed, unwrap } = await rtCells();
 
 export type Capture = { node: Node; name: string; why: string; opaque?: boolean };
 

@@ -1,6 +1,6 @@
 // bun lite/freeze.test.ts: SsMap/SsSet keep working as a Map and Set, refuse writes once frozen, and deepFreeze's walk
-import { SsMap, SsSet, deepFreeze, freeze, borrow, yielded, out, closure, methods } from "./freeze.ts";
-import { equals, snapshot } from "../prelude.runtime.ts";
+import { cells as rtCells } from "./rt.ts";
+const { SsMap, SsSet, deepFreeze, freeze, borrow, yielded, out, closure, methods, equals, snapshot } = await rtCells();
 let pass = 0, fail = 0;
 const ok = (c: boolean, what: string) => { if (c) pass++; else { fail++; console.log(`FAIL ${what}`); } };
 const throws = (f: () => unknown) => { try { f(); return false; } catch (e) { return e instanceof TypeError; } };

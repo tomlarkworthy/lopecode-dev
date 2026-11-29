@@ -1,7 +1,7 @@
 // Unit tests for lite/complete.ts: what completionsAt offers at a cursor, for each kind of name.
 // A cell written with `|` marks the cursor; the other cells are the module. Run: bun lite/complete.test.ts
-import { completionsAt, annotationOf, addParameter } from "./complete.ts";
-import { checkSources } from "./core.ts";
+import { cells as rtCells } from "./rt.ts";
+const { completionsAt, annotationOf, addParameter, checkSources } = await rtCells();
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, detail = "") => {

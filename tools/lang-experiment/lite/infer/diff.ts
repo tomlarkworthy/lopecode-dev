@@ -16,10 +16,8 @@ import { Checker } from "./frozen/infer.ts";
 import { parse, type Parsed } from "./frozen/ts/parse.ts";
 import { splitCells } from "./frozen/ts/toolchain/ss-toolchain.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
-import { show, type Ty } from "../types.ts";
-import { ALLOWED_GLOBALS } from "../types.ts";
-import { linkAcorn } from "../acorn/index.ts";
-import { linkIx, runIx, regCore, IX_FILES, OW_FILES, IX_CELLS, MD_FILES, linkMd, runMd, type IxLinked, type CompileHook, type MdLinked } from "./index.ts";
+import type { Ty } from "../types.ts";
+import { runIx, regCore, IX_FILES, OW_FILES, MD_FILES, runMd, type IxLinked, type CompileHook, type MdLinked } from "./index.ts";
 import { ownership, actionEscapes } from "./frozen/own.ts";
 import { captures, opaqueCaptures } from "./frozen/capture.ts";
 import type { AstNode, Ast } from "../acorn/acorn-types.ss.ts";
@@ -27,12 +25,14 @@ import { MODULE_PROBES } from "./probes/module.ts";
 import type { IxOutput, IxFacts, IxBinding } from "./ix-types.ss.ts";
 import type { Checker as RealChecker, Binding } from "./frozen/infer.ts";
 import type { Fn, Flags } from "../types.ts";
+import { cells as rtCells, cellsWith, sectionCells } from "../rt.ts";
+const { show, ALLOWED_GLOBALS } = await rtCells();
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1] ?? ""; };
 const ROUNDS = Number(arg("--rounds") ?? 1), ONLY = arg("--only"), SHOW = Number(arg("--show") ?? 10);
 const OUT = arg("--out") ?? join(import.meta.dir, "../soundscript/.scratch/infer-port/diff.json");
 const ROOT = resolve(import.meta.dir, "../..");
-const A = linkAcorn();
+const A = await rtCells();
 
 // ---- the corpus (collect.ts's jobs; ss sections split as ts-cells.ts ssCellTexts does) ----
 type Job = { key: string; run: () => unknown; src: Sources | null; opts: { strictIndex?: boolean } };
@@ -313,7 +313,7 @@ const lend = (ch: Checker): CompileHook | null => {
     try { return h(e, null as never); } finally { delete self.infer; delete self.err; delete self.unsupported; }
   };
 };
-let L: IxLinked = linkIx();
+let L: IxLinked = await rtCells();
 let job = "", active = true;
 let records: Rec[] = [];
 const orig = Checker.prototype.fnExpr;
@@ -424,7 +424,7 @@ function modLines(r: any, spans: { ch: string[]; chUnsup: string[] }[] | null): 
     spans: (spans ?? []).flatMap((s, i) => [`#${i}`, ...s.ch.map((x) => "  d " + x), ...s.chUnsup.map((x) => "  u " + x)]),
   };
 }
-let LM: MdLinked = linkMd();
+let LM: MdLinked = await rtCells();
 function modulePass(js: Job[]): ModRec[] {
   const recs: ModRec[] = [];
   active = false;
@@ -500,10 +500,10 @@ if (process.argv.includes("--module") || process.argv.includes("--module-only"))
     ];
     const CJ = MJ.filter((j) => j.key !== "module:lite/infer");
     for (const [what, name, text] of overs) {
-      LM = linkMd({ [name]: new Function(`return (${text});`)() });
+      LM = await cellsWith({ [name]: new Function(`return (${text});`)() });
       moduleReport(modulePass(CJ), `control module (${what})`, 1);
     }
-    LM = linkMd();
+    LM = await rtCells();
   }
   if (process.argv.includes("--module-only")) process.exit(0);
 }
@@ -590,7 +590,7 @@ if (ROUNDS > 1) {
 }
 if (process.argv.includes("--control")) {
   // the control: ixArity without its "at most" check, in a linked copy; the shipped cell is not touched
-  L = linkIx({
+  L = await cellsWith({
     ixArity: (ixErr: any) => (K: any, C: any, e: any, args: any[], sig: any) => {
       const required = sig.ps.filter((p: any) => !p.opt).length;
       if (args.length < required && !args.some((a: any) => a.type === "SpreadElement")) ixErr(K, C, e, "arity", `expected at least ${required} arguments, got ${args.length}`);
@@ -603,7 +603,7 @@ if (process.argv.includes("--control")) {
 if (process.argv.includes("--control-facts")) {
   // one control per table: the port with one kind of fact write dropped (ixFact filtered), or the type write of ixInfer
   const kinds = ["binding", "bind", "helper", "sig", "prelude", "flags", "action", "use", "stateProp"];
-  // link.ts evaluates a cell's text again, so the kind is written into the text, not closed over
+  // cellsWith evaluates a cell's text again, so the kind is written into the text, not closed over
   const overs: [string, Record<string, (...a: never[]) => unknown>][] = kinds.map((k) => [`ixFact without "${k}"`, {
     ixFact: new Function(`return () => (C, f) => { if (f.k !== ${JSON.stringify(k)}) C.facts = { f, next: C.facts }; };`)(),
   }]);
@@ -611,7 +611,7 @@ if (process.argv.includes("--control-facts")) {
     ixInfer: ((ixInfer1: any) => (K: any, T: any, V: any, W: any, C: any, env: any, e: any) => { const q = C.quiet; C.quiet = 0; try { return ixInfer1(K, T, V, W, C, env, e); } finally { C.quiet = q; } }) as never,
   }]);
   for (const [what, over] of overs) {
-    L = linkIx(over);
+    L = await cellsWith(over);
     const m = pass(JOBS), fr = m.recs.filter((r) => r.facts), fd = fr.filter((r) => !r.facts!.same);
     const tables = FACT_TABLES.filter((t) => fd.some((r) => r.facts!.real.tables[t].join("\n") !== r.facts!.port.tables[t].join("\n")));
     console.log(`control facts (${what}): facts SAME ${fr.length - fd.length} DIFFERENT ${fd.length}; tables that differ: ${tables.join(" ") || "none"}`);
@@ -626,7 +626,7 @@ if (process.argv.includes("--control-own")) {
     ["owPosSpread, every spread allowed", "owPosSpread", "() => () => null"],
   ];
   for (const [what, name, text] of overs) {
-    L = linkIx({ [name]: new Function(`return (${text});`)() });
+    L = await cellsWith({ [name]: new Function(`return (${text});`)() });
     const m = pass(JOBS);
     ownReport(m.recs, 2, `control own (${what})`, true);
   }
@@ -638,13 +638,13 @@ if (process.argv.includes("--control-cap")) {
     ["owNotARef, property names read as references", "owNotARef", "() => () => false"],
   ];
   for (const [what, name, text] of overs) {
-    L = linkIx({ [name]: new Function(`return (${text});`)() });
+    L = await cellsWith({ [name]: new Function(`return (${text});`)() });
     capReport(pass(JOBS).recs, 2, `control cap (${what})`);
   }
 }
 if (process.argv.includes("--control-fed")) {
   const text = "(ixMayHide, ixFnParts, isNamed, show, ERR) => (R, fn, fnT, name, fedBy) => { const parts = ixFnParts(fn); if (parts === null) return []; const ret = fnT.k === 'fn' ? fnT.ret : ERR; const msg = (what, t, then) => `${what} ${show(t)}, which may be or hold a function from another language (${name} ${fedBy}); ${then}`; const out = []; if (parts.generator && !parts.async && ixMayHide(R, ret)) out.push(msg('an events cell yields', ret, \"a listener's action would receive it\")); const held = ret.k === 'named' && isNamed(ret, 'StateCell') ? ret.args[0] ?? ERR : null; if (held !== null && ixMayHide(R, held)) out.push(msg('a state cell holds', held, 'an action that reads the state cell could call it')); return out; }";
-  L = linkIx({ owFedKept: new Function(`return (${text});`)() });
+  L = await cellsWith({ owFedKept: new Function(`return (${text});`)() });
   const m = pass(JOBS);
   fedReport(m.recs, "control fed (owFedKept without taking Generator<T> to T)");
 }
@@ -653,13 +653,13 @@ if (process.argv.includes("--hits")) {
   const hit = new Set<string>();
   (globalThis as Record<string, unknown>).__ixHit = hit;
   const over: Record<string, (...a: never[]) => unknown> = {};
-  for (const [name, f] of Object.entries(IX_CELLS)) {
+  for (const [name, f] of [...IX_FILES, ...OW_FILES].flatMap((x) => sectionCells(`infer/${x}`))) {
     const params = (acorn.parseExpressionAt(`(${String(f)})`, 0, { ecmaVersion: "latest" }) as any).params.map((p: any) => p.name).join(", ");
     over[name] = new Function(`return (${params}) => { const v = (${String(f)})(${params}); return typeof v === "function" ? (...a) => (globalThis.__ixHit.add(${JSON.stringify(name)}), v(...a)) : v; };`)();
   }
-  L = linkIx(over);
+  L = await cellsWith(over);
   const h = pass(JOBS), hc = count(h.recs);
-  const fns = Object.entries(L).filter(([, v]) => typeof v === "function").map(([k]) => k);
+  const fns = Object.keys(over).filter((k) => typeof L[k] === "function");
   const never = fns.filter((k) => !hit.has(k));
   console.log(`hits: SAME ${hc.SAME} DIFFERENT ${hc.DIFFERENT}; function cells ${fns.length}, called ${fns.length - never.length}, never called ${never.length}: ${never.join(" ")}`);
 }

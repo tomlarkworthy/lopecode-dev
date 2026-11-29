@@ -18,9 +18,10 @@
 //  - state(...) and borrow(...) placement
 import { kids, isFn, type Node } from "./ts/parse.ts";
 import { copyText, type Checker, type Binding } from "./infer.ts";
-import { isNamed, unwrap, show, ERR, isPrimitive, union, typeKey, UNKNOWN, hasTv, type Ty } from "../../types.ts";
+import type { Ty } from "../../types.ts";
 import type { Registry } from "./ts/registry.ts";
-import { PRELUDE_FNS } from "../../types.ts";
+import { cells as rtCells } from "../../rt.ts";
+const { isNamed, unwrap, show, ERR, isPrimitive, union, typeKey, UNKNOWN, hasTv, PRELUDE_FNS } = await rtCells();
 
 type Rule = { node: Node; rule: string; msg: string };
 export { kids };

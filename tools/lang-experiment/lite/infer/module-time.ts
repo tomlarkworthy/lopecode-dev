@@ -2,14 +2,15 @@
 // whole-module corpus of diff.ts (without the lite/infer module) and on the 47-cell tutorial module; and the port's
 // time by pass, from wrappers around the cells and the glue that do each pass. Run from tools/lang-experiment.
 // d1: the prelude names a compiled cell binds (core.ts MdSources.bound)
-import { tcPrelude } from "../toolchain/tc-index.ts";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { execSync } from "node:child_process";
 import * as acorn from "acorn";
-import { checkSources, type Sources } from "../core.ts";
-import { parse } from "../parse.ts";
-import { linkMd, mdRegistry, MD_GIVEN, IX_CELLS, MD_CELLS } from "./index.ts";
+import type { Sources } from "../core.ts";
+import { mdRegistry } from "./index.ts";
+import { cells as rtCells, cellsWith, cellSource } from "../rt.ts";
+const C = await rtCells();
+const { tcPrelude, checkSources, parse } = C;
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1] ?? ""; };
 const ROUNDS = Number(arg("--rounds") ?? 5), REPS = Number(arg("--reps") ?? 20);
@@ -21,15 +22,13 @@ const T: Record<string, number> = {};
 (globalThis as Record<string, unknown>).__mdT = T;
 const timed = (name: string, f: (...a: never[]) => unknown) => (...a: never[]) => { const t = performance.now(); try { return f(...a); } finally { T[name] = (T[name] ?? 0) + performance.now() - t; } };
 const over: Record<string, (...inputs: never[]) => unknown> = {};
-const cells = { ...IX_CELLS, ...MD_CELLS } as Record<string, (...a: never[]) => unknown>;
 for (const name of ["mdInferFn", "owCheckIn", "owTaintCaptures", "owOpaqueCaptures"]) {
-  const f = cells[name];
+  const f = cellSource(name);
   const params = (acorn.parseExpressionAt(`(${String(f)})`, 0, { ecmaVersion: "latest" }) as any).params.map((p: any) => p.name).join(", ");
   over[name] = new Function(`return (${params}) => { const v = (${String(f)})(${params}); return (...a) => { const t = performance.now(); try { return v(...a); } finally { globalThis.__mdT.${name} = (globalThis.__mdT.${name} ?? 0) + performance.now() - t; } }; };`)();
 }
-const G = MD_GIVEN as Record<string, (...a: never[]) => unknown>;
-const LT = linkMd(over, { parseTree: timed("parseTree", G.parseTree), syntaxBans: timed("syntaxBans", G.syntaxBans) });
-const LP = linkMd();
+const LT = await cellsWith(over, ["mdCheckSources"], { parseTree: timed("parseTree", C.parseTree), syntaxBans: timed("syntaxBans", C.syntaxBans) });
+const LP = C;
 
 function portRun(L: typeof LP, src: Sources, opts: { strictIndex?: boolean }, time: boolean) {
   const R = mdRegistry(opts.strictIndex ?? true);

@@ -3,7 +3,9 @@
 // and adds `at: At` to the outer parameters of each cell that now uses it. Prints what it changed.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parse, kids, type Node } from "../lite/parse.ts";
+import type { Node } from "../lite/parse.ts";
+import { cells as rtCells } from "../lite/rt.ts";
+const { parse, kids } = await rtCells();
 const file = join(import.meta.dir, "cells.ts");
 const src = readFileSync(file, "utf8");
 const P = parse(src);

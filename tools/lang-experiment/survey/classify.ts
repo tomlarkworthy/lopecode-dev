@@ -25,8 +25,9 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as acorn from "acorn";
 import * as walk from "acorn-walk";
-import { ALLOWED_GLOBALS, CAPABILITIES, PRELUDE_FNS, INTRINSIC_DECLS } from "../lite/intrinsics.ts";
 import { extract, type RawCell } from "./extract.ts";
+import { cells as rtCells } from "../lite/rt.ts";
+const { ALLOWED_GLOBALS, tcCAPABILITIES: CAPABILITIES, PRELUDE_FNS, INTRINSIC_DECLS } = await rtCells();
 
 // Blocker → level. N: the cell cannot be SoundScript. H: SoundScript with an Observable JavaScript helper cell
 // at the boundary that turns the foreign value into data (or keeps a widget and hands over its State).

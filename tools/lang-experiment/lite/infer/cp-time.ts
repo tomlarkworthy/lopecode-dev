@@ -5,21 +5,23 @@
 import { plugin } from "bun";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parse, kids, type Node } from "../parse.ts";
-import { checkSources, type Sources, type CheckOpts, type LiteResult } from "../core.ts";
-import { linkCp } from "./cp-index.ts";
+import type { Node } from "../parse.ts";
+import type { Sources, CheckOpts, LiteResult } from "../core.ts";
+import { cells as rtCells } from "../rt.ts";
+
+const { parse, kids, checkSources } = await rtCells();
 
 const CORE = join(import.meta.dir, "frozen/ts/core.ts"), SHIM = join(import.meta.dir, "cp-time-core.ts");
 plugin({ name: "cp-time", setup(b) { b.onResolve({ filter: /^\.\/core\.ts$/ }, (a) => (a.importer.endsWith("/lite/infer/frozen/ts/complete.ts") && join(a.importer, "..", a.path) === CORE ? { path: SHIM } : undefined)); } });
 const { completionsAt: liveAt } = await import("./frozen/ts/complete.ts");
-const { completionsAtWith } = await import("../complete.ts");
+const { completionsAtWith } = await rtCells();
 const G = globalThis as { __cpCheck?: ((src: Sources, opts: CheckOpts) => LiteResult) | null };
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1] ?? ""; };
 const ROUNDS = Number(arg("--rounds") ?? 3), EVERY = Number(arg("--every") ?? 10);
 const ROOT = join(import.meta.dir, "../..");
 const tut = JSON.parse(readFileSync(join(ROOT, "lite/soundscript/.scratch/switch-cost/tutorial.json"), "utf8"));
 const cells: string[] = tut.texts;
-const L = linkCp();
+const L = await rtCells();
 const ps: { at: number; off: number }[] = [];
 for (let at = 0; at < cells.length; at++) {
   const ends = new Set<number>();

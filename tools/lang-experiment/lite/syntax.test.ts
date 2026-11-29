@@ -7,13 +7,12 @@
 // Compared as ordered lists of `rule Lline message`. Controls: each cell of the two passes mutated must differ somewhere.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parse, type Node } from "./parse.ts";
-import { checkSources } from "./core.ts";
-import { builtinTypeNames } from "./core.ts";
+import type { Node } from "./parse.ts";
 import { syntaxPass, moduleShape } from "./syntax.frozen.ts";
 import { specRejects } from "./soundscript/spec-cases.ts";
 import { inputs, type Input } from "./acorn/census.ts";
-import { linkAcorn } from "./acorn/index.ts";
+import { cells as rtCells, cellsWith } from "./rt.ts";
+const { parse, checkSources, builtinTypeNames } = await rtCells();
 
 const HERE = import.meta.dir;
 let pass = 0, fail = 0;
@@ -105,7 +104,7 @@ const cases: Case[] = [
   ...specRejects().map((c, i) => ({ id: `spec#${i}`, src: c.source, tsx: true, shell: c.shell ?? null, outside: c.outside ?? null })),
   ...SYNTHETIC_N,
 ];
-const L = linkAcorn();
+const L = await cellsWith({});
 const r = run(L, "corpus", cases);
 ok(r.shape[1] === 0 && r.syn[1] === 0 && r.shape[0] > 0 && r.shapeErrs > 0 && r.diags > 0 && r.reparsed > 0, `syntaxCheck against syntax.frozen.ts and checkSources: module shape ${r.shape[0]} same, syntax pass ${r.syn[0]} cells same, 0 differ`);
 // controls: one mutation per cell of the two passes
@@ -125,7 +124,7 @@ const controls: [string, Record<string, any>][] = [
   ["distinctParse gives up at once", { distinctParse: (parseTree: any) => (src: string, jsx: boolean) => ({ parse: parseTree(src, jsx), text: src, dups: [], parses: 1 }) }],
 ];
 for (const [name, over] of controls) {
-  const k = run(linkAcorn(over), `control: ${name}`, cases, true);
+  const k = run(await cellsWith(over), `control: ${name}`, cases, true);
   ok(k.shape[1] + k.syn[1] > 0 || k.skipped !== r.skipped, `control (${name}): module shape differ ${k.shape[1]}, syntax pass differ ${k.syn[1]}, skipped ${k.skipped} (${r.skipped} unmutated)`);
 }
 console.log(`${pass} pass, ${fail} fail`);

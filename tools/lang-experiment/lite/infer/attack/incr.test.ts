@@ -11,16 +11,14 @@
 import { test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { runCheck, type CheckRun } from "../../core.ts";
-import { mdCheckSources, linkMd, MD_CELLS } from "../../infer-ss.ts";
+import type { CheckRun } from "../../core.ts";
 import * as acorn from "acorn";
-import { parse } from "../../parse.ts";
-import { parseTree, parseParts } from "../../acorn/index.ts";
-import { contextFromCheck, cellStates, splitCells } from "../../toolchain/ss-toolchain.ts";
 import { jobs } from "../../../selfhost/late-code/corpus.ts";
 import type { MdEntry } from "../md-types.ss.ts";
 import type { Parse } from "../../acorn/acorn-types.ss.ts";
 import type { PartTrees } from "../../acorn/acorn.ss.ts";
+import { cells as rtCells, cellsWith, cellSource } from "../../rt.ts";
+const { mdCheckSources, runCheck, parse, parseTree, parseParts, contextFromCheck, cellStates, splitCells } = await rtCells();
 
 type Settings = { tsx: boolean; outside: { name: string; view?: boolean }[]; foreign?: string | null; shell?: string | null };
 type Mod = { cells: string[]; set: Settings };
@@ -313,10 +311,10 @@ test.if(!ONLY || ONLY === "random")("seeded random edit sequences: corpus, runti
 }, 1800000);
 
 // a control: the same replay with a key part taken out must show a hidden change
-const controlOf = (over: Record<string, unknown>) => (linkMd(over as any) as any).mdCheckSources as Entry;
+const controlOf = async (over: Record<string, unknown>) => (await cellsWith(over as any, ["mdCheckSources"])).mdCheckSources as Entry;
 // mdKeyOf with its statement on names some cell takes as Events taken out (found on the cell's AST)
 const keyNoEvents = (): unknown => {
-  const text = String((MD_CELLS as any).mdKeyOf);
+  const text = cellSource("mdKeyOf");
   const found: any[] = [];
   const walk = (n: any) => { if (!n || typeof n !== "object") return; if (Array.isArray(n)) { n.forEach(walk); return; }
     if (n.type === "IfStatement" && n.test.type === "CallExpression" && n.test.callee.type === "MemberExpression" && n.test.callee.object.type === "MemberExpression" && n.test.callee.object.property.name === "takenAsEvents") found.push(n);
@@ -328,7 +326,7 @@ const keyNoEvents = (): unknown => {
 };
 // r8: mdTextOf with the test that the entry was made for the same text cut to e !== null (found on the cell's AST)
 const textAnyText = (): unknown => {
-  const src = `(${String((MD_CELLS as any).mdTextOf)})`;
+  const src = `(${cellSource("mdTextOf")})`;
   const found: any[] = [];
   const walk = (n: any) => { if (!n || typeof n !== "object") return; if (Array.isArray(n)) { n.forEach(walk); return; }
     if (n.type === "IfStatement" && n.test.type === "LogicalExpression" && n.consequent.type === "ReturnStatement" && n.consequent.argument?.type === "MemberExpression" && n.consequent.argument.property.name === "t") found.push(n.test);
@@ -339,7 +337,7 @@ const textAnyText = (): unknown => {
 };
 // r8: mdStep with e.dg === dg, the test before an entry's digests go in the cache, cut to e !== null (found on the cell's AST)
 const digestsAnyDecls = (): unknown => {
-  const src = `(${String((MD_CELLS as any).mdStep)})`;
+  const src = `(${cellSource("mdStep")})`;
   const found: any[] = [];
   const walk = (n: any) => { if (!n || typeof n !== "object") return; if (Array.isArray(n)) { n.forEach(walk); return; }
     if (n.type === "IfStatement" && n.consequent.type === "ForOfStatement" && n.test.type === "LogicalExpression" && n.test.right.type === "BinaryExpression" && n.test.right.left.type === "MemberExpression" && n.test.right.left.property.name === "dg") found.push(n.test);
@@ -348,7 +346,7 @@ const digestsAnyDecls = (): unknown => {
   if (found.length !== 1) throw new Error(`mdStep: ${found.length} digest tests`);
   return (0, eval)(src.slice(0, found[0].start) + src.slice(found[0].left.start, found[0].left.end) + src.slice(found[0].end));
 };
-test.if(!ONLY || ONLY === "controls")("controls: a key without a part hides changes", () => {
+test.if(!ONLY || ONLY === "controls")("controls: a key without a part hides changes", async () => {
   const cases: [string, Record<string, unknown>][] = [
     ["no declaration digest", { mdDigest: (mdHash: unknown) => (D: unknown, texts: unknown, memo: unknown, n: string) => null }],
     ["no interface of a named cell", { mdIface: (typeKey: unknown, mdTyNames: unknown) => (X: unknown, M: unknown, n: string, K: unknown) => "x" }],
@@ -360,7 +358,8 @@ test.if(!ONLY || ONLY === "controls")("controls: a key without a part hides chan
   ];
   for (const [label, over] of cases) {
     const T: Tally = tally();
-    for (const [l, a, b] of programs) replay(l, [{ m: a, label: "before" }, { m: b, label: "after" }], controlOf(over), T);
+    const control = await controlOf(over);
+    for (const [l, a, b] of programs) replay(l, [{ m: a, label: "before" }, { m: b, label: "after" }], control, T);
     console.log(`control ${label}: ${report(T)}`);
     expect(T.differ.length).toBeGreaterThan(0);
   }

@@ -4,9 +4,10 @@
 // nothing another cell holds (the write throws, or hits a private original). The programs run without the checker
 // (the guarantee is the run time's); runCells runs the compiled cells' text.
 import ts from "typescript";
-import { INTRINSIC_DECLS } from "./intrinsics.ts";
 import { VALUE_TABLE } from "./freeze-table.ts";
 import { observeProgram } from "./infer/attack/observe.ts";
+import { cells as rtCells } from "./rt.ts";
+const { INTRINSIC_DECLS } = await rtCells();
 
 // a late write that throws rejects its helper's promise; that rejection is the fail-stop, not a test failure
 const lateThrows: unknown[] = [];

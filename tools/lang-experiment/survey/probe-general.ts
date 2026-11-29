@@ -1,5 +1,7 @@
 // Constructs classify.ts decides by heuristic, checked once against the real checker.
-import { checkSources, type Sources } from "../lite/core.ts";
+import type { Sources } from "../lite/core.ts";
+import { cells as rtCells } from "../lite/rt.ts";
+const { checkSources } = await rtCells();
 const nb = (cells: string, outside: { name: string; view?: boolean }[] = []): Sources => ({ cells, tsx: true, outside });
 const report = (id: string, note: string, src: Sources) => {
   const r = checkSources(src);

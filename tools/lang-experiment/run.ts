@@ -8,7 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { analyze, type Cell } from "./analyze.ts";
 // a state cell's value is Observable's own Generators.input of its handle (a view)
 import { input } from "../../vendor/observable-stdlib/src/generators/input.js";
-import * as P from "./prelude.runtime.ts";
+import { cells as rtCells } from "./lite/rt.ts";
+const P = await rtCells();
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PRELUDE_RT = join(HERE, "prelude.runtime.ts");

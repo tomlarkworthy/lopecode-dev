@@ -1,7 +1,9 @@
 // Hand-check of classify.ts on @tomlarkworthy/lopepage-urls (predicted 77% Y by lines): cells written in
 // SoundScript, closest to the original, run through the real checker (checkSources, notebook-module
 // mode as port-editor5/probes.ts). Each case also notes the rewrite it needed.
-import { checkSources, type Sources } from "../lite/core.ts";
+import type { Sources } from "../lite/core.ts";
+import { cells as rtCells } from "../lite/rt.ts";
+const { checkSources } = await rtCells();
 const nb = (cells: string, outside: { name: string; view?: boolean }[] = []): Sources => ({ cells, tsx: true, outside });
 const report = (id: string, note: string, src: Sources) => {
   const r = checkSources(src);

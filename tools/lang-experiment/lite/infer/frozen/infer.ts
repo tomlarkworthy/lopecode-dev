@@ -11,6 +11,8 @@
 // Changed since: check1's || and ?? check the part of the left side that can be the result against the expected type
 // (holes2 step A, 2026-11-22), as ixCheckLogical.
 // Changed since: freeze of an owned group reads each owned field Mut<X> as X, and fails closed (holes2 step C), as ixThaw.
+import { cells as rtCells } from "../../rt.ts";
+const { shapeOf, NUM, STR, BIGINT, NULL, UNDEF, VOID, NEVER, UNKNOWN, OBJECT, ERR, BOOL, SYMBOL, union, members, show, subst, instantiate, widen, hasTv, named, arr, isNamed, isPrimitive, lit, unwrap, propT, tpNames, cloneProblemWith, inexact, UNDEF_FIX, forgotWith, extraParamsWith, jsonGapWith, plainWith, ALLOWED_GLOBALS, PRELUDE_FNS } = await rtCells();
 const KIND_9 = new Map<string, Ty>([["string", STR], ["number", NUM], ["boolean", BOOL], ["bigint", BIGINT], ["undefined", UNDEF],
   ["symbol", SYMBOL], ["function", { k: "fn", tps: [], ps: [], rest: NEVER, ret: UNKNOWN }]]);
 const PROTO_NAMES_6 = new Set(["__proto__", "constructor", "toString", "toLocaleString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]);
@@ -19,13 +21,7 @@ const PROTO_NAMES_6 = new Set(["__proto__", "constructor", "toString", "toLocale
 // own.ts reads for the ownership rules.
 import { kids, isFn, type Node, type Parsed } from "./ts/parse.ts";
 import type { Registry } from "./ts/registry.ts";
-import { shapeOf } from "../../boundary.ts";
-import {
-  type Ty, type Fn, type Rec, type Param, type Subst, type Flags,
-  NUM, STR, BIGINT, NULL, UNDEF, VOID, NEVER, UNKNOWN, OBJECT, ERR, BOOL, SYMBOL,
-  union, members, show, subst, instantiate, widen, hasTv, named, arr, isNamed, isPrimitive, lit, unwrap, propT, tpNames, cloneProblemWith, inexact, UNDEF_FIX, forgotWith, extraParamsWith, jsonGapWith, plainWith,
-} from "../../types.ts";
-import { ALLOWED_GLOBALS, PRELUDE_FNS } from "../../types.ts";
+import type { Ty, Fn, Rec, Param, Subst, Flags } from "../../types.ts";
 import { mutIn, stripMut } from "./own.ts";
 // holes2 step C (2026-11-22): freeze of a group reads each owned field Mut<X> as X; null when a Mut is left (as ixThaw)
 function thaw(t: Ty, reg: Registry): Ty | null {

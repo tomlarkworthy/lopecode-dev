@@ -1,10 +1,9 @@
 // bun lite/infer/check-time.ts: the live checker on the five sections the ix cells are checked after, alone and with the ix cells, four rounds.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkSources } from "../core.ts";
-import { parse } from "../parse.ts";
-import { splitCells } from "../toolchain/ss-toolchain.ts";
 import { IX_FILES, OW_FILES } from "./index.ts";
+import { cells as rtCells } from "../rt.ts";
+const { checkSources, parse, splitCells } = await rtCells();
 const LITE = join(import.meta.dir, "..");
 const he = (s: string) => { let at = 0; for (const c of parse(s).comments) { if (s.slice(at, c.start).trim()) break; at = c.end; } return at; };
 const texts = (f: string) => { const s = readFileSync(join(LITE, f), "utf8"); return splitCells(s.slice(he(s)).trimStart(), false); };

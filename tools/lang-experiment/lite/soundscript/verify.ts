@@ -19,15 +19,15 @@
 // The notebook file itself is never written.
 import { chromium, type Page } from "../../../../node_modules/playwright/index.mjs";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { checkSources } from "../core.ts";
 import * as acorn from "acorn";
-import { compiledKind } from "../toolchain/ss-toolchain.ts";
 import { specRejects } from "./spec-cases.ts";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { blockContent, blockSpans } from "../../../lib/notebook-blocks.ts";
 import { offlineWithAir, setTheme, contrasts, THEME_BASE } from "./theme-check.ts";
 import { RAW_CELLS, RAW_TESTS, POLY, rawOnPage, rawAfterSave, rawExport, rawUnloaded, pickerPaths } from "./verify-raw.ts";
+import { cells as rtCells } from "../rt.ts";
+const { checkSources, compiledKind } = await rtCells();
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CORE = "@tomlarkworthy/soundscript";

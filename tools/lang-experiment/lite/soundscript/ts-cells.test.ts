@@ -13,7 +13,9 @@ import { tsPlugin } from "@sveltejs/acorn-typescript";
 import { Runtime } from "@observablehq/runtime";
 import { blockContent } from "../../../lib/notebook-blocks.ts";
 import { loadNotebook } from "../../../lope-runtime.js";
-import { generate, ENTRY, RUNTIME, CHECKER, WORKERS } from "./ts-cells.ts";
+import { generate, entryKeys, RUNTIME, CHECKER, WORKERS } from "./ts-cells.ts";
+import { kitOf } from "./ts-cells.ts";
+import { cells } from "../rt.ts";
 import { moduleJs } from "../toolchain/module-js.ts";
 
 process.on("unhandledRejection", () => {});
@@ -23,8 +25,9 @@ const html = readFileSync(resolve(process.argv[2] ?? join(ROOT, "lopebooks/noteb
 let pass = 0, fail = 0;
 const t = (ok: boolean, what: string) => { console.log(`${ok ? "pass" : "FAIL"} ${what}`); ok ? pass++ : fail++; };
 
-const entry = await import(ENTRY);
-const keys = Object.keys(entry).filter((k) => k !== "default").sort();
+// the soundscript object's keys (entry.ts) and their values in bun (../rt.ts), at stage 1: the page's compiled cells
+const entry = await cells(1);
+const keys = entryKeys();
 
 // 1. decompile, recompile
 {
@@ -33,7 +36,7 @@ const keys = Object.keys(entry).filter((k) => k !== "default").sort();
   const exec = await loadNotebook(join(ROOT, "lopecode/notebooks/@tomlarkworthy_observablejs-toolchain.html"), { settleTimeout: 15000 });
   const compile = (await exec.waitForVariable("compile")).value, decompile = (await exec.waitForVariable("decompile")).value;
   console.log = log;
-  const g = generate(compile, keys);
+  const g = generate(compile, keys, kitOf(entry));
   const shape = (vs: any[]) => JSON.stringify(vs.map((v) => [v._name ?? null, v._inputs ?? [], String(v._definition)]));
   const bad: string[] = [];
   let n = 0;
@@ -111,7 +114,7 @@ t(kinds.length === 0, `each key holds the same kind of value${kinds.length ? ": 
 {
   const vars = moduleJs(blockContent(html, CHECKER)!).variables;
   const inputsOf = (n: string) => JSON.stringify(vars.find((v) => v.name === n)?.inputs);
-  const bunTree = (await import("../acorn/index.ts")).parseTree;
+  const bunTree = entry.parseTree;
   const built = await checker.value("parseTree");
   const cases: [string, boolean][] = [["const f = (a: number) => <b>{a}</b>;\n// c\nexport type T = { x: 1n };", true], ["const = ;", false]];
   const same = cases.every(([s, jsx]) => JSON.stringify(built(s, jsx)) === JSON.stringify(bunTree(s, jsx)));

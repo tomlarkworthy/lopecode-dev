@@ -1,8 +1,9 @@
 // Shared pieces: a bun Observable Runtime that runs a list of variables, and the comparison helpers.
+import { cells as rtCells } from "../lite/rt.ts";
 (globalThis as any).requestAnimationFrame = (f: () => void) => void setTimeout(f, 1);
-export const ss = await import("../lite/stdlib/runtime.ts");
-export const P = await import("../prelude.runtime.ts");
-export const T = await import("../lite/toolchain/ss-toolchain.ts");
+export const ss = await rtCells();
+export const P = await rtCells();
+export const T = await rtCells();
 const { Runtime } = await import("@observablehq/runtime");
 // Observable's own Generators.input, from the vendored stdlib source
 const { input } = await import(new URL("../../../vendor/observable-stdlib/src/generators/input.js", import.meta.url).pathname as any);

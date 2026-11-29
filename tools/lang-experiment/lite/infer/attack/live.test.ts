@@ -3,7 +3,6 @@
 // (variants.ts), checked by the shipped checker (lite/core.ts). Since the S4 change, see below. The programs that need
 // the owner (owner.ts) are checked and their verdicts printed, not asserted.
 import { test, expect } from "bun:test";
-import { checkSources } from "../../core.ts";
 import { attacks as breaks } from "../../../selfhost/mut-groups-attack/breaks.ts";
 import { attacks as a1 } from "../../../selfhost/mut-groups-attack/a1-prelude-values.ts";
 import { attacks as a5 } from "../../../selfhost/mut-groups-attack/a5-prelude2.ts";
@@ -14,7 +13,6 @@ import { rewriteSS } from "./strip-calls.ts";
 import { observe } from "./observe.ts";
 import { OWNER } from "./owner.ts";
 import { attacks as G1_ATTACKS, G5, G5_SRC } from "./g1-attacks.ts";
-import { TOOLCHAIN } from "../../toolchain/ss-toolchain.ts";
 import * as FROZEN_TC from "../frozen/ts/toolchain/ss-toolchain.ts";
 import { attacks as B2_ATTACKS } from "./b2-attacks.ts";
 import { attacks as CAST_ATTACKS } from "./cast-attacks.ts";
@@ -26,6 +24,8 @@ import { attacks as X1_ATTACKS } from "./x1-attacks.ts";
 import { attacks as Y1_ATTACKS } from "./y1-attacks.ts";
 import { attacks as OPEN_ATTACKS, FWD_RULES, A14_RULES } from "./open-attacks.ts";
 import { checkSources as frozenCheck } from "../frozen/core.ts";
+import { cells as rtCells } from "../../rt.ts";
+const { checkSources, TOOLCHAIN } = await rtCells();
 
 // a verdict: ACCEPT, or REJECT with each cell that is not ok and its rules
 export const verdict = (src: string, foreign: string | null = null): string => {

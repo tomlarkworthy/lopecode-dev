@@ -6,7 +6,7 @@
 // has a value, is an Other node. A SyntaxError is returned as a value; anything else acorn throws is thrown. Trusted
 // for: the tree being acorn's (positions, nids, which node is which); the boundary checks only its shape.
 import { TS, TSX } from "../parse.ts";
-import { ACORN_ROWS } from "./acorn-rows.ts";
+import { ACORN_ROWS } from "./acorn-kids.ss.ts";
 
 export const acornParse = (() => {
   const parsers = [TS, TSX];

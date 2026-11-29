@@ -1,7 +1,8 @@
 // Unit probes for a kind test (typeof, Array.isArray, a truth test) over a union with a record that may hold a value
 // of the tested kind (ixAdmits): the record stays, so the narrowed value is not usable as the narrow type.
 // Run: bun lite/infer/narrow-kinds.test.ts
-import { checkSources } from "../core.ts";
+import { cells as rtCells } from "../rt.ts";
+const { checkSources } = await rtCells();
 
 let pass = 0, fail = 0;
 const FN = "((n: number) => string)";

@@ -3,10 +3,11 @@
 // difference that is not in a reviewed class (cp-reviewed.ts)
 import { Glob } from "bun";
 import { parse, kids, type Node } from "./frozen/ts/parse.ts";
-import { completionsAt as live } from "../complete.ts";
 import { completionsAt as frozen } from "./frozen/complete.ts";
 import { splitCells } from "./frozen/ts/toolchain/ss-toolchain.ts";
 import { reviewedClass } from "./cp-reviewed.ts";
+import { cells as rtCells } from "../rt.ts";
+const { completionsAt: live } = await rtCells();
 const ROOT = new URL("../..", import.meta.url).pathname;
 const files = [...new Glob("lite/notebook/examples/*.ts*").scanSync(ROOT), ...new Glob("fixtures/*/*/cells.ts*").scanSync(ROOT)].sort();
 let cases = 0, same = 0, diff = 0, empty = 0;

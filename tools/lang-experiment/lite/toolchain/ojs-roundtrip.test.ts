@@ -17,12 +17,11 @@ import { blocks, blockContent } from "../../../lib/notebook-blocks.ts";
 import { loadOjs } from "../../ojs-roundtrip/ojs.ts";
 import { CORPUS, EXTRA, OUTSIDE } from "../../ojs-roundtrip/corpus.ts";
 import { run, diffRuns } from "../../ojs-roundtrip/harness.ts";
-import { compileCell, compileCellText, contextFromCheck, decompileVariable, langOf, declaredName, STATE_VALUE, INPUTS, RUNTIME_CELLS, inputsIn } from "./ss-toolchain.ts";
-import { checkCells } from "../stdlib/runtime.ts";
-import { ALLOWED_GLOBALS } from "../types.ts";
-import { tcOJS_INPUT_GLOBALS as OJS_INPUT_GLOBALS } from "./tc-index.ts";
 import { RUNTIME, CHECKER, SS_SOURCES, ssCellTexts } from "../soundscript/ts-cells.ts";
+import { cells } from "../rt.ts";
+const C = await cells();
 import { moduleJs } from "./module-js.ts";
+const { compileCell, compileCellText, contextFromCheck, decompileVariable, langOf, declaredName, STATE_VALUE, INPUTS, RUNTIME_CELLS, inputsIn, checkCells, ALLOWED_GLOBALS, tcOJS_INPUT_GLOBALS: OJS_INPUT_GLOBALS } = await cells();
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "../../../..");
@@ -134,7 +133,7 @@ for (const m of modules) {
 {
   const c = counts.get("generated-ss") ?? { cells: 0, vars: 0, fail: 0 };
   counts.set("generated-ss", c);
-  const want = SS_SOURCES.flatMap(ssCellTexts);
+  const want = SS_SOURCES.flatMap((f) => ssCellTexts(f, C));
   if (JSON.stringify(generatedSs) !== JSON.stringify(want)) fail("generated-ss", SS_SOURCES.join(", "), `the decompiled cells are not the source's ${want.length} cells in order (got ${generatedSs.length})`);
 }
 

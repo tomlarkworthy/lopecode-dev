@@ -7,11 +7,10 @@ import { join, dirname, basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Window } from "happy-dom";
 import { checkPort } from "../check.ts";
-import { lowerJsx } from "./lower.ts";
-import { h } from "./h.ts";
-import { create, patch } from "./render.ts";
 import { loadPort } from "../../run.ts";
 import { runCells } from "../browser/run.ts";
+import { cells as rtCells } from "../rt.ts";
+const { lowerJsx, h, create, patch } = await rtCells();
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BROWSER = process.argv.includes("--browser");

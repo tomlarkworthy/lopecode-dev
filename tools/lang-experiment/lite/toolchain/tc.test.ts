@@ -5,11 +5,10 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Glob } from "bun";
-import { checkSources } from "../core.ts";
-import { parse, type Node } from "../parse.ts";
-import { splitCells } from "./ss-toolchain.ts";
-import { TC_FILES } from "./tc-index.ts";
-import { IX_FILES, OW_FILES, MD_FILES } from "../infer-ss.ts";
+import type { Node } from "../parse.ts";
+import { TC_FILES, IX_FILES, OW_FILES, MD_FILES } from "../cell-files.ts";
+import { cells as rtCells } from "../rt.ts";
+const { checkSources, parse, splitCells } = await rtCells();
 
 const LITE = join(import.meta.dir, "..");
 function headerEnd(src: string): number {
@@ -85,19 +84,17 @@ test("tc cells: no non-null assertion or cast, nothing at the top but const cell
   expect(eq).toBe(EQ_READ);
 });
 
-// the shipped test files, their toolchain imports resolved to tc-shim.ts (tc-preload.ts). The transpiler cache is off:
-// a cached transpile of the test file never calls the plugin's onResolve, so its imports keep the shipped files
+// the shipped test files, which take the cells from ../rt.ts; a control (tc-controls.ts) is put in place by SS_RT_CONTROL
 const runTest = (file: string, control: string | null) => {
-  const p = Bun.spawnSync(["bun", "--preload", join(import.meta.dir, "tc-preload.ts"), join(LITE, file)], { cwd: LITE, env: { ...process.env, TC_CONTROL: control ?? "", TC_SHOW: "1", BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" } });
+  const p = Bun.spawnSync(["bun", join(LITE, file)], { cwd: LITE, env: { ...process.env, SS_RT_CONTROL: control ?? "" } });
   return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() };
 };
-// each file with the control that breaks it (tc-shim.ts CONTROLS)
+// each file with the control that breaks it (tc-controls.ts CONTROLS)
 const FILES: [string, string][] = [["toolchain/ss-toolchain.test.ts", "edits"], ["toolchain/roundtrip-edge.test.ts", "args"], ["toolchain/translate.test.ts", "ownthis"],
   ["toolchain/comment-types.test.ts", "lang"], ["browser/erase.test.ts", "edits"], ["toolchain/ojs-roundtrip.test.ts", "lang"]];
 for (const [file, control] of FILES) {
   test(`${file} passes on the tc cells and fails with the ${control} control`, () => {
     const on = runTest(file, null);
-    expect(on.out).toContain("-> tc-shim.ts");
     expect(on.code).toBe(0);
     expect(runTest(file, control).code).not.toBe(0);
   }, 300000);

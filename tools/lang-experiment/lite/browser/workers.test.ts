@@ -1,5 +1,7 @@
 // bun lite/browser/workers.test.ts — the worker pool against Bun's real Worker.
-import { EXEC, pagePool, type Job } from "./workers.ts";
+import type { Job } from "./workers.ts";
+import { cells as rtCells } from "../rt.ts";
+const { EXEC, pagePool } = await rtCells();
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, detail = "") => {

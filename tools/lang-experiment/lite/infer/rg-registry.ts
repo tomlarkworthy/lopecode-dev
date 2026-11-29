@@ -8,10 +8,18 @@ import type { Ast, AstNode, Parse } from "../acorn/acorn-types.ss.ts";
 import type { IxRegCore } from "./ix-types.ss.ts";
 import { memo } from "../../prelude.runtime.ts";
 import type { RgK, RgDecl, RgValue, RgCtl, RgCtx, RgReport, RgOrigin, RgPeek } from "./rg-types.ss.ts";
-import type { linkRg } from "../infer-ss.ts";
+import type * as RgCtlCells from "./rg-ctl.ss.ts";
+import type * as RgConvertCells from "./rg-convert.ss.ts";
+import type * as RgExpandCells from "./rg-expand.ss.ts";
+import type * as RgSigCells from "./rg-sig.ss.ts";
+import type * as RgLoadCells from "./rg-load.ss.ts";
+import type * as RgViewCells from "./rg-view.ss.ts";
 
 // the registry cells and the parser of declaration texts
-export type RgCells = Pick<ReturnType<typeof linkRg>, "rgFreshCtl" | "rgConvert" | "rgExpand" | "rgIfaceRec" | "rgSig" | "rgLiteral" | "rgQuietGo" | "rgSub" | "rgFresh" |
+// a cell file's cells as their values: each export is (inputs) => value
+type CellValues<C> = { [K in keyof C]: C[K] extends (...inputs: never[]) => infer V ? V : never };
+type RgAll = CellValues<typeof RgCtlCells & typeof RgConvertCells & typeof RgExpandCells & typeof RgSigCells & typeof RgLoadCells & typeof RgViewCells>;
+export type RgCells = Pick<RgAll, "rgFreshCtl" | "rgConvert" | "rgExpand" | "rgIfaceRec" | "rgSig" | "rgLiteral" | "rgQuietGo" | "rgSub" | "rgFresh" |
   "rgPeekOpen" | "rgPeekClose" | "rgLoad" | "rgTake" | "rgIsTypedArray" | "rgOriginOf" | "rgHasTypeQuery" | "rgBuiltin" | "rgGlobals" | "rgRestOf" | "rgForeignValues" | "rgSkip" | "rgPeekType" | "rgMayHide">
   & { parseTree: (text: string, jsx: boolean) => Parse };
 export type RgRegistry = {

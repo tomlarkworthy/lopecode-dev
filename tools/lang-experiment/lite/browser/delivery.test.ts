@@ -12,6 +12,7 @@
 // Later fetches are answered one at a time once every queue is empty. The check: every run of the events cell
 // with new inputs gives each of its values to the listener once, in order; one with the same inputs as the run
 // before it keeps its generator and gives nothing (S7.5); one listener is attached at the end.
+import { cells as rtCells } from "../rt.ts";
 const realImmediate = (globalThis as any).setImmediate as (f: () => void) => void;
 type Q = "R" | "C" | "T";
 type Job = { q: Q; f: () => void; label: string };
@@ -22,11 +23,11 @@ const L = (s: string) => void log.push(s);
 (globalThis as any).setTimeout = (f: () => void) => { jobs.push({ q: "T", f, label: f.name === "commit" ? "commit" : "timer" }); return 0; };
 const flush = async () => { for (let i = 0; i < 3; i++) await new Promise<void>((r) => realImmediate(r)); };
 
-const P = await import("../../prelude.runtime.ts");
-const ss = await import("../stdlib/runtime.ts");
-const T = await import("../toolchain/ss-toolchain.ts");
-const C = await import("./cells.ts");
-const { checkSources } = await import("../core.ts");
+const P = await rtCells();
+const ss = await rtCells();
+const T = await rtCells();
+const C = await rtCells();
+const { checkSources } = await rtCells();
 const { Runtime } = await import("@observablehq/runtime");
 const { input } = await import(new URL("../../../../vendor/observable-stdlib/src/generators/input.js", import.meta.url).pathname as any);
 C.scheduler.frame = (f) => void jobs.push({ q: "C", f, label: "pull" });

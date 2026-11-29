@@ -4,9 +4,9 @@
 // shapeOf gives through the checker, and what cross() does with trees, cycles, shared objects and deep values. Then a
 // function from another language: the checker's verdicts and the wrapper the cell is given.
 // Run: bun lite/boundary.test.ts
-import { cross, checkShape, cast } from "./boundary.ts";
-import { checkSources } from "./core.ts";
 import type { Shape } from "./runtime-ss.ts";
+import { cells as rtCells } from "./rt.ts";
+const { cross, checkShape, cast, checkSources } = await rtCells();
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, detail: unknown = "") => {
@@ -209,8 +209,8 @@ for (const [types, ann, want] of refusedAt) { const r = shapeOf(types, ann); ok(
 // the toolchain and run in a real Observable Runtime. Values are awaited with module.value; no timers
 {
   const { Runtime } = await import("@observablehq/runtime");
-  const T = await import("./toolchain/ss-toolchain.ts");
-  const ss = await import("./stdlib/runtime.ts");
+  const T = await rtCells();
+  const ss = await rtCells();
   const { input } = await import(new URL("../../../vendor/observable-stdlib/src/generators/input.js", import.meta.url).pathname as any);
   // shell: names of outside that the checker is given as shell cells instead
   const load = (src: string, outside: Record<string, [string[], (...a: any[]) => unknown]>, shell: string[] = [], module: string | null = null) => {

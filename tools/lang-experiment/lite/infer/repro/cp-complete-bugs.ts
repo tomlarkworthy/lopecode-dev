@@ -10,7 +10,8 @@
 //    the cells read `args[0] ?? m`. For `m: Mut` both give member [] (the type reaching membersOf is not a Mut with no
 //    argument); no input was found where the two differ.
 import * as live from "../frozen/ts/complete.ts";
-import * as cp from "../../complete.ts";
+import { cells as rtCells } from "../../rt.ts";
+const cp = await rtCells();
 const MODULE = ["const count = () => 1;"];
 const cases: [string, string][] = [
   ["1 template with //", "const f = (x: { readonly a: number }) => `http://h/${x.‸}`;"],

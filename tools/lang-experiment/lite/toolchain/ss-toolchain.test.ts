@@ -1,8 +1,9 @@
 // bun lite/toolchain/ss-toolchain.test.ts — per-cell round trip over every example and fixture
 import { Glob } from "bun";
 import * as acorn from "acorn";
-import { compileModule, compileCell, contextOf, decompileModule, decompileVariable, splitCells, langOf } from "./ss-toolchain.ts";
-import * as toolchain from "./ss-toolchain.ts";
+import { cells as rtCells } from "../rt.ts";
+const { compileModule, compileCell, contextOf, decompileModule, decompileVariable, splitCells, langOf, checkSources, acceptedOf, contextFromCheck } = await rtCells();
+const toolchain = await rtCells();
 // an events cell's compiled definition, read on its parse: a function named _<name> that calls
 // ss_events(<module name or null>, "<name>", [inputs], fn, invalidation)
 const passesModule = (def: string, name: string, module: string | null = null) => {
@@ -12,8 +13,6 @@ const passesModule = (def: string, name: string, module: string | null = null) =
     a[0]?.type === "Literal" && a[0].value === module && a.at(-1)?.type === "Identifier" && a.at(-1).name === "invalidation";
 };
 
-import { checkSources } from "../core.ts";
-import { acceptedOf, contextFromCheck } from "./ss-toolchain.ts";
 const accepted = (src: string, tsx = true) => acceptedOf(checkSources({ cells: src, tsx }));
 
 const root = new URL("../..", import.meta.url).pathname;

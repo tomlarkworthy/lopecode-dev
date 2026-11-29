@@ -1,5 +1,6 @@
 // Is a value derived from an outside cell, bound by a map callback, caught by [action-capture] (S6.9/S11.9)?
-import { checkSources } from "../lite/core.ts";
+import { cells as rtCells } from "../lite/rt.ts";
+const { checkSources } = await rtCells();
 const pre = `type Row = { pid: string };\nconst selected = () => state("");\n`;
 for (const [t, src] of [
   ["direct", `const a = (rows: Row[], selected: State<string>) => action(() => selected.set(rows.length ? rows[0].pid : ""));`],

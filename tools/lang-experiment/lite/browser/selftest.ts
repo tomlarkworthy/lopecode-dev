@@ -6,7 +6,8 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runPort, serialize } from "../../run.ts";
 import { runCells } from "./run.ts";
-import { makeClock, makeRandom } from "../../prelude.runtime.ts";
+import { cells as rtCells } from "../rt.ts";
+const { makeClock, makeRandom } = await rtCells();
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const dirs = [

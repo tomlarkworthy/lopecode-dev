@@ -7,7 +7,9 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { blockContent, blockSpans, findSpan } from "../../../lib/notebook-blocks.ts";
-import { compileModule, splitCells, type Variable } from "../toolchain/ss-toolchain.ts";
+import type { Variable } from "../toolchain/ss-toolchain.ts";
+import { cells as rtCells } from "../rt.ts";
+const { compileModule, splitCells } = await rtCells();
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "../../../..");

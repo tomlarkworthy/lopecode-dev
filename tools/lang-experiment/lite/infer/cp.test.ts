@@ -5,11 +5,10 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Glob } from "bun";
-import { checkSources } from "../core.ts";
-import { parse, type Node } from "../parse.ts";
-import { splitCells } from "../toolchain/ss-toolchain.ts";
-import { IX_FILES, OW_FILES, MD_FILES } from "../infer-ss.ts";
+import type { Node } from "../parse.ts";
 import { CP_FILES } from "./cp-index.ts";
+import { cells as rtCells } from "../rt.ts";
+const { checkSources, parse, splitCells, completionsAt, cpLezerAt } = await rtCells();
 
 const LITE = join(import.meta.dir, "..");
 function headerEnd(src: string): number {
@@ -88,9 +87,7 @@ test("cp-diff.ts: no difference on a seventh of the positions and on the facts; 
 
 // the position of the cursor read on the Lezer tree (cp-lezer.ts, 2026-11-22), in text that does not parse: the mode
 // and an option that must be there ("" for none) or must not (a leading "!")
-import { completionsAt } from "../complete.ts";
-import { cpLezerAt } from "./cp-lezer.ts";
-import { linkCp } from "./cp-index.ts";
+import { IX_FILES, OW_FILES, MD_FILES } from "../cell-files.ts";
 const AT: [string, string, string][] = [
   ["const f = (x: { readonly a: number }) => x.‸", "member", "a"],
   ["const f = (x: { readonly a: number }) => x?.‸", "member", "a"],
@@ -149,8 +146,8 @@ test("completion modes at cursor positions in incomplete text", () => {
   });
   expect(got.filter((g) => g !== "ok")).toEqual([]);
 }, 120000);
-test("the brackets open at the end of a text, innermost first, from the tree", () => {
-  const L = linkCp();
+test("the brackets open at the end of a text, innermost first, from the tree", async () => {
+  const L = await rtCells();
   const closers = (t: string) => L.cpScan(t, cpLezerAt(t, t.length, true)).closers;
   expect(closers("f(a, [1, {b: `x ${y")).toEqual(["}", "`", "}", "]", ")"]);
   expect(closers("if (a) { g(")).toEqual([")", "}"]);

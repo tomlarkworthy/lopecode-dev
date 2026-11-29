@@ -14,26 +14,23 @@ import * as live from "./frozen/ts/complete.ts";
 import * as liveFacts from "./frozen/ts/facts.ts";
 import { splitCells } from "./frozen/ts/toolchain/ss-toolchain.ts";
 import { lowerJsx } from "./frozen/ts/jsx/lower.ts";
-import { checkSources, type Outside, type Sources, type CheckOpts } from "../core.ts";
-import { linkAcorn } from "../acorn/index.ts";
+import type { Outside, Sources, CheckOpts } from "../core.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
-import { PRELUDE_FNS } from "../types.ts";
-import { tcOJS_INPUT_GLOBALS as OJS_INPUT_GLOBALS } from "../toolchain/tc-index.ts";
-import { linkCp, type CpLinked } from "./cp-index.ts";
-import { completionsAtWith, addParameter, annotationOf, completionWork as cpWork } from "../complete.ts";
-import { cellsOf, factsOf as cpFactsOf, preludeCalls, globalRefs } from "../facts.ts";
+import type { CpLinked } from "./cp-index.ts";
 import { PROBES } from "./cp-probes.ts";
 import { reviewedClass } from "./cp-reviewed.ts";
 import type { AstNode } from "../acorn/acorn-types.ss.ts";
 import type { Ty } from "../types.ts";
+import { cells as rtCells, cellsWith } from "../rt.ts";
+const { checkSources, PRELUDE_FNS, tcOJS_INPUT_GLOBALS: OJS_INPUT_GLOBALS, completionsAtWith, addParameter, annotationOf, completionWork: cpWork, cellsOf, factsOf: cpFactsOf, preludeCalls, globalRefs } = await rtCells();
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1] ?? ""; };
 const has = (k: string) => process.argv.includes(k);
 const SHOW = Number(arg("--show") ?? 5), QUICK = has("--quick");
 const OUT = arg("--out") ?? join(import.meta.dir, "../soundscript/.scratch/cp-port/cp-diff.json");
 const ROOT = resolve(import.meta.dir, "../..");
-const A = linkAcorn();
-const L0 = linkCp();
+const A = await rtCells();
+const L0 = await rtCells();
 
 // ---- completion positions ----
 type Pos = { file: string; cells: string[]; at: number; off: number; tsx: boolean; tags: string[]; outside?: Outside[] };
@@ -337,7 +334,7 @@ if (has("--controls")) {
   const cps = (all.length ? all : positions()).filter((_, i) => i % 11 === 0);
   const fs = (srcs.length ? srcs : corpusSources()).filter((_, i) => i % 5 === 0);
   for (const c of CONTROLS) {
-    const L = linkCp(c.over);
+    const L = await cellsWith(c.over);
     const d = c.on === "complete" ? completionPass(L, cps, "control", false).diff : c.on === "edit" ? editPass(L, cps).diff : (() => { const t = factsPass(L, fs); return t.diff + t.calls.diff + t.factsOf.diff; })();
     say(`control ${c.file} (${c.what}): DIFFERENT ${d} on ${c.on === "facts" ? `${fs.length} sources` : `${cps.length} positions`}`);
   }

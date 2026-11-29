@@ -11,15 +11,14 @@
 // Settling waits on setImmediate turns (the Runtime's own frame under bun), no timer; frames are pumped as observe.ts does.
 import { Runtime } from "@observablehq/runtime";
 import { noteThrow, reportThrows } from "./throws.ts";
-import * as T from "../../toolchain/ss-toolchain.ts";
-import * as ss from "../../stdlib/runtime.ts";
-import * as P from "../../../prelude.runtime.ts";
-import { scheduler } from "../../browser/cells.ts";
-import { pagePool } from "../../browser/workers.ts";
-import { checkSources } from "../../core.ts";
 import { ser, follow, promiseChanges, tapStart, type Prog, type Observed } from "./observe.ts";
 import type { Rec, Verdicts } from "../../browser/run.ts";
 import { input } from "../../../../../vendor/observable-stdlib/src/generators/input.js";
+import { cells as rtCells } from "../../rt.ts";
+const { scheduler, pagePool, checkSources } = await rtCells();
+const T = await rtCells();
+const ss = await rtCells();
+const P = await rtCells();
 
 type Defs = Record<string, [string[], (...a: any[]) => unknown]>;
 export type RtProg = Prog & { ctl?: boolean; outside?: Defs; after?: Defs; home?: string };

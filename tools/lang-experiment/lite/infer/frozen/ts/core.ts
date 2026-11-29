@@ -11,21 +11,17 @@
 // registry makes, with their lines; one view of it per cell; and the result as LiteResult.
 import { parse, type Node, type Parsed } from "./parse.ts";
 import { Registry } from "./registry.ts";
-import { ERR, UNDEF, cloneProblemWith, type Ty } from "../../../types.ts";
-import { ALLOWED_GLOBALS, PRELUDE_FNS } from "../../../types.ts";
+import type { Ty } from "../../../types.ts";
 // DELIBERATE CHANGE (2026-11-24, d1): the md cells take the prelude names a compiled cell binds (F)
-import { tcPrelude, tcCAPABILITIES as CAPABILITIES, tcPRELUDE_HOME as PRELUDE_HOME } from "../../../toolchain/tc-index.ts";
 // DELIBERATE CHANGE (2026-11-24, t1): the registry record carries Object.prototype's names and the reserved input names (live core.ts)
-import { PROTO_MEMBERS, RESERVED_INPUTS } from "../../../core.ts";
 import { protoMembersT1, protoMsgT1 } from "../core.ts";
-import { childrenOf } from "../../../acorn/index.ts";
-import { mdCheckSources, rgMayHide } from "../../../infer-ss.ts";
-import { memo } from "../../../../prelude.runtime.ts";
 import type { CellInfo } from "./facts.ts";
 import type { Shape } from "../../../boundary.ts";
 import type { AstNode } from "../../../acorn/acorn-types.ss.ts";
 import type { IxReg, IxRegCore, IxDiag, IxInput, IxKind, IxProbe, IxProbeAsk } from "../../ix-types.ss.ts";
 import type { MdReg, MdResult, MdReport, MdCompiled, MdForeign } from "../../md-types.ss.ts";
+import { cells as rtCells } from "../../../rt.ts";
+const { ERR, UNDEF, cloneProblemWith, ALLOWED_GLOBALS, PRELUDE_FNS, tcPrelude, tcCAPABILITIES: CAPABILITIES, tcPRELUDE_HOME: PRELUDE_HOME, PROTO_MEMBERS, RESERVED_INPUTS, childrenOf, mdCheckSources, rgMayHide, memo } = await rtCells();
 
 export type LiteError = { rule: string; line: number; msg: string };
 export type LiteCell = {

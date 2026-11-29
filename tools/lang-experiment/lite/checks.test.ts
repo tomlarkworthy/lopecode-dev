@@ -1,13 +1,12 @@
 // Unit tests for the cells of checks.ss.ts, called with plain values; each control links a mutant of one cell and must
 // fail at least one of the same checks. Run: bun lite/checks.test.ts
-import * as cells from "./checks.ss.ts";
-import { link } from "./link.ts";
-import * as prelude from "../prelude.runtime.ts";
+import type * as cells from "./checks.ss.ts";
+import { cellsWith, type Linked } from "./rt.ts";
 
-const linkChecks = (over: Record<string, (...inputs: never[]) => unknown> = {}) => link({ ...cells, ...over } as typeof cells, prelude);
+const linkChecks = async (over: Record<string, (...inputs: never[]) => unknown> = {}) => (await cellsWith(over)) as Linked<typeof cells>;
 const eq = (a: unknown, b: unknown) => Bun.deepEquals(a, b, true);
 
-function checks(S: ReturnType<typeof linkChecks>): [string, boolean][] {
+function checks(S: Awaited<ReturnType<typeof linkChecks>>): [string, boolean][] {
   const out: [string, boolean][] = [];
   const ok = (name: string, cond: boolean) => out.push([name, cond]);
   ok("checkKey: tsx, then the outside cells when there are any, then the source", S.checkKey("a", true, null) === "x\u0000a" && S.checkKey("a", false, []) === "s\u0000a" && S.checkKey("a", true, [{ name: "o" }]) === 'x[{"name":"o"}]\u0000a');
@@ -28,7 +27,7 @@ function checks(S: ReturnType<typeof linkChecks>): [string, boolean][] {
 }
 
 let fail = 0;
-const real = checks(linkChecks());
+const real = checks(await linkChecks());
 for (const [name, cond] of real) { console.log(`${cond ? "pass" : "FAIL"} ${name}`); if (!cond) fail++; }
 const mutants: [string, Record<string, (...inputs: never[]) => unknown>][] = [
   ["lruTouch does not move a touched key", { lruTouch: () => (m: Map<string, unknown>, key: string, v: unknown, limit: number) => { const out = new Map(m); out.set(key, v); if (out.size > limit) out.delete([...out.keys()][0]!); return out; } }],
@@ -36,7 +35,7 @@ const mutants: [string, Record<string, (...inputs: never[]) => unknown>][] = [
   ["islandKey reuses the number", { islandKey: () => (known: string | undefined, made: number, caller: string) => ({ key: known ?? `island${made}:${caller}`, made }) }],
 ];
 for (const [name, over] of mutants) {
-  const failed = checks(linkChecks(over)).filter(([, c]) => !c).length;
+  const failed = checks(await linkChecks(over)).filter(([, c]) => !c).length;
   console.log(`${failed ? "pass" : "FAIL"} control (${name}): ${failed} of ${real.length} checks fail`);
   if (!failed) fail++;
 }

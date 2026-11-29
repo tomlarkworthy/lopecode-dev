@@ -8,9 +8,9 @@
 // turned back into a[i]: the A/B arm for what strict indexing costs. The game never loads it.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { erase } from "../lite/browser/erase.ts";
-import { checkSources } from "../lite/core.ts";
-import { parse, kids, type Node } from "../lite/parse.ts";
+import type { Node } from "../lite/parse.ts";
+import { cells as rtCells } from "../lite/rt.ts";
+const { erase, checkSources, parse, kids } = await rtCells();
 const src = readFileSync(join(import.meta.dir, "cells.ts"), "utf8");
 const result = checkSources({ cells: src, tsx: false });
 const bad = result.cells.filter((c) => c.status !== "ok");

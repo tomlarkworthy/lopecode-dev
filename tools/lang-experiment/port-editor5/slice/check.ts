@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { checkSources } from "../../lite/core.ts";
+import { cells as rtCells } from "../../lite/rt.ts";
+const { checkSources } = await rtCells();
 const cells = readFileSync(new URL("./cells.tsx", import.meta.url), "utf8");
 const outside = [{ name: "cell_list" }, { name: "cell_source" }, { name: "save_result" }, { name: "draft", view: true }, { name: "save_request", view: true }];
 const r = checkSources({ cells, tsx: true, outside });

@@ -9,32 +9,42 @@
 // third module, the worker pool add-on, which a module imports only to run compile's islands on workers.
 // A SoundScript section (SS_FILES) is cells already: each of its cells is compiled by compileCellText, as the
 // notebook compiles a SoundScript cell, and kept whole, type declarations included, so the notebook can check
-// and edit it. The TypeScript files that link it for bun (BOOTSTRAP) give no cells.
+// and edit it. The TypeScript files that re-export its types (BOOTSTRAP) give no cells.
 import { readFileSync } from "node:fs";
 import { join, resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { syntaxStub } from "../toolchain/module-js.ts";
 import * as acorn from "acorn";
 import { parse, type Node } from "../parse.ts";
-import { erase } from "../browser/erase.ts";
-import { splitCells, compileCell, compileCellText, contextFromCheck, acceptedOf, inputsIn, INPUTS, RUNTIME_CELLS } from "../toolchain/ss-toolchain.ts";
-import { checkSources } from "../core.ts";
-import { tcPRELUDE_HOME as PRELUDE_HOME } from "../toolchain/tc-index.ts";
-import { IX_FILES, OW_FILES, MD_FILES, RG_FILES, CP_FILES } from "../infer-ss.ts";
-import { TC_FILES } from "../toolchain/tc-index.ts";
+import { IX_FILES, OW_FILES, MD_FILES, RG_FILES, CP_FILES, TC_FILES, RUNTIME_MODULE } from "../cell-files.ts";
+import type { checkSources } from "../core.ts";
+import type { splitCells, compileCell, compileCellText, contextFromCheck, acceptedOf, inputsIn } from "../toolchain/ss-toolchain.ts";
 
 type Compile = (src: string) => { _name?: string | null; _inputs?: string[]; _definition: unknown }[];
+// What generate takes from a checker: the cells of a loaded checker module (rt.ts), or, at stage 0, what the
+// bun transpiler gives (rt-stage0.ts). ss: a SoundScript section's statements.
+export type Kit = {
+  erase: (ts: string) => string;
+  syntaxStub: (definition: string) => string | null;
+  INPUTS: Record<string, string>;
+  RUNTIME_CELLS: string[];
+  ss: (file: string, compile: Compile) => Stmt[];
+};
+// the functions of a checker that check and compile a SoundScript section
+export type Checker = {
+  checkSources: typeof checkSources; splitCells: typeof splitCells; compileCell: typeof compileCell; compileCellText: typeof compileCellText;
+  contextFromCheck: typeof contextFromCheck; acceptedOf: typeof acceptedOf; inputsIn: typeof inputsIn;
+};
 const LITE = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const ENTRY = join(LITE, "soundscript/entry.ts");
-export const RUNTIME = PRELUDE_HOME;
+export const RUNTIME = RUNTIME_MODULE;
 export const CHECKER = "@tomlarkworthy/soundscript-checker";
 export const WORKERS = "@tomlarkworthy/soundscript-workers";
+// the declarations no page cell reaches, which bun tools import: a fourth module that only lite/rt.ts loads
+export const BUN = "@tomlarkworthy/soundscript-bun";
 // the add-on's roots: ss_pool = pagePool()
 const WORKERS_ROOTS = ["pagePool"];
 // the checker's cells the lint worker observes in its copy of the checker (core.ojs ss_lintPort), which no other cell takes
 const CHECKER_ROOTS = ["lintReply"];
-// the inputs compiled SoundScript cells take for runtime cells (ss_freeze ...), each to the runtime cell it imports
-const RUNTIME_INPUTS = new Map(RUNTIME_CELLS.map((n) => [INPUTS[n], n]));
 // in dependency order; where each declaration goes is decided in generate() ("module placement")
 const RUNTIME_FILES = ["../prelude.runtime.ts", "freeze.ts", "runtime.ss.ts", "events.ss.ts", "store.ss.ts", "render.ss.ts", "cross.ss.ts", "types.ss.ts", "shape.ss.ts", "checks.ss.ts", "boundary.ts", "jsx/h.ts", "jsx/render.ts", "browser/cells.ts", "pool.ss.ts", "browser/workers.ts"];
 const SPLIT = "stdlib/runtime.ts";
@@ -45,9 +55,9 @@ const TOOLCHAIN = TC_FILES.map((f) => `toolchain/${f}`);
 export const SS_SOURCES = ["runtime.ss.ts", "events.ss.ts", "store.ss.ts", "render.ss.ts", "cross.ss.ts", "types.ss.ts", "shape.ss.ts", "checks.ss.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts", ...INFER, ...TOOLCHAIN];
 // the add-on's SoundScript sections (runtime-ss.ts links pool.ss.ts)
 const SS_ADDON_SOURCES = ["pool.ss.ts"];
-const SS_FILES = new Set([...SS_SOURCES, ...SS_ADDON_SOURCES]);
+export const SS_FILES = new Set([...SS_SOURCES, ...SS_ADDON_SOURCES]);
 // the module a section's cells go to when no cell of the other module reaches them (its type declarations)
-const SS_HOME: Record<string, string> = { "runtime.ss.ts": RUNTIME, "events.ss.ts": RUNTIME, "store.ss.ts": RUNTIME, "render.ss.ts": RUNTIME, "cross.ss.ts": RUNTIME, "types.ss.ts": CHECKER, "shape.ss.ts": CHECKER, "checks.ss.ts": CHECKER, "subtype.ss.ts": CHECKER, "walks.ss.ts": CHECKER, "island.ss.ts": CHECKER, "messages.ss.ts": CHECKER, "acorn/acorn-types.ss.ts": CHECKER, "acorn/acorn-kids.ss.ts": CHECKER, "acorn/acorn.ss.ts": CHECKER, "acorn/syntax.ss.ts": CHECKER, "pool.ss.ts": WORKERS, ...Object.fromEntries([...INFER, ...TOOLCHAIN].map((f) => [f, CHECKER])) };
+export const SS_HOME: Record<string, string> = { "runtime.ss.ts": RUNTIME, "events.ss.ts": RUNTIME, "store.ss.ts": RUNTIME, "render.ss.ts": RUNTIME, "cross.ss.ts": RUNTIME, "types.ss.ts": CHECKER, "shape.ss.ts": CHECKER, "checks.ss.ts": CHECKER, "subtype.ss.ts": CHECKER, "walks.ss.ts": CHECKER, "island.ss.ts": CHECKER, "messages.ss.ts": CHECKER, "acorn/acorn-types.ss.ts": CHECKER, "acorn/acorn-kids.ss.ts": CHECKER, "acorn/acorn.ss.ts": CHECKER, "acorn/syntax.ss.ts": CHECKER, "pool.ss.ts": WORKERS, ...Object.fromEntries([...INFER, ...TOOLCHAIN].map((f) => [f, CHECKER])) };
 // the sections whose cells a section takes, checked with it as in the notebook, where they are one module
 const SS_CHECKED_WITH: Record<string, string[]> = { "shape.ss.ts": ["types.ss.ts"], "store.ss.ts": ["events.ss.ts"], "render.ss.ts": ["runtime.ss.ts"], "cross.ss.ts": ["runtime.ss.ts"], "subtype.ss.ts": ["types.ss.ts"], "walks.ss.ts": ["types.ss.ts", "subtype.ss.ts"], "acorn/acorn-kids.ss.ts": ["acorn/acorn-types.ss.ts"], "acorn/acorn.ss.ts": ["acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts"], "acorn/syntax.ss.ts": ["acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "messages.ss.ts"],
   ...Object.fromEntries(INFER.map((f) => [f, ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts"]])),
@@ -58,7 +68,7 @@ const SS_GROUPS = [INFER, TOOLCHAIN];
 // a section whose cells take a cell of a TypeScript file of the module, checked with those files as its shell (S9.1)
 const SS_SHELL: Record<string, string[]> = { "acorn/acorn.ss.ts": ["acorn/acorn-shell.ts"], "acorn/syntax.ss.ts": ["acorn/acorn-shell.ts"], ...Object.fromEntries(INFER.map((f) => [f, ["acorn/acorn-shell.ts"]])),
   ...Object.fromEntries(TOOLCHAIN.map((f) => [f, ["acorn/acorn-shell.ts", "toolchain/tc-shell.ts"]])) };
-const BOOTSTRAP = ["types.ts", "runtime-ss.ts", "shape-ss.ts", "checks-ss.ts", "link.ts", "fnreg.ts", "acorn/index.ts", "infer-ss.ts", "toolchain/tc-index.ts"];
+export const BOOTSTRAP = ["types.ts", "runtime-ss.ts", "shape-ss.ts", "checks-ss.ts", "acorn/index.ts", "infer-ss.ts", "toolchain/tc-index.ts"];
 const CHECKER_FILES = ["parse.ts", "intrinsics.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "island.ts", "facts.ts", "messages.ss.ts", "acorn/acorn-rows.ts", "acorn/acorn-shell.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts", ...INFER, "infer/rg-registry.ts", "core.ts", "stdlib/lint.ts", "infer/cp-lezer.ts", "complete.ts", "jsx/lower.ts", "browser/erase.ts", "toolchain/ss-toolchain.ts", "toolchain/tc-shell.ts", ...TOOLCHAIN];
 // the third-party imports, and the cells of the checker module that provide them
 const THIRD_PARTY: Record<string, { namespace?: string; names?: string[] }> = { acorn: { namespace: "acorn" }, "@sveltejs/acorn-typescript": { names: ["tsPlugin"] } };
@@ -140,7 +150,7 @@ const TESTS_LINE: Record<string, string> = {
 // each module's test_* cells, Observable JavaScript separated by `// %%` lines; a runtime test takes only runtime cells
 const RUNTIME_TESTS = join(LITE, "soundscript/runtime-tests.ojs");
 const CHECKER_TESTS = join(LITE, "soundscript/checker-tests.ojs");
-function testCells(file: string, compile: Compile) {
+function testCells(file: string, compile: Compile, syntaxStub: Kit["syntaxStub"]) {
   const cells = readFileSync(file, "utf8").split(/^\/\/ %%.*$/m).map((x) => x.trim()).filter(Boolean);
   const vs = cells.flatMap((c) => compile(c));
   const names = vs.map((v) => v._name).filter((n): n is string => !!n);
@@ -149,13 +159,14 @@ function testCells(file: string, compile: Compile) {
   return { cells, names, inputs: [...new Set(vs.flatMap((v) => v._inputs ?? []))] };
 }
 
-type Stmt = { file: string; names: string[]; isLet: boolean; kind: "function" | "class" | "const" | "ss"; text: string; comment: string; exported: boolean; inputs: string[] };
+export type Stmt = { file: string; names: string[]; isLet: boolean; kind: "function" | "class" | "const" | "ss"; text: string; comment: string; exported: boolean; inputs: string[] };
 type Group = { file: string; stmts: Stmt[]; module?: string; deps: Set<Group>; name: string };
 
 // the files bundled from entry.ts, by their relative imports
 // a bun-only file a source imports a notebook cell's stand-in from; in the notebook the cell is an import (PARSER_CELLS)
-const BUN_ONLY = ["infer/cp-lezer-bun.ts"];
-function reachable(): string[] {
+// and the Runtime loader a facade takes its cells from
+const BUN_ONLY = ["infer/cp-lezer-bun.ts", "rt.ts"];
+export function reachable(): string[] {
   const tt = new Bun.Transpiler({ loader: "ts" });
   const seen = new Set<string>();
   const go = (f: string) => {
@@ -164,6 +175,9 @@ function reachable(): string[] {
     for (const i of tt.scanImports(readFileSync(f, "utf8"))) if (i.path.startsWith(".")) go(resolve(dirname(f), i.path));
   };
   go(ENTRY);
+  // the listed files are cells by their listing, whether or not a bun file imports them (since the Runtime loader no
+  // linker file imports freeze.ts or the acorn shell)
+  for (const f of [...SS_FILES, ...CELL_FILES]) go(join(LITE, f));
   seen.delete(ENTRY);
   return [...seen].map((f) => relative(LITE, f)).sort();
 }
@@ -184,25 +198,37 @@ export function unexported(t: string): string {
   return st?.type === "ExportNamedDeclaration" && st.declaration ? t.slice(0, st.start) + t.slice(st.declaration.start) : t;
 }
 // the cell texts of a SoundScript section, its header left out, each without its export
-export function ssCellTexts(file: string): string[] {
+export function ssCellTexts(file: string, C: Pick<Checker, "splitCells">): string[] {
   const src = readFileSync(join(LITE, file), "utf8");
-  return splitCells(src.slice(headerEnd(src)).trimStart(), false).map(unexported);
+  return C.splitCells(src.slice(headerEnd(src)).trimStart(), false).map(unexported);
 }
-const groupChecks = new Map<string[], ReturnType<typeof checkSources>>();
+const groupChecks = new WeakMap<object, Map<string[], ReturnType<typeof checkSources>>>();
 // the check a section's cells are compiled from: of the section with those it is checked with, or once for its group
-export function sectionCheck(file: string): ReturnType<typeof checkSources> {
+export function sectionCheck(file: string, C: Checker): ReturnType<typeof checkSources> {
   const group = SS_GROUPS.find((g) => g.includes(file));
-  const hit = group && groupChecks.get(group);
+  if (!groupChecks.has(C)) groupChecks.set(C, new Map());
+  const hit = group && groupChecks.get(C)!.get(group);
   if (hit) return hit;
-  const withTexts = (SS_CHECKED_WITH[file] ?? []).flatMap(ssCellTexts);
-  const r = checkSources({ cells: [...withTexts, ...(group ?? [file]).flatMap(ssCellTexts)].join("\n\n"), tsx: true, home: SS_HOME[file] ?? null, shell: SS_SHELL[file] ? SS_SHELL[file].map((f) => readFileSync(join(LITE, f), "utf8")).join("\n") : null });
-  if (group) groupChecks.set(group, r);
+  const withTexts = (SS_CHECKED_WITH[file] ?? []).flatMap((f) => ssCellTexts(f, C));
+  const r = C.checkSources({ cells: [...withTexts, ...(group ?? [file]).flatMap((f) => ssCellTexts(f, C))].join("\n\n"), tsx: true, home: SS_HOME[file] ?? null, shell: SS_SHELL[file] ? SS_SHELL[file].map((f) => readFileSync(join(LITE, f), "utf8")).join("\n") : null });
+  if (group) groupChecks.get(C)!.set(group, r);
   return r;
 }
-function ssStatements(file: string, compile: Compile): Stmt[] {
-  const texts = ssCellTexts(file);
-  const r = sectionCheck(file);
-  const accepted = acceptedOf(r);
+// the names kitOf reads from a checker's cells
+export const KIT_NAMES = ["erase", "TOOLCHAIN", "INPUTS", "RUNTIME_CELLS", "checkSources", "splitCells", "compileCell", "compileCellText", "contextFromCheck", "acceptedOf", "inputsIn", "tcPRELUDE_HOME"];
+// the kit of a checker: its cells by name (a loaded checker module's values); syntaxStub is module-js.ts's, from TOOLCHAIN
+export function kitOf(c: Record<string, any>): Kit {
+  const missing = KIT_NAMES.filter((n) => c[n] === undefined);
+  if (missing.length) throw new Error(`the checker has no ${missing.join(", ")}`);
+  if (c.tcPRELUDE_HOME !== RUNTIME) throw new Error(`tcPRELUDE_HOME is ${c.tcPRELUDE_HOME}; cell-files.ts says ${RUNTIME}`);
+  return { erase: c.erase, syntaxStub: c.TOOLCHAIN.syntaxStub, INPUTS: c.INPUTS, RUNTIME_CELLS: c.RUNTIME_CELLS, ss: checkedSs(c as Checker) };
+}
+// a SoundScript section's statements, checked and compiled by the checker C
+export const checkedSs = (C: Checker) => (file: string, compile: Compile): Stmt[] => {
+  const { compileCell, compileCellText, contextFromCheck, inputsIn } = C;
+  const texts = ssCellTexts(file, C);
+  const r = sectionCheck(file, C);
+  const accepted = C.acceptedOf(r);
   const bad = [...r.module.map((e) => `[${e.rule}] ${e.msg}`), ...r.cells.filter((c) => !accepted.has(c.name)).map((c) => `${c.name}: ${c.status} ${c.errors.map((e) => `[${e.rule}] ${e.msg}`).join("; ")}`)];
   if (bad.length) throw new Error(`${file}: the checker does not accept every cell: ${bad.join(" | ")}`);
   // a section of the runtime module takes the runtime cells as its own cells
@@ -215,9 +241,9 @@ function ssStatements(file: string, compile: Compile): Stmt[] {
     if (vs.length !== 1 || !vs[0].name) throw new Error(`${file}: ${t.slice(0, 60)} is not one named variable`);
     return { file, names: [vs[0].name], isLet: false, kind: "ss", text, comment: "", exported: true, inputs: vs[0].inputs };
   });
-}
-function statements(file: string, compile: Compile): Stmt[] {
-  if (SS_FILES.has(file)) return ssStatements(file, compile);
+};
+function statements(file: string, compile: Compile, K: Kit): Stmt[] {
+  if (SS_FILES.has(file)) return K.ss(file, compile);
   const src = readFileSync(join(LITE, file), "utf8");
   const P = parse(src);
   const out: Stmt[] = [];
@@ -269,7 +295,7 @@ function statements(file: string, compile: Compile): Stmt[] {
       ? d.declarations.map((x: Node) => ({ names: [x.id.name], ts: `const ${src.slice(x.start, x.end)};` }))
       : [{ names, ts: src.slice(d.start, d.end) }];
     parts.forEach((p: { names: string[]; ts: string }, i: number) => {
-      const text = erase(p.ts);
+      const text = K.erase(p.ts);
       try { acorn.parse(text, { ecmaVersion: "latest", sourceType: "module" }); } catch (e) { throw new Error(`${file}: ${p.names.join(", ")} still has TypeScript after erase: ${(e as Error).message}`); }
       out.push({ file, names: p.names, isLet: d.type === "VariableDeclaration" && d.kind !== "const", kind, text, comment: i ? "" : comment, exported, inputs: freeNames(text, compile) });
     });
@@ -300,13 +326,43 @@ function withComment(text: string, comment: string): string {
   return text.slice(0, body + 1) + "\n" + indent(comment) + text.slice(body + 1);
 }
 
-export type Generated = { runtime: string[]; checker: string[]; workers: string[]; stats: Record<string, unknown> };
+// the value names a file exports, read from its tree (export * followed): the keys of ss are entry.ts's
+export function exportedNames(file: string): string[] {
+  const P = parse(readFileSync(file, "utf8"));
+  const out: string[] = [];
+  for (const s of P.program.body as Node[]) {
+    if (s.exportKind === "type") continue;
+    if (s.type === "ExportAllDeclaration") { if (s.exported) out.push(s.exported.name); else out.push(...exportedNames(resolve(dirname(file), s.source.value))); continue; }
+    if (s.type !== "ExportNamedDeclaration") continue;
+    const d: Node | null = s.declaration;
+    if (d === null) { for (const sp of s.specifiers) if (sp.exportKind !== "type") out.push(sp.exported.name); continue; }
+    if (isTs(d) || d.declare) continue;
+    if (d.type === "VariableDeclaration") for (const x of d.declarations) patternNames(x.id, out);
+    else out.push(d.id.name);
+  }
+  return [...new Set(out)];
+}
+const patternNames = (p: Node, out: string[]): void => {
+  if (p.type === "Identifier") out.push(p.name);
+  else if (p.type === "ObjectPattern") p.properties.forEach((x: Node) => patternNames(x.type === "RestElement" ? x.argument : x.value, out));
+  else if (p.type === "ArrayPattern") p.elements.forEach((x: Node | null) => x && patternNames(x.type === "RestElement" ? x.argument : x, out));
+  else if (p.type === "AssignmentPattern") patternNames(p.left, out);
+  else throw new Error(`pattern ${p.type}`);
+};
+export const entryKeys = (): string[] => exportedNames(ENTRY).filter((k) => k !== "default").sort();
 
-export function generate(compile: Compile, ssKeys: string[]): Generated {
-  const files = [...RUNTIME_FILES, SPLIT, ...CHECKER_FILES];
+export type Generated = { runtime: string[]; checker: string[]; workers: string[]; bun: string[]; stats: Record<string, unknown> };
+
+// the files whose declarations become cells
+export const CELL_FILES = [...RUNTIME_FILES, SPLIT, ...CHECKER_FILES];
+export function generate(compile: Compile, ssKeys: string[], K: Kit): Generated {
+  const { syntaxStub, INPUTS } = K;
+  // the inputs compiled SoundScript cells take for runtime cells (ss_freeze ...), each to the runtime cell it imports
+  const RUNTIME_INPUTS = new Map(K.RUNTIME_CELLS.map((n) => [INPUTS[n], n]));
+  const files = CELL_FILES;
   const want = reachable(), have = [...files, ...BOOTSTRAP].sort();
   if (JSON.stringify(want) !== JSON.stringify(have)) throw new Error(`entry.ts reaches ${JSON.stringify(want)}; ts-cells.ts lists ${JSON.stringify(have)}`);
-  const stmts = files.flatMap((f) => statements(f, compile));
+  const stmts = files.flatMap((f) => statements(f, compile, K));
   const owner = new Map<string, Stmt>();
   for (const s of stmts) for (const n of s.names) {
     if (owner.has(n)) throw new Error(`${n} is declared in ${owner.get(n)!.file} and ${s.file}; names must be unique across the files`);
@@ -351,7 +407,7 @@ export function generate(compile: Compile, ssKeys: string[]): Generated {
     if (!reachesParser.has(g)) { reachesParser.set(g, false); reachesParser.set(g, g.stmts.some((s) => s.inputs.some((n) => n === "acorn" || n === "tsPlugin")) || [...g.deps].some(reaches)); }
     return reachesParser.get(g)!;
   };
-  const tests = { [RUNTIME]: testCells(RUNTIME_TESTS, compile), [CHECKER]: testCells(CHECKER_TESTS, compile) };
+  const tests = { [RUNTIME]: testCells(RUNTIME_TESTS, compile, syntaxStub), [CHECKER]: testCells(CHECKER_TESTS, compile, syntaxStub) };
   const rootsOf = (names: string[]) => names.filter((n) => owner.has(n)).map((n) => groupOf.get(owner.get(n)!)!);
   const closure = (start: Group[]) => {
     const seen = new Set<Group>();
@@ -373,7 +429,7 @@ export function generate(compile: Compile, ssKeys: string[]): Generated {
   }
   for (const g of kept) if (g.module === RUNTIME) for (const d of g.deps) if (d.module !== RUNTIME) throw new Error(`runtime cell ${g.stmts[0].names[0]} takes checker cell ${d.stmts[0].names[0]}`);
   // names other cells take, plus every exported name
-  const cells = { [RUNTIME]: [] as string[], [CHECKER]: [] as string[], [WORKERS]: [] as string[] };
+  const cells = { [RUNTIME]: [] as string[], [CHECKER]: [] as string[], [WORKERS]: [] as string[], [BUN]: [] as string[] };
   const lineKey = (m: string) => (m === RUNTIME ? "runtime" : m === CHECKER ? "checker" : "workers");
   const shapes = { single: 0, block: 0, ss: 0, groups: [] as string[][] };
   let lastFile = "";
@@ -381,6 +437,35 @@ export function generate(compile: Compile, ssKeys: string[]): Generated {
     const r = compile(src);
     if (!r.length || r.some((v) => syntaxStub(String(v._definition)) !== null)) throw new Error(`does not compile: ${String(r[0]?._definition).slice(0, 200)}`);
     cells[g.module!].push(src);
+  };
+  const emitGroup = (g: Group) => {
+    const names = g.stmts.flatMap((s) => s.names);
+    const single = g.stmts.length === 1 && names.length === 1 ? g.stmts[0] : null;
+    if (single?.kind === "ss") { emit(g, single.text); shapes.ss++; return; }
+    if (single) {
+      const n = names[0];
+      const decl: any = acorn.parse(single.text, { ecmaVersion: "latest", sourceType: "module" }).body[0];
+      const x = decl.type === "VariableDeclaration" ? decl.declarations[0].init : null;
+      const init = x ? single.text.slice(x.start, x.end) : single.text;
+      // an object literal is parenthesised, or it reads as a block
+      const plain = single.kind === "const" ? `${n} = ${init.startsWith("{") ? `(${init})` : init}` : withComment(single.text, single.comment);
+      const selfRef = (compile(plain)[0]._inputs ?? []).includes(n);
+      if (single.kind !== "const" && !selfRef) { emit(g, plain); shapes.single++; return; }
+      if (single.kind === "const" && !selfRef && !single.comment) { emit(g, plain); shapes.single++; return; }
+      emit(g, `${n} = {\n${indent([single.comment, single.text].filter(Boolean).join("\n"))}\n  return ${n};\n}`);
+      shapes.block++;
+      return;
+    }
+    // one block cell, named after the first name it gives out
+    // the names a cell outside the group takes, or that a file exports; a let is never one
+    const out = names.filter((n) => ssKeys.includes(n) || g.stmts.find((s) => s.names.includes(n))!.exported || [...tests[RUNTIME].inputs, ...tests[CHECKER].inputs].includes(n) || stmts.some((s) => !g.stmts.includes(s) && (kept.has(groupOf.get(s)!) || groupOf.get(s)!.module === BUN) && s.inputs.includes(n)));
+    for (const n of out) if (g.stmts.find((s) => s.names.includes(n))!.isLet) throw new Error(`${n} is a let that a cell outside its group takes`);
+    g.name = (out[0] ?? names[0]) + "_cells";
+    if (owner.has(g.name)) throw new Error(`group name ${g.name} is taken`);
+    const body = g.stmts.map((s) => [s.comment, s.text].filter(Boolean).join("\n")).join("\n");
+    emit(g, `${g.name} = {\n${indent(body)}\n  return { ${out.join(", ")} };\n}`);
+    for (const n of out) emit(g, `${n} = ${g.name}.${n}`);
+    shapes.groups.push(names);
   };
   for (const g of groups) {
     if (!kept.has(g)) continue;
@@ -394,39 +479,19 @@ export function generate(compile: Compile, ssKeys: string[]): Generated {
         cells[m].push(`md\`## ${m === CHECKER ? sec.checkerTitle ?? sec.title : sec.title}\n\n${mdText(line)}\``);
       }
     }
-    const names = g.stmts.flatMap((s) => s.names);
-    const single = g.stmts.length === 1 && names.length === 1 ? g.stmts[0] : null;
-    if (single?.kind === "ss") { emit(g, single.text); shapes.ss++; continue; }
-    if (single) {
-      const n = names[0];
-      const decl: any = acorn.parse(single.text, { ecmaVersion: "latest", sourceType: "module" }).body[0];
-      const x = decl.type === "VariableDeclaration" ? decl.declarations[0].init : null;
-      const init = x ? single.text.slice(x.start, x.end) : single.text;
-      // an object literal is parenthesised, or it reads as a block
-      const plain = single.kind === "const" ? `${n} = ${init.startsWith("{") ? `(${init})` : init}` : withComment(single.text, single.comment);
-      const selfRef = (compile(plain)[0]._inputs ?? []).includes(n);
-      if (single.kind !== "const" && !selfRef) { emit(g, plain); shapes.single++; continue; }
-      if (single.kind === "const" && !selfRef && !single.comment) { emit(g, plain); shapes.single++; continue; }
-      emit(g, `${n} = {\n${indent([single.comment, single.text].filter(Boolean).join("\n"))}\n  return ${n};\n}`);
-      shapes.block++;
-      continue;
-    }
-    // one block cell, named after the first name it gives out
-    // the names a cell outside the group takes, or that a file exports; a let is never one
-    const out = names.filter((n) => ssKeys.includes(n) || g.stmts.find((s) => s.names.includes(n))!.exported || [...tests[RUNTIME].inputs, ...tests[CHECKER].inputs].includes(n) || stmts.some((s) => !g.stmts.includes(s) && kept.has(groupOf.get(s)!) && s.inputs.includes(n)));
-    for (const n of out) if (g.stmts.find((s) => s.names.includes(n))!.isLet) throw new Error(`${n} is a let that a cell outside its group takes`);
-    g.name = (out[0] ?? names[0]) + "_cells";
-    if (owner.has(g.name)) throw new Error(`group name ${g.name} is taken`);
-    const body = g.stmts.map((s) => [s.comment, s.text].filter(Boolean).join("\n")).join("\n");
-    emit(g, `${g.name} = {\n${indent(body)}\n  return { ${out.join(", ")} };\n}`);
-    for (const n of out) emit(g, `${n} = ${g.name}.${n}`);
-    shapes.groups.push(names);
+    emitGroup(g);
   }
+  // a dropped declaration taking a kept group's name the group does not give out has no cell to take
+  // (the page's stats count the page's cells only)
+  const pageShapes = structuredClone(shapes);
+  for (const g of dropped) g.module = BUN;
+  for (const g of dropped) emitGroup(g);
+  Object.assign(shapes, pageShapes);
   for (const m of [RUNTIME, CHECKER]) if (tests[m].cells.length) cells[m].push(`md\`## Tests\n\n${mdText(TESTS_LINE[m])}\``, ...tests[m].cells);
   // inputs that are neither cells nor the parser's: globals, listed
   const known = new Set([...owner.keys(), ...groups.map((g) => g.name).filter(Boolean), ...tests[RUNTIME].names, ...tests[CHECKER].names, "acorn", "tsPlugin", "parser_lib", "codemirror", "md", "FileAttachment", "soundscript", ...RUNTIME_INPUTS.keys()]);
   const strays = new Set<string>();
-  for (const m of [RUNTIME, CHECKER, WORKERS]) for (const src of cells[m]) for (const v of compile(src)) for (const i of v._inputs ?? []) if (!known.has(i)) strays.add(i);
+  for (const m of [RUNTIME, CHECKER, WORKERS, BUN]) for (const src of cells[m]) for (const v of compile(src)) for (const i of v._inputs ?? []) if (!known.has(i)) strays.add(i);
   const unexpected = [...strays].filter((n) => !GLOBALS.has(n));
   if (unexpected.length) throw new Error(`generated cells take ${unexpected.join(", ")}, which no cell defines and GLOBALS does not list`);
   // cross-module imports: the checker module takes runtime cells
@@ -470,8 +535,19 @@ export function generate(compile: Compile, ssKeys: string[]): Generated {
     ...cells[WORKERS],
     ...fromModule(runtimeNames, RUNTIME), ...fromModule(checkerNames, CHECKER),
   ];
+  // the bun module takes what it needs from the other three; no page module takes from it
+  const bunNames = namesOf(BUN);
+  for (const m of [RUNTIME, CHECKER, WORKERS]) for (const src of cells[m]) for (const v of compile(src)) for (const i of v._inputs ?? []) if (bunNames.has(i)) throw new Error(`${m} cell ${v._name} takes the bun module's ${i}`);
+  const bunTakes = [...new Set(cells[BUN].flatMap((src) => compile(src).flatMap((v) => v._inputs ?? [])))].filter((n) => !bunNames.has(n)).sort();
+  const homeOf = (n: string) => (runtimeNames.has(n) ? RUNTIME : checkerNames.has(n) ? CHECKER : workersNames.has(n) ? WORKERS : RUNTIME_INPUTS.has(n) ? RUNTIME : ["acorn", "tsPlugin", "codemirror"].includes(n) ? CHECKER : null);
+  const unhomed = bunTakes.filter((n) => !homeOf(n) && !GLOBALS.has(n));
+  if (unhomed.length) throw new Error(`the bun module takes ${unhomed.join(", ")}, which no module gives out`);
+  const bun = [RUNTIME, CHECKER, WORKERS].flatMap((m) => {
+    const xs = bunTakes.filter((n) => homeOf(n) === m).map((n) => (RUNTIME_INPUTS.has(n) && !runtimeNames.has(n) ? `${RUNTIME_INPUTS.get(n)} as ${n}` : n));
+    return xs.length ? [`import { ${xs.join(", ")} } from "${m}"`] : [];
+  }).concat(cells[BUN]);
   return {
-    runtime, checker, workers,
+    runtime, checker, workers, bun,
     stats: { statements: stmts.length, dropped: dropped.flatMap((g) => g.stmts.flatMap((s) => s.names)), tests: { runtime: tests[RUNTIME].names, checker: tests[CHECKER].names }, singleCells: shapes.single, blockCells: shapes.block, soundScriptCells: shapes.ss, groups: shapes.groups, globals: [...strays].sort(), runtimeCells: runtime.length, checkerCells: checker.length, workersCells: workers.length, workersImports: workersTakes.filter((n) => runtimeNames.has(n) || checkerNames.has(n)), imported: takes.size },
   };
 }

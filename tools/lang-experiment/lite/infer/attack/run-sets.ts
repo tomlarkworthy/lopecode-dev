@@ -22,8 +22,6 @@
 // --off drops the static capture rules' diagnostics in this runner only (the checker is unchanged).
 // --rt (t1, 2026-11-24): an accepted program is run compiled, in a real Observable Runtime (drive-rt.ts observeCompiled),
 // in place of runCells. --both: run by both; a DIFFER line where they differ (drive-rt.ts differences), counted per set.
-import { checkSources } from "../../core.ts";
-import { evaluating } from "../../freeze.ts";
 import { noteThrow, reportThrows } from "./throws.ts";
 import { rewriteSS } from "./strip-calls.ts";
 import { observeProgram, type Prog } from "./observe.ts";
@@ -43,6 +41,8 @@ import * as D1 from "./d1-attacks.ts";
 import * as T1 from "./t1-attacks.ts";
 import * as W1 from "./w1-attacks.ts";
 import * as X1 from "./x1-attacks.ts";
+import { cells as rtCells } from "../../rt.ts";
+const { checkSources, evaluating } = await rtCells();
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1]!; };
 const RT = process.argv.includes("--rt"), BOTH = process.argv.includes("--both");

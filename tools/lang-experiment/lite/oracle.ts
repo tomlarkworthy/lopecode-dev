@@ -5,10 +5,10 @@ import { existsSync, readdirSync, readFileSync, mkdirSync, writeFileSync, copyFi
 import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkPort, type LiteResult } from "./check.ts";
-import { parse, type Node } from "./parse.ts";
-import { kids } from "./parse.ts";
+import type { Node } from "./parse.ts";
 import { specRejects } from "./soundscript/spec-cases.ts";
-import { checkSources } from "./core.ts";
+import { cells as rtCells } from "./rt.ts";
+const { parse, kids, checkSources } = await rtCells();
 
 const LITE = dirname(fileURLToPath(import.meta.url));
 const ROOT = dirname(LITE);

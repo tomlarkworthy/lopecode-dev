@@ -8,10 +8,11 @@ import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from "
 import { join } from "node:path";
 import * as acorn from "acorn";
 import { tsPlugin } from "@sveltejs/acorn-typescript";
-import { parse } from "../parse.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
 import { SYNTHETIC, MORE } from "./synthetic.ts";
 import { nodeTypes } from "./node-types.ts";
+import { cells as rtCells } from "../rt.ts";
+const { parse } = await rtCells();
 
 const LITE = join(import.meta.dir, ".."), ROOT = join(LITE, "..");
 export type Input = { id: string; src: string; tsx: boolean };

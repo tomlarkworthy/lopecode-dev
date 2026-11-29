@@ -1,8 +1,8 @@
 // Unit tests for the decision cells of pool.ss.ts, each called with plain values. Each control links a mutant of one
 // cell and must fail at least one of the same checks. Run: bun lite/pool.test.ts
-import * as poolCells from "./pool.ss.ts";
+import type * as poolCells from "./pool.ss.ts";
 import type { PoolState, PoolEvent } from "./pool.ss.ts";
-import { link, type Linked } from "./link.ts";
+import { cellsWith, type Linked } from "./rt.ts";
 
 type S = Linked<typeof poolCells>;
 const eq = (a: unknown, b: unknown) => Bun.deepEquals(a, b, true);
@@ -66,7 +66,7 @@ function checks(S: S): [string, boolean][] {
 }
 
 let fail = 0;
-const real = checks(link(poolCells));
+const real = checks((await cellsWith({})) as S);
 for (const [name, cond] of real) { console.log(`${cond ? "pass" : "FAIL"} ${name}`); if (!cond) fail++; }
 // controls: each mutant must fail at least one check
 const mutants: [string, Partial<Record<keyof typeof poolCells, unknown>>][] = [
@@ -75,7 +75,7 @@ const mutants: [string, Partial<Record<keyof typeof poolCells, unknown>>][] = [
   ["addKey forgets the key", { addKey: () => (has: readonly string[]) => has }],
 ];
 for (const [name, over] of mutants) {
-  const failed = checks(link({ ...poolCells, ...over } as typeof poolCells)).filter(([, c]) => !c).length;
+  const failed = checks((await cellsWith(over as Record<string, (...inputs: never[]) => unknown>)) as S).filter(([, c]) => !c).length;
   console.log(`${failed ? "pass" : "FAIL"} control (${name}): ${failed} of ${real.length} checks fail`);
   if (!failed) fail++;
 }

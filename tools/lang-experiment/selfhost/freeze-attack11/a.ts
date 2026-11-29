@@ -3,7 +3,8 @@
 //  RESP: a listed cell's value holds a Response (walked, promises awaited);
 //  STATE: state cell c (initial 0) is not 0 at the end (an action ran with no event: the program has none);
 //  TYPE: cell g's value fails the row's check of its checked type.
-import { isAction } from "../../prelude.runtime.ts";
+import { cells as rtCells } from "../../lite/rt.ts";
+const { isAction } = await rtCells();
 const U = `"https://x.test/"`;
 const holds = async (v: unknown, d = 0, seen = new Set<unknown>()): Promise<boolean> => {
   if (d > 6 || v === null || (typeof v !== "object" && typeof v !== "function") || seen.has(v)) return false;

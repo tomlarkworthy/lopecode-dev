@@ -2,8 +2,8 @@
 // Mount an Elem, append a foreign node into an empty slot, re-render with (a) the same Elem object,
 // (b) an equal but new Elem, (c) a new Elem whose slot is in a changed parent, and report survival.
 import { Window } from "../lite/node_modules/happy-dom/lib/index.js";
-import { h } from "../lite/jsx/h.ts";
-import { create, patch } from "../lite/jsx/render.ts";
+import { cells as rtCells } from "../lite/rt.ts";
+const { h, create, patch } = await rtCells();
 const doc = new Window().document as unknown as Document;
 const panel = (label: string) => h("div", { class: "panel" }, h("span", null, label), h("div", { class: "slot" }));
 const root = create(doc, panel("x = 1")) as any;

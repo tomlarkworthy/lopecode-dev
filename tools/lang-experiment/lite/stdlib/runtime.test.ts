@@ -1,11 +1,12 @@
 // Unit tests for lite/stdlib/runtime.ts and prelude.runtime.ts: events and listeners (exactly once),
 // action atomicity, flush atomicity, run-count and island-cache bounds. Run: bun lite/stdlib/runtime.test.ts
 // the Runtime's frames; g6 runs them by hand
+import { cells as rtCells } from "../rt.ts";
 let raf = (f: () => void) => void setTimeout(f, 1);
 (globalThis as any).requestAnimationFrame = (f: () => void) => raf(f);
-const ss = await import("./runtime.ts");
-const P = await import("../../prelude.runtime.ts");
-const T = await import("../toolchain/ss-toolchain.ts");
+const ss = await rtCells();
+const P = await rtCells();
+const T = await rtCells();
 // a handle is an Observable view: what a state cell's value variable reads is Observable's own Generators.input of it
 const { input } = await import(new URL("../../../../vendor/observable-stdlib/src/generators/input.js", import.meta.url).pathname as any);
 
@@ -32,7 +33,7 @@ const run = async (name: string, f: () => Promise<void> | void) => {
 const flushed = () => until(() => P.idle()).then(() => tick(2));
 
 // Frames are run by hand: the events pump asks scheduler.frame for its next sync step.
-const C = await import("../browser/cells.ts");
+const C = await rtCells();
 const frames: (() => void)[] = [];
 C.scheduler.frame = (f) => void frames.push(f);
 const frame = () => { const fs = frames.splice(0); for (const f of fs) f(); return fs.length; };
@@ -40,7 +41,7 @@ const frame = () => { const fs = frames.splice(0); for (const f of fs) f(); retu
 // A SoundScript module compiled by the toolchain and run in a real Observable Runtime, as the notebook
 // runs it: every variable observed, the runtime cells as ss_<name> inputs, invalidation the runtime's own.
 const { Runtime } = await import("@observablehq/runtime");
-const { checkSources } = await import("../core.ts");
+const { checkSources } = await rtCells();
 // the runtime cells compiled cells take, each as its own input (ss_state, ...), as a module importing them has them
 const defineRuntime = (m: any) => { for (const n of T.RUNTIME_CELLS) m.define(T.INPUTS[n], [], () => (ss as any)[n]); };
 // outside: cells in another language, defined first as plain variables (name -> [inputs, definition])
@@ -768,7 +769,7 @@ const flip = (sel: State<string | null>) => action(() => sel.update((s) => (s ==
 await run("b1_a_brand_is_an_own_property", async () => {
   const h = refOf(0, "b1"), a = P.action(() => {});
   const forged = Object.create(h), forgedCell = Object.create(P.state(0)), forgedAction = Object.setPrototypeOf(() => {}, a);
-  const C = await import("../browser/cells.ts");
+  const C = await rtCells();
   ok("b1_a_value_whose_prototype_is_branded_is_not_branded", P.isRefHandle(h) && !P.isRefHandle(forged) && P.isStateCell(P.state(0)) && !P.isStateCell(forgedCell) && P.isAction(a) && !P.isAction(forgedAction) && !C.isListener(Object.create(C.on(h, a))) && C.isListener(C.on(h, a)), JSON.stringify([P.isRefHandle(forged), P.isStateCell(forgedCell), P.isAction(forgedAction)]));
 });
 await run("n2_null_inside_a_call", async () => {

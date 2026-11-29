@@ -1,6 +1,6 @@
 // bun lite/toolchain/tc-diff.ts [--controls] [--rounds R] [--only <key part>] [--show N] [--no-ojs]: today's toolchain
 // (ss-toolchain.ts, comment-types.ts, module-js.ts, erase.ts, frozen in lite/infer/frozen/ts/ on 2026-11-22) against
-// the shipped files, which are the tc cells (ss-toolchain.ts toolchainOf; a control's linked copy), call by call, over
+// the shipped files, which are the tc cells (ss-toolchain.ts toolchainOf; a control's copy, ../rt.ts cellsWith), call by call, over
 // the corpus of lite/infer/diff.ts (sources, cells and the .ojs inline strings), the string literals of the toolchain's
 // test files, every cell of the shipped .ojs files (compiled by the standard Observable compiler) and every variable
 // of the built notebook. Per call: SAME (equal value, or the same thrown message), DIFFERENT, NOT COVERED (the port
@@ -14,14 +14,13 @@ import * as ct from "../infer/frozen/ts/toolchain/comment-types.ts";
 import * as mj from "../infer/frozen/ts/toolchain/module-js.ts";
 import { erase } from "../infer/frozen/ts/browser/erase.ts";
 import { lowerJsx } from "../infer/frozen/ts/jsx/lower.ts";
-import { checkSources } from "../core.ts";
 import { parse } from "../infer/frozen/ts/parse.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
-import { linkTc, TC_FILES, type TcLinked } from "./tc-index.ts";
-import { toolchainOf, TOOLCHAIN, tcCALLS as SHIPPED } from "./ss-toolchain.ts";
+import { TC_FILES } from "../cell-files.ts";
 import { blocks, blockContent } from "../../../lib/notebook-blocks.ts";
 import { CORPUS, EXTRA, OUTSIDE } from "../../ojs-roundtrip/corpus.ts";
-import { checkCells } from "../stdlib/runtime.ts";
+import { cells as rtCells, cellsWith, STAGE } from "../rt.ts";
+const { checkSources, toolchainOf, TOOLCHAIN, tcCALLS: SHIPPED, checkCells } = await rtCells();
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1] ?? ""; };
 const ROUNDS = Number(arg("--rounds") ?? 0), ONLY = arg("--only"), SHOW = Number(arg("--show") ?? 5);
@@ -120,7 +119,7 @@ const line = (t: Tally) => BUCKETS.map((b) => `${b} ${t[b]}`).join(" ");
 
 // ---- one pass of the corpus through both ----
 // the shipped glue over a linked copy of the cells (a control replaces one)
-const api = (L: TcLinked) => toolchainOf({ ...SHIPPED, ...L });
+const api = (L: Record<string, any>) => toolchainOf({ ...SHIPPED, ...L });
 type Api = ReturnType<typeof toolchainOf>;
 const checks = new Map<string, any>();
 const checked = (s: Src) => {
@@ -303,8 +302,9 @@ if (process.argv.includes("--controls")) {
     ["tc-build", "tcArgParts: a boundary param crosses as a plain input", { tcArgParts: (tcCaps: any, tcIn: any, tcT: any, tcR: any) => (p: any, cell: any, refs: any, IN: any) => [tcR(p.refTyped ? `viewof ${p.name}` : tcCaps.includes(p.name) ? tcIn(IN, p.name) : p.name)] }],
   ];
   for (const [file, what, over] of CONTROLS) {
-    const D = pass(api(linkTc(over)), srcs, ojsCells, [...nb.defs], nb.modules, false);
-    boundaryPass(api(linkTc(over)), D);
+    const L = await cellsWith(over);
+    const D = pass(api(L), srcs, ojsCells, [...nb.defs], nb.modules, false);
+    boundaryPass(api(L), D);
     const fns = [...D.per].filter(([, t]) => t.DIFFERENT > 0).map(([f, t]) => `${f} ${t.DIFFERENT}`);
     console.log(`control ${file} (${what}): ${line(D.total(false))} (repro rows left out); differs in ${fns.join(", ") || "nothing"}`);
   }
@@ -322,7 +322,7 @@ if (ROUNDS > 0) {
     const c = orig.contextFromCheck(r);
     for (const t of texts) if (run(() => orig.compileCell(t, s.tsx, c)).ok) work.push([t, s.tsx, c]);
   }
-  const arms: [string, (t: string, tsx: boolean, c: orig.Context) => unknown][] = [["today", orig.compileCell], ["port", api(linkTc()).compileCell], ["port, shell not crossed", api(linkTc({}, true)).compileCell]];
+  const arms: [string, (t: string, tsx: boolean, c: orig.Context) => unknown][] = [["today", orig.compileCell], [STAGE === 0 ? "port (stage 0, shell not crossed)" : "port", api(await rtCells()).compileCell]];
   const defsAll = work.flatMap(([t, tsx, c]) => orig.compileCell(t, tsx, c).map((v) => v.definition));
   for (let round = 0; round < ROUNDS; round++) {
     const ctx = `${sh("pmset -g batt | head -1")} | ${sh("uptime | sed 's/.*load averages*: //'")}`;
@@ -333,7 +333,7 @@ if (ROUNDS > 0) {
       row.push(`${name} ${(((performance.now() - t) * 1000) / work.length).toFixed(1)}`);
     }
     // decompile: texts no earlier call has seen (a trailing space per round), so neither side's memo is warm
-    const P = api(linkTc());
+    const P = api(await rtCells());
     const fresh = defsAll.map((d) => d + " ".repeat(round + 1));
     let t = performance.now();
     for (const d of fresh) orig.decompileVariable(d);

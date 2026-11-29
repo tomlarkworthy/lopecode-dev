@@ -5,12 +5,12 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Glob } from "bun";
-import { checkSources, runCheck, mdRegistry, rgRecord as RG, RG_GAP_RULE as GAP_RULE, type Sources } from "../core.ts";
-import { linkMd, mdCheckSources } from "../infer-ss.ts";
-import { parseTree, type AstNode, type Parse } from "../acorn/index.ts";
-import { parse, type Node } from "../parse.ts";
-import { splitCells } from "../toolchain/ss-toolchain.ts";
+import type { Sources } from "../core.ts";
+import type { AstNode, Parse } from "../acorn/index.ts";
+import type { Node } from "../parse.ts";
 import { RG_FILES } from "./rg-index.ts";
+import { cells as rtCells, cellsWith } from "../rt.ts";
+const { mdCheckSources, checkSources, runCheck, mdRegistry, rgRecord: RG, RG_GAP_RULE: GAP_RULE, parseTree, parse, splitCells } = await rtCells();
 
 const LITE = join(import.meta.dir, "..");
 function headerEnd(src: string): number {
@@ -101,22 +101,22 @@ const otherAt = (want: (n: AstNode) => boolean) => (text: string, jsx: boolean):
   };
   return { ok: true, ast: { ...p.ast, program: swap(p.ast.program) } };
 };
-const withOther = (want: (n: AstNode) => boolean, src: Sources) => {
+const withOther = async (want: (n: AstNode) => boolean, src: Sources) => {
   const pt = otherAt(want);
-  return runCheck(linkMd({}, { parseTree: pt }).mdCheckSources, src, {}, { ...RG, parseTree: pt }).result;
+  return runCheck((await cellsWith({}, ["mdCheckSources"], { parseTree: pt })).mdCheckSources, src, {}, { ...RG, parseTree: pt }).result;
 };
 const gapErrs = (c: { errors: { rule: string; msg: string }[] }) => c.errors.filter((e) => e.rule === GAP_RULE);
 const isNum = (n: AstNode) => n.type === "TSNumberKeyword";
-test("a gap rejects the cell it is met in, the cells after it, and a module whose declarations hold one", () => {
-  const a = withOther(isNum, { cells: "export const f = () => (x: { a: number }) => x.a;\nexport const g = () => 1;" });
+test("a gap rejects the cell it is met in, the cells after it, and a module whose declarations hold one", async () => {
+  const a = await withOther(isNum, { cells: "export const f = () => (x: { a: number }) => x.a;\nexport const g = () => 1;" });
   expect(a.cells.map((c) => [c.name, c.status, gapErrs(c).length])).toEqual([["f", "rejected", 1], ["g", "rejected", 1]]);
   expect(gapErrs(a.cells[0]!)[0]!.msg).toContain("TSNumberKeyword");
   // a user declaration two cells use
-  const b = withOther(isNum, { cells: "type T = { a: number };\nexport const f = () => (x: T) => x.a;\nexport const g = () => (x: T) => x.a;" });
+  const b = await withOther(isNum, { cells: "type T = { a: number };\nexport const f = () => (x: T) => x.a;\nexport const g = () => (x: T) => x.a;" });
   expect(b.ok).toBe(false);
   expect(b.cells.every((c) => c.status === "rejected" && gapErrs(c).length === 1)).toBe(true);
   // foreign.d.ts with no cell: a module error
-  const c = withOther(isNum, { cells: "", foreign: "declare const v: number;" });
+  const c = await withOther(isNum, { cells: "", foreign: "declare const v: number;" });
   expect(c.ok).toBe(false);
   expect(c.module.filter((e) => e.rule === GAP_RULE).length).toBe(1);
   // the same sources with no Other node: no gap

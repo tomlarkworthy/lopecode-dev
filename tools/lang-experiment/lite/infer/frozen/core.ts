@@ -18,18 +18,17 @@ import { parse, type Node, type Parsed } from "./ts/parse.ts";
 import { Registry } from "./ts/registry.ts";
 import { Checker } from "./infer.ts";
 import { ownership, actionEscapes, iterIn, mutIn, stripMut } from "./own.ts";
-import { type Ty, ERR, UNKNOWN, isNamed, named, show, rec, union, reservedName, RESERVED_MSG, reservedCellName, RESERVED_CELL_MSG, reservedText, RESERVED_TEXT_MSG, captureMessage, uncloneableWith, admitsUndefinedWith, holdsWith, hasErrWith, forgotWith, extraParamsWith } from "../../types.ts";
+import type { Ty } from "../../types.ts";
 // DELIBERATE CHANGE (2026-11-24, d1): the prelude names a compiled cell binds, from the toolchain's own cell (F)
-import { tcPrelude, tcPRELUDE_HOME as PRELUDE_HOME, tcCAPABILITIES as CAPABILITIES } from "../../toolchain/tc-index.ts";
 import { island, specOf, compileCalls } from "./ts/island.ts";
 import { factsOf, type CellInfo } from "./ts/facts.ts";
 import { captures, opaqueCaptures } from "./capture.ts";
 import { kids, isFn } from "./ts/parse.ts";
-import { boundaryShape, type Shape } from "../../boundary.ts";
-import { messageOf } from "../../../prelude.runtime.ts";
-import { syntaxCheck, type SyntaxDiag } from "../../acorn/index.ts";
+import type { Shape } from "../../boundary.ts";
+import type { SyntaxDiag } from "../../acorn/index.ts";
 // DELIBERATE CHANGE (2026-11-24, t1): the live checker's md-cell.ss.ts mdJsxH, mdProtoMembers and PROTO_MEMBER_MSG, over this parse
-import { RESERVED_INPUTS, PROTO_MEMBERS } from "../../core.ts";
+import { cells as rtCells } from "../../rt.ts";
+const { ERR, UNKNOWN, isNamed, named, show, rec, union, reservedName, RESERVED_MSG, reservedCellName, RESERVED_CELL_MSG, reservedText, RESERVED_TEXT_MSG, captureMessage, uncloneableWith, admitsUndefinedWith, holdsWith, hasErrWith, forgotWith, extraParamsWith, tcPrelude, tcPRELUDE_HOME: PRELUDE_HOME, tcCAPABILITIES: CAPABILITIES, boundaryShape, messageOf, syntaxCheck, RESERVED_INPUTS, PROTO_MEMBERS } = await rtCells();
 const everyKid = (n: Node): Node[] => { const out: Node[] = []; for (const k in n) { if (k === "loc") continue; const v = n[k]; for (const x of Array.isArray(v) ? v : [v]) if (x && typeof x === "object" && typeof x.type === "string") out.push(x); } return out; };
 function jsxHT1(n: Node): Node | null {
   let jsx = false, at: Node | null = null;

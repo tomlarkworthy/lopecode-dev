@@ -1,8 +1,8 @@
 // bun lite/toolchain/translate.test.ts — Observable JavaScript cells as SoundScript text (fromObservableVariables),
 // and the round trips the editor's language picker makes. The variables are as the standard compiler
 // (@tomlarkworthy/observablejs-toolchain compile) gives them, recorded from it.
-import { fromObservableVariables, compileCell, compileCellText, decompileVariable, langOf, contextFromCheck } from "./ss-toolchain.ts";
-import { checkCells } from "../stdlib/runtime.ts";
+import { cells as rtCells } from "../rt.ts";
+const { fromObservableVariables, compileCell, compileCellText, decompileVariable, langOf, contextFromCheck, checkCells } = await rtCells();
 
 let fail = 0, n = 0;
 const expect = (ok: boolean, what: string) => { n++; if (!ok) { fail++; console.log("FAIL " + what); } };

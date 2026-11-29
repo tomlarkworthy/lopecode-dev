@@ -3,9 +3,8 @@
 // (pagePool, unchanged) as a classic script. Both are read from lite/ and written under horde/proto/.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkSources } from "../lite/core.ts";
-import { island } from "../lite/island.ts";
-import { erase } from "../lite/browser/erase.ts";
+import { cells as rtCells } from "../lite/rt.ts";
+const { checkSources, island, erase } = await rtCells();
 const source = readFileSync(join(import.meta.dir, "cells.ts"), "utf8");
 const result = checkSources({ cells: source, tsx: false }, { strictIndex: false });
 const byName = new Map([...result.facts!.values()].map((info) => [info.name, { info, text: source.slice(info.span![0], info.span![1]) }] as const));

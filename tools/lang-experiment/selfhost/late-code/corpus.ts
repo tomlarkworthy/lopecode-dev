@@ -100,4 +100,4 @@ export function moduleJobs(): Job[] {
   if (existsSync(tut)) { const j = JSON.parse(readFileSync(tut, "utf8")); out.push(mk("module:tutorial", { cells: j.texts.join("\n\n"), tsx: true, outside: j.outside }, [])); }
   return out;
 }
-import * as INFER_FILES from "../../lite/infer-ss.ts";
+import * as INFER_FILES from "../../lite/cell-files.ts";

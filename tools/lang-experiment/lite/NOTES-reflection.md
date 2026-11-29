@@ -92,3 +92,12 @@ Each step gets a `fixtures/lite-*` case run through both checkers.
   `K extends keyof C`. Either `define` returns `Module<C & Record<K, T>>`, or the harness regenerates
   `ThisModule` after every define. Not decided.
 - Not counted: how many corpus modules do reflective reads, reflective writes, or source generation.
+- Sound metaprogramming is a goal, not yet designed (Tom, 2026-11-29: "runtime-sdk is about meta-programming,
+  we have not thought about making meta programming sound but I think we will need to at some point").
+  Where it bites today: the editor's request prep in `soundscript/core.ojs` (`ss_moduleCells`, `ss_isSs`,
+  `ss_outside`, `ss_memoStamp`) reads `runtime._variables`, `_module`, `_name`, `_definition` and `_scope`.
+  `@tomlarkworthy/runtime-sdk` does not replace these reads: it returns `Variable` objects, its
+  `variables`, `onCodeChange` and `lookupVariable` are asynchronous, and it has no version of a module.
+  What the request prep needs, all synchronous: a module's definitions as data, `has`/`get` by name, a
+  version of a module, and one event for each batch of definitions. See also
+  `NOTES-race-free-metaprogramming.md`.

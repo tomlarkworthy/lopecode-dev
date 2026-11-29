@@ -5,9 +5,8 @@
 // islands run; each promise a value reaches is followed and its value (or rejection reason) read when it settles and
 // again at the end; a cell named in `twice` must give one reading per run of it.
 import { runCells, type Verdicts } from "../../browser/run.ts";
-import { scheduler } from "../../browser/cells.ts";
-import { checkSources } from "../../core.ts";
-import { isAction, publishTap } from "../../../prelude.runtime.ts";
+import { cells as rtCells } from "../../rt.ts";
+const { scheduler, checkSources, isAction, publishTap } = await rtCells();
 
 export const ser = (v: unknown, seen = new Set<unknown>()): string => {
   // an action is not read by calling it: a call is a write

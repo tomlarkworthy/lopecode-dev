@@ -6,11 +6,10 @@
 import { verdictOf } from "../../lite/infer/attack/run-sets.ts";
 import { ser } from "../../lite/infer/attack/observe.ts";
 import { runCells } from "../../lite/browser/run.ts";
-import { scheduler } from "../../lite/browser/cells.ts";
-import { checkSources } from "../../lite/core.ts";
 import { noteThrow } from "../../lite/infer/attack/throws.ts";
 // w1 (2026-11-24): an Action is never called by the follower (a call is a write); plain functions still are
-import { isAction } from "../../prelude.runtime.ts";
+import { cells as rtCells } from "../../lite/rt.ts";
+const { scheduler, checkSources, isAction } = await rtCells();
 
 export type Cand = { name: string; src: string; show?: string[]; twice?: string[]; ctl?: boolean; drive?: (p: any) => unknown; fetchBody?: string };
 export const W = "for (let i = 0; i < 300; i++) await null; ";

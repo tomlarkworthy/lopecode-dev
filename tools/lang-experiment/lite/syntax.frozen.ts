@@ -2,7 +2,8 @@
 // the reference syntax.test.ts compares acorn/syntax.ss.ts against. Not used by the checker.
 import { type Node, type Parsed } from "./infer/frozen/ts/parse.ts";
 import { Registry } from "./infer/frozen/ts/registry.ts";
-import { reservedName, viewofInputName, RESERVED_MSG, banMessage } from "./types.ts";
+import { cells as rtCells } from "./rt.ts";
+const { reservedName, viewofInputName, RESERVED_MSG, banMessage } = await rtCells();
 
 type LiteError = { rule: string; line: number; msg: string };
 type CellDef = { name: string; fn: Node; stmt: Node };

@@ -1,5 +1,6 @@
 // bun lite/browser/erase.test.ts
-import { erase } from "./erase.ts";
+import { cells as rtCells } from "../rt.ts";
+const { erase } = await rtCells();
 
 const cases: [string, string][] = [
   ["const a = () => ([1, 2]) as const;", "const a = () => ([1, 2]) ;"],

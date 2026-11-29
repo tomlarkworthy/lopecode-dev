@@ -5,16 +5,16 @@
 // from a table filled by a first run.
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parse, kids, type Node } from "../parse.ts";
-import { checkSources, type Sources, type CheckOpts, type LiteResult } from "../core.ts";
-import { linkCp } from "./cp-index.ts";
-import { completionsAtWith } from "../complete.ts";
+import type { Node } from "../parse.ts";
+import type { Sources, CheckOpts, LiteResult } from "../core.ts";
+import { cells as rtCells, cellsWith } from "../rt.ts";
+const { parse, kids, checkSources, completionsAtWith } = await rtCells();
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1] ?? ""; };
 const ROUNDS = Number(arg("--rounds") ?? 3), EVERY = Number(arg("--every") ?? 5);
 const ROOT = join(import.meta.dir, "../.."), OLD = resolve(ROOT, arg("--old") ?? "lite/soundscript/.scratch/cp-port/oldcp");
 const over = { ...(await import(join(OLD, "cp-text.ss.ts"))), ...(await import(join(OLD, "cp-modes.ss.ts"))), ...(await import(join(OLD, "cp-param.ss.ts"))) };
-const New = linkCp(), Old = linkCp(over);
+const New = await rtCells(), Old = await cellsWith(over);
 const tut = JSON.parse(readFileSync(join(ROOT, "lite/soundscript/.scratch/switch-cost/tutorial.json"), "utf8"));
 const cells: string[] = tut.texts;
 const ps: { at: number; off: number }[] = [];

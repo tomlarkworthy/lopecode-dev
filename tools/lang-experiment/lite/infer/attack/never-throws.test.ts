@@ -3,9 +3,9 @@
 import { test, expect } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkSources } from "../../core.ts";
-import { parse } from "../../parse.ts";
 import { progs, loadProgs } from "./run-sets.ts";
+import { cells as rtCells } from "../../rt.ts";
+const { checkSources, parse } = await rtCells();
 
 await loadProgs();
 const SELF = join(import.meta.dir, "../../../selfhost");

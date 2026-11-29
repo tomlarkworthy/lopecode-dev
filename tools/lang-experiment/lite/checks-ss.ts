@@ -1,6 +1,4 @@
-// checks.ss.ts's cells linked for stdlib/runtime.ts; mut and freeze from the prelude
-import * as cells from "./checks.ss.ts";
-import { link } from "./link.ts";
-import * as prelude from "../prelude.runtime.ts";
+// The cells of checks.ss.ts: their types.
+// Since the Runtime loader (rt.ts, 2026-11-29) this file only re-exports types; bun takes the cells' values from
+// rt.ts cells(). The page drops a cell file's import of it, and the name is the cell.
 export type { CheckOutside, CellText, StoodIn, CellVerdict } from "./checks.ss.ts";
-export const { checkKey, lruTouch, standIns, refusedCells, islandKey } = link(cells, prelude);

@@ -2,7 +2,8 @@
 // horde/cells.ts, island batchOnPool, run in-thread (no pool in bun). Prints what it does.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import * as ss from "../lite/stdlib/runtime.ts";
+import { cells as rtCells } from "../lite/rt.ts";
+const ss = await rtCells();
 const src = readFileSync(join(import.meta.dir, "cells.ts"), "utf8");
 const spec = { inputs: ["batch", "base", "frame", "flow", "neigh", "binned", "bullets", "player", "shock", "active"], refs: ["maze", "params"], outputs: ["nextAgents", "hits"] };
 const verdicts = ss.check(src, true).cells.filter((c) => c.status !== "ok").map((c) => `${c.name}:${c.status}`);

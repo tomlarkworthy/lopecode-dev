@@ -2,21 +2,15 @@
 // browser counterpart of ../../run.ts loadPort (cells.ts or cells.tsx only; no shell or foreign).
 import { Runtime } from "@observablehq/runtime";
 import { type Node } from "../parse.ts";
-import { lowerJsx } from "../jsx/lower.ts";
-import { h } from "../jsx/h.ts";
-import { erase } from "./erase.ts";
 // a state cell's value is Observable's own Generators.input of its handle (a view)
 import { input as genInput } from "../../../../vendor/observable-stdlib/src/generators/input.js";
-import * as P from "../../prelude.runtime.ts";
-import { SsMap, SsSet, SsURL, out, deepFreeze, closure, methods } from "../freeze.ts";
-import { compileModule, compileCell, contextOf, splitCells, parseCompiled } from "../toolchain/ss-toolchain.ts";
-import { cast as castCheck } from "../boundary.ts";
-import { island, type IslandSpec } from "../island.ts";
-import { PRELUDE_FNS } from "../types.ts";
-import { tcCAPABILITIES } from "../toolchain/tc-index.ts";
-import { cellsOf, on, events, listen, nameAction, release, guard, generatorish, type CellInfo } from "./cells.ts";
+import type { IslandSpec } from "../island.ts";
+import type { CellInfo } from "./cells.ts";
+import { cells as rtCells } from "../rt.ts";
+const { lowerJsx, h, erase, SsMap, SsSet, SsURL, out, deepFreeze, closure, methods, compileModule, compileCell, contextOf, splitCells, parseCompiled, cast: castCheck, island, PRELUDE_FNS, tcCAPABILITIES, cellsOf, on, events, listen, nameAction, release, guard, generatorish, pagePool, runHere } = await rtCells();
+const P = await rtCells();
 export { cellsOf, on, guard, generatorish, type CellInfo };
-import { pagePool, runHere, type Pool } from "./workers.ts";
+import type { Pool } from "./workers.ts";
 
 export type Status = "pending" | "fulfilled" | "rejected";
 export type Rec = { name: string; status: Status; value?: unknown; error?: unknown; evals: number };

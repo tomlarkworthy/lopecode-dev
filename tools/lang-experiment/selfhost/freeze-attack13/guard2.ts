@@ -1,7 +1,8 @@
 // freeze-attack13 target 5, part 2: then spellings the checker accepts and cell kinds other than a plain cell, each
 // reaching a laundered Action (VA) as in guard.ts; and a control for the F (false positive) vehicle.
 import { type Cand } from "./lib13.ts";
-import { rt } from "../../prelude.runtime.ts";
+import { cells as rtCells } from "../../lite/rt.ts";
+const { rt } = await rtCells();
 const R: Cand[] = [];
 const L = `const c = (): StateCell<number> => state(0);\nconst a = (c: State<number>) => action(() => c.set(1));\nconst w = (a: Action<[]>) => action(() => a);\nconst s = (): StateCell<readonly (() => void)[]> => state([]);\nconst put = (w: Action<[]>, s: State<readonly (() => void)[]>) => action(() => { const f = w() ?? (() => {}); s.set([f]); });\n`;
 const CALL = `const f = s[0]; if (f !== undefined) f();`;

@@ -1,8 +1,9 @@
 // compile = erase types into /*ss:...*/ comments (still runnable JS), decompile = unwrap them. The work is the cells
 // of the section "The toolchain over typed trees" (tc-cuts.ss.ts, tc-text.ss.ts), through ss-toolchain.ts, which
 // remembers langOf per text.
-import { TOOLCHAIN } from "./ss-toolchain.ts";
-export { LANG, langOf } from "./ss-toolchain.ts";
+import { cells as rtCells } from "../rt.ts";
+const { TOOLCHAIN } = await rtCells();
+export const { LANG, langOf } = await rtCells();
 
 export const esc = (s: string): string => TOOLCHAIN.esc(s);
 export const unesc = (s: string): string => TOOLCHAIN.unesc(s);

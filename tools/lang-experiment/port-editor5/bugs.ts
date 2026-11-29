@@ -1,6 +1,7 @@
 // Part 3: data-only reductions of editor-5 bug patterns, run through the checker as the notebook runs it
 // (checkSources default, strictIndex true, tsx). A bug is credited (a) only if its reduction is rejected here.
-import { checkSources } from "../lite/core.ts";
+import { cells as rtCells } from "../lite/rt.ts";
+const { checkSources } = await rtCells();
 const R: [string, string, { name: string; view?: boolean }[]?][] = [
   ["B1-'' the loop rewritten legally: an events cell takes edited by value, a listener re-selects", `const edited = () => state("");\nconst select = (edited: State<string>) => action((pid: string) => edited.set(pid));\nconst ticks = function* (edited: string) { yield edited + "x"; };\nconst loop = (ticks: Events<string>, select) => on(ticks, select);`],
   ["B11-' persist rewritten legally: a listener on an events cell writes options", `const options = () => state({ attach: false });\nconst setAttach = (options: State<{ attach: boolean }>) => action((a: boolean) => options.set({ attach: a }));\nconst attachTicks = function* (attach: boolean) { yield attach; };\nconst persist = (attachTicks: Events<boolean>, setAttach) => on(attachTicks, setAttach);`, [{ name: "attach" }]],

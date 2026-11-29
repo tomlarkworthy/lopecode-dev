@@ -3,9 +3,11 @@
 // the parse. Run: bun lite/shape.test.ts
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { linkShape } from "./shape-ss.ts";
-import { parse, type Node } from "./parse.ts";
+import { cellsWith } from "./rt.ts";
+import type { Node } from "./parse.ts";
 import type { Ty } from "./types.ts";
+import { cells as rtCells } from "./rt.ts";
+const { parse } = await rtCells();
 
 const eq = (a: unknown, b: unknown) => Bun.deepEquals(a, b, true);
 const named = (n: string, args: Ty[] = []): Ty => ({ k: "named", n, args });
@@ -22,7 +24,9 @@ const ALIASES: Record<string, (args: Ty[]) => Ty> = {
 };
 const X = { expand: (t: Ty): Ty => (t.k === "named" && ALIASES[t.n] ? ALIASES[t.n]!(t.args) : t), isAlias: (n: string) => n in ALIASES };
 
-function checks(S: ReturnType<typeof linkShape>): [string, boolean][] {
+// the cells of shape.ss.ts the checks call, in a Runtime with over in place of some (rt.ts)
+const linkShape = (over: Record<string, (...inputs: never[]) => unknown> = {}) => cellsWith(over, ["shapeAt", "boundaryShapeAt"]);
+function checks(S: Awaited<ReturnType<typeof linkShape>>): [string, boolean][] {
   const out: [string, boolean][] = [];
   const ok = (name: string, cond: boolean) => out.push([name, cond]);
   const at = (t: Ty) => S.shapeAt(t, X);
@@ -63,7 +67,7 @@ function checks(S: ReturnType<typeof linkShape>): [string, boolean][] {
 }
 
 let fail = 0;
-const real = checks(linkShape());
+const real = checks(await linkShape());
 for (const [name, cond] of real) { console.log(`${cond ? "pass" : "FAIL"} ${name}`); if (!cond) fail++; }
 const mutants: [string, Record<string, (...inputs: never[]) => unknown>][] = [
   ["boolUnion keeps true | false", { boolUnion: () => (ts: readonly unknown[]) => ({ k: "union", ts: [...ts] }) }],
@@ -71,7 +75,7 @@ const mutants: [string, Record<string, (...inputs: never[]) => unknown>][] = [
   ["tyKey gives every type one key", { tyKey: () => () => "k" }],
 ];
 for (const [name, over] of mutants) {
-  const failed = checks(linkShape(over)).filter(([, c]) => !c).length;
+  const failed = checks(await linkShape(over)).filter(([, c]) => !c).length;
   console.log(`${failed ? "pass" : "FAIL"} control (${name}): ${failed} of ${real.length} checks fail`);
   if (!failed) fail++;
 }
