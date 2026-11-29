@@ -46,7 +46,7 @@ md`**S1.7** A cell with the name of a shell cell is \`[duplicate-cell]\`. A shel
 // %%
 md`**S1.8** One \`const\` or \`let\` statement can declare several cells: \`const a = () => 1, b = () => 2;\` is two cells.`
 // %%
-md`**S1.9** A cell that takes itself is \`[cycle]\`. A cell that takes a cell that takes it back, directly or through other cells, is also \`[cycle]\` ("dependency cycle a -> b -> a"). The checker rejects every cell on the cycle.`
+md`**S1.9** A cell that takes itself is \`[cycle]\`. A cell that takes a cell that takes it back, directly or through other cells, is also \`[cycle]\` ("dependency cycle a -> b -> a"). The checker rejects every cell on the cycle. A cycle that passes through imports between modules is \`[import-cycle]\` (S11.16).`
 // %%
 md`**S1.10** A top-level \`type\` or \`interface\` cannot have the name of a type of the checker. Such a declaration is \`[builtin-type-name]\`. The names are \`Array ReadonlyArray Record Js ValueOf String Number Boolean RegExp RegExpMatchArray Map Set Error Promise ArrayBuffer URL URLSearchParams Float32Array Float64Array Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Mut Borrowed State StateCell Action Events Listener Generator Iterable ArrayLike Clock Random Fetch FetchResponse Log Invalidation Compile Pool Cast Elem Child PointerData CommonProps ButtonProps InputProps CanvasProps IntrinsicElements\`. The declaration is not loaded, and the cells of the module read the type of the checker with that name.
 
@@ -381,7 +381,7 @@ md`## 2. Inputs and names
 
 The parameters of a cell name the cells that it reads. A body can use its parameters, its locals, a fixed set of prelude functions and intrinsics, and the capabilities that it takes as parameters. A body can use no other name.`
 // %%
-md`**S2.1** The parameters of a cell are its inputs. The cell takes them by name. A parameter must name a cell of the module, a foreign declaration, a shell cell, a capability, or a variable in another language (section 11). If it does not, it is \`[inject-unknown]\`. Only the parameter list of the cell itself is its input list. Thus a cell whose value is a function is two arrows: \`const double = () => (n: number) => n * 2\`.`
+md`**S2.1** The parameters of a cell are its inputs. The cell takes them by name. A parameter must name a cell of the module, a foreign declaration, a shell cell, a capability, a variable in another language (section 11), or a variable imported from another checked SoundScript module (S11.12). If it does not, it is \`[inject-unknown]\`. Only the parameter list of the cell itself is its input list. Thus a cell whose value is a function is two arrows: \`const double = () => (n: number) => n * 2\`.`
 // %%
 md`**S2.2** An input is a plain identifier. A destructuring pattern, a default value or a rest parameter is \`[inject-pattern]\`.`
 // %%
@@ -2477,7 +2477,7 @@ md`**S8.6** A listener in the broken part ends when the edit is applied. Nothing
 // %%
 md`**S8.7** \`compile\` does not run an island that holds a cell that is not ok. An island of ok cells runs when another cell of the module does not parse.`
 // %%
-md`**S8.8** An edit checks a cell again only when the key of the cell changed. Each cell has a key: its text, the settings of the check, and what it reads of each name that it holds. Examples are the type of a cell that it takes, the text of each type declaration that it reaches, and whether a name is a cell in another language (S11.10). A cell whose key is the key of its last check keeps the result of that check. The notebook keeps the result on the compiled definition of the cell; the editor keeps the result of an edit that it has not stored, and drops that result when it stores the edit. The result is the same as a check of the whole module. \`test_spec_S8_8\` compares the two after each step. The whole module is checked again on the first check after the notebook loads, for a completion, and when a cell holds a form that the check of one cell does not cover, such as \`Promise\` with no type argument. A cell whose compiled definition is frozen, or is shared with another cell, is checked again on each check.`
+md`**S8.8** An edit checks a cell again only when the key of the cell changed. Each cell has a key: its text, the settings of the check, and what it reads of each name that it holds. Examples are the type of a cell that it takes, the text of each type declaration that it reaches, and whether a name is a cell in another language (S11.10). For each imported cell, the key also holds its module, its name, its type and the declarations that the type names (S11.12, S11.13). A cell whose key is the key of its last check keeps the result of that check. The notebook keeps the result on the compiled definition of the cell; the editor keeps the result of an edit that it has not stored, and drops that result when it stores the edit. The result is the same as a check of the whole module. \`test_spec_S8_8\` compares the two after each step. The whole module is checked again on the first check after the notebook loads, for a completion, and when a cell holds a form that the check of one cell does not cover, such as \`Promise\` with no type argument. A cell whose compiled definition is frozen, or is shared with another cell, is checked again on each check.`
 // %%
 spec_editFirst = [
   "const width = () => 640;",
@@ -2897,9 +2897,9 @@ test_spec_S10_2 = {
 // %%
 md`## 11. Observable JavaScript and raw cells
 
-A SoundScript cell reads a cell in another language of the same module through a typed parameter. The notebook checks and copies the value when it arrives.`
+A SoundScript cell reads a cell in another language of the same module through a typed parameter. The notebook checks and copies the value when it arrives. A cell imported from another checked SoundScript module is not such a cell: it keeps its type (S11.12 to S11.17).`
 // %%
-md`**S11.1** A parameter can name another variable of the module: an Observable JavaScript cell, a raw cell or an import. If the parameter names no SoundScript cell, foreign declaration, shell cell or capability, it takes the value of that variable. A parameter that names none of these is \`[inject-unknown]\`.`
+md`**S11.1** A parameter can name another variable of the module: an Observable JavaScript cell, a raw cell or an import other than a plain import of a checked cell (S11.12). If the parameter names no SoundScript cell, foreign declaration, shell cell or capability, it takes the value of that variable. A parameter that names none of these is \`[inject-unknown]\`.`
 // %%
 md`**S11.2** Such a parameter must have a type annotation. Without one it is \`[boundary-unannotated]\`.`
 // %%
@@ -2953,6 +2953,18 @@ md`**S11.11** A function from another language is trusted. The notebook does not
 - gives values that mean what the cell uses them for.
 
 The notebook checks S11.4 to S11.9: each result has the declared type and is a frozen copy, the function gets copies, no thrown object gets to the cell as the same object, and no action captures the function. A checked cell that calls such a function is only as pure as the function. Two calls with equal arguments can give different results. An action that the function calls can run the calling cell again.`
+// %%
+md`**S11.12** A parameter that names a variable imported from another module whose cells are checked SoundScript takes the type that cell has in its own module. It needs no annotation. An annotation, if given, must accept that type; otherwise it is \`[import-type]\`, and the message names the cell and the module. When the module has no cell of that name it is \`[import-unknown]\`. When the cell is not ok in its module, the reading cell is blocked (S8.2).`
+// %%
+md`**S11.13** The type declarations that the imported type names come with it, and are read before the module's own. A name that the module also declares, or that two imports declare with different text, is \`[import-type-clash]\`. The same text from two modules is one type.`
+// %%
+md`**S11.14** An import is plain when it is \`import {x} from "…"\` of a compiled SoundScript cell, with no \`with\`, and the cell is not the value of a state cell. A plain import has no boundary: S11.2 to S11.6 do not apply, the value is not copied, and a type that S11.3 refuses, such as a function that returns a function, can be imported. The value was frozen when its cell published it (S4.6). An import with \`with\` is a cell in another language: it needs an annotation, and S11.2 to S11.6 apply.`
+// %%
+md`**S11.15** A cell that reads a plain import reads the cell of the other module, not the import variable. Defining the import variable again does not change what the cell reads; the cell is then checked again, and with no annotation it is \`[boundary-unannotated]\` and does not run. A saved module keeps the reading cell working when it is loaded again.`
+// %%
+md`**S11.16** Two modules that read each other's cells through imports form a cycle. Each cell that reads through the cycle is \`[import-cycle]\`, and the message names the modules in order. No types are given across a cycle.`
+// %%
+md`**S11.17** An edit of a cell checks again the cells of other modules that import it, and S8.3 holds across modules: the edited cell and every reading cell whose compiled form changes are defined in one step. An edit that leaves the imported type and its declarations the same does not check the reading cells again. S11.9 still holds for an imported cell: an action may not capture its value.`
 // %%
 md`These are the cells of this section. \`s11_rows\`, \`viewof s11_level\` and \`s11_measure\` are Observable JavaScript. \`s11_raw_area\` is raw. The \`s11_\` cells after them are SoundScript. \`s11_measured\` calls the function \`s11_measure\`.`
 // %%
@@ -3407,6 +3419,10 @@ md`- JavaScript in the same page writes a value that a cell publishes when a fre
 md`- JavaScript that calls an action gives it arguments that are not checked against the types that the action declares. The run time freezes the arguments (S4.6) and checks them for a function or a promise made in a body that has not returned (S4.12). It does not check their types. The checker checks each call from a SoundScript cell. Attack 14 (2026-11-25) records 3 such rows.`
 // %%
 md`- An action taken before its state cell went into error, and called while the state cell is in error. Today it writes the last store of the state cell. The write is kept if the state cell is repaired with the same inputs.`
+// %%
+md`- The time an edit takes when it changes the type of a cell that a large module imports: the reading module is checked again on the page's thread (measured 2026-11-29: 11.9 s for an edit of \`mut\`, which the checker module imports).`
+// %%
+md`- An edit of an imported cell made outside the notebook's apply: the reading cells are checked again later, not in the same step.`
 // %%
 spec_coverage = Generators.observe((notify) => {
   // drawn again when a test settles and when a cell of this module is added, edited or deleted; a test that

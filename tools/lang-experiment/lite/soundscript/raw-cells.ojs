@@ -173,7 +173,26 @@ raw_to_ojs = (source) => {
   const comments = [];
   const fn = acorn.parseExpressionAt(p.fn, 0, { ecmaVersion: "latest", onComment: comments });
   const params = fn.params.map((x) => (x.type === "Identifier" ? x.name : "…"));
-  if (params.join(",") !== p.inputs.join(",")) return { reason: `the parameters (${params.join(", ")}) are not the inputs (${p.inputs.join(", ")}); an Observable JavaScript cell reads each input by its name` };
+  // Observable's compiler names the parameter of an input viewof x $0, $1, …; as Observable JavaScript the body reads viewof x
+  const special = new Map(params.flatMap((n, i) => (/^\$\d+$/.test(n) && /^viewof /.test(p.inputs[i] ?? "") ? [[n, p.inputs[i]]] : [])));
+  if (params.length !== p.inputs.length || params.some((n, i) => n !== p.inputs[i] && !special.has(n))) return { reason: `the parameters (${params.join(", ")}) are not the inputs (${p.inputs.join(", ")}); an Observable JavaScript cell reads each input by its name` };
+  const refs = [];
+  let shadowed = false;
+  const walk = (n, parent, key) => {
+    if (!n || typeof n.type !== "string") return;
+    if (n.type === "Identifier" && special.has(n.name)) {
+      const prop = (parent?.type === "MemberExpression" && key === "property" && !parent.computed) || (parent?.type === "Property" && key === "key" && !parent.computed && !parent.shorthand);
+      const binds = (parent?.type === "VariableDeclarator" && key === "id") || key === "params" || (parent?.type === "CatchClause" && key === "param");
+      if (binds) shadowed = true;
+      else if (!prop) refs.push(n);
+      return;
+    }
+    for (const [k, c] of Object.entries(n)) for (const x of Array.isArray(c) ? c : [c]) if (x && typeof x === "object") walk(x, n, k);
+  };
+  walk(fn.body, fn, "body");
+  if (shadowed) return { reason: `the body declares a name of its own parameters (${[...special.keys()].join(", ")})` };
+  // p.fn from s to e, each read of a $k parameter written as its viewof input
+  const cut = (s, e) => { let out = "", at = s; for (const r of refs.filter((r) => r.start >= s && r.end <= e).sort((x, y) => x.start - y.start)) { out += p.fn.slice(at, r.start) + special.get(r.name); at = r.end; } return out + p.fn.slice(at, e); };
   const uses = raw_body_uses(fn);
   if (fn.async && !uses.await) return { reason: "the function is async and has no await of its own; an Observable JavaScript cell is async when its body awaits" };
   if (fn.generator && !uses.yield) return { reason: "the function is a generator and has no yield of its own; an Observable JavaScript cell is a generator when its body yields" };
@@ -181,7 +200,7 @@ raw_to_ojs = (source) => {
   // a block of one return, with no comment outside the returned value, is written as the value
   const one = fn.body.type === "BlockStatement" && fn.body.body.length === 1 && fn.body.body[0].type === "ReturnStatement" ? fn.body.body[0].argument : null;
   const bare = one && !comments.some((c) => c.start < one.start || c.end > one.end) ? one : fn.expression ? fn.body : null;
-  const body = bare ? p.fn.slice(bare.start, bare.end) : p.fn.slice(fn.body.start, fn.body.end);
+  const body = bare ? cut(bare.start, bare.end) : cut(fn.body.start, fn.body.end);
   const text = (p.name === null ? "" : `${p.name} = `) + (bare && ["ObjectExpression", "SequenceExpression"].includes(bare.type) ? `(${body})` : body);
   let vars;
   try { vars = compile(text); } catch (e) { return { reason: `as Observable JavaScript the text does not compile: ${e?.message ?? e}` }; }

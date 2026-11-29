@@ -1534,6 +1534,35 @@ async function mandelZoom(page: Page) {
 // and the select and shows the reason. Each wait is on the editor's document text or the reason element.
 // The texts expected are computed apart from the picker: Observable's decompiler for the compiled cell, the
 // Observable JavaScript compiler for the raw cell's text, and the raw cell's own definition run on two inputs.
+// the pick ss -> raw -> ss and ss -> ojs -> ss gives the source back and stores nothing: on clear, which takes a
+// state cell (State, an input viewof count, which the compiled function reads as $0) and makes an action, and on half
+async function pickRoundTrip(page: Page) {
+  const sel = (host: any) => host.locator("select.e5-cell-language").first();
+  const pick = async (host: any, to: string) => {
+    const tag = await host.getAttribute("data-verify"), before = await editorText(host);
+    await sel(host).selectOption(to);
+    await page.waitForFunction(([t, b]) => {
+      const h = document.querySelector(`[data-verify="${t}"]`)!;
+      const EV = [...(window as any).__ojs_runtime._variables].find((v: any) => v._name === "EditorView")._value;
+      return EV.findFromDOM(h.querySelector(".cm-editor")).state.doc.toString() !== b || !!h.querySelector(".e5-cell-language-reason")?.textContent;
+    }, [tag, before] as const, { timeout: 10000 }).catch(() => {});
+    return { text: await editorText(host), picker: await sel(host).evaluate((s: HTMLSelectElement) => s.value), reason: (await host.locator(".e5-cell-language-reason").first().textContent()) ?? "" };
+  };
+  for (const cell of ["clear", "half"]) {
+    const host = await openEditor(page, TUTORIAL, cell);
+    if (!host) { report(false, `language pick round trip: no editor for ${cell}`); continue; }
+    const d0 = await defOf(page, TUTORIAL, cell), o = await editorText(host);
+    for (const via of ["raw", "ojs"]) {
+      const a = await pick(host, via), b = await pick(host, "ss");
+      const same = b.text === o, def = (await defOf(page, TUTORIAL, cell)) === d0;
+      report(a.picker === via && !a.reason && b.picker === "ss" && !b.reason && same && def,
+        `language pick round trip: ${cell} ss -> ${via} -> ss: ${via} ${a.picker === via ? "picked" : `not picked (${a.reason})`}, SoundScript ${b.picker === "ss" ? "picked" : `not picked (${b.reason})`}; the source is the same: ${same}; the compiled definition is the same: ${def}`);
+    }
+    await page.keyboard.press("Escape");
+    await host.locator(".hotbar").first().click();
+    await host.locator(".cm-editor").first().waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
+  }
+}
 async function languagePick(page: Page) {
   const sel = (host: any) => host.locator("select.e5-cell-language").first();
   const pickerValue = (host: any) => sel(host).evaluate((s: HTMLSelectElement) => s.value);
@@ -2853,6 +2882,7 @@ await testsPass(A.page, "after the unchanged save", TUTORIAL, TUTORIAL_TESTS);
 const fresh = await addCell(A.page, TUTORIAL, "half", "const tripled = (width: number) => width * 3;", false);
 report(fresh.back === "const tripled = (width: number) => width * 3;" && fresh.value === 1920 && fresh.afterAnchor && fresh.held, `editor: a new cell is applied as SoundScript after its anchor: ${JSON.stringify(fresh)}`);
 await languagePick(A.page);
+await pickRoundTrip(A.page);
 await pickRejected(file);
 await mandelZoom(A.page);
 await memoStored(A.page, "original");
