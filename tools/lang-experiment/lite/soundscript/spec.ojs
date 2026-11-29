@@ -3362,6 +3362,150 @@ test_spec_S11_11 = {
   } finally { L.dispose(); }
 }
 // %%
+spec_imp = (cells, from, cell, plain = false) => {
+  // the import record the page gives a parameter that names cell, imported from a module of these cells (S11.12)
+  const r = soundscript.checkSources({ cells, tsx: true });
+  const e = r.exports.types.get(cell) ?? null;
+  return { name: cell, imp: soundscript.importOf(from, cell, e === null ? null : e.status, e === null ? null : e.t, r.exports.decls, plain) };
+}
+// %%
+spec_xcheck = (cells, outside) => {
+  // a check of cells with these imports; of(name): the cell's verdict and rules
+  const r = soundscript.checkSources({ cells, tsx: true, outside });
+  const of = (n) => { const c = r.cells.find((x) => x.name === n); return { ...c, rules: [...c.errors, ...c.unsupported].map((e) => e.rule) }; };
+  return { r, of };
+}
+// %%
+spec_modules = () => {
+  // modules made for one test, each with SoundScript cells applied; dispose deletes them and every copy of them
+  const made = [];
+  const mod = async (texts, setup = () => {}) => {
+    const m = runtime.module();
+    made.push(m);
+    m.define(soundscript.INPUTS.rejected, [], () => soundscript.rejected);
+    setup(m);
+    for (const t of texts) if (await ss_language.apply(t, [], { module: { module: m } }) === undefined) throw new Error(`not stored: ${t}`);
+    return m;
+  };
+  const value = async (m, n) => { try { return await m.value(n); } catch (e) { return `throws: ${e?.message ?? e}`; } };
+  const verdict = (m, n) => { const c = ss_check(m).result.cells.find((x) => x.name === n); return `${c.status} ${[...c.errors, ...c.unsupported].map((e) => e.rule).join(",")}`.trim(); };
+  // the frame cap only turns a hang into a failure
+  const frames = async (f) => { for (let i = 0; i < 600 && !(await f()); i++) await new Promise((r) => requestAnimationFrame(r)); return f(); };
+  const dispose = () => {
+    const all = new Set(made);
+    for (const v of [...runtime._variables]) if (all.has(v._module) || (v._module?._source != null && all.has(v._module._source))) { soundscript.release(v._value); v.delete(); }
+  };
+  return { mod, value, verdict, frames, dispose };
+}
+// %%
+spec_xdata = 'type Row = { v: number };\nconst rows = (): Row[] => [{ v: 1 }];\nconst label = () => "a";\nconst bad = (): number => "x";'
+// %%
+test_spec_S11_12 = {
+  await spec_shown;
+  const rows = spec_imp(spec_xdata, "@me/data", "rows");
+  const a = spec_xcheck("const total = (rows) => rows.map((r) => r.v * 2);\nconst same = (rows: { v: number }[]) => rows.length;", [rows]);
+  if (a.of("total").status !== "ok" || a.of("total").value !== "number[]" || a.of("same").status !== "ok") throw new Error(`accept: total ${a.of("total").status} ${a.of("total").value}, same ${a.of("same").status}`);
+  // control: the same parameter with no import record is a cell in another language with no annotation
+  const c = spec_xcheck("const total = (rows) => rows.map((r) => r.v * 2);", [{ name: "rows" }]);
+  if (!c.of("total").rules.includes("boundary-unannotated")) throw new Error(`control: ${c.of("total").rules}`);
+  const t = spec_xcheck("const total = (rows: string[]) => rows.length;", [rows]).of("total");
+  if (JSON.stringify(t.rules) !== '["import-type"]' || !t.errors[0].msg.includes("rows of @me/data")) throw new Error(`import-type: ${t.rules} ${t.errors[0]?.msg}`);
+  const u = spec_xcheck("const a = (gone) => gone;\nconst b = (bad) => bad;", [spec_imp(spec_xdata, "@me/data", "gone"), spec_imp(spec_xdata, "@me/data", "bad")]);
+  if (JSON.stringify(u.of("a").rules) !== '["import-unknown"]') throw new Error(`import-unknown: ${u.of("a").rules}`);
+  if (u.of("b").status !== "blocked" || !u.of("b").blockedBy.join().includes("bad of @me/data")) throw new Error(`not ok there: ${u.of("b").status} ${u.of("b").blockedBy}`);
+  return `rows of @me/data is number[] with no annotation, and with one that accepts it; with no record [boundary-unannotated]; (rows: string[]) is [import-type]: ${t.errors[0].msg}; a cell the module lacks is [import-unknown]; one not ok there blocks: ${u.of("b").blockedBy.join()}`;
+}
+// %%
+test_spec_S11_13 = {
+  await spec_shown;
+  const rows = spec_imp(spec_xdata, "@me/data", "rows"), label = spec_imp(spec_xdata, "@me/data", "label");
+  const own = spec_xcheck("type Row = string;\nconst total = (rows) => rows.length;\nconst l = (label) => label;", [rows, label]);
+  if (JSON.stringify(own.of("total").rules) !== '["import-type-clash"]' || own.of("l").status !== "ok") throw new Error(`the module's own Row: total ${own.of("total").rules}, l ${own.of("l").status}`);
+  const two = spec_xcheck("const a = (rows) => rows.length;\nconst b = (more) => more.length;", [rows, spec_imp("type Row = { w: string };\nconst more = (): Row[] => [];", "@me/other", "more")]);
+  if (JSON.stringify([two.of("a").rules, two.of("b").rules]) !== '[["import-type-clash"],["import-type-clash"]]') throw new Error(`two texts: ${two.of("a").rules} ${two.of("b").rules}`);
+  // control: the same text from two modules is one type
+  const one = spec_xcheck("const a = (rows) => rows.length;\nconst b = (more) => more.length;", [rows, spec_imp("type Row = { v: number };\nconst more = (): Row[] => [];", "@me/same", "more")]);
+  if (one.of("a").status !== "ok" || one.of("b").status !== "ok") throw new Error(`one text: ${one.of("a").status} ${one.of("b").status}`);
+  return "a Row of the module's own, and a Row of two imports with other texts, are [import-type-clash]; the same text from two modules is one type";
+}
+// %%
+test_spec_S11_14 = {
+  await spec_shown;
+  const X = spec_modules();
+  try {
+    const S = await X.mod(["const curried = () => (k: number) => (x: number): number => k * x;"]);
+    const M = await X.mod(["const six = (curried) => curried(2)(3);"], (m) => m.import("curried", S));
+    const hidden = soundscript.importName(ss_moduleName(S), "curried");
+    if (X.verdict(M, "six") !== "ok" || (await X.value(M, "six")) !== 6) throw new Error(`plain: ${X.verdict(M, "six")}, ${await X.value(M, "six")}`);
+    // no copy: the reader gets the value the cell published
+    if ((await M.value(hidden)) !== (await S.value("curried"))) throw new Error(`${hidden} is not the value curried published`);
+    const W = await X.mod(["const six = (curried) => curried(2)(3);"], (m) => m.import("curried", S.derive([], m)));
+    const A = await X.mod(["const six = (curried: (k: number) => (x: number) => number) => curried(2)(3);"], (m) => m.import("curried", S.derive([], m)));
+    if (!X.verdict(W, "six").startsWith("rejected boundary-unannotated") || !X.verdict(A, "six").startsWith("rejected boundary-type")) throw new Error(`with: ${X.verdict(W, "six")}; annotated ${X.verdict(A, "six")}`);
+    return `a plain import of a curried function crosses with no boundary and no copy (six is 6); with \`with\` it needs an annotation (${X.verdict(W, "six")}), and S11.3 refuses this one (${X.verdict(A, "six")})`;
+  } finally { X.dispose(); }
+}
+// %%
+test_spec_S11_15 = {
+  await spec_shown;
+  const X = spec_modules();
+  try {
+    const S = await X.mod(["const curried = () => (k: number) => (x: number): number => k * x;"]);
+    const R = await X.mod(["const six = (curried) => curried(2)(3);"], (m) => m.import("curried", S));
+    if ((await X.value(R, "six")) !== 6) throw new Error("six is not 6");
+    const seen = [];
+    R._scope.get("curried").define("curried", [], () => { seen.push("ran"); return () => () => "not a number"; });
+    const after = async () => X.verdict(R, "six").startsWith("rejected boundary-unannotated") && String(await X.value(R, "six")).startsWith("throws");
+    if (!(await X.frames(after))) throw new Error(`after the import was defined again: ${X.verdict(R, "six")}, six ${await X.value(R, "six")}`);
+    const v = await X.value(R, "six");
+    if (!String(v).startsWith("throws") || seen.length) throw new Error(`six ${v}; the new definition was read: ${seen.length > 0}`);
+    return `the import defined again: six is checked again, ${X.verdict(R, "six")}, and does not run (the new value was not read); the saved module is test_ss_typed_import_saved's`;
+  } finally { X.dispose(); }
+}
+// %%
+test_spec_S11_16 = {
+  await spec_shown;
+  const X = spec_modules();
+  try {
+    // the cells first: an import first would put an implicit b in B, and the edit would be stored as "b (2)"
+    const A = await X.mod(["const a = (b) => 1;"]), B = await X.mod(["const b = (a) => a;"]);
+    A.import("b", B);
+    B.import("a", A);
+    const nA = ss_moduleName(A), nB = ss_moduleName(B), msgs = [];
+    for (const [m, n] of [[A, "a"], [B, "b"]]) {
+      if (X.verdict(m, n) !== "rejected import-cycle") throw new Error(`${n}: ${X.verdict(m, n)}`);
+      const msg = ss_check(m).result.cells.find((x) => x.name === n).errors[0].msg;
+      if (!msg.includes(nA) || !msg.includes(nB)) throw new Error(`${n}: the message names not both modules: ${msg}`);
+      msgs.push(msg);
+    }
+    return `a and b read each other across two modules: both [import-cycle]; ${msgs[1]}`;
+  } finally { X.dispose(); }
+}
+// %%
+test_spec_S11_17 = {
+  await spec_shown;
+  const X = spec_modules();
+  try {
+    const S = await X.mod(["type Row = { v: number };", "const rows = (): Row[] => [{ v: 1 }];", "const other = () => 1;"]);
+    const M = await X.mod(["const total = (rows) => rows.map((r) => r.v * 2)[0];"], (m) => m.import("rows", S));
+    if ((await X.value(M, "total")) !== 2) throw new Error("total is not 2");
+    // an edit that keeps the type: the reading cells are not checked again
+    const k0 = { ...ss_language.countsOf(S).readers };
+    await ss_language.apply("const rows = (): Row[] => [{ v: 2 }];", [S._scope.get("rows")], { module: { module: S } });
+    const k1 = { ...ss_language.countsOf(S).readers };
+    if (k1.skipped !== k0.skipped + 1 || k1.checked !== k0.checked) throw new Error(`a same-type edit: readers ${JSON.stringify(k0)} -> ${JSON.stringify(k1)}`);
+    // an edit that changes the type: the reader is defined again in the edit's own step (no frame passes)
+    const before = M._scope.get("total")._definition;
+    await ss_language.apply("const rows = (): { w: string }[] => [];", [S._scope.get("rows")], { module: { module: S } });
+    const k2 = { ...ss_language.countsOf(S).readers };
+    if (M._scope.get("total")._definition === before || k2.checked !== k1.checked + 1 || X.verdict(M, "total") !== "rejected no-member") throw new Error(`a type edit: total ${X.verdict(M, "total")}, defined again ${M._scope.get("total")._definition !== before}, readers ${JSON.stringify(k2)}`);
+    // S11.9: an action may not capture an imported cell's value
+    const cap = spec_xcheck("const n = () => state(0);\nconst set = (n: State<number>, rows) => action(() => n.set(rows.length));", [spec_imp(spec_xdata, "@me/data", "rows")]).of("set");
+    if (!cap.rules.includes("action-capture")) throw new Error(`an action that captures rows: ${cap.status} ${cap.rules}`);
+    return `a same-type edit skips the reader (readers ${JSON.stringify(k0)} -> ${JSON.stringify(k1)}); a type edit defines it again in the same step, ${X.verdict(M, "total")}; an action that captures an imported cell is [action-capture]`;
+  } finally { X.dispose(); }
+}
+// %%
 md`## Not specified
 
 This section lists behaviour that the code has today and that this page does not promise. Each item is not decided or not finished. Do not rely on any of them.`

@@ -636,7 +636,12 @@ const _e6choice = function _languageChoice(){return(
 // keyed by the cell's first pid, which a change of language keeps: pid -> {lang, from: "picker" | "new"}
 new Map()
 )};
-const _e6pick = function _languagePicker(cellLanguagesRef,cellLanguage,languageChoice,EditorView,codemirror,states,routeLanguage,compile,parser){return(
+const _e6refusal = function _languageRefusal(){return(
+// the reason the last pick of a cell was refused, with the text it was refused for: pid -> {text, message}. The nav,
+// and the picker in it, is built again whenever a module changes; a new picker shows the reason while the text is the same
+new Map()
+)};
+const _e6pick = function _languagePicker(cellLanguagesRef,cellLanguage,languageChoice,EditorView,codemirror,states,routeLanguage,compile,parser,languageRefusal){return(
 (editedCell) => {
   const key = editedCell?.variables?.[0]?.pid;
   // the language the current text would be stored in: a pick, the tag, a claim, else a new cell's default
@@ -664,6 +669,8 @@ const _e6pick = function _languagePicker(cellLanguagesRef,cellLanguage,languageC
   reason.setAttribute("role", "status");
   reason.setAttribute("aria-live", "polite");
   reason.style.cssText = "font-size: 11px; color: var(--theme-foreground-faint, #a00); margin-right: 6px;";
+  const held = languageRefusal.get(key);
+  if (held && held.text === (states.get(vars[0])?.doc?.toString() ?? "")) reason.textContent = held.message;
   const builtin = (id) => id === "ojs" || id === "js";
   const registered = (id) => cellLanguagesRef.current.find((l) => l.id === id) ?? null;
   // The text in language from, rewritten in language to: {text}, {reason}, or {} to keep the text as it is
@@ -710,9 +717,11 @@ const _e6pick = function _languagePicker(cellLanguagesRef,cellLanguage,languageC
     if (out.reason !== undefined) {
       select.value = from;
       reason.textContent = `not switched to ${select.querySelector(`option[value="${to}"]`)?.textContent ?? to}: ${out.reason}`;
+      if (key) languageRefusal.set(key, { text, message: reason.textContent });
       return;
     }
     reason.textContent = "";
+    languageRefusal.delete(key);
     languageChoice.set(key, { lang: to, from: "picker" });
     if (!view) return;
     // the editor's own listener moves its highlighting to the language picked
@@ -2988,7 +2997,8 @@ export default function define(runtime, observer) {
   $def("_n8s6yl", null, ["viewof editedCell"], _n8s6yl);  
   $def("_ytd2rq", null, ["nav","editedCell"], _ytd2rq);  
   $def("_1t4gep6", "nav", ["html","cellLinks","languageOf","languagePicker"], _1t4gep6);
-  $def("_e6pick", "languagePicker", ["cellLanguagesRef","cellLanguage","languageChoice","EditorView","codemirror","states","routeLanguage","compile","parser"], _e6pick);
+  $def("_e6pick", "languagePicker", ["cellLanguagesRef","cellLanguage","languageChoice","EditorView","codemirror","states","routeLanguage","compile","parser","languageRefusal"], _e6pick);
+  $def("_e6refusal", "languageRefusal", [], _e6refusal);
   $def("_e6choice", "languageChoice", [], _e6choice);
   $def("_e6claim", "claimedLanguage", ["cellLanguagesRef","cellLanguage","parser","transpileJavaScript"], _e6claim);
   $def("_e6route", "routeLanguage", ["cellLanguagesRef","languageChoice","languageOf","claimedLanguage"], _e6route);

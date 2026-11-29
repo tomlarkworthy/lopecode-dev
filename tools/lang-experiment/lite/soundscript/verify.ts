@@ -1558,6 +1558,33 @@ async function pickRoundTrip(page: Page) {
       report(a.picker === via && !a.reason && b.picker === "ss" && !b.reason && same && def,
         `language pick round trip: ${cell} ss -> ${via} -> ss: ${via} ${a.picker === via ? "picked" : `not picked (${a.reason})`}, SoundScript ${b.picker === "ss" ? "picked" : `not picked (${b.reason})`}; the source is the same: ${same}; the compiled definition is the same: ${def}`);
     }
+    if (cell === "clear") {
+      // a refused pick shows its reason, and still shows it after the nav (and the picker in it) is built again: a
+      // raw body that declares its own $0 does not translate (raw_to_ojs)
+      const raw = await pick(host, "raw");
+      const tag = await host.getAttribute("data-verify");
+      const r = await page.evaluate(async (t) => {
+        const h = document.querySelector(`[data-verify="${t}"]`)!, EV = [...(window as any).__ojs_runtime._variables].find((v: any) => v._name === "EditorView")._value;
+        const view = EV.findFromDOM(h.querySelector(".cm-editor")), text = view.state.doc.toString();
+        view.dispatch({ changes: { from: 0, to: text.length, insert: text.replace("{ const action = ss_action;", "{ const action = ss_action; { const $0 = 1; }") } });
+        const s0 = h.querySelector("select.e5-cell-language") as HTMLSelectElement;
+        s0.value = "ss";
+        s0.dispatchEvent(new Event("change", { bubbles: true }));
+        const shown = () => (h.querySelector(".e5-cell-language-reason")?.textContent ?? "");
+        const first = shown();
+        // a new variable is a change of code, and the nav is built again; the frame cap only turns a hang into a failure
+        const nudge = (window as any).__ojs_runtime.module().variable().define("zz_pick_nudge", [], () => 1);
+        let rebuilt = false;
+        for (let i = 0; i < 600 && !rebuilt; i++) { await new Promise((res) => requestAnimationFrame(res)); rebuilt = h.querySelector("select.e5-cell-language") !== s0; }
+        nudge.delete();
+        const out = { first, later: shown(), rebuilt, picker: (h.querySelector("select.e5-cell-language") as HTMLSelectElement).value };
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+        return out;
+      }, tag);
+      const back = await pick(host, "ss");
+      report(raw.picker === "raw" && /declares a name/.test(r.first) && r.rebuilt && /declares a name/.test(r.later) && r.picker === "raw" && back.picker === "ss" && (await defOf(page, TUTORIAL, cell)) === d0,
+        `language pick: a refused pick (raw -> SoundScript of a body that declares its own $0) shows its reason (${JSON.stringify(r.first.slice(0, 90))}), and still after the picker is built again (rebuilt ${r.rebuilt}: ${JSON.stringify(r.later.slice(0, 40))}); the picker stays on ${r.picker}; with the text restored SoundScript is picked again (${back.picker})`);
+    }
     await page.keyboard.press("Escape");
     await host.locator(".hotbar").first().click();
     await host.locator(".cm-editor").first().waitFor({ state: "hidden", timeout: 10000 }).catch(() => {});
