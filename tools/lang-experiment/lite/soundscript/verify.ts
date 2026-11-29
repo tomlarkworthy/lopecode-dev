@@ -929,13 +929,18 @@ async function lintWorker(page: Page) {
     // a fresh worker's first check, sent while it boots: the checker's types from the stored memo, no cell checked
     LW.restart();
     const freshTypes = { took: await lang.typesInWorker(H.checker), hits: { ...LW.stats.lastHits } };
+    // the warm-up: in a fresh worker it checks the checker; a user's check sent while it computes waits and is answered
+    LW.restart();
+    const wq0 = LW.stats.queued, ww0 = counts.warm;
+    const wv = width(), wp = lang.warmUp(true), wu = lang.checkAsync(Wd.src + " ", [wv]);
+    const warmed = { ran: await wp, user: pick(await wu) === pick(lang.check(Wd.src + " ", [wv])), queued: LW.stats.queued - wq0, warm: counts.warm - ww0 };
     // a worker whose start fails: the check is made here, the same result
     LW.control.breakInit = true; LW.restart();
     const fb = await lang.checkAsync(L.src + " ", [L.v]);
     const fallback = { same: pick(fb) === pick(lang.check(L.src + " ", [L.v])), failed: String(LW.stats.failed ?? "").slice(0, 80), usable: LW.usable() };
     LW.control.breakInit = false; LW.restart();
     const off = (() => { LW.control.off = true; const d = lang.lint(L.src, [L.v]); LW.control.off = false; return Array.isArray(d); })();
-    return { rows, first, stale, two, together, apart, edited, viaWorker, freshTypes, fallback, off };
+    return { rows, first, stale, two, together, apart, edited, viaWorker, freshTypes, warmed, fallback, off };
   }, MEMO_HELPERS);
   for (const x of r.rows) report(x.same && x.diags, `lint worker: ${x.what} edit: the worker's result ${x.same ? "is" : "is NOT"} this thread's, its diagnostics ${x.diags ? "are" : "are NOT"} (ok ${x.ok}, ${x.problems} problems, effect ${x.effect}; ${x.worker} worker replies)`);
   report(r.rows.some((x) => !x.ok) && r.rows.some((x) => x.effect) && r.rows.at(-1)!.worker > 0, `lint worker: the edits include a rejected cell and an effect on other cells, and the worker answered them`);
@@ -955,6 +960,7 @@ async function lintWorker(page: Page) {
     report(x.main === 1 && x.same && x.rt > 0, `lint worker: a reply that came after ${what} was not used: the apply was made here (${x.main}), the same module: ${x.same}; ss_roundtrip: ${x.rt}`);
   const ft = r.freshTypes;
   report(ft.took && ft.hits.primed > 0 && ft.hits.found === ft.hits.primed && ft.hits.checked === 0, `lint worker: a fresh worker's first check of the checker (sent during its boot) took the stored memo: ${ft.hits.found} of ${ft.hits.primed} entries found, ${ft.hits.checked} cells checked`);
+  report(r.warmed.ran && r.warmed.warm === 1 && r.warmed.user && r.warmed.queued >= 1, `lint worker: the warm-up checked the checker in a fresh worker (${r.warmed.warm}); a user's check sent while it computed waited (${r.warmed.queued}) and got this thread's result: ${r.warmed.user}`);
   report(r.fallback.same && r.fallback.failed.includes("broken") && !r.fallback.usable, `lint worker: a worker that fails to start (${r.fallback.failed.split("\n")[0]}) leaves the check on this thread, the same result: ${r.fallback.same}`);
   report(r.off, `lint worker: with the worker off, lint gives its diagnostics at once (an array)`);
 }
