@@ -5,6 +5,9 @@
 // and performs the effects.
 import { deepFreeze, published, freezeAt, publishedAt, madeFnIn, closure, SsMap, SsSet, evaluating, emptyStore, storeStep, isIdle, committedOf, updateSees, readSees, refPlan, type StoreState, type StoreEvent, type StoreEffect, type StoreRecord, type Seen } from "./lite/runtime-ss.ts";
 export { mut, freeze, borrow } from "./lite/runtime-ss.ts";
+// the names of the prelude functions, which lite/link.ts puts in each linked cell's scope (the checker's list is
+// types.ss.ts PRELUDE_FNS; link.test.ts checks the two are equal)
+export const PRELUDE_NAMES = ["state", "action", "snapshot", "equals", "on", "read", "messageOf", "memo", "cast"];
 
 const STATECELL = Symbol.for("lc.statecell");
 const ACTION = Symbol.for("lc.action");

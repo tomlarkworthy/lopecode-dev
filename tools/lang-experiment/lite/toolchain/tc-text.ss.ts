@@ -21,6 +21,7 @@ export const tcPRELUDE_HOME = () => "@tomlarkworthy/soundscript-runtime";
 // the capability names and the input globals, as tc-shell.ts gave them (ported from tc-shell.ts, 2026-11-29)
 export const tcCapNames = (tcCAPABILITIES) => (): string[] => Object.keys(tcCAPABILITIES);
 export const tcOjsGlobals = (tcOJS_INPUT_GLOBALS) => (): string[] => [...tcOJS_INPUT_GLOBALS];
+export const tcPreludeFns = (PRELUDE_FNS) => (): string[] => [...PRELUDE_FNS];
 
 // the markers are written in two pieces: a cell's source may not hold them (tcCompileChecked)
 export const tcLANG = () => "/*" + '{lang:"ss"}*/';

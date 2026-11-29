@@ -9,7 +9,8 @@ import { checkSources, rgRegistry, type Outside, type Sources, type CheckOpts, t
 import { cpCompletionsAt, cpMembersOf, cpAnnotationOf, cpAddParameter, cpTypeNames, cpPH } from "./infer-ss.ts";
 import type { CpReg, CpHost, CpConst } from "./infer-ss.ts";
 import type { Ty } from "./types.ts";
-import { PRELUDE_FNS, PRELUDE_DECLS, JSX_DECLS } from "./intrinsics.ts";
+import { PRELUDE_DECLS, JSX_DECLS } from "./intrinsics.ts";
+import { PRELUDE_FNS } from "./types.ts";
 import { tcCAPABILITIES } from "./toolchain/tc-index.ts";
 import { cpLezerAt } from "./infer/cp-lezer.ts";
 

@@ -11,7 +11,8 @@ import {
   union, show, subst, named, arr, WRAPPERS, isNamed, tpNames, typeKey,
   type RegOps, type DeclOps, builtinNamesOf, isAliasWith, memberWith, callSigsWith, iterElemWith, subWith, memberOfWith, unifyWith,
 } from "../../../types.ts";
-import { INTRINSIC_DECLS, PRELUDE_DECLS, TYPED_ARRAYS, JSX_DECLS, FN_OWN_MEMBERS } from "../../../intrinsics.ts";
+import { INTRINSIC_DECLS, PRELUDE_DECLS, JSX_DECLS, FN_OWN_MEMBERS } from "../../../intrinsics.ts";
+import { TYPED_ARRAYS } from "../../../types.ts";
 
 export type Origin = "intrinsic" | "prelude" | "jsx" | "foreign" | "user";
 type Decl = { kind: "alias" | "iface"; tps: string[]; nodes: Node[]; origin: Origin; parsed: Parsed };

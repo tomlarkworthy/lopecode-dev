@@ -6,8 +6,7 @@
 // The glue left in TypeScript: the registry (infer/rg-registry.ts) as the record each cell's check is handed; which load
 // or cell each report goes to; a form the registry cells do not read (a gap) as a rejection; and the result as
 // LiteResult.
-import { cloneProblemWith, type Ty } from "./types.ts";
-import { ALLOWED_GLOBALS, PRELUDE_FNS } from "./intrinsics.ts";
+import { cloneProblemWith, ALLOWED_GLOBALS, PRELUDE_FNS, type Ty } from "./types.ts";
 import { tcPrelude, tcCaps, tcOjsInputGlobals, tcCAPABILITIES, tcPRELUDE_HOME } from "./toolchain/tc-index.ts";
 import { parseTree } from "./acorn/index.ts";
 import {
@@ -80,7 +79,7 @@ export function checkRun(src: Sources, opts: CheckOpts = {}): CheckRun {
 
 // the declaration texts are constants, so they are parsed once
 let DECL_TREES: [Ast, RgOrigin][] | null = null;
-const declTrees = (): [Ast, RgOrigin][] => (DECL_TREES ??= declTreesOf(parseTree));
+const declTrees = (): [Ast, RgOrigin][] => (DECL_TREES ??= declTreesOf(parseTree, rgMustParse));
 // a registry over the cells L (the shipped ones by default), the three declaration texts loaded
 export const rgRegistry = (L: RgCells = rgRecord, strictIndex = true): RgRegistry => rgRegistryOf(L, strictIndex, declTrees());
 // the type names the registry knows before a module's own declarations, sorted (registry.ts's until 2026-11-22)

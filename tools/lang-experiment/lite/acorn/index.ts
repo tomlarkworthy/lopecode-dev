@@ -46,7 +46,7 @@ export function firstParamShape(text: string, cell: string, i = 0): Shape {
   const A0 = link({ ...kidsCells, ...treeCells, ...messageCells, ...syntaxCells }, prelude, { acornParse, acornSplits, acornParseAt });
   const R0 = link({ ...rgCtl, ...rgConvert, ...rgSig, ...rgExpand, ...rgLoad, ...rgView }, prelude,
     { ...T, kidsOf: A0.kidsOf, nodeKind: A0.nodeKind, isFnNode: A0.isFnNode, childrenOf: A0.childrenOf, TYPE_FIELDS: A0.TYPE_FIELDS, leadingComments: A0.leadingComments, parseTree: A0.parseTree });
-  const reg = rgRegistryOf({ ...R0, parseTree: A0.parseTree }, true, declTreesOf(A0.parseTree));
+  const reg = rgRegistryOf({ ...R0, parseTree: A0.parseTree }, true, declTreesOf(A0.parseTree, R0.rgMustParse));
   const P = A0.parseTree(text, false);
   if (!P.ok) throw new Error(P.message);
   reg.load(P.ast, "user", true);
@@ -61,7 +61,10 @@ export function firstParamShape(text: string, cell: string, i = 0): Shape {
 export const parseTreeShape = (): Shape => firstParamShape(["acorn-types.ss.ts", "acorn.ss.ts"].map((f) => readFileSync(join(import.meta.dir, f), "utf8")).join("\n"), "parseTree");
 // incr2 (D3): the same for parseParts's two parameters, acornSplits (i 0) and acornParseAt (i 1)
 export const parsePartsShape = (i: 0 | 1): Shape => firstParamShape(["acorn-types.ss.ts", "acorn.ss.ts"].map((f) => readFileSync(join(import.meta.dir, f), "utf8")).join("\n"), "parseParts", i);
-const given = { acornParse: cross(acornParse, parseTreeShape(), "parseTree.acornParse"), acornSplits: cross(acornSplits, parsePartsShape(0), "parseParts.acornSplits"), acornParseAt: cross(acornParseAt, parsePartsShape(1), "parseParts.acornParseAt") };
+// each wrapper made on its first read, once
+const once = <T,>(f: () => T) => { let v: { x: T } | null = null; return () => (v ??= { x: f() }).x; };
+const wrapped = { acornParse: once(() => cross(acornParse, parseTreeShape(), "parseTree.acornParse")), acornSplits: once(() => cross(acornSplits, parsePartsShape(0), "parseParts.acornSplits")), acornParseAt: once(() => cross(acornParseAt, parsePartsShape(1), "parseParts.acornParseAt")) };
+const given = Object.defineProperties({}, Object.fromEntries(Object.entries(wrapped).map(([n, f]) => [n, { enumerable: true, get: f }])));
 // over: cells to put in place of the file's (syntax.test.ts's controls)
 export const linkAcorn = (over: Record<string, (...inputs: never[]) => unknown> = {}) => link({ ...kidsCells, ...treeCells, ...messageCells, ...syntaxCells, ...over }, prelude, given);
 const L = linkAcorn();

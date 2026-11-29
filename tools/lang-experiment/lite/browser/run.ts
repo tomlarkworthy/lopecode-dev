@@ -12,7 +12,7 @@ import { SsMap, SsSet, SsURL, out, deepFreeze, closure, methods } from "../freez
 import { compileModule, compileCell, contextOf, splitCells, parseCompiled } from "../toolchain/ss-toolchain.ts";
 import { cast as castCheck } from "../boundary.ts";
 import { island, type IslandSpec } from "../island.ts";
-import { PRELUDE_FNS } from "../intrinsics.ts";
+import { PRELUDE_FNS } from "../types.ts";
 import { tcCAPABILITIES } from "../toolchain/tc-index.ts";
 import { cellsOf, on, events, listen, nameAction, release, guard, generatorish, type CellInfo } from "./cells.ts";
 export { cellsOf, on, guard, generatorish, type CellInfo };

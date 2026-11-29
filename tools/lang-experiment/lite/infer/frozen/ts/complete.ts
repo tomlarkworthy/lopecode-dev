@@ -8,7 +8,8 @@ import { checkSources, type Outside, type LiteResult } from "./core.ts";
 import type { IxScopeName } from "../../../infer-ss.ts";
 import { Registry } from "./registry.ts";
 import { type Ty, show, named, isNamed, propT, members } from "../../../types.ts";
-import { PRELUDE_FNS, PRELUDE_DECLS, JSX_DECLS } from "../../../intrinsics.ts";
+import { PRELUDE_DECLS, JSX_DECLS } from "../../../intrinsics.ts";
+import { PRELUDE_FNS } from "../../../types.ts";
 import { tcCAPABILITIES as CAPABILITIES } from "../../../toolchain/tc-index.ts";
 
 export type Completion = { label: string; type: string; detail?: string; apply?: string };

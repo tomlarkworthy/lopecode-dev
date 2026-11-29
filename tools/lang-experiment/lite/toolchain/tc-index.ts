@@ -16,6 +16,7 @@ import * as modjs from "./tc-modjs.ss.ts";
 import * as reg from "./tc-reg.ss.ts";
 import * as shell from "./tc-shell.ts";
 import { link } from "../link.ts";
+import { PRELUDE_FNS } from "../types.ts";
 import { linkAcorn, firstParamShape } from "../acorn/index.ts";
 import { linkMd } from "../infer-ss.ts";
 import { cross, type Shape } from "../boundary.ts";
@@ -29,13 +30,13 @@ export const TC_CELLS = { ...text, ...cuts, ...free, ...build, ...ctxCells, ...d
 const paramShape = (cell: string): Shape => firstParamShape(["../acorn/acorn-types.ss.ts", "tc-types.ss.ts", "tc-text.ss.ts"].map((f) => readFileSync(join(import.meta.dir, f), "utf8")).join("\n"), cell);
 const TAKERS: Record<string, string> = {
   tcLex: "tcLexed", tcFirstComment: "tcFirstOf", tcJsError: "tcJsErrorOf", tcDeclaredName: "tcNameOf", tcLower: "tcLowered",
-  tcCellsOf: "tcInfosOf", tcIsIdentifier: "tcIdentOk", tcPreludeFns: "tcPrelude",
+  tcCellsOf: "tcInfosOf", tcIsIdentifier: "tcIdentOk",
 };
 export const crossedShell = (plain = false): Record<string, unknown> =>
   Object.fromEntries(Object.entries(TAKERS).map(([n, taker]) => [n, plain ? (shell as Record<string, unknown>)[n] : cross((shell as Record<string, unknown>)[n], paramShape(taker), `${taker}.${n}`)]));
 const A = linkAcorn();
 const M = linkMd();
-export const GIVEN = { parseTree: A.parseTree, childrenOf: A.childrenOf, kidsOf: A.kidsOf, nodeKind: A.nodeKind, TYPE_FIELDS: A.TYPE_FIELDS, leadingComments: A.leadingComments, mdRebinds: M.mdRebinds, mdPreludeCalls: M.mdPreludeCalls };
+export const GIVEN = { PRELUDE_FNS, parseTree: A.parseTree, childrenOf: A.childrenOf, kidsOf: A.kidsOf, nodeKind: A.nodeKind, TYPE_FIELDS: A.TYPE_FIELDS, leadingComments: A.leadingComments, mdRebinds: M.mdRebinds, mdPreludeCalls: M.mdPreludeCalls };
 // over: cells in place of the port's (tc-diff.ts's controls); plain: the shell's functions without the boundary
 export const linkTc = (over: Record<string, (...inputs: never[]) => unknown> = {}, plain = false) =>
   link({ ...TC_CELLS, ...over } as typeof TC_CELLS, prelude, { ...GIVEN, ...crossedShell(plain) });

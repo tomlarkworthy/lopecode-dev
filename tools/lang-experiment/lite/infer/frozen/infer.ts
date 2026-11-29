@@ -25,7 +25,7 @@ import {
   NUM, STR, BIGINT, NULL, UNDEF, VOID, NEVER, UNKNOWN, OBJECT, ERR, BOOL, SYMBOL,
   union, members, show, subst, instantiate, widen, hasTv, named, arr, isNamed, isPrimitive, lit, unwrap, propT, tpNames, cloneProblemWith, inexact, UNDEF_FIX, forgotWith, extraParamsWith, jsonGapWith, plainWith,
 } from "../../types.ts";
-import { ALLOWED_GLOBALS, PRELUDE_FNS } from "../../intrinsics.ts";
+import { ALLOWED_GLOBALS, PRELUDE_FNS } from "../../types.ts";
 import { mutIn, stripMut } from "./own.ts";
 // holes2 step C (2026-11-22): freeze of a group reads each owned field Mut<X> as X; null when a Mut is left (as ixThaw)
 function thaw(t: Ty, reg: Registry): Ty | null {

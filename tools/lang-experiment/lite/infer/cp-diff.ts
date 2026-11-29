@@ -17,7 +17,7 @@ import { lowerJsx } from "./frozen/ts/jsx/lower.ts";
 import { checkSources, type Outside, type Sources, type CheckOpts } from "../core.ts";
 import { linkAcorn } from "../acorn/index.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
-import { PRELUDE_FNS } from "../intrinsics.ts";
+import { PRELUDE_FNS } from "../types.ts";
 import { tcOJS_INPUT_GLOBALS as OJS_INPUT_GLOBALS } from "../toolchain/tc-index.ts";
 import { linkCp, type CpLinked } from "./cp-index.ts";
 import { completionsAtWith, addParameter, annotationOf, completionWork as cpWork } from "../complete.ts";

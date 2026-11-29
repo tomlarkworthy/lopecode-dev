@@ -5,7 +5,6 @@
 import * as acorn from "acorn";
 import { lowerJsx } from "../jsx/lower.ts";
 import { cellsOf } from "../facts.ts";
-import { PRELUDE_FNS } from "../intrinsics.ts";
 
 // The name a cell's text declares and where it is, read with acorn's tokenizer, so a text that does not parse
 // has one too: [export] const|let <name>, or [export] [async] function [*] <name>. (ss-toolchain.ts's until 2026-11-22)
@@ -69,4 +68,3 @@ export const tcCellsOf = (text: string) => cellsOf(text).map((c) => ({
   params: c.params.map((p) => ({ name: p.name, refTyped: p.refTyped, eventsTyped: p.eventsTyped, boundary: p.boundary ?? null })),
 }));
 export const tcIsIdentifier = (s: string): boolean => s.length > 0 && acorn.isIdentifierStart(s.codePointAt(0)!, true) && [...s].slice(1).every((c) => acorn.isIdentifierChar(c.codePointAt(0)!, true));
-export const tcPreludeFns = (): string[] => [...PRELUDE_FNS];

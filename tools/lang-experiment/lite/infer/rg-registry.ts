@@ -2,8 +2,8 @@
 // records of functions the subtype cells take, peek and lax as try/finally, and the three declaration texts loaded.
 // The cells come in as a record, so ../core.ts (the shipped cells) and ../acorn/index.ts (the cells linked with a
 // parser that has not crossed the boundary yet, for parseTree's own shape) make one the same way.
-import { isAliasWith, memberWith, callSigsWith, iterElemWith, subWith, unifyWith, memberOfWith, type Ty, type Rec, type RegOps, type DeclOps, type Fn, type Prop } from "../types.ts";
-import { INTRINSIC_DECLS, PRELUDE_DECLS, JSX_DECLS, TYPED_ARRAYS, FN_OWN_MEMBERS } from "../intrinsics.ts";
+import { TYPED_ARRAYS, isAliasWith, memberWith, callSigsWith, iterElemWith, subWith, unifyWith, memberOfWith, type Ty, type Rec, type RegOps, type DeclOps, type Fn, type Prop } from "../types.ts";
+import { INTRINSIC_DECLS, PRELUDE_DECLS, JSX_DECLS, FN_OWN_MEMBERS } from "../intrinsics.ts";
 import type { Ast, AstNode, Parse } from "../acorn/acorn-types.ss.ts";
 import type { IxRegCore } from "./ix-types.ss.ts";
 import { memo } from "../../prelude.runtime.ts";
@@ -24,10 +24,9 @@ export type RgRegistry = {
   convert: (n: AstNode, c: RgCtx) => Ty; load: (ast: Ast, origin: RgOrigin, typesOnly?: boolean, skip?: Set<number>) => AstNode[];
   take: () => RgReport[]; gap: () => string | null;
 };
-const declTree = (p: Parse): Ast => { if (!p.ok) throw new Error(p.message); return p.ast; };
-// the three declaration texts' trees, by a parser
-export const declTreesOf = (parseTree: (text: string, jsx: boolean) => Parse): [Ast, RgOrigin][] =>
-  [[declTree(parseTree(INTRINSIC_DECLS, false)), "intrinsic"], [declTree(parseTree(PRELUDE_DECLS, false)), "prelude"], [declTree(parseTree(JSX_DECLS, false)), "jsx"]];
+// the three declaration texts' trees, by a parser; tree: a parse's tree or its error (rg-view.ss.ts rgMustParse)
+export const declTreesOf = (parseTree: (text: string, jsx: boolean) => Parse, tree: (p: Parse) => Ast): [Ast, RgOrigin][] =>
+  [[tree(parseTree(INTRINSIC_DECLS, false)), "intrinsic"], [tree(parseTree(PRELUDE_DECLS, false)), "prelude"], [tree(parseTree(JSX_DECLS, false)), "jsx"]];
 // a registry with the declaration trees loaded, their reports dropped
 export function rgRegistryOf(L: RgCells, strictIndex: boolean, declTrees: [Ast, RgOrigin][]): RgRegistry {
   const Y = new Map<string, RgDecl>(), V = new Map<string, RgValue>(), E = new Map<string, Ty>(), I = new Map<string, Rec>(), K = new Set<string>();

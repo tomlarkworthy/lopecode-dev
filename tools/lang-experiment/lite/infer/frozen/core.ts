@@ -9,7 +9,8 @@
 // (unknown, object, a type parameter) and nesting deeper than 8 are now uncloneable. 0 rule-count changes on
 // diff.ts --module-only.
 // Changed since (2026-11-29, port): CAPABILITIES, OJS_INPUT_GLOBALS and PRELUDE_HOME are imported from tc-index.ts,
-// where they are now SoundScript cells (tc-text.ss.ts, tcCAPABILITIES and so on); the values are the same.
+// where they are now SoundScript cells (tc-text.ss.ts, tcCAPABILITIES and so on); TYPED_ARRAYS, ALLOWED_GLOBALS and
+// PRELUDE_FNS from types.ts (types.ss.ts cells). The values are the same; each is deep-frozen now.
 // The lite checker without file access: module shape, syntax bans, injection, a per-cell type
 // check (infer.ts) and the ownership rules (own.ts). Each cell ends ok, rejected, unsupported (a
 // construct lite does not model) or blocked (a dependency has no usable type).

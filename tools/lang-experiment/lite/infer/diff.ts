@@ -17,7 +17,7 @@ import { parse, type Parsed } from "./frozen/ts/parse.ts";
 import { splitCells } from "./frozen/ts/toolchain/ss-toolchain.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
 import { show, type Ty } from "../types.ts";
-import { ALLOWED_GLOBALS } from "../intrinsics.ts";
+import { ALLOWED_GLOBALS } from "../types.ts";
 import { linkAcorn } from "../acorn/index.ts";
 import { linkIx, runIx, regCore, IX_FILES, OW_FILES, IX_CELLS, MD_FILES, linkMd, runMd, type IxLinked, type CompileHook, type MdLinked } from "./index.ts";
 import { ownership, actionEscapes } from "./frozen/own.ts";

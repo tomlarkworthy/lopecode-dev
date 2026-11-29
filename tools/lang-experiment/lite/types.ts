@@ -22,6 +22,7 @@ export const { builtinNamesOf, isAliasWith, memberWith, callSigsWith, iterElemWi
 export const { jsonGapWith, extraParamsWith } = L;
 export const { uncloneableWith, cloneProblemWith, admitsUndefinedWith, holdsWith, hasErrWith } = L;
 export const { islandWith } = L;
+export const { TYPED_ARRAYS, ALLOWED_GLOBALS, PRELUDE_FNS } = L;
 export const { viewofInputName, reservedName, RESERVED_MSG, reservedCellName, RESERVED_CELL_MSG, reservedText, RESERVED_TEXT_MSG, captureMessage, banMessage, UNDEF_FIX } = L;
 // a SoundScript type has no type predicates (TypePredicate is unsupported); TypeScript callers narrow with this one
 export const isNamed = L.isNamed as (t: Ty, n: string) => t is Named;

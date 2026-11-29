@@ -11,13 +11,9 @@
 // a void result takes undefined only (subtype.ss.ts fnSubWith).
 
 // x1 (2026-11-24, C): the members every function value has, own or from Function.prototype, read from the run time
+import { TYPED_ARRAYS } from "./types.ts";
 export const FN_OWN_MEMBERS: ReadonlySet<string> = new Set([...Object.getOwnPropertyNames(Function.prototype), ...Object.getOwnPropertyNames(function () {}), ...Object.getOwnPropertyNames(() => 0)]);
-export const TYPED_ARRAYS = "Float32Array Float64Array Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array".split(" ");
-export const ALLOWED_GLOBALS = new Set(
-  ("Object Array Math JSON Number String Boolean BigInt Symbol Map Set Error TypeError RangeError RegExp Promise " +
-    "ArrayBuffer DataView TextEncoder TextDecoder Infinity NaN undefined isNaN isFinite parseInt parseFloat " +
-    "encodeURIComponent decodeURIComponent encodeURI decodeURI atob btoa structuredClone URL URLSearchParams").split(" ").concat(TYPED_ARRAYS),
-);
+// TYPED_ARRAYS, ALLOWED_GLOBALS and PRELUDE_FNS are cells of types.ss.ts (since 2026-11-29)
 // OJS_INPUT_GLOBALS, CAPABILITIES and PRELUDE_HOME are cells of toolchain/tc-text.ss.ts (since 2026-11-29)
 
 const typedArray = (N: string) => `
@@ -311,7 +307,6 @@ declare function memo<F>(f: F): F;
 // e1 (2026-11-23): cast<T>(v) checks v against T at run time (S9.8); the checker types and refuses each call itself
 type Cast<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly path: string; readonly error: string };
 `;
-export const PRELUDE_FNS = new Set(["state", "action", "snapshot", "equals", "on", "read", "messageOf", "memo", "cast"]);
 
 // JSX: an element is a value. A renderer outside the checked cells turns it into DOM nodes; event
 // props are Actions and receive data, never DOM Event objects.

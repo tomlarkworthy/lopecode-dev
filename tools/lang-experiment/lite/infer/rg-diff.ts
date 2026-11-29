@@ -14,7 +14,7 @@ import { join, resolve, dirname } from "node:path";
 import { Glob } from "bun";
 import * as acorn from "acorn";
 import { runCheck, globalsOf, type Sources } from "./frozen/ts/core.ts";
-import { PRELUDE_FNS, ALLOWED_GLOBALS } from "../intrinsics.ts";
+import { PRELUDE_FNS, ALLOWED_GLOBALS } from "../types.ts";
 import { mdCheckSources } from "../infer-ss.ts";
 import { Registry } from "./frozen/ts/registry.ts";
 import { parse, TS, TSX, type Parsed, type Node } from "./frozen/ts/parse.ts";

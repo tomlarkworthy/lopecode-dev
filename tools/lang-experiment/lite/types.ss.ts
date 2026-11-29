@@ -215,3 +215,13 @@ export const widen = (STR, NUM, BOOL, union) => {
 
 export const isPrimitive = (members) => (t: Ty): boolean =>
   members(t).every((m) => ["num", "str", "bigint", "null", "undef", "void", "lit", "symbol", "never", "err"].includes(m.k));
+
+// the intrinsic names (ported from intrinsics.ts, 2026-11-29): the typed array classes, the globals a cell may name,
+// and the prelude functions
+export const TYPED_ARRAYS = () => "Float32Array Float64Array Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array".split(" ");
+export const ALLOWED_GLOBALS = (TYPED_ARRAYS) => new Set(
+  ("Object Array Math JSON Number String Boolean BigInt Symbol Map Set Error TypeError RangeError RegExp Promise " +
+    "ArrayBuffer DataView TextEncoder TextDecoder Infinity NaN undefined isNaN isFinite parseInt parseFloat " +
+    "encodeURIComponent decodeURIComponent encodeURI decodeURI atob btoa structuredClone URL URLSearchParams").split(" ").concat(TYPED_ARRAYS),
+);
+export const PRELUDE_FNS = () => new Set(["state", "action", "snapshot", "equals", "on", "read", "messageOf", "memo", "cast"]);

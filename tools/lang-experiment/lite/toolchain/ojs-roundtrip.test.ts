@@ -19,7 +19,7 @@ import { CORPUS, EXTRA, OUTSIDE } from "../../ojs-roundtrip/corpus.ts";
 import { run, diffRuns } from "../../ojs-roundtrip/harness.ts";
 import { compileCell, compileCellText, contextFromCheck, decompileVariable, langOf, declaredName, STATE_VALUE, INPUTS, RUNTIME_CELLS, inputsIn } from "./ss-toolchain.ts";
 import { checkCells } from "../stdlib/runtime.ts";
-import { ALLOWED_GLOBALS } from "../intrinsics.ts";
+import { ALLOWED_GLOBALS } from "../types.ts";
 import { tcOJS_INPUT_GLOBALS as OJS_INPUT_GLOBALS } from "./tc-index.ts";
 import { RUNTIME, CHECKER, SS_SOURCES, ssCellTexts } from "../soundscript/ts-cells.ts";
 import { moduleJs } from "./module-js.ts";
