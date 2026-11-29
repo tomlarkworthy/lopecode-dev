@@ -1,0 +1,12 @@
+#!/bin/bash
+# suite.sh   cloud-brain-dev's whole suite as the loop's sandbox runs it: as the user retro, in a clone of its own under
+# /data/retro (not the system's temporary directory, which one test refuses), with lopecode-dev's tools/node_modules.
+# Run as root in the submodule, 7 tests failed every day from 11-10 to 11-28 (the movers and drain2 refuse root; one
+# found ../tools/cloud-brain/brain.ts); as retro in the root-owned submodule, others fail on EACCES (retro 2026-11-29).
+# Usage: tools/cloud-brain/retro/suite.sh [bun test args]   from lopecode-dev; bun's output on stdout, its exit code.
+C=$(cd "$(dirname "$0")/../../.." && pwd); D=/data/retro/cbd-suite
+rm -rf "$D" && git clone -q "$C/cloud-brain-dev" "$D" || exit 2
+# deploy/ as sync.ts wrote it (its service modules are git-ignored)
+cp -a "$C/cloud-brain-dev/deploy/." "$D/deploy/" && ln -sfn "$C/tools/node_modules" "$D/node_modules" && chown -R retro: "$D" || exit 2
+echo "suite.sh: cloud-brain-dev $(git -C "$C/cloud-brain-dev" rev-parse --short HEAD) as retro in $D"
+runuser -u retro -- env HOME=/data/retro TMPDIR=/tmp bash -c 'cd "$1" && shift && timeout 900 bun test "${@:-tests/}"' sh "$D" "$@"

@@ -50,8 +50,8 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
    - **Services** (lines 2, 5): every Worker answers and passes its tests (the health check of
      `knowledge/calling-a-cloud-brain-from-this-checkout.md`; `brain.ts redistil`); errors and failures in the logs
      (`logs.*`); deploys put back, on probation, or held and never shipped (`logs.deploys`); tests red on `main` of
-     `cloud-brain-dev`, run as the user `retro` (`runuser -u retro -- env HOME=/data/retro timeout 900 bun test tests/`
-     in `cloud-brain-dev`): as root, 6 tests that pass in the loop's sandbox failed every day from 11-10 to 11-28. Calls: `metric.query?metric=core.calls&by=method` and `&by=status` over 7 d (Analytics
+     `cloud-brain-dev`, by `tools/cloud-brain/retro/suite.sh` (as the user `retro`, in a clone of its own: as root in the
+     submodule 7 tests failed every day from 11-10 to 11-28 that pass in the loop's sandbox). Calls: `metric.query?metric=core.calls&by=method` and `&by=status` over 7 d (Analytics
      Engine, not sampled): the count, the share that is not 2xx, and the methods with the most total time, with mean
      and max ms.
    - **Security** (line 1): `S=<dir> python3 tools/cloud-brain/retro/idle-tokens.py` lists each delegation alive with
