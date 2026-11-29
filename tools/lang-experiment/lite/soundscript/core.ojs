@@ -275,7 +275,7 @@ ss_memoSave = {
     for (const m of ms) { const r = await writeOne(m, stamp); if (r) { modules++; bytes += r.bytes; gzip += r.gzip; } }
     return { stamp, modules, bytes, gzip };
   };
-  const idle = (f) => (typeof requestIdleCallback === "function" ? requestIdleCallback(f) : Promise.resolve().then(f));
+  const idle = (f) => (typeof globalThis.requestIdleCallback === "function" ? globalThis.requestIdleCallback(f) : Promise.resolve().then(f));
   return (module) => {
     if (module === undefined) return writeAll(new Set([...runtime._variables].map((v) => v._module)));
     dirty.add(module);
@@ -389,7 +389,8 @@ ss_lintPort = {
   };
   invalidation.then(() => { if (W) fail(W, "invalidated"); });
   // warm-up: the worker starts at the first idle time after load, unless a check started it first
-  if (typeof requestIdleCallback === "function") requestIdleCallback(() => warm());
+  // globalThis: a free name would be a cell input, which a page without it (happy-dom) cannot resolve
+  if (typeof globalThis.requestIdleCallback === "function") globalThis.requestIdleCallback(() => warm());
   // the checker as the edits since load made it; another change leaves the check on this thread
   const inStep = () => ss_memoStamp() === expected;
   const send = (w, x) => {

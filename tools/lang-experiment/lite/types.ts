@@ -4,3 +4,14 @@
 export type { Flags, Param, Fn, Prop, Rec, Named, Ty, Subst } from "./types.ss.ts";
 export type { IslandCell, IslandSpec, Island } from "./island.ss.ts";
 export type { RegOps, DeclOps, DeclInfo, Sub, FnSub, Unify, PlainR } from "./subtype.ss.ts";
+
+// The cells' values, for tsc and an editor: the cell files import them from here. Bun takes the values from rt.ts
+// cells(), and the build drops a cell file's imports. This file does not run: `cells` has no value.
+import type { Linked } from "./rt.ts";
+import type * as C0 from "./island.ss.ts";
+import type * as C1 from "./subtype.ss.ts";
+import type * as C2 from "./types.ss.ts";
+import type * as C3 from "./walks.ss.ts";
+declare const cells: Linked<typeof C0> & Linked<typeof C1> & Linked<typeof C2> & Linked<typeof C3>;
+export const { islandWith, callSigsWith, isAliasWith, iterElemWith, memberOfWith, memberWith, subWith, unifyWith,
+  ALLOWED_GLOBALS, PRELUDE_FNS, TYPED_ARRAYS, cloneProblemWith } = cells;

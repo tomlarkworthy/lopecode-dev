@@ -4,7 +4,8 @@
 //                      AstNode | null, AstNode[] or (AstNode | null)[]; plus Other, the typed catch-all row
 //   acorn-kids.ss.ts   childrenOf(n): the children with their keys, in acorn's key order, as group cells of at most
 //                      21 cases each and one cell that asks each group in turn
-//   acorn-rows.ts      per type, [key, how, nullable] in that order: what the shell (acorn-shell.ts) needs to build a node
+//                      and ACORN_ROWS: per type, [key, how, nullable] in that order, what the shell (acorn-shell.ts)
+//                      needs to build a node
 // A field seen absent, undefined or null is nullable: the shell gives null (a list: []). A Literal's value is null for a
 // regex or a bigint (regex and bigint are kept). Run: bun lite/acorn/gen.ts [--check] (--check: exit 1 when a file
 // differs from what this would write, and write nothing)
@@ -111,6 +112,7 @@ groups.forEach((g, gi) => {
 });
 const gs = groups.map((_, i) => `kidsGroup${i + 1}`);
 K.push(`export const childrenOf = (kidMany, ${gs.join(", ")}) => (n: AstNode): AstKid[] =>`, `  n.type === "Other" ? n.fields.flatMap((f) => kidMany(f.key, f.nodes)) : ${gs.map((g) => `${g}(n)`).join(" ?? ")} ?? [];`, ``);
+const rows = Object.fromEntries(types.map((t) => [t, spec[t]!.map((f) => [f.key, f.how === "node" ? 1 : f.how === "list" ? 2 : 0, f.nullable ? 1 : 0])]));
 K.push(`// per node type, each field the shell (acorn-shell.ts) builds, in acorn's key order: [key, how (0 a value, 1 a node,`, `// 2 a list of nodes), nullable (1 when it may be absent or null)]`, `export const ACORN_ROWS = (): { [type: string]: [string, number, number][] } => (${JSON.stringify(rows)});`);
 files.push(["acorn-kids.ss.ts", K.join("\n")]);
 let stale = 0;

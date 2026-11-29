@@ -19,6 +19,11 @@ ok("the shared record is not changed by a mutant", typeof C.describeSeen === "fu
 const crossed = async (stage: 0 | 1) => { const W = await cellsWith({}, ["parseTree"], { acornParse: () => ({ wrong: true }) }, stage); try { W.parseTree("const x = 1;", false); return ""; } catch (e) { return (e as Error).message; } };
 ok("stage 1: a wrong acornParse value is refused at parseTree's boundary", (await crossed(1)).startsWith("acornParse(...): expected"));
 ok("stage 0: the same value is not checked (the gap stage-0 tests have)", (await crossed(0)) === "");
+// a cycle: the Runtime's "circular definition" names no cell; rt.ts adds the cycle from the cells' inputs
+const cyc = await cellsWith({ describeSeen: (mismatchText: unknown) => mismatchText, mismatchText: (describeSeen: unknown) => describeSeen }, ["describeSeen"]);
+let cycle = "";
+try { void cyc.describeSeen; } catch (e) { cycle = (e as Error).message; }
+ok(`a cycle names its cells: ${cycle}`, cycle.includes("circular definition") && /dependency cycle (describeSeen -> mismatchText -> describeSeen|mismatchText -> describeSeen -> mismatchText)/.test(cycle));
 let msg = "";
 try { void C.noSuchCell; } catch (e) { msg = (e as Error).message; }
 ok("a name that is not a cell throws on its read", msg.startsWith("rt.ts: noSuchCell is not a cell"));

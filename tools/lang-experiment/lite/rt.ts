@@ -28,7 +28,7 @@ const MODULES = ["runtime", "checker", "workers", "bun"] as const;
 type Mod = (typeof MODULES)[number];
 const MODULE_NAME: Record<Mod, string> = { runtime: RUNTIME, checker: CHECKER, workers: WORKERS, bun: BUN };
 // names.json: each module's variables, and under imports the modules it imports
-type Names = Record<Mod, string[]> & { imports: Record<Mod, string[]> };
+type Names = Record<Mod, string[]> & { imports: Record<Mod, string[]>; inputs?: Record<string, string[]> };
 // cells of the checker module that bun gives in place of the page's: the parser and the editor's Lezer grammars
 const GIVEN: Record<string, unknown> = { acorn, tsPlugin, codemirror };
 
@@ -44,7 +44,8 @@ export function cacheKey(): string {
 async function sourcesOf(g: Generated, compile: Compile) {
   const { moduleSource } = await import("../../spec-notebook.ts");
   const namesOf = (cells: string[]) => cells.flatMap((c) => compile(c)).map((v) => v._name).filter((n): n is string => typeof n === "string" && !n.startsWith("module ") && !n.startsWith("test_") && !n.startsWith("viewof "));
-  return { text: Object.fromEntries(MODULES.map((m) => [m, moduleSource(g[m], compile)])) as Record<Mod, string>, names: { ...Object.fromEntries(MODULES.map((m) => [m, namesOf(g[m])])), imports: Object.fromEntries(MODULES.map((m) => [m, g[m].flatMap((c) => compile(c)).map((v) => v._name).filter((n): n is string => !!n?.startsWith("module ")).map((n) => n.slice(7))])) } as Names };
+  return { text: Object.fromEntries(MODULES.map((m) => [m, moduleSource(g[m], compile)])) as Record<Mod, string>, names: { ...Object.fromEntries(MODULES.map((m) => [m, namesOf(g[m])])), imports: Object.fromEntries(MODULES.map((m) => [m, g[m].flatMap((c) => compile(c)).map((v) => v._name).filter((n): n is string => !!n?.startsWith("module ")).map((n) => n.slice(7))])),
+    inputs: Object.fromEntries(MODULES.flatMap((m) => g[m].flatMap((c) => compile(c)).filter((v) => typeof v._name === "string").map((v) => [v._name, v._inputs ?? []]))) } as Names };
 }
 
 export type Loaded = { runtime: Runtime; rt: any; checker: any; workers: any; bun: any; names: Names; dispose: () => void };
@@ -132,10 +133,24 @@ async function allCells(L: Loaded): Promise<Record<string, any>> {
   const out: Record<string, any> = {}, errors: string[] = [];
   await Promise.all(cellNames(L).map(async (n) => {
     const home = MODULES.find((m) => L.names[m].includes(n))!;
-    try { out[n] = await L[home === "runtime" ? "rt" : home].value(n); } catch (e) { errors.push(`${n}: ${String((e as Error)?.message ?? e)}`); }
+    try { out[n] = await L[home === "runtime" ? "rt" : home].value(n); } catch (e) { errors.push(`${n}: ${String((e as Error)?.message ?? e)}${cycleOf(L.names, n)}`); }
   }));
   if (errors.length) throw new Error(`rt.ts: ${errors.length} cells throw: ${errors.join("; ")}`);
   return guarded(Object.freeze(out));
+}
+// the Runtime says "circular definition" and names no cell: the first cycle on n's inputs (names.json), as text
+function cycleOf(names: Names, n: string, inputs: Record<string, string[]> = names.inputs ?? {}): string {
+  const path: string[] = [], done = new Set<string>();
+  const go = (x: string): string[] | null => {
+    if (path.includes(x)) return [...path.slice(path.indexOf(x)), x];
+    if (done.has(x) || !inputs[x]) return null;
+    path.push(x);
+    for (const i of inputs[x]) { const c = go(i); if (c) return c; }
+    path.pop(); done.add(x);
+    return null;
+  };
+  const c = go(n);
+  return c ? ` (dependency cycle ${c.join(" -> ")})` : "";
 }
 const guarded = (r: object): Record<string, any> =>
   new Proxy(r, {
@@ -171,17 +186,19 @@ export async function cellsWith(over: Record<string, (...inputs: never[]) => unk
   const REG = { closure: "ss_closure", methods: "ss_methods" };
   const scope = [...pre, "Map", "Set", "URL", REG.closure, REG.methods];
   const scopeValues = [...(await get(pre)), ...helpers];
+  const ins: Record<string, string[]> = { ...L.names.inputs };
   for (const [n, f] of Object.entries(over)) {
     const text = String(f);
     const node: any = acorn.parseExpressionAt(`(${text})`, 0, { ecmaVersion: "latest" });
     const inputs = node.params.map((p: any) => { if (p.type !== "Identifier") throw new Error(`${n} has a parameter that is not a name`); return p.name as string; });
     const cell = new Function(...scope, `"use strict";\nreturn (${applyRegEdits(text, fnRegEdits(node, REG), 1)});`)(...scopeValues);
     moduleOf(n).redefine(n, inputs, (...xs: never[]) => out(cell(...xs)));
+    ins[n] = inputs;
   }
-  for (const [n, v] of Object.entries(values)) moduleOf(n).redefine(n, [], () => v);
+  for (const [n, v] of Object.entries(values)) { moduleOf(n).redefine(n, [], () => v); ins[n] = []; }
   const got = await Promise.all(names.map((n) => moduleOf(n).value(n).then((v: unknown) => ({ v }), (e: unknown) => ({ e }))));
   const res = {};
-  names.forEach((n, i) => Object.defineProperty(res, n, { enumerable: true, get: () => { const g: any = got[i]; if ("e" in g) throw g.e; return g.v; } }));
+  names.forEach((n, i) => Object.defineProperty(res, n, { enumerable: true, get: () => { const g: any = got[i]; if ("e" in g) throw cycleOf(L.names, n, ins) ? new Error(`${g.e?.message}${cycleOf(L.names, n, ins)}`) : g.e; return g.v; } }));
   return guarded(res);
 }
 // a cell file's cells as their values (link.ts Linked did this for bun's types)
