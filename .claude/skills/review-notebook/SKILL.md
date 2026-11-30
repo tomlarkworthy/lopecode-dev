@@ -479,3 +479,8 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   findings, all confirmed and taken. 133k subagent tokens, 6m53s. What the author had not seen: the 15 h before a hand-back
   was mostly a wait for the next drain pass (due 06:35, ran 19:34), not for the deployer's hash to move; and the count of
   self-approvals left out two refused at the day's cap (13, not 11), a figure already posted on the tracker.
+- 2026-11-30 `plan/retros/2026-11-30-2.md` (the trial retro on the loop machine), authored by the spawning session: FIX, 5
+  findings, all confirmed and taken. 95.6k subagent tokens, 3m30s. What the author had not seen: the DM / no-DM split of
+  owner asks gave no method, and the reviewer's own reading got 33 DM spans where the report had 13 (the four open asks hold
+  either way); the Cloudflare figures it called unexplained were run 1 summing across the period's restart on the 19th; and
+  a tracker comment said two retros a day follow from both of the owner's acts, where only one of them does that.
