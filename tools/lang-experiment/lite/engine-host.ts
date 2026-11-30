@@ -154,6 +154,9 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
     const inst: any = { id: m.id, module: m.module, inject: new Map(m.inject.map((x: Msg) => [x.cell, x])), logs: [], observers: new Map(), mods: new Map(), runtime: null, disposed: false };
     instances.set(m.id, inst);
     inst.runtime = new R.Runtime({ Generators: () => Generators });
+    // in a Worker the Runtime would compute at the next animation frame (Chrome gives workers requestAnimationFrame):
+    // a fed input waits up to a frame there. A task, not a frame: nothing a Worker computes is drawn
+    if (typeof document === "undefined") inst.runtime._computeSoon = function () { return new Promise((r) => setTimeout(r, 0)).then(() => (this._disposed ? undefined : this._computeNow())); };
     // Runtime 6 has no fileAttachments (the page's bootloader adds one); a module's text calls it as it is defined
     inst.runtime.fileAttachments ??= (resolve: (n: string) => any) => (name: string) => {
       const f = resolve(name);
