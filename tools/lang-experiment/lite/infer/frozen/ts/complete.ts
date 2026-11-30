@@ -17,7 +17,8 @@ export type Completions = { from: number; to: number; options: Completion[]; mod
 const PH = "__ss_complete__";
 const KEYWORD_NAMES = "const let return if else for of in while do break continue switch case default function true false null undefined typeof async await yield try catch finally throw".split(" ");
 // types whose members a cell may not read: handles and actions are used whole
-const NO_MEMBERS = new Set(["Action", "StateCell", "Events", "Listener", "Compile"]);
+// DELIBERATE CHANGE (2026-11-30, compile/pool deleted): no Compile type
+const NO_MEMBERS = new Set(["Action", "StateCell", "Events", "Listener"]);
 
 // Where offset sits in text: in a string or comment, and the brackets open there (as closers).
 function scan(text: string, end: number): { quoted: boolean; closers: string[] } {

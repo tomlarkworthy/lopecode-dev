@@ -1,68 +1,31 @@
-// The island: ordinary cells. Here on the main thread they compute one row (y0 = 0, y1 = 1).
+// The picture is computed by @tomlarkworthy/soundscript-mandelbrot-band on the pool engine: one copy of that module
+// on each Worker, each given the same job. This module asks for the picture and puts the parts together.
 const width = () => 640;
 const height = () => 420;
 const maxIter = (): StateCell<number> => state(600);
-const y0 = () => 0;
-const y1 = () => 1;
 
-// The view: the point of the plane at the centre of the picture, and the width of the plane that the picture shows.
-type View = { readonly cx: number; readonly cy: number; readonly span: number };
+// The view (the band module's type): the point of the plane at the centre of the picture, and the width of the plane
+// that the picture shows.
 const home = () => (): View => ({ cx: -0.75, cy: 0, span: 3.5 });
 const view = (home: () => View): StateCell<View> => state<View>(home());
 
-// Escape-time Mandelbrot for rows y0 up to y1, four bytes (RGBA) per pixel. The smooth
-// iteration count goes through a cosine palette, dark indigo far out through steel blue to gold near the set; points that never escape are black.
-const rows = (width: number, height: number, maxIter: number, view: View, y0: number, y1: number) => {
-  const out = new Uint8ClampedArray((y1 - y0) * width * 4);
-  const scale = view.span / width;
-  for (let y = y0; y < y1; y++) {
-    const ci = view.cy + (y - height / 2) * scale;
-    for (let x = 0; x < width; x++) {
-      const cr = view.cx + (x - width / 2) * scale;
-      let zr = 0, zi = 0, i = 0;
-      while (i < maxIter && zr * zr + zi * zi < 256) {
-        const t = zr * zr - zi * zi + cr;
-        zi = 2 * zr * zi + ci;
-        zr = t;
-        i++;
-      }
-      const at = ((y - y0) * width + x) * 4;
-      out[at + 3] = 255;
-      if (i < maxIter) {
-        const nu = i + 1 - Math.log2(Math.log2(zr * zr + zi * zi) / 2);
-        const t = Math.sqrt(nu / 64);
-        out[at] = 255 * (0.5 + 0.45 * Math.cos(6.2832 * (t + 0.2)));
-        out[at + 1] = 255 * (0.45 + 0.38 * Math.cos(6.2832 * (t + 0.3)));
-        out[at + 2] = 255 * (0.4 + 0.25 * Math.cos(6.2832 * (t + 0.5)));
-      }
-    }
-  }
-  return out;
-};
+// What every copy computes. The key names the picture; a part of another picture has another key.
+const job = (width: number, height: number, maxIter: number, view: View): Job => ({ width, height, maxIter, view, key: `${width} ${height} ${maxIter} ${view.cx} ${view.cy} ${view.span}` });
+// One instance on the pool: each value of bands.band is one copy's part.
+const bands = (poolEngine, job: Variable<Job>) => poolEngine.instantiate("@tomlarkworthy/soundscript-mandelbrot-band", { job });
 
-// compile turns the island into an ordinary async function. inputs become its argument, refs are
-// read from the graph whenever they change (a new function each time), outputs are its result.
-const inPool = (compile: Compile, pool: Pool) =>
-  compile({ inputs: ["y0", "y1"], refs: ["width", "height", "maxIter", "view"], outputs: ["rows"], options: { runtime: pool } });
-// The same island, run on the main thread, for comparison.
-const onMain = (compile: Compile) =>
-  compile({ inputs: ["y0", "y1"], refs: ["width", "height", "maxIter", "view"], outputs: ["rows"] });
+// Each copy's last part. One copy's parts arrive in the order it computed them, so a copy's part of the current
+// picture is never replaced by an older one; a copy still on an old picture holds an old key until it catches up.
+const got = (): StateCell<Map<number, Part>> => state<Map<number, Part>>(new Map());
+const takePart = (got: State<Map<number, Part>>) => action((p: Part) => got.update((m) => new Map([...m, [p.index, p]])));
+const showBands = (bands, takePart: Action<[Part]>) => on(bands.band, takePart);
 
-// Four bands of rows per worker; the pool runs the calls in parallel.
-const poolSize = (pool: Pool) => pool.size;
-const bands = (height: number, poolSize: number) => {
-  const n = poolSize * 4;
-  return Array.from({ length: n }, (_, i) => ({ y0: Math.floor((i * height) / n), y1: Math.floor(((i + 1) * height) / n) }));
-};
-
-const image = async (inPool, bands, width: number, height: number) => {
-  const parts = await Promise.all(bands.map((b) => inPool(b)));
-  const out = new Uint8ClampedArray(width * height * 4);
-  let at = 0;
-  for (const p of parts) {
-    out.set(p.rows, at);
-    at += p.rows.length;
-  }
+// The picture of the current job, when every copy's part of it is in (each part says how many copies there are); null before.
+const image = (got: Map<number, Part>, job: Job): Uint8ClampedArray | null => {
+  const parts = [...got.values()].filter((p) => p.key === job.key);
+  if (parts.length === 0 || parts.length < (parts[0]?.size ?? 1)) return null;
+  const out = new Uint8ClampedArray(job.width * job.height * 4);
+  for (const p of parts) for (const [y, r] of p.rows) out.set(r, y * job.width * 4);
   return out;
 };
 
@@ -74,9 +37,10 @@ const zoomIn = (view: State<View>, width: number, height: number) =>
 const zoomOut = (view: State<View>) => action(() => view.update((v) => ({ ...v, span: v.span * 2 })));
 const reset = (view: State<View>, home: () => View) => action(() => view.set(home()));
 
-// The picture is drawn by the page; this transparent canvas lies on it and takes the clicks.
+// The picture is drawn by the page; this transparent canvas lies on it and takes the clicks. Neither canvas is scaled,
+// so a CSS pixel of the click is a canvas pixel.
 const clicks = (width: number, height: number, zoomIn: Action<[PointerData]>) => (
-  <canvas width={width} height={height} style="position:absolute;left:0;top:0;width:100%;height:100%;cursor:zoom-in" onPointerDown={zoomIn} />
+  <canvas width={width} height={height} style="position:absolute;left:0;top:0;cursor:zoom-in" onPointerDown={zoomIn} />
 );
 const app = (maxIter: number, view: View, setMaxIter: Action<[string]>, zoomOut: Action<[]>, reset: Action<[]>) => (
   <div>

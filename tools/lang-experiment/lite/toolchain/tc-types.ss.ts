@@ -13,7 +13,7 @@ export type TcToken = { readonly label: string; readonly start: number; readonly
 // facts.ts CellInfo, the fields the compiler reads
 export type TcBoundary = { readonly shape: unknown; readonly ref: boolean; readonly imp?: string };
 export type TcParam = { readonly name: string; readonly refTyped: boolean; readonly eventsTyped: boolean; readonly boundary: TcBoundary | null };
-export type TcInfo = { readonly name: string; readonly params: TcParam[]; readonly returnsRef: boolean; readonly generator: boolean; readonly compiles: { readonly refs: string[] }[]; readonly casts: readonly unknown[]; readonly holes: readonly boolean[]; readonly strict: boolean | null };
+export type TcInfo = { readonly name: string; readonly params: TcParam[]; readonly returnsRef: boolean; readonly generator: boolean; readonly casts: readonly unknown[]; readonly holes: readonly boolean[]; readonly strict: boolean | null };
 // ss-toolchain.ts Context with its optional fields as null
 export type TcCtx = {
   readonly generators: Set<string>; readonly events: Set<string>; readonly accepted: Set<string> | null;
@@ -29,9 +29,9 @@ export type TcShape = "plain" | "apply" | "listen" | "ref" | "events" | "rejecte
 export type TcHeader = { readonly d: string | null; readonly h: string | null; readonly t: string | null; readonly text: string };
 export type TcCompiled = {
   readonly comments: AstComment[]; readonly header: TcHeader; readonly headerEnd: number;
-  readonly fnEnd: number; readonly hasFn: boolean; readonly callee: TcShape | null; readonly name: string | null; readonly refs: string[];
+  readonly fnEnd: number; readonly hasFn: boolean; readonly callee: TcShape | null; readonly name: string | null;
 };
-export type TcKind = { readonly callee: TcShape; readonly kind: string | null; readonly refs: string[] };
+export type TcKind = { readonly callee: TcShape; readonly kind: string | null };
 export type TcModuleVar = { readonly pid: string; readonly name: string | null; readonly inputs: string[]; readonly definition: string };
 export type TcModuleImport = { readonly from: string; readonly remote: string; readonly local: string };
 export type TcObsVar = { readonly name: string | null; readonly inputs: string[]; readonly definition: string };

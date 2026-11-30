@@ -89,7 +89,7 @@ function jobs(): Job[] {
   return out;
 }
 const SS_WITH: Record<string, string[]> = { "shape.ss.ts": ["types.ss.ts"], "store.ss.ts": ["events.ss.ts"], "render.ss.ts": ["runtime.ss.ts"], "cross.ss.ts": ["runtime.ss.ts"], "subtype.ss.ts": ["types.ss.ts"], "walks.ss.ts": ["types.ss.ts", "subtype.ss.ts"] };
-const INFER_WITH = ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts"];
+const INFER_WITH = ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts"];
 function moduleJobs(base: Job[]): Job[] {
   const out = [...base];
   for (const [f, w] of Object.entries(SS_WITH)) out.push(mkJob(`sswith:lite/${f}`, { cells: [...w, f].flatMap(ssTexts).join("\n\n"), tsx: true, name: f }));

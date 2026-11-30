@@ -135,10 +135,6 @@ test("[engine-move]: a module that cannot move, and an observed output a DOM cel
   expect(lintRec(LINT_SRC, { imports: [{ local: "measure", from: deep, cell: "measure" }] }).moveOf).toEqual([]);
   const deepR = recordOf("@me/checker", CHECKED_DOM, [{ name: "dom", inputs: [], vouched: false }]);
   expect(lintRec(LINT_SRC, { imports: [{ local: "measure", from: deepR, cell: "measure" }] }).moveOf).toEqual([["lintReply", ["@me/checker: dom is a JavaScript cell that is not vouched for"]]]);
-  // a capability that exists only on the page
-  const caps = lintRec(LINT_SRC + "\nconst c = (compile: Compile) => 1;");
-  expect(caps.move.join()).toContain("compile");
-  expect(caps.moveOf).toEqual([["c", ["c takes compile, which exists only on the page"]]]);
   // state cells move: each instance has its own
   expect(lintRec(LINT_SRC + "\nconst st = (): StateCell<number> => state(0);").move).toEqual([]);
   // a DOM cell (its value holds an Elem) that reaches the observed output
@@ -161,12 +157,11 @@ const fnIn = (): ((n: number) => number) => (n: number) => n;`;
   const inj = consumer(`const g = () => (n: number) => n;\nconst lint = (workerEngine, g: Variable<(n: number) => number>) => workerEngine.instantiate("@me/lint", { fnIn: g });`, [L]);
   expect(rulesOf(inj, "lint")).toEqual(["compile-boundary"]);
 });
-test("an Instance goes into no memo, no worker call and no state cell", () => {
+test("an Instance goes into no memo and no state cell", () => {
   const L = lintRec();
   const head = `const lint = (workerEngine) => workerEngine.instantiate("@me/lint");\n`;
   expect(rulesOf(consumer(head + "const keep = (lint) => [lint];", [L]), "keep")).toEqual([]);
   expect(rulesOf(consumer(head + "const m = (lint) => memo((x: number) => lint);", [L]), "m")).toEqual(["memo-pure", "memo-pure"]);
-  expect(rulesOf(consumer(head + "const w = (lint, compile: Compile) => compile({ inputs: [\"lint\"], refs: [], outputs: [\"lint\"] });", [L]), "w")).toEqual(["compile-island", "compile-boundary"]);
   // a state cell may not hold an instance (Tom 2026-11-29: reject for now)
   expect(rulesOf(consumer(head + "const st = (lint) => state(lint);", [L]), "st")).toEqual(["engine-state"]);
 });
@@ -269,8 +264,7 @@ test("stage 9: instantiate takes two arguments; a third is [engine-inject]", () 
   expect(call(`{ lintRequest: ask }`)).toEqual([]);
   for (const bad of [`{ lintRequest: ask }, { latest: ["lintRequest"] }`, `{ lintRequest: ask }, {}`]) expect([bad, call(bad)]).toEqual([bad, ["engine-inject"]]);
 });
-test("stage 9: pool, html, svg and DOM block a move; a DOM cell's reason names the observed cell", () => {
-  expect(lintRec(LINT_SRC + "\nconst c = (pool) => 1;").moveOf).toEqual([["c", ["c takes pool, which exists only on the page"]]]);
+test("stage 9: html, svg and DOM block a move; a DOM cell's reason names the observed cell", () => {
   for (const b of ["html", "svg", "DOM", "window"]) expect([b, lintRec(LINT_SRC, { shell: [{ name: "acorn", inputs: [b], vouched: true }] }).move.join()]).toEqual([b, expect.stringContaining("takes " + b)]);
   const page = (L: any) => consumer(`const lint = (workerEngine) => workerEngine.instantiate("@me/lint");\nconst seen = (): StateCell<readonly Reply[]> => state<readonly Reply[]>([]);\nconst add = (seen: State<readonly Reply[]>) => action((r: Reply) => seen.update((l) => [...l, r]));\nconst show = (lint, add: Action<[Reply]>) => on(lint.lintReply, add);`, [L]);
   const dom = lintRec(LINT_SRC.replace("const lintReply = (lintRequest: Req,", "const view = () => <p>a</p>;\nconst lintReply = (lintRequest: Req, view: Elem,"));

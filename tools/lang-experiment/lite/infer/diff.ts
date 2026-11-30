@@ -17,7 +17,7 @@ import { parse, type Parsed } from "./frozen/ts/parse.ts";
 import { splitCells } from "./frozen/ts/toolchain/ss-toolchain.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
 import type { Ty } from "../types.ts";
-import { runIx, regCore, IX_FILES, OW_FILES, MD_FILES, runMd, type IxLinked, type CompileHook, type MdLinked } from "./index.ts";
+import { runIx, regCore, IX_FILES, OW_FILES, MD_FILES, runMd, type IxLinked, type MdLinked } from "./index.ts";
 import { ownership, actionEscapes } from "./frozen/own.ts";
 import { captures, opaqueCaptures } from "./frozen/capture.ts";
 import type { AstNode, Ast } from "../acorn/acorn-types.ss.ts";
@@ -303,16 +303,6 @@ function treeOf(P: Parsed, tsx: boolean) {
   trees.set(P, t);
   return t;
 }
-// core.ts's hook closes over the real checker; for the port's call its three methods are the port's, for that call only
-const lend = (ch: Checker): CompileHook | null => {
-  const h = ch.compileHook;
-  if (!h) return null;
-  return (e, lent) => {
-    const self = ch as unknown as Record<string, unknown>;
-    self.infer = lent.infer; self.err = lent.err; self.unsupported = lent.unsupported;
-    try { return h(e, null as never); } finally { delete self.infer; delete self.err; delete self.unsupported; }
-  };
-};
 let L: IxLinked = await rtCells();
 let job = "", active = true;
 let records: Rec[] = [];
@@ -330,7 +320,7 @@ Checker.prototype.fnExpr = function (this: Checker, e: any, env: any, expected: 
     if (!fn) throw new Error("no typed node for the cell's function");
     portFn = fn;
     const tr = performance.now();
-    port = runIx(L, reg, P, { fn, injected: cell.injected, src: P.src, count: ast.count, cellNames: this.cellNames, allowed: ALLOWED_GLOBALS }, lend(this));
+    port = runIx(L, reg, P, { fn, injected: cell.injected, src: P.src, count: ast.count, cellNames: this.cellNames, allowed: ALLOWED_GLOBALS });
     runUs = (performance.now() - tr) * 1000;
   } catch (x) { portMsg = (x as Error).message; portCrash = (x as Error).stack?.split("\n").slice(0, 3).join(" | ") ?? String(x); }
   const portUs = (performance.now() - t0) * 1000;
@@ -397,7 +387,7 @@ const tally = (xs: string[]) => [...xs.reduce((m, x) => m.set(x, (m.get(x) ?? 0)
 // module error, every cell record field in order, the facts, and the Checker's two lists with their spans ----
 // ts-cells.ts SS_CHECKED_WITH, copied (that file is another agent's): a section is checked with these in front
 const SS_WITH: Record<string, string[]> = { "shape.ss.ts": ["types.ss.ts"], "store.ss.ts": ["events.ss.ts"], "render.ss.ts": ["runtime.ss.ts"], "cross.ss.ts": ["runtime.ss.ts"], "subtype.ss.ts": ["types.ss.ts"], "walks.ss.ts": ["types.ss.ts", "subtype.ss.ts"] };
-export const INFER_WITH = ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts"];
+export const INFER_WITH = ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts"];
 function moduleJobs(base: Job[]): Job[] {
   const out = [...base];
   for (const [f, w] of Object.entries(SS_WITH)) out.push(mkJob(`sswith:lite/${f}`, { cells: [...w, f].flatMap(ssTexts).join("\n\n"), tsx: true, name: f }));
@@ -491,7 +481,8 @@ if (process.argv.includes("--module") || process.argv.includes("--module-only"))
       ["md-graph: mdVisit reports no cycle", "mdVisit", "() => { function visit(marks, order, cycles, stack, deps, byName, lines, n) { const st = marks.get(n); if (st === 2 || st === 1) return; marks.set(n, 1); for (const d of deps.get(n) ?? []) visit(marks, order, cycles, stack, deps, byName, lines, d); marks.set(n, 2); const def = byName.get(n); if (def !== undefined) order.push(def); } return visit; }"],
       ["md-inject: mdInjectAnn without inject-type", "mdInjectAnn", "(mdDiag, ixHides) => (K, C, X, L, p, ann, vt) => ann === null ? vt : K.reg.convert(ann, [], null)"],
       ["md-taint: mdTaintOf without capabilities", "mdTaintOf", "(mdAnn, mdRefName, isNamed) => (X, M, p) => { if (p.type !== 'Identifier') return null; const w = mdRefName(mdAnn(p)); if (w === 'State' || w === 'Events') return null; const name = p.name; if (X.cellNames.has(name)) { const t = M.value.get(name); if (t && t.k === 'named' && isNamed(t, 'Action')) return null; if (M.refInner.has(name)) return `the value of the state cell ${name}`; if (X.byName.get(name)?.fn.generator === true) return `the latest value of the events cell ${name}`; const why = M.stateful.get(name); return why === undefined ? null : `${name} ${why}`; } if (X.shellNames.has(name)) return `a shell cell's value`; return null; }"],
-      ["md-compile: mdIslandSide without compile-boundary", "mdIslandSide", "(mdHookErr) => (S, R, H, e, names) => { const props = new Map(); let bad = false; for (const n of names) { const t = S.value.get(n); if (t === null || t === undefined) { if (S.X.cellNames.has(n)) mdHookErr(R, H, e, 'compile-island', `${n} has no usable type`); bad = true; continue; } props.set(n, { t, opt: false }); } return { t: { k: 'rec', props }, bad }; }"],
+      // md-compile has no control since compile was deleted (2026-11-30): its cells are the engine hooks, which no module
+      // probe reaches (engine.test.ts and engine-run.test.ts test them)
       ["md-value: mdStateRules without state-undefined", "mdStateRules", "(mdKept, admitsUndefinedWith, holdsWith, show) => (R, X, name, fedBy, line, inner) => { const nested = holdsWith(X.R.ops)(inner, ['State', 'StateCell']); return [...(nested ? [{ rule: 'state-in-state', line, msg: `a state cell holds ${show(inner)}, which contains ${nested}; a state cell's content may not contain a State or StateCell` }] : []), ...mdKept(R, name, fedBy, line, 'a state cell holds', inner, 'an action that reads the state cell could call it')]; }"],
       ["md-run: mdDedupe keeps every copy", "mdDedupe", "() => (es) => es"],
       ["md-cell: mdKeep, every value usable", "mdKeep", "(hasErrWith, show) => (X, M, d, rec, v) => { const errors = [...rec.errors, ...v.errors]; M.value = new Map([...M.value, [d.name, v.value]]); if (v.events !== null) M.eventsInner = new Map([...M.eventsInner, [d.name, v.events]]); if (v.ref !== null) { M.refInner = new Map([...M.refInner, [d.name, v.ref]]); M.stateful = new Map([...M.stateful, [d.name, 'is a state cell']]); } if (v.listener) M.listeners = new Set([...M.listeners, d.name]); const status = errors.length ? 'rejected' : rec.unsupported.length ? 'unsupported' : rec.blockedBy.length ? 'blocked' : 'ok'; return { ...rec, errors, value: show(v.value), status }; }"],

@@ -99,7 +99,7 @@ if (SETS.includes("open")) for (const a of (await import("./open-attacks.ts")).a
 }
 if (import.meta.main) await loadProgs();
 
-// checked: the verdicts as runCells takes them (compile runs an island only on ok cells); under --off, a cell whose only
+// checked: the verdicts as runCells takes them; under --off, a cell whose only
 // errors are dropped rules counts as ok
 export const verdictOf = (src: string, foreign: string | null, off: boolean, ctl = false): { ok: boolean; text: string; dropped: string[]; checked?: Verdicts } => {
   try {

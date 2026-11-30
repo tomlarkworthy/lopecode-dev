@@ -4,19 +4,17 @@ import { Runtime } from "@observablehq/runtime";
 import { type Node } from "../parse.ts";
 // a state cell's value is Observable's own Generators.input of its handle (a view)
 import { input as genInput } from "../../../../vendor/observable-stdlib/src/generators/input.js";
-import type { IslandSpec } from "../island.ts";
 import type { CellInfo } from "./cells.ts";
 import { cells as rtCells } from "../rt.ts";
-const { lowerJsx, h, erase, SsMap, SsSet, SsURL, out, deepFreeze, closure, methods, compileModule, compileCell, contextOf, splitCells, parseCompiled, cast: castCheck, island, PRELUDE_FNS, tcCAPABILITIES, cellsOf, on, events, listen, nameAction, release, guard, generatorish, pagePool, runHere } = await rtCells();
+const { lowerJsx, h, erase, SsMap, SsSet, SsURL, out, closure, methods, compileModule, compileCell, contextOf, splitCells, parseCompiled, cast: castCheck, PRELUDE_FNS, tcCAPABILITIES, cellsOf, on, events, listen, nameAction, release, guard, generatorish } = await rtCells();
 const P = await rtCells();
 export { cellsOf, on, guard, generatorish, type CellInfo };
-import type { Pool } from "./workers.ts";
 
 export type Status = "pending" | "fulfilled" | "rejected";
 export type Rec = { name: string; status: Status; value?: unknown; error?: unknown; evals: number };
 // now and random are made per consuming cell, as the harness does.
-export type Capabilities = { now?: (cell: string) => () => number; random?: (cell: string) => () => number; fetch?: typeof fetch; log?: (cell: string, line: string) => void; pool?: () => Pool };
-// The checker's verdict per cell, as checkSources returns it; compile refuses an island that is not all ok.
+export type Capabilities = { now?: (cell: string) => () => number; random?: (cell: string) => () => number; fetch?: typeof fetch; log?: (cell: string, line: string) => void };
+// The checker's verdict per cell, as checkSources returns it (its facts give each cast call its shape)
 export type Verdicts = { cells: { name: string; status: string; errors: unknown[] }[] };
 
 const CAPS = new Set(Object.keys(tcCAPABILITIES));
@@ -73,32 +71,6 @@ export function runCells(source: string, opts: { tsx?: boolean; caps?: Capabilit
   const logs: string[] = [];
   const hidden = new Set<string>();
   const variables: { name: string; inputs: string[]; kind: string }[] = [];
-  const refValues = new Map<string, Record<string, unknown>>();
-  const owners = new Map<string, { dead: boolean }[]>();
-  const verdict = new Map((opts.checked?.cells ?? []).map((c) => [c.name, c.status === "ok" && !c.errors.length]));
-  const islandCells = () => cells.map((c) => ({ name: c.name, params: c.params.map((p) => p.name), refCell: c.returnsRef }));
-  // compile for one calling cell: the island runs the erased module in a worker (or here), from the
-  // refs captured when the calling cell last ran plus the call's arguments.
-  const compileFor = (caller: CellInfo) => (spec: IslandSpec & { options?: { runtime?: Pool } }) => {
-    if (!opts.checked) throw new Error("compile needs the checker's verdict (runCells(..., { checked }))");
-    const isl = island(islandCells(), spec);
-    if (isl.problems.length) throw new Error(isl.problems.map((p) => p.msg).join("; "));
-    const notOk = [caller.name, ...isl.order].filter((n) => !verdict.get(n));
-    if (notOk.length) throw new Error(`compile refused: ${notOk.join(", ")} not ok by the checker`);
-    const refs = { ...(refValues.get(caller.name) ?? {}) };
-    const owner = { dead: false };
-    owners.get(caller.name)?.push(owner);
-    const order = isl.order.map((n) => ({ name: n, params: byName.get(n)!.params.map((p) => p.name) }));
-    const runtime = spec.options?.runtime;
-    const key = `${programId}`;
-    return async (args: Record<string, unknown>) => {
-      const job = { key, js, names, order, values: { ...refs, ...args }, outputs: spec.outputs };
-      // an island's results cross the boundary as a cell's value does: deep-frozen (freeze.ts)
-      if (runtime && typeof runtime.run === "function") return deepFreeze(await runtime.run(job, owner));
-      await null;
-      return deepFreeze(runHere(job));
-    };
-  };
   // every variable value this program made, so dispose ends its listeners and stops its generators
   const made = new Set<unknown>();
   const stopAll = () => { for (const v of made) release(v); made.clear(); };
@@ -112,8 +84,7 @@ export function runCells(source: string, opts: { tsx?: boolean; caps?: Capabilit
       const v = `${p.name}@${c.name}`;
       if (!hidden.has(v)) {
         hidden.add(v);
-        const value = p.name === "compile" ? compileFor(c) : p.name === "pool" ? (caps.pool ?? pagePool)()
-          : p.name === "now" ? caps.now?.(c.name) ?? (() => performance.now())
+        const value = p.name === "now" ? caps.now?.(c.name) ?? (() => performance.now())
           : p.name === "random" ? caps.random?.(c.name) ?? Math.random
           : p.name === "fetch" ? caps.fetch ?? globalThis.fetch.bind(globalThis)
           : (...a: unknown[]) => { const line = a.map(String).join(" "); logs.push(`${c.name}: ${line}`); caps.log?.(c.name, line); };
@@ -140,22 +111,6 @@ export function runCells(source: string, opts: { tsx?: boolean; caps?: Capabilit
       try { const r = out(raw(...a), c.name, modeOf(c.name, raw)); return generatorish(r) ? guard(r) : r; } finally { P.rt.evalDepth--; }
     };
     const inputs = c.params.map((p) => input(c, p));
-    // A compile call's refs are hidden inputs: the cell recomputes, and returns a new function, when one changes.
-    const refNames = [...new Set(c.compiles.flatMap((s) => s.refs))].filter((n) => byName.has(n));
-    const nParams = inputs.length;
-    if (refNames.length) {
-      const inner = counted;
-      inputs.push(...refNames);
-      const wrapped = (...a: unknown[]) => {
-        refValues.set(c.name, Object.fromEntries(refNames.map((n, i) => [n, a[nParams + i]])));
-        for (const o of owners.get(c.name) ?? []) o.dead = true;
-        owners.set(c.name, []);
-        return inner(...a.slice(0, nParams));
-      };
-      main.variable(observe(rec)).define(c.name, inputs, wrapped);
-      variables.push({ name: c.name, inputs, kind: `cell; ${refNames.join(", ")} read for compile` });
-      continue;
-    }
     // A generator some cell takes as Events<T>: its value is a handle, kept across runs (found by program and
     // cell name); the generator in it is pulled only while a listener is attached.
     if (c.generator && cells.some((d) => d.params.some((p) => p.name === c.name && p.eventsTyped))) {

@@ -19,7 +19,7 @@ import type { CellInfo } from "./facts.ts";
 import type { Shape } from "../../../boundary.ts";
 import type { AstNode } from "../../../acorn/acorn-types.ss.ts";
 import type { IxReg, IxRegCore, IxDiag, IxInput, IxKind, IxProbe, IxProbeAsk } from "../../ix-types.ss.ts";
-import type { MdReg, MdResult, MdReport, MdCompiled, MdForeign } from "../../md-types.ss.ts";
+import type { MdReg, MdResult, MdReport, MdForeign } from "../../md-types.ss.ts";
 import { cells as rtCells } from "../../../rt.ts";
 const { ERR, UNDEF, cloneProblemWith, ALLOWED_GLOBALS, PRELUDE_FNS, tcPrelude, tcCAPABILITIES: CAPABILITIES, tcPRELUDE_HOME: PRELUDE_HOME, PROTO_MEMBERS, RESERVED_INPUTS, childrenOf, mdCheckSources, rgMayHide, memo } = await rtCells();
 
@@ -125,7 +125,8 @@ export function makeReg(reg: Registry, P: Parsed): RegView {
     convert: (n, tps, look) => reg.convert(toP(n), ctx(tps, look), P),
     sig: (params, ret, tps, look) => reg.sig(params.map(toP), toP(ret), undefined, ctx(tps, look), P, "user"),
     hasTypeQuery: typeQueries(), cloneProblem: (t) => cloneProblemWith(reg.ops)(t, 0),
-    drain: () => buf.splice(0), compile: null,
+    // DELIBERATE CHANGE (2026-11-30, compile/pool deleted): no compile hook on the registry view
+    drain: () => buf.splice(0),
     restore: () => { [reg.onErr, reg.onUnsup] = was; },
     requeue: (ds) => void buf.push(...ds), toP,
   };
@@ -181,7 +182,8 @@ export function mdRegistry(strictIndex = true, onCell: (() => void) | null = nul
     onCell?.();
     cur?.restore();
     const ix = (cur = makeReg(reg, parsed()));
-    return { ix, withHook: (hook: (e: AstNode, options: Ty | null) => MdCompiled) => ({ ...ix, compile: (e: AstNode, options: Ty | null) => { const r = hook(e, options); ix.requeue(r.out); return r.res; } }) };
+    // DELIBERATE CHANGE (2026-11-30, compile/pool deleted): withHook adds no compile hook
+    return { ix, withHook: () => ({ ...ix }) };
   };
   return {
     reg, builtin: reg.builtinTypeNames(), ops: reg.ops, globals: globalsOf(reg), allowed: ALLOWED_GLOBALS, capabilities: new Map(Object.entries(CAPABILITIES)),
@@ -229,7 +231,8 @@ export function runCheck(entry: Entry, src: Sources, opts: CheckOpts = {}): Chec
   const cells: LiteCell[] = r.cells.map((c) => ({ name: c.name, status: c.status, line: c.line, errors: c.errors.map((e) => ({ ...e })), unsupported: c.unsupported.map((e) => ({ ...e })), blockedBy: [...c.blockedBy], ...(c.value === null ? {} : { value: c.value }) }));
   const result: LiteResult = { port: r.port, file: r.file, ok: r.ok, module: r.module.map((e) => ({ ...e })), cells, ms: performance.now() - t0 };
   const facts = new Map<string, CellInfo>(r.facts.map((f) => [f.name, {
-    name: f.name, span: [f.span[0] ?? 0, f.span[1] ?? 0], returnsRef: f.returnsRef, generator: f.generator, compiles: f.compiles.map((c) => ({ ...c })),
+    name: f.name, span: [f.span[0] ?? 0, f.span[1] ?? 0], returnsRef: f.returnsRef, generator: f.generator,
+    // DELIBERATE CHANGE (2026-11-30, compile/pool deleted): no compiles fact
     // DELIBERATE CHANGE (2026-11-23, a9): the shapes of the cell's cast<T> calls, as lite/core.ts gives them since e1
     ...(f.casts.length ? { casts: [...f.casts] } : {}),
     // DELIBERATE CHANGE (2026-11-25, open part 6, HO): which index and length writes the run time checks

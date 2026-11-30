@@ -4,7 +4,7 @@
 // vouched for when its definition's first comment is /** pure */ (vouchedOf). An unnamed variable gives nothing: an
 // instance computes only the cells observed by name. engine-records.ts makes the same record from exporter text
 import { moduleRecordOf } from "../infer-ss.ts";
-import { vouchedOf, inputsIn } from "../toolchain/ss-toolchain.ts";
+import { vouchedOf } from "../toolchain/ss-toolchain.ts";
 import * as acorn from "acorn";
 import { TS } from "../parse.ts";
 import type { ModuleRecord, Ty } from "../types.ts";
@@ -24,8 +24,6 @@ export type RecordPage = {
 // keep: a memo that outlives this adaptor (a checker edit makes the page's again): by the types a check gave (one
 // object per check), the record and what else it was made from (sig), so the same check gives it with no new work
 export const pageRecords = (P: RecordPage, keep?: WeakMap<object, { sig: string; rec: ModuleRecord }>) => {
-  const IN = inputsIn(false);
-  const capOf = new Map(["compile", "pool"].map((c) => [IN[c] ?? c, c]));
   const recs = new WeakMap<object, { stamp: readonly unknown[]; deps: [object, ModuleRecord][]; rec: ModuleRecord }>(), visiting = new Set<object>();
   const recordOf = (module: object): ModuleRecord => {
     const hit = recs.get(module);
@@ -41,7 +39,7 @@ export const pageRecords = (P: RecordPage, keep?: WeakMap<object, { sig: string;
       const imports = vars.filter((v) => v.from !== null).map((v) => ({ local: v.name!, from: recordOf(v.from!.module), cell: v.from!.cell }));
       const own = vars.filter((v) => v.from === null);
       const { types, decls, keys } = P.typesOf(module);
-      const inputs = new Map(own.filter((v) => v.ss).map((v) => [v.name!, v.inputs.flatMap((i) => (capOf.has(i) ? [i, capOf.get(i)!] : [i]))]));
+      const inputs = new Map(own.filter((v) => v.ss).map((v) => [v.name!, v.inputs]));
       const shell = own.filter((v) => !v.ss).map((v) => ({ name: v.name!, inputs: v.inputs, vouched: vouchedOf(v.definition) }));
       const sig = keep ? JSON.stringify([name, [...inputs], shell, imports.map((i) => [i.local, i.from.key, i.cell])]) : "", k = keep?.get(types);
       const rec = k && k.sig === sig ? k.rec : moduleRecordOf(name, types, decls, inputs, shell, imports, keys ?? null);

@@ -19,7 +19,7 @@ function headerEnd(src: string): number {
 }
 const texts = (f: string) => { const s = readFileSync(join(LITE, f), "utf8"); return splitCells(s.slice(headerEnd(s)).trimStart(), false); };
 // the sections the ix, ow and md cells take cells of
-const WITH = ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts"];
+const WITH = ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts"];
 
 test("IX_FILES, OW_FILES, MD_FILES, RG_FILES and CP_FILES are every .ss.ts file of lite/infer", () => {
   expect([...new Glob("*.ss.ts").scanSync(import.meta.dir)].sort()).toEqual([...IX_FILES, ...OW_FILES, ...MD_FILES, ...RG_FILES, ...CP_FILES].sort());
@@ -78,8 +78,8 @@ test("the port and the Checker agree on the corpus and the probes; the control d
 test("checkSources and the md cells agree on the module probes; each md control differs", () => {
   const out = diff("--module-only", "--only", "probe:", "--control-module");
   const main = counts(out, "whole module: ");
-  expect(main).toEqual({ same: 12, different: 0, notCovered: 0 });
+  expect(main).toEqual({ same: 10, different: 0, notCovered: 0 });
   const controls = out.split("\n").filter((l) => l.startsWith("control module ("));
-  expect(controls.length).toBe(10);
+  expect(controls.length).toBe(9);
   for (const l of controls) expect(counts(l, "control module (").different).toBeGreaterThan(0);
 }, 600000);

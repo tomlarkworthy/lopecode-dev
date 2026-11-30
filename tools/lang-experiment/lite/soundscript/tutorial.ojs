@@ -139,49 +139,60 @@ variableTable(model_module, invalidation)
 // %%
 md`The cells are in [@tomlarkworthy/soundscript-model](${linkTo("@tomlarkworthy/soundscript-model")}).`
 // %%
-md`**Try it.** Press **bump** and read the **runs** column. \`doubled\` runs again, because \`count\` changed. \`scale\` runs again, and so do the cells that read \`scale\` (\`area\` and \`areaFn\`). \`areaOf4\` runs again, because it reads \`areaFn\`. \`app\`, the view, runs again because it shows \`count\`. \`side\` and \`bump\` keep their old count, because they do not read \`count\`. \`stamped\` runs again, because it reads \`doubled\`. The **inputs** of \`stamped\` also include \`ss_now\`, the clock. The clock makes the cell not repeatable. It does not make the cell run more often.`
+md`**Try it.** Press **bump** and read the **runs** column. \`doubled\` runs again, because \`count\` changed. \`scale\` runs again, and so does \`area\`, which reads \`scale\`. \`areaOf\` does not run again. It takes the handles of \`side\` and \`scale\` (\`Variable<number>\`), not their values. Its instance of \`@tomlarkworthy/soundscript-area\` gets the new \`scale\` and computes its own \`area\` again (section 7 tells how). \`showAreaHere\` gives that value to \`areaHere\`, so \`areaHere\` yields again with the value of \`area\`. \`app\`, the view, runs again because it shows \`count\`. \`side\` and \`bump\` keep their old count, because they do not read \`count\`. \`stamped\` runs again, because it reads \`doubled\`. The **inputs** of \`stamped\` also include \`ss_now\`, the clock. The clock makes the cell not repeatable. It does not make the cell run more often.`
 // %%
 md`## 7. Running cells on other threads
 
-A cell that uses only its inputs can run on any thread. \`compile\` takes a group of cells and returns an ordinary async function. With a worker pool, the function runs the cells off the main thread. The checker works out the type of the function from the cells that it names.
+A cell that uses only its inputs can run on any thread. An *engine* runs a copy of a module in another place: \`hereEngine\` on this thread, \`workerEngine\` in a Worker, and \`poolEngine\` on several Workers. \`engine.instantiate(module, { cell: handle })\` gives an *instance*. Each input is a live edge: when the page's cell changes, its new value goes to that cell of the instance. \`on(instance.cell, action)\` gives each value of a cell of the instance to an action of the page.
 
-A pool of workers computes this Mandelbrot set in bands. Move the slider to change the iteration count. A click on the picture zooms in two times. The point clicked becomes the centre. **zoom out** halves the zoom. **reset** shows the whole set again. The workers compute each new picture.`
+\`@tomlarkworthy/soundscript-mandelbrot-band\` computes the rows of this Mandelbrot set. \`bands\` runs it on \`poolEngine\`, one copy on each Worker. Move the slider to change the iteration count. A click on the picture zooms in two times. The point clicked becomes the centre. **zoom out** halves the zoom. **reset** shows the whole set again. The copies compute each new picture.`
 // %%
 workers_view = framed(soundscript.mount(workers_app, this))
 // %%
 workers_picture = {
-  // the picture drawn from workers_image, with workers_clicks (a transparent canvas) on it to take the clicks
+  // the picture drawn from workers_image, with workers_clicks (a transparent canvas) on it to take the clicks; while
+  // workers_image is null (the copies compute a new picture) the last picture stays
   const box = this ?? htl.html`<div class="lite-mandel-box"><canvas class="lite-mandel"></canvas></div>`;
   const canvas = box.firstChild;
-  canvas.width = workers_width;
-  canvas.height = workers_height;
-  const data = new ImageData(workers_width, workers_height);
-  data.data.set(workers_image);
-  canvas.getContext("2d").putImageData(data, 0, 0);
+  // a size set again clears the canvas, so only a new size is set: the last picture stays while workers_image is null
+  if (canvas.width !== workers_width) canvas.width = workers_width;
+  if (canvas.height !== workers_height) canvas.height = workers_height;
+  if (workers_image !== null) {
+    const data = new ImageData(workers_width, workers_height);
+    data.data.set(workers_image);
+    canvas.getContext("2d").putImageData(data, 0, 0);
+  }
   const layer = soundscript.mount(workers_clicks, box.children[1] ?? null);
   if (box.children[1] !== layer) box.replaceChildren(canvas, layer);
   return box;
 }
 // %%
-workers_redraw = {
-  // workers_changedAt runs when maxIter or view changes, before image is computed, so this is change to picture.
-  // At boot the time includes loading the page, so none is shown.
+workers_drawn = {
+  // ms from a change of maxIter or view to the drawn picture of the new job. workers_changedAt runs when maxIter or
+  // view changes, before the image is computed. null at boot (the time includes loading the page) and while the
+  // copies compute
   workers_picture;
-  const ms = (performance.now() - workers_changedAt.at).toFixed(0);
-  return htl.html`<div class="lite-readout">${workers_maxIter} iterations, ${workers_width}×${workers_height}: ${workers_changedAt.boot ? "move the slider or click the picture to time a redraw" : `redrawn ${ms} ms after the change (${workers_bands.length} bands in ${workers_poolSize} workers, then drawn on the canvas)`}</div>`;
+  return workers_image === null || workers_changedAt.boot ? null : performance.now() - workers_changedAt.at;
 }
+// %%
+workers_redraw = htl.html`<div class="lite-readout">${workers_maxIter} iterations, ${workers_width}×${workers_height}: ${workers_drawn !== null ? `drawn ${workers_drawn.toFixed(0)} ms after the change (${workers_copies} copies on the pool engine, then drawn on the canvas)` : workers_changedAt.boot ? "move the slider or click the picture to time a redraw" : "the copies compute the picture"}</div>`
 // %%
 workers_changedAt = (workers_maxIter, workers_zoom, { at: performance.now(), boot: this === undefined })   // hidden by the style cell
 // %%
-md`**Try it.** Press **measure again**. The table times the same cells on the main thread and in the pool. It also checks that both give the same bytes.`
+workers_copies = Math.max(0, ...[...workers_got.values()].map((p) => p.size))
+// %%
+md`Copy \`poolIndex\` of \`poolSize\` computes the rows \`y\` with \`y % poolSize === poolIndex\`. Each copy thus gets rows near the set, which are slow, and rows far from it, which are fast. Measured outside a browser on 2026-11-30, from the time of each row of the 640×420 picture at 600 iterations: with 8 copies, the slowest copy has 1.01 times an even share of the work. With 8 bands of adjacent rows it has 2.1 to 2.3 times; the figure changes from run to run. The band module:`
+// %%
+bandListing = htl.html`<pre class="lite-code lite-listing ss-hl">${ss_highlight(examples.band)}</pre>`
+// %%
+md`**Try it.** Press **measure again**. The table times the band module's \`rowOf\` over every row on this thread. It also checks that the pool's picture has the same bytes. The time on this thread and the check are from the last measure. The pool's time is the time of the last redraw, so it can be newer than the measure. Move the slider or click the picture to get one.`
 // %%
 viewof remeasure = Inputs.button("measure again")
 // %%
-benchmarkView = htl.html`<table class="lite-panel lite-bench">
-<tr><td>workers in the pool</td><td>${benchmark.poolSize} (navigator.hardwareConcurrency ${benchmark.hardware})</td></tr>
-<tr><td>bands (calls) per image</td><td>${benchmark.bands}</td></tr>
-<tr><td>main thread, median of ${benchmark.runs}</td><td>${benchmark.mainMs.toFixed(0)} ms</td></tr>
-<tr><td>worker pool, median of ${benchmark.runs}</td><td>${benchmark.poolMs.toFixed(0)} ms</td></tr>
+benchmarkView = benchmark === null ? htl.html`<div class="lite-readout">waiting for the first picture from the pool</div>` : htl.html`<table class="lite-panel lite-bench">
+<tr><td>copies on the pool engine</td><td>${workers_copies} (navigator.hardwareConcurrency ${benchmark.hardware})</td></tr>
+<tr><td>main thread, rowOf over ${benchmark.rows} rows, median of ${benchmark.runs}</td><td>${benchmark.mainMs.toFixed(0)} ms</td></tr>
+<tr><td>pool engine, last change to the drawn picture</td><td>${workers_drawn === null ? "move the slider or click the picture" : `${workers_drawn.toFixed(0)} ms`}</td></tr>
 <tr><td>same bytes from both</td><td>${badge(benchmark.same ? "ok" : "rejected", String(benchmark.same))}</td></tr>
 </table>`
 // %%
@@ -189,7 +200,7 @@ sourceListing(workers_module, invalidation)
 // %%
 moduleTable(workers_module, invalidation)
 // %%
-md`The cells are in [@tomlarkworthy/soundscript-mandelbrot](${linkTo("@tomlarkworthy/soundscript-mandelbrot")}).`
+md`The cells are in [@tomlarkworthy/soundscript-mandelbrot](${linkTo("@tomlarkworthy/soundscript-mandelbrot")}) and [@tomlarkworthy/soundscript-mandelbrot-band](${linkTo("@tomlarkworthy/soundscript-mandelbrot-band")}).`
 // %%
 md`## 8. Mistakes in a view
 
@@ -288,38 +299,29 @@ md`### A state cell is two variables
 
 \`count\` in section 4 is two runtime variables, as an Observable \`viewof\` is. \`viewof count\` holds the handle. \`count\` holds the current value, and yields again after every committed write. A parameter \`count: State<number>\` is an input on \`viewof count\`, which does not change when the value changes. Thus in section 6 \`doubled\` runs again on **bump** and \`bump\` does not. The writes of one action call commit together after the call finishes. A cell that takes the \`State\` of a state cell in error is blocked.`
 // %%
-ss_highlightCode(md`### Capabilities are cells of the core
+md`### Capabilities are cells of the core
 
-A capability parameter becomes an input on a variable of \`@tomlarkworthy/soundscript\`. \`now\` is \`ss_now\`, \`random\` is \`ss_random\`, \`fetch\` is \`ss_fetch\`, and \`log\` is \`ss_log\`. \`invalidation\` is the \`invalidation\` of the runtime. \`pool\` is \`ss_pool\` of the add-on \`@tomlarkworthy/soundscript-workers\`. A module imports the add-on only if one of its cells takes \`pool\`. \`stamped\` in section 6 takes \`now\`, so its inputs include \`ss_now\`. \`compile\` is \`ss_compile\`. A module that compiles defines \`ss_compile\` itself, because \`compile\` reads the cells of that module:
-
-\`\`\`
-ss_compile = soundscript.compiler(() => ss_source(my_module))
-viewof my_module = thisModule()
-\`\`\``)
+A capability parameter becomes an input on a variable of \`@tomlarkworthy/soundscript\`. \`now\` is \`ss_now\`, \`random\` is \`ss_random\`, \`fetch\` is \`ss_fetch\`, and \`log\` is \`ss_log\`. \`invalidation\` is the \`invalidation\` of the runtime. \`stamped\` in section 6 takes \`now\`, so its inputs include \`ss_now\`.`
 // %%
-ss_highlightCode(md`### \`compile\` and its island
+ss_highlightCode(md`### Engines and instances
 
-\`compile\` takes three lists of cell names:
+The two cells of section 7 that use the pool:
 
 \`\`\`
-const inPool = (compile: Compile, pool: Pool) =>
-  compile({
-    inputs: ["y0", "y1"],                  // the function's argument: { y0, y1 }
-    refs: ["width", "height", "maxIter", "view"],  // read from the graph each time this cell runs
-    outputs: ["rows"],                     // the result: Promise<{ rows }>
-    options: { runtime: pool },            // a worker pool; leave it out to run on the main thread
-  });
+const bands = (poolEngine, job: Variable<Job>) =>
+  poolEngine.instantiate("@tomlarkworthy/soundscript-mandelbrot-band", { job });  // the page's job is the instance's job
+const showBands = (bands, takePart: Action<[Part]>) => on(bands.band, takePart);     // each value of band goes to takePart
 \`\`\`
 
-The *island* is every cell upstream of the outputs. It stops at the inputs and refs, which are not part of it. Here the island is \`rows\`. Island cells are ordinary cells. On the main thread \`rows\` computes one row, for the defaults \`y0 = 0\` and \`y1 = 1\`.
+An engine is a cell of \`@tomlarkworthy/soundscript-runtime\`, which the module imports. The checker gives it the type \`Engine\`. The first argument of \`instantiate\` must be the name of a SoundScript module of this notebook, as a string literal. The checker reads the *record* of that module: the type of each cell, and what each cell reads. A parameter of type \`Variable<T>\` is a handle to a cell of the calling module, not its value. Thus \`bands\` does not run again when \`job\` changes. The engine sends the new value to the instance, and the instance stays the same.
 
-**The type.** The checker computes the type from the cell graph. \`inPool\` is \`(args: { y0: number; y1: number }) => Promise<{ rows: Uint8ClampedArray }>\` (see its type column in section 7). \`image\` uses it without an annotation. Let \`C\` be the map of the module from cell name to value type. Then the type is \`(args: Pick<C, Inputs>) => Promise<Pick<C, Outputs>>\`. TypeScript cannot check that without \`C\`. Thus the checker gives the call its type, and the reference checker built on TypeScript cannot compare it. The names must be literal strings. Any other form is \`unsupported\`.
+An instance computes only the cells that a listener observes, and the cells that they read. The checker refuses \`on(instance.cell, …)\` when that cell reads a DOM cell, takes an \`Engine\`, reads a JavaScript cell that is not vouched for, or is a generator. It also refuses a value that does not survive \`structuredClone\`, in an input or in an observed cell. These rules apply to each cell, not to the module. The model module of section 6 has a DOM cell, \`app\`, and its \`area\` can still run in an instance; a test checks this.
 
-**The reactive link.** Each name in \`refs\` is a hidden input of the cell that calls \`compile\`, after its parameters. \`areaFn\` in section 6 takes \`scale\` this way. When you move the slider in section 7, \`maxIter\` changes. \`inPool\` runs again and returns a new function that contains the new value. \`image\` computes again because its input changed. The pool drops work that is still in the queue for the old function. A click on the picture changes \`view\`. \`view\` is in \`refs\` too, so a click has the same effect.
+**The pool.** \`poolEngine\` makes n copies of the module, each in its own Worker: \`navigator.hardwareConcurrency\` − 1, and at most 8. Each input goes to every copy. Copy k reads \`poolIndex\` = k and \`poolSize\` = n, cells of the runtime module. Other engines give 0 and 1. A cell of the instance gives the values of every copy. The values of one copy arrive in the order that the copy computes them. The values of different copies arrive in any order. Thus the page keeps the last part of each copy (\`got\`, by \`poolIndex\`). The picture is whole when \`poolSize\` different copies have a part with the key of the current job. A copy that is still on an old job has a part with an old key, and the picture waits for its part of the current job. Each copy has its own state cells. A pool has at least one copy. The copies start when a listener first observes a cell. Their Workers end when no cell of the instance is observed. The tests of the pool engine test the \`poolIndex\` and \`poolSize\` of each copy, the picture after edits, and that the copies end when no cell is observed.
 
-**The rules.** The fixtures of the checker test each of these rejections. A name must be a cell. An island cell must be accepted and synchronous, and must take no capability and no state cell (put the state cell in \`refs\`). Inputs, refs and outputs must survive \`structuredClone\` (no functions, state handles or actions). \`options.runtime\` must be a \`Pool\`. A call must agree with the computed argument type. \`compile\` does not run unless the checker accepts the calling cell and every island cell (\`test_compile_refuses_unchecked\`). There is no other guard. The code of the island runs in the worker with no sandbox, and only the checker keeps it to its inputs.
+Measured outside a browser on 2026-11-30 (the picture of section 7, from an edit of \`view\` to the whole image, median of 7): 13.1 ms on 8 copies and 85.7 ms on 1 copy. These numbers are not from a browser.
 
-Measured in headless Chromium over ten page loads on 2026-11-14: the 640×420 image of section 7 takes about 64 ms on the main thread and about 10 ms on a pool of 8 workers. Both give the same bytes (\`test_compile_pool_matches_main\`).`)
+**The guard.** The code of the module runs in the Worker with no sandbox. Only the checker keeps it to its inputs. A cell that the checker rejects compiles to a definition that raises the message from the checker, in an instance too. Its body does not run.`)
 // %%
 md`### Listeners
 
@@ -340,9 +342,11 @@ The definition of a compiled variable is ordinary JavaScript. Its first comment 
 md`### Editing
 Shift-Enter always stores the edit. The checker checks the module again. Each cell is then ok, rejected (it breaks a rule) or blocked (it depends on a cell that is not ok). Only ok cells run. A rejected or blocked cell keeps its source and shows why it does not run. The notebook saves it in that condition. A state cell that stays ok keeps its value while you break and repair other cells. A new cell takes the language of the cell before it. The picker in the header of the editor shows the language and changes it. The language registers on the \`cell_languages\` plugin point of the copy of \`@tomlarkworthy/cell-map\` in this notebook. The editor and the visualizer read that plugin point.`
 // %%
-md`### Why four sections are modules
+md`### Why some sections are modules
 
 A module is one namespace. The example sources are shared with the test fixtures of the checker, so they keep their names. \`app\` is in five of them. There were two ways to make every section live. The first is to rename the cells of each section (\`reducer_step\`, \`game_step\`). That changes the text that the reader edits and that the fixtures check. The second is to give each section with a name conflict its own module. This notebook uses the second. The cost is that you edit sections 5, 6, 7 and 9 in their own modules, which the link under each table opens. This page imports the \`app\` of each section under another name (\`reducer_app\`, \`breakout_app\`).
+
+Two more modules have another reason. An engine instantiates a module, so the area cells of section 6 and the band cells of section 7 are each a module.
 
 The mistakes of section 2 stay in a box because \`width\` and \`area\` are names of section 1. \`bad_free_component\` stays in a box because a live cell would name a variable that does not exist.`
 // %%
@@ -427,8 +431,6 @@ Capabilities are reserved parameter names. The host supplies each capability tha
 | \`fetch\` | \`Fetch\` | network: \`(url, init?) => Promise<Mut<FetchResponse>>\` |
 | \`log\` | \`Log = (...args) => void\` | a line in the program's log |
 | \`invalidation\` | \`Promise<void>\` | resolves when this run of the cell is replaced |
-| \`compile\` | \`Compile\` (*lite*) | turns a group of cells into a function (section 7) |
-| \`pool\` | \`Pool\` (*lite*), \`{ size: number }\` | the page's worker pool, for \`compile\`'s \`runtime\`; from the add-on module |
 
 A cell that takes no capability is deterministic.
 
@@ -470,13 +472,13 @@ Not available: \`Date\`, \`console\`, \`window\`, \`document\`, \`globalThis\`, 
 
 A cell cannot take a name that its compiled module already uses (\`[reserved-name]\`, S2.10). These names are:
 
-- a capability: \`now random fetch log invalidation compile pool\`;
+- a capability: \`now random fetch log invalidation\`;
 - an intrinsic from the list in this entry;
 - a prelude function, \`h\` or \`Generators\`;
 - a name that starts with \`ss_\`;
 - a name that contains a \`$\`.
 
-\`viewof\`, \`mutable\` and \`$\` followed by digits also cannot name a parameter or a local. \`h\` cannot be a local or a parameter of a cell that has JSX. Types and cells have separate namespaces. A top-level \`type\` or \`interface\` cannot take the name of a type of the checker, such as \`Listener\`, \`Pool\` or \`Array\` (\`[builtin-type-name]\`, S1.10). A type alias cannot be defined by itself with no object, array or tuple between, as in \`type Key = Key\` (\`[type-cycle]\`).`
+\`viewof\`, \`mutable\` and \`$\` followed by digits also cannot name a parameter or a local. \`h\` cannot be a local or a parameter of a cell that has JSX. Types and cells have separate namespaces. A top-level \`type\` or \`interface\` cannot take the name of a type of the checker, such as \`Listener\`, \`Engine\` or \`Array\` (\`[builtin-type-name]\`, S1.10). A type alias cannot be defined by itself with no object, array or tuple between, as in \`type Key = Key\` (\`[type-cycle]\`).`
 // %%
 md`### Immutable values
 
@@ -592,19 +594,21 @@ md`### Events and listeners: \`Events\`, \`on\` (*lite*)
 
 See section 9.`
 // %%
-md`### Workers: \`compile\` (*lite*)
+md`### Engines (*lite*)
 
-\`compile({ inputs: [...], refs: [...], outputs: [...], options: { runtime: pool } })\`. Each list is a literal array of cell names. The *island* is the cells that are necessary to compute \`outputs\` from \`inputs\`. The value is a function of type \`(args: Pick<C, inputs>) => Promise<Pick<C, outputs>>\`, where \`C\` maps cell names to value types. The function runs on the pool when you give \`runtime\`. If not, it runs on the page.
-
-When the cell that calls \`compile\` runs again (for example because a ref changed), the new function supersedes the old function. Calls of the old function that a worker already has finish and resolve with their own result. Calls of the old function that are still in the queue reject with a \`SupersededError\`. The runtime discards the value of an earlier run of a cell. Thus a cell such as \`image\` that awaits the function never shows a picture for an old input.
+\`engine.instantiate("<module>", { cell: handle })\`, where \`engine\` is \`hereEngine\`, \`workerEngine\` or \`poolEngine\`, imported from \`@tomlarkworthy/soundscript-runtime\`. Each handle is a parameter of type \`Variable<T>\`. The value is an \`Instance\`. \`on(instance.cell, action)\` gives each value of that cell of the instance to \`action\`.
 
 | rule | |
 |---|---|
-| island cells accepted, synchronous, no capability, no state cell (name it in \`refs\`) | \`[compile-island]\` |
-| inputs, refs and outputs survive \`structuredClone\`: no functions, state handles or actions | \`[compile-boundary]\` |
-| \`options.runtime\` is a \`Pool\` | \`[compile-options]\` |
+| the module is a string literal that names a checked SoundScript module of this notebook | \`[engine-module]\` |
+| each input is \`cell: handle\`, a cell of the module, a \`Variable<T>\` parameter whose \`T\` is assignable to the cell's type | \`[engine-inject]\` |
+| a \`Variable<T>\` parameter names a cell of the calling module | \`[inject-variable]\` |
+| the observed cell is a cell of the module that is ok there | \`[engine-member]\` |
+| the observed cell does not read a DOM cell, take an \`Engine\` or read a JavaScript cell that is not vouched for | \`[engine-move]\` |
+| the observed cell is not a generator | \`[engine-generator]\` |
+| inputs and observed values survive \`structuredClone\`: no functions, state handles or actions | \`[compile-boundary]\` |
 
-Each name in \`refs\` is a hidden input of the calling cell, so a change gives a new function. \`compile\` does not run the function unless the checker accepts the calling cell and every island cell. See section 7.`
+An instance computes only the cells that a listener observes. On \`poolEngine\`, each copy reads \`poolIndex\` and \`poolSize\`. See section 7.`
 // %%
 md`### Views: JSX (*lite*)
 
@@ -647,7 +651,7 @@ Measured in this page:`
 // %%
 sizes = htl.html`<table class="lite-panel">
 <tr><td>parser attachment loaded by this page (acorn with its TypeScript plugin); the checker, compiler, renderer and standard library are cells</td><td>${(ss_bytes.raw / 1024).toFixed(0)} KiB, ${(ss_bytes.gz / 1024).toFixed(0)} KiB gzipped</td></tr>
-<tr><td>section 7's 13 cells, check time in this browser, median of 20</td><td>${checkTime.toFixed(1)} ms</td></tr>
+<tr><td>section 9's 21 cells, check time in this browser, median of 20</td><td>${checkTime.toFixed(1)} ms</td></tr>
 </table>`
 // %%
 md`These limits apply to all of this page:
@@ -656,7 +660,7 @@ md`These limits apply to all of this page:
 - A module here holds the cells of one source file. The ports also have cells that are not checked and trusted foreign signatures. The checker reads these when it gets them. This page does not give them to the checker.
 - Two parts of the renderer are trusted code: the code that changes an event into data (\`PointerData\` from a \`PointerEvent\`, a string from an \`input\`), and the code that reads and writes the DOM.
 - A SoundScript cell can take a function from a cell in another language. The notebook checks each result of that function against its type. It does not check that the function gives equal results for equal arguments, that it ends, or that it writes nothing. The function is trusted for these.
-- The reference checker does not read JSX. Thus only this checker checks a \`.tsx\` source, the JSX rules and the \`compile\` rules.`
+- The reference checker does not read JSX. Thus only this checker checks a \`.tsx\` source and the JSX rules.`
 // %%
 md`## Tests
 
@@ -674,7 +678,9 @@ testsView = testTable([["tutorial", tutorial_module], ["reducer", reducer_module
 // %%
 test_examples_check_as_expected = {
   tests_on;
-  const want = { cells: [7, 0], errors: [8, 4], mut: [4, 0], counter: [6, 0], reducer: [10, 0], model: [10, 0], workers: [19, 0], rejectJsx: [17, 11], game: [21, 0] };
+  // checked alone; model, workers and band are left out: their cells need the engines, the records of the modules
+  // they instantiate and the runtime's poolIndex, which their modules' own checks have
+  const want = { cells: [7, 0], errors: [8, 4], mut: [4, 0], counter: [6, 0], reducer: [10, 0], area: [3, 0], rejectJsx: [17, 11], game: [21, 0] };
   const got = {};
   for (const [k, [n, rejected]] of Object.entries(want)) {
     const r = soundscript.checkSources({ cells: examples[k], tsx: k !== "cells" && k !== "errors" && k !== "mut" });
@@ -685,27 +691,14 @@ test_examples_check_as_expected = {
   return got;
 }
 // %%
-test_compile_pool_matches_main = {
+test_pool_matches_main = {
   tests_on;
-  const image = await workers_image;
-  const main = await workers_onMain({ y0: 0, y1: workers_height });
-  if (main.rows.length !== image.length || !main.rows.every((v, i) => v === image[i])) throw new Error("pool and main thread differ");
-  return `${image.length} bytes from ${workers_bands.length} pool calls equal one main-thread call`;
-}
-// %%
-test_compile_refuses_unchecked = {
-  tests_on;
-  // the workers example with one island cell made to read Math.random, which the checker rejects
-  const source = examples.workers.replace("out[at + 3] = 255;", "out[at + 3] = Math.random();");
-  if (source === examples.workers) throw new Error("rows no longer writes out[at + 3] = 255; update this test");
-  const c = soundscript.compiler(() => source);
-  try {
-    c.for("inPool", { width: 8, height: 8, maxIter: 10, view: { cx: -0.75, cy: 0, span: 3.5 } })({ inputs: ["y0", "y1"], refs: ["width", "height", "maxIter", "view"], outputs: ["rows"] });
-  } catch (e) {
-    if (!/^compile refused: (\w+, )*rows not ok/.test(e.message)) throw e;
-    return e.message;
-  }
-  throw new Error("compile ran an island with a rejected cell");
+  // the pool's picture of the current job, byte for byte, against the band module's rowOf over every row on this thread
+  if (workers_image === null) throw new Error("the copies are computing the picture; run the tests again when it is drawn");
+  const job = workers_job, main = new Uint8ClampedArray(job.width * job.height * 4);
+  for (let y = 0; y < job.height; y++) main.set(band_rowOf(job, y), y * job.width * 4);
+  if (main.length !== workers_image.length || !main.every((v, i) => v === workers_image[i])) throw new Error("pool and main thread differ");
+  return `${workers_image.length} bytes from ${workers_copies} copies equal rowOf over ${job.height} rows on this thread`;
 }
 // %%
 runsOf = {
@@ -809,7 +802,7 @@ checkTime = {
   const ts = [];
   for (let i = 0; i < 20; i++) {
     const t0 = performance.now();
-    soundscript.checkSources({ cells: examples.workers, tsx: true });
+    soundscript.checkSources({ cells: examples.game, tsx: true });
     ts.push(performance.now() - t0);
   }
   return ts.sort((a, b) => a - b)[10];
@@ -822,7 +815,9 @@ examples = ({
   counter: await FileAttachment("04-counter.tsx").text(),
   reducer: await FileAttachment("05-reducer.tsx").text(),
   model: await FileAttachment("06-model.tsx").text(),
+  area: await FileAttachment("06-area.tsx").text(),
   workers: await FileAttachment("07-workers.tsx").text(),
+  band: await FileAttachment("07-band.tsx").text(),
   rejectJsx: await FileAttachment("08-reject-jsx.tsx").text(),
   game: await FileAttachment("09-breakout.tsx").text()
 })
@@ -864,7 +859,7 @@ framed = (node) => {
 depGraph = (module, invalidation, { only = null } = {}) => {
   // The module's cells as a graph drawn from the checker's facts: an arrow from each parameter's cell
   // to the cell that takes it. Redrawn when the module's code changes.
-  const CAPS = new Set(["now", "random", "fetch", "log", "invalidation", "compile", "pool"]);
+  const CAPS = new Set(["now", "random", "fetch", "log", "invalidation"]);
   const holder = htl.html`<figure class="lite-graph">`, uid = Math.random().toString(36).slice(2, 8);
   const svgEl = (tag, attrs = {}, text) => {
     const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -900,7 +895,6 @@ depGraph = (module, invalidation, { only = null } = {}) => {
         } else if (!names.has(p.name)) continue;
         edges.push({ from: p.name, to: c.name, kind: p.refTyped ? "handle" : p.eventsTyped ? "events" : "value" });
       }
-      for (const spec of f?.compiles ?? []) for (const r of spec.refs) if (names.has(r)) edges.push({ from: r, to: c.name, kind: "refs" });
     }
     for (const e of edges) { nodes.get(e.from).outs.push(e.to); nodes.get(e.to).ins.push(e.from); }
     // layers by longest path from a cell with no inputs; then a few sweeps ordering each layer by its neighbours
@@ -984,7 +978,7 @@ depGraph = (module, invalidation, { only = null } = {}) => {
     }
     const kinds = new Set([...nodes.values()].map((x) => x.kind)), kindsE = new Set(edges.map((e) => e.kind));
     const KEY = { cell: "cell", test: "test", ref: "state cell", action: "action", generator: "generator", listener: "listener", cap: "capability", rejected: "rejected" };
-    const EKEY = { value: "reads the value", handle: "gets the handle (State)", events: "gets the handle (Events)", refs: "compile refs" };
+    const EKEY = { value: "reads the value", handle: "gets the handle (State)", events: "gets the handle (Events)" };
     holder.replaceChildren(
       htl.html`<div class="lite-graph-scroll">${svg}</div>`,
       htl.html`<figcaption>Arrows run from a cell to the cells that take it as a parameter, from the checker's facts for this module. ${[...kinds].map((k) => htl.html`<span class=${"lite-key lite-node-" + k}><i></i>${KEY[k]}</span>`)} ${[...kindsE].filter((k) => k !== "value").map((k) => htl.html`<span class=${"lite-key lite-edge-" + k}><b></b>${EKEY[k]}</span>`)}</figcaption>`
@@ -1074,7 +1068,7 @@ kindOf = (v) => {
   if (k?.callee === "listen") return "cell, a listener";
   if (k?.callee === "rejected") return "rejected: raises the checker's messages";
   if (k?.callee !== "plain" && k?.callee !== "apply") return "type";
-  const extra = k.refs.length ? ", compile refs as inputs" : k.callee === "apply" ? ", taking runtime cells (ss_<name>)" : "";
+  const extra = k.callee === "apply" ? ", taking runtime cells (ss_<name>)" : "";
   return `cell: its function applied to its inputs${extra}`;
 }
 // %%
@@ -1130,23 +1124,24 @@ variableTable = (module, invalidation) => liveRows(module, invalidation, {
 })
 // %%
 benchmark = {
+  // the band module's rowOf over every row of the current job on this thread, median of 7 after one warm-up, and the
+  // pool's picture of that job compared byte for byte. Measured when the first picture is whole and on each press of
+  // measure again, not on each new picture: each measure holds this thread for about 7 pictures' time
   remeasure;
-  const bands = workers_bands, inPool = workers_inPool, onMain = workers_onMain;
-  await workers_image;
-  const run = (f) => Promise.all(bands.map((b) => f(b)));
-  const time = async (f) => { const t0 = performance.now(); await run(f); return performance.now() - t0; };
-  // the main thread takes one band per frame, so no frame holds a whole image; its time is the sum of the bands' times
-  const frame = () => new Promise((r) => requestAnimationFrame(r));
-  const onMainBands = async () => { const out = []; let ms = 0;
-    for (const band of bands) { await frame(); const t0 = performance.now(); out.push(await onMain(band)); ms += performance.now() - t0; }
-    return { out, ms }; };
-  const a = await run(inPool), b = (await onMainBands()).out;
-  const same = a.every((r, i) => r.rows.length === b[i].rows.length && r.rows.every((v, j) => v === b[i].rows[j]));
-  for (let i = 0; i < 2; i++) { await run(inPool); await onMainBands(); }
-  const runs = 7, main = [], pool = [];
-  for (let i = 0; i < runs; i++) { main.push((await onMainBands()).ms); pool.push(await time(inPool)); }
+  if (workers_image === null) return this ?? null;
+  if (this && this.press === remeasure) return this;
+  const job = workers_job, image = workers_image;
+  const main = () => {
+    const out = new Uint8ClampedArray(job.width * job.height * 4);
+    for (let y = 0; y < job.height; y++) out.set(band_rowOf(job, y), y * job.width * 4);
+    return out;
+  };
+  const a = main();
+  const same = a.length === image.length && a.every((v, i) => v === image[i]);
+  const runs = 7, ms = [];
+  for (let i = 0; i < runs; i++) { const t0 = performance.now(); main(); ms.push(performance.now() - t0); }
   const median = (xs) => [...xs].sort((x, y) => x - y)[Math.floor(xs.length / 2)];
-  return { poolSize: workers_poolSize, hardware: navigator.hardwareConcurrency, bands: bands.length, runs, mainMs: median(main), poolMs: median(pool), same };
+  return { press: remeasure, hardware: navigator.hardwareConcurrency, rows: job.height, runs, mainMs: median(ms), same };
 }
 // %%
 style = htl.html`<style>
@@ -1194,8 +1189,9 @@ ${ss_hl_css}
 .lite-readout { font-family: var(--monospace, monospace); color: var(--theme-foreground); }
 .lite-game canvas { touch-action: none; }
 .observablehq[cell="workers_changedAt"], .observablehq[cell="workers_changedAt"] + div { display: none; }
-.lite-mandel-box { position: relative; width: fit-content; max-width: 100%; margin: 6px 0; }
-.lite-mandel { display: block; max-width: 100%; height: auto; border-radius: 4px; }
+.observablehq[cell="workers_drawn"], .observablehq[cell="workers_copies"] { display: none; }
+.lite-mandel-box { position: relative; width: fit-content; max-width: 100%; overflow-x: auto; margin: 6px 0; }
+.lite-mandel { display: block; border-radius: 4px; }
 .lite-vars { margin-top: 10px; }
 .lite-app { padding: 8px 10px; margin: 6px 0; border: 1px solid var(--theme-foreground-faint); border-radius: 6px; background: var(--theme-background-alt); }
 .lite-app output { font-variant-numeric: tabular-nums; }
@@ -1285,7 +1281,9 @@ import { app as reducer_app, reducer_module } from "@tomlarkworthy/soundscript-r
 // %%
 import { app as model_app, model_module } from "@tomlarkworthy/soundscript-model"
 // %%
-import { app as workers_app, clicks as workers_clicks, view as workers_zoom, image as workers_image, width as workers_width, height as workers_height, maxIter as workers_maxIter, bands as workers_bands, inPool as workers_inPool, onMain as workers_onMain, poolSize as workers_poolSize, workers_module } from "@tomlarkworthy/soundscript-mandelbrot"
+import { app as workers_app, clicks as workers_clicks, view as workers_zoom, image as workers_image, width as workers_width, height as workers_height, maxIter as workers_maxIter, job as workers_job, got as workers_got, workers_module } from "@tomlarkworthy/soundscript-mandelbrot"
+// %%
+import { rowOf as band_rowOf } from "@tomlarkworthy/soundscript-mandelbrot-band"
 // %%
 import { app as breakout_app, playing as breakout_playing, over as breakout_over, status as breakout_status, breakout_module } from "@tomlarkworthy/soundscript-breakout"
 // %%

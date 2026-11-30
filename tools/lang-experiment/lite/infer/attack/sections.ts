@@ -6,7 +6,7 @@ import { cells } from "../../rt.ts";
 const C = await cells();
 
 const out: Record<string, string[]> = {};
-for (const f of [...SS_SOURCES, "pool.ss.ts"]) {
+for (const f of SS_SOURCES) {
   const r = sectionCheck(f, C as any);
   out[`section:${f}`] = [...r.module.map((e) => `module [${e.rule}] ${e.msg}`),
     ...r.cells.map((c) => `${c.name}: ${c.status}${c.errors.map((e) => ` [${e.rule}] L${e.line} ${e.msg}`).join("")}`)];

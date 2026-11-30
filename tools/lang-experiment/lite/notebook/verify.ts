@@ -13,7 +13,9 @@ const shot = process.argv.includes("--shot") ? process.argv[process.argv.indexOf
 
 import { readFileSync } from "node:fs";
 // The examples the notebook shows and the fixtures oracle.ts checks are copies; they must not drift.
-for (const [ex, fx] of [["07-workers.tsx", "lite-compile/accept-compile"], ["09-breakout.tsx", "lite-game/accept-breakout"]]) {
+// 07-workers.tsx left this check on 2026-11-30: compile was deleted with its fixture lite-compile, and the built
+// lite-cells-tutorial.html keeps its own copy of the old example as an attachment
+for (const [ex, fx] of [["09-breakout.tsx", "lite-game/accept-breakout"]]) {
   const same = readFileSync(join(HERE, "examples", ex), "utf8") === readFileSync(join(HERE, "../../fixtures", fx, "cells.tsx"), "utf8");
   console.log(`${same ? "pass" : "FAIL"} examples/${ex} equals fixtures/${fx}/cells.tsx`);
   if (!same) process.exitCode = 1;

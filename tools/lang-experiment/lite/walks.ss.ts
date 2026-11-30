@@ -5,7 +5,7 @@
 // @tomlarkworthy/soundscript-checker.
 
 // structuredClone to a worker carries data, not functions, state handles, actions or borrowed views (core.ts compile)
-export const UNCLONEABLE_NAMES = () => ["Action", "State", "StateCell", "Mut", "Borrowed", "Promise", "Generator", "Pool", "Compile", "Events", "Listener", "Elem", "Variable", "Engine", "Instance"];
+export const UNCLONEABLE_NAMES = () => ["Action", "State", "StateCell", "Mut", "Borrowed", "Promise", "Generator", "Events", "Listener", "Elem", "Variable", "Engine", "Instance"];
 export const uncloneableWith = (UNCLONEABLE_NAMES) => (R: RegOps) => {
   function uncloneable(t: Ty, depth: number = 0): string | null {
     // holes8: deeper than 8, a type argument and an open type were let through; the page's island now clones as a

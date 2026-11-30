@@ -22,7 +22,7 @@ const declared = (st: Node): string => {
   return d.type === "VariableDeclaration" ? d.declarations[0].id.name : d.id.name;
 };
 // the sections the tc cells take cells of: the acorn cells, and md-facts with the infer sections it is checked with
-const WITH = ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts",
+const WITH = ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts",
   ...[...IX_FILES, ...OW_FILES, ...MD_FILES].map((f) => `infer/${f}`)];
 
 test("TC_FILES is every tc-*.ss.ts file", () => {

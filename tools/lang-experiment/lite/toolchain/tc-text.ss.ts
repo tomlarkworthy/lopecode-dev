@@ -12,7 +12,7 @@ export const tcIdentOk = (tcIsIdentifier: (s: string) => boolean) => tcIsIdentif
 export const tcCaps = (tcCapNames: () => string[]) => tcCapNames();
 export const tcOjsInputGlobals = (tcOjsGlobals: () => string[]) => tcOjsGlobals();
 // the capabilities a cell may take by name, with the type each has (ported from intrinsics.ts, 2026-11-29)
-export const tcCAPABILITIES = (): Record<string, string> => ({ now: "Clock", random: "Random", fetch: "Fetch", log: "Log", invalidation: "Invalidation", compile: "Compile", pool: "Pool" });
+export const tcCAPABILITIES = (): Record<string, string> => ({ now: "Clock", random: "Random", fetch: "Fetch", log: "Log", invalidation: "Invalidation" });
 // the allowed globals Observable's parser does not know, so a compiled cell takes each one it uses as an input
 // (the runtime resolves it to the global); ojs-roundtrip.test.ts checks this list against the parser
 export const tcOJS_INPUT_GLOBALS = () => ["structuredClone", "URLSearchParams"];
@@ -51,7 +51,7 @@ export const tcApplyEdits = () => (src: string, edits: TcEdit[]): string => {
 };
 
 export const tcPrelude = (tcPreludeFns: () => string[]) => [...tcPreludeFns(), "h"];
-export const tcRuntimeCells = (tcPrelude) => [...tcPrelude, "ref", "events", "listen", "cross", "viewRef", "compileFor", "rejected", "release", "out", "SsMap", "SsSet", "SsURL", "closure", "methods", "variable"];
+export const tcRuntimeCells = (tcPrelude) => [...tcPrelude, "ref", "events", "listen", "cross", "viewRef", "rejected", "release", "out", "SsMap", "SsSet", "SsURL", "closure", "methods", "variable"];
 // a capability or runtime cell -> the input that provides it: ss_<name>, except invalidation and, in the runtime module, its own cells
 export const tcInputsIn = (tcCaps, tcRuntimeCells) => (runtimeModule: boolean): Map<string, string> =>
   new Map([...tcCaps, ...tcRuntimeCells].map((n) => [n, n === "invalidation" || (runtimeModule && tcRuntimeCells.includes(n)) ? n : `ss_${n}`]));

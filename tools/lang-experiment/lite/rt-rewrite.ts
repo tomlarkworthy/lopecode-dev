@@ -19,7 +19,7 @@ import { reachable, BOOTSTRAP } from "./soundscript/ts-cells.ts";
 const LITE = import.meta.dir, ROOT = resolve(LITE, "..");
 const LOADER = ["rt.ts", "rt-stage0.ts", "rt-compile.ts", "rt-rewrite.ts", "soundscript/ts-cells.ts", "cell-files.ts"].map((f) => join(LITE, f));
 // browser bundle entries: Bun.build bundles them, so they cannot await the loader
-const BUNDLED = ["browser/entry.ts", "../horde/lite-pool-entry.ts"].map((f) => resolve(LITE, f));
+const BUNDLED = ["browser/entry.ts"].map((f) => resolve(LITE, f));
 // entry.ts lists the keys of ss; ts-cells.ts reads its tree and nothing runs it
 BUNDLED.push(join(LITE, "soundscript/entry.ts"));
 const CELL = new Set([...reachable().map((f) => join(LITE, f)), join(LITE, "link.ts")].filter((f) => !LOADER.includes(f)));

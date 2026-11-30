@@ -142,8 +142,6 @@ export class Checker {
   diags: Diag[] = [];
   unsup: Diag[] = [];
   globals = new Scope(null);
-  // compile({inputs, refs, outputs}) is typed from the cell graph, which only core.ts sees.
-  compileHook: ((e: Node, env: Env) => Ty) | null = null;
   // called with every identifier read and its environment (completion reads the scope at a placeholder)
   identHook: ((e: Node, env: Env) => void) | null = null;
   // the functions given to action(...), and each write, action call or read made in a function nested in one;
@@ -1508,11 +1506,7 @@ export class Checker {
     if (e.type === "CallExpression" && callee.type === "Identifier") {
       const b = env.scope.get(callee.name);
       if (b?.kind === "prelude") return this.preludeCall(e, callee.name, env, expected);
-      if (b?.kind === "param" && isNamed(b.t, "Compile")) {
-        if (this.compileHook) return this.compileHook(e, env);
-        this.unsupported(e, "compile outside a module check");
-        return ERR;
-      }
+      // DELIBERATE CHANGE (2026-11-30, compile/pool deleted): no Compile parameter, so no compile hook
       if ((b?.kind === "fn" || b?.kind === "const") && b.fnNode) this.facts.calls.set(e, { helper: b });
     }
     let sigs: Fn[];

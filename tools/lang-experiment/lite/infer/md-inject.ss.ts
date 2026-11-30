@@ -148,8 +148,6 @@ export const importOf = (mdHash, importKeyText) => (from: string, cell: string, 
   if (status !== "ok" || t === null) return { from, cell, t: null, why: status, decls: [], key: k };
   return { from, cell, t, why: null, decls: x.texts, key: k };
 };
-// engines: the capabilities that exist only on the page, which a module that moves may not take
-export const PAGE_CAPS = () => ["compile", "pool"];
 // the builtins a vouched JavaScript cell may take: every engine has them (FileAttachment through the engine's
 // attachments). [] restores stage 4. The DOM builtins always block; globalThis is not here (its reads are flags)
 export const VOUCHED_BUILTINS = () => ["structuredClone", "Response", "DecompressionStream", "Event", "EventTarget", "FileAttachment"];
@@ -172,8 +170,8 @@ export const tyHolds = () => (t: Ty, n: string): boolean => {
 // the record of the module name for a module that instantiates it, from its latest check (types, decls), each cell's
 // inputs, its JavaScript cells and its imports. A cell can move when it and every cell it reaches through its inputs
 // (into imported modules too) is a SoundScript cell or a vouched JavaScript cell that takes only those and
-// VOUCHED_BUILTINS, and none takes one of PAGE_CAPS or an Engine. move: the reasons of all cells; moveOf: per cell
-export const moduleRecordOf = (importOf, mdHash, PAGE_CAPS, VOUCHED_BUILTINS, DOM_BUILTINS, ENGINE_GIVEN, tyHolds) => (name: string, types: Map<string, { status: string; t: Ty | null; dom: boolean; gen?: boolean }>, decls: Map<string, MdDecl>, inputs: Map<string, readonly string[]>, shell: readonly ShellCell[], imports: readonly ModuleImport[], keys: Map<string, string> | null = null): ModuleRecord => {
+// VOUCHED_BUILTINS, and none takes an Engine. move: the reasons of all cells; moveOf: per cell
+export const moduleRecordOf = (importOf, mdHash, VOUCHED_BUILTINS, DOM_BUILTINS, ENGINE_GIVEN, tyHolds) => (name: string, types: Map<string, { status: string; t: Ty | null; dom: boolean; gen?: boolean }>, decls: Map<string, MdDecl>, inputs: Map<string, readonly string[]>, shell: readonly ShellCell[], imports: readonly ModuleImport[], keys: Map<string, string> | null = null): ModuleRecord => {
   const cells = [...types].map(([n, e]) => importOf(name, n, e.status, e.t, decls, keys?.get(n) ?? null));
   const given: readonly string[] = name === ENGINE_GIVEN.module ? ENGINE_GIVEN.cells : [];
   const local = new Set([...types.keys(), ...shell.filter((j) => j.vouched || given.includes(j.name)).map((j) => j.name)]);
@@ -187,7 +185,7 @@ export const moduleRecordOf = (importOf, mdHash, PAGE_CAPS, VOUCHED_BUILTINS, DO
   // each cell's own reasons and its inputs
   const own: Mut<Map<string, readonly string[]>> = new Map(), edges: Mut<Map<string, readonly string[]>> = new Map();
   const add = (n: string, why: string) => { own.set(n, [...(own.get(n) ?? []), why]); };
-  for (const [n, ins] of inputs) { edges.set(n, ins); for (const c of ins) if (PAGE_CAPS.includes(c)) add(n, `${n} takes ${c}, which exists only on the page`); }
+  for (const [n, ins] of inputs) edges.set(n, ins);
   for (const j of shell) edges.set(j.name, given.includes(j.name) ? [] : j.inputs);
   for (const [n, ins] of edges) for (const c of ins) { const t = typeOf(c); if (t !== null && tyHolds(t, "Engine")) add(n, `${n} takes ${c}, an Engine; an instance does not start instances`); }
   for (const j of shell) {

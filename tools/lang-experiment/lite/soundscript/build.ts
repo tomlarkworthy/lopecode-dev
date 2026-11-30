@@ -3,8 +3,6 @@
 //  - @tomlarkworthy/soundscript (core.ojs): the language. Its `ss` is the checker module's `soundscript`.
 //  - @tomlarkworthy/soundscript-runtime and @tomlarkworthy/soundscript-checker: the TypeScript sources entry.ts
 //    reaches, as cells (ts-cells.ts). The checker module's one attachment is the parser, acorn-typescript.js.gz.
-//  - @tomlarkworthy/soundscript-workers: the worker pool add-on (ts-cells.ts), with the tutorial only: its
-//    Mandelbrot section imports ss_pool from it. A build without it starts no worker.
 //  - @tomlarkworthy/soundscript-lint-page: the checker's LINT_PAGE_SOURCE, the page cells of the lint on an engine
 //    (core.ojs ss_lintEngine), checked against workerEngine and the checker's record from its built text, compiled
 //    and stored, so a load only defines them. The core imports it.
@@ -35,7 +33,7 @@ import { syntaxStub } from "../toolchain/module-js.ts";
 import { checkHtml } from "../../../lope-preflight.ts";
 import { importNotebookModule } from "../../../notebook-import.ts";
 import * as acorn from "acorn";
-import { generate, entryKeys, kitOf, RUNTIME, CHECKER, WORKERS, PARSER_FILE, PARSER_ENTRY } from "./ts-cells.ts";
+import { generate, entryKeys, kitOf, RUNTIME, CHECKER, PARSER_FILE, PARSER_ENTRY } from "./ts-cells.ts";
 import { cells } from "../rt.ts";
 import { recordsOf, checkerLintFace } from "../engine-records.ts";
 // stage 1: the page is compiled by the page's own (compiled, boundary-crossing) checker
@@ -53,12 +51,12 @@ const SPEC = "@tomlarkworthy/soundscript-spec";
 // sections whose cell names collide with other sections are modules of their own
 const SECTIONS = [
   { name: "@tomlarkworthy/soundscript-reducer", ojs: "sections/reducer.ojs" },
+  // a module an engine instantiates comes before the section that instantiates it: that section is checked against
+  // its record (sectionOutside)
+  { name: "@tomlarkworthy/soundscript-area", ojs: "sections/area.ojs" },
   { name: "@tomlarkworthy/soundscript-model", ojs: "sections/model.ojs" },
-  { name: "@tomlarkworthy/soundscript-mandelbrot", ojs: "sections/workers.ojs" },
-  // section 7 on poolEngine, beside the compile/pool one until that is deleted; the band module it instantiates comes
-  // first: the section is checked against its record
   { name: "@tomlarkworthy/soundscript-mandelbrot-band", ojs: "sections/mandelbrot-band.ojs" },
-  { name: "@tomlarkworthy/soundscript-mandelbrot-pool", ojs: "sections/workers-pool.ojs" },
+  { name: "@tomlarkworthy/soundscript-mandelbrot", ojs: "sections/workers.ojs" },
   { name: "@tomlarkworthy/soundscript-breakout", ojs: "sections/breakout.ojs" },
   { name: "@tomlarkworthy/soundscript-polyglot", ojs: "sections/polyglot.ojs" },
 ];
@@ -310,25 +308,31 @@ function buildLintPage() {
   return buildModule(LINT_PAGE, "(lint page)", [], ["//ss: ./.scratch/lint-page/lint-page.tsx", `import { workerEngine } from "${RUNTIME}"`],
     [{ name: "workerEngine", imp: C1.engineImport("workerEngine") }, { name: CHECKER, mod: rec }] as any);
 }
-// the band module takes the runtime module's poolIndex and poolSize; the pool Mandelbrot section takes poolEngine and
-// the band module's record, made from its built text as the lint page's is from the checker's
+// the band module takes the runtime module's poolIndex and poolSize. A section that instantiates a module takes the
+// engine and that module's record, made from its built text as the lint page's is from the checker's: section 6 runs
+// the area module on hereEngine, section 7 the band module on poolEngine
 const BAND = "@tomlarkworthy/soundscript-mandelbrot-band";
+// the face is checked with the cells it takes from the runtime module given (band: poolIndex, poolSize), else they are
+// not ok in the record
+const INSTANTIATES: Record<string, { engine: string; module: string; face: string; given?: string }> = {
+  "@tomlarkworthy/soundscript-model": { engine: "hereEngine", module: "@tomlarkworthy/soundscript-area", face: "06-area.tsx" },
+  "@tomlarkworthy/soundscript-mandelbrot": { engine: "poolEngine", module: BAND, face: "07-band.tsx", given: "\n\nconst poolIndex = (): number => 0;\n\nconst poolSize = (): number => 1;" },
+};
 function sectionOutside(name: string): { name: string }[] {
   if (name === BAND) { const num = checkSources({ cells: "const f = (): number => 1;", tsx: true }).exports!.types.get("f")!.t; return ["poolIndex", "poolSize"].map((n) => ({ name: n, imp: C1.importOf(RUNTIME, n, "ok", num, new Map()) })); }
-  if (name !== "@tomlarkworthy/soundscript-mandelbrot-pool") return [];
-  const dir = join(HERE, ".scratch/band");
+  const x = INSTANTIATES[name];
+  if (!x) return [];
+  const dir = join(HERE, ".scratch", x.module.split("/")[1]);
   mkdirSync(dir, { recursive: true });
-  const band = sections.find((s) => s.html.includes(`id="${BAND}"`));
-  for (const [m, text] of [[BAND, band && blockContent(band.html, BAND)], [RUNTIME, blockContent(runtimeMod.html, RUNTIME)]] as const) {
-    if (!text) throw new Error(`the Mandelbrot section: no module ${m}`);
+  const built = sections.find((s) => s.html.includes(`id="${x.module}"`));
+  for (const [m, text] of [[x.module, built && blockContent(built.html, x.module)], [RUNTIME, blockContent(runtimeMod.html, RUNTIME)]] as const) {
+    if (!text) throw new Error(`${name}: no module ${m}`);
     writeFileSync(join(dir, `${m.split("/")[1]}.js`), text);
   }
-  // the face is checked with the runtime cells band takes (poolIndex, poolSize) given, else band is not ok in the record
-  const face = `${readFileSync(join(EXAMPLES, "07-band.tsx"), "utf8")}\n\nconst poolIndex = (): number => 0;\n\nconst poolSize = (): number => 1;`;
-  const rec = recordsOf(C1, dir, { [BAND]: face }).recordOf(BAND);
-  return [{ name: "poolEngine", imp: C1.engineImport("poolEngine") }, { name: BAND, mod: rec }] as any;
+  const rec = recordsOf(C1, dir, { [x.module]: readFileSync(join(EXAMPLES, x.face), "utf8") + (x.given ?? "") }).recordOf(x.module);
+  return [{ name: x.engine, imp: C1.engineImport(x.engine) }, { name: x.module, mod: rec }] as any;
 }
-let core, tutorial, rawCells, spec, sections: ReturnType<typeof buildModule>[] = [], runtimeMod, checkerMod, workersMod, generated;
+let core, tutorial, rawCells, spec, sections: ReturnType<typeof buildModule>[] = [], runtimeMod, checkerMod, generated;
 // the keys of ss: what entry.ts exports
 const ssKeys = entryKeys();
 // the checker that compiles the generated modules: the same sources' modules on a Runtime (rt.ts), stage 1
@@ -365,7 +369,6 @@ try {
       return { name: f, mime: "text/plain", base64: false, data };
     });
     tutorial = buildModule(TUTORIAL, "tutorial.ojs", files);
-    workersMod = buildModule(WORKERS, "(generated workers)", [], generated.workers);
     sections = [];
     for (const x of SECTIONS) sections.push(buildModule(x.name, x.ojs, [], undefined, sectionOutside(x.name)));
   }
@@ -395,7 +398,7 @@ const forks = FORKS.map(({ id, file }) => {
 
 const host = findSpan(html, HOST);
 if (!host) throw new Error(`no ${HOST} block in ${BASE}`);
-html = html.slice(0, host.start) + rawCells.html + "\n" + runtimeMod.html + "\n" + checkerMod.html + (workersMod ? "\n" + workersMod.html : "") + "\n" + core.html + "\n" + lintPage.html + (tutorial ? "\n" + tutorial.html : "") + sections.map((x) => "\n" + x.html).join("") + (spec ? "\n" + spec.html : "") + html.slice(host.end);
+html = html.slice(0, host.start) + rawCells.html + "\n" + runtimeMod.html + "\n" + checkerMod.html + "\n" + core.html + "\n" + lintPage.html + (tutorial ? "\n" + tutorial.html : "") + sections.map((x) => "\n" + x.html).join("") + (spec ? "\n" + spec.html : "") + html.slice(host.end);
 
 const conf = JSON.parse(blockContent(html, "bootconf.json")!);
 conf.mains = MAINS;
@@ -452,7 +455,7 @@ if (own.length) throw new Error(`preflight: ${own.length} finding(s) in the Soun
 writeFileSync(OUT, html);
 if (guarded) writeFileSync(HASH_FILE, sha(html) + "\n");
 console.log(JSON.stringify({
-  out: OUT, bytes: Buffer.byteLength(html), bytesBeforeStrip: sizeBefore, removed, orphans, parser: js.length, parserGz: gz.length, generated: generated.stats, runtimeVariables: runtimeMod.consts, checkerVariables: checkerMod.consts, workersVariables: workersMod?.consts ?? 0,
+  out: OUT, bytes: Buffer.byteLength(html), bytesBeforeStrip: sizeBefore, removed, orphans, parser: js.length, parserGz: gz.length, generated: generated.stats, runtimeVariables: runtimeMod.consts, checkerVariables: checkerMod.consts,
   rawCellsVariables: rawCells.consts, coreVariables: core.consts, tutorialVariables: tutorial?.consts ?? 0, coreSoundScript: core.ssNames, tutorialSoundScript: tutorial?.ssNames ?? [], sectionVariables: sections.map((x) => x.consts), specVariables: spec?.consts ?? 0, mains: conf.mains, hash: conf.hash,
   forks: forks.map(({ fork, ...f }) => f),
 }, null, 2));

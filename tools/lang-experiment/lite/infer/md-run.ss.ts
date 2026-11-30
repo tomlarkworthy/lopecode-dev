@@ -29,8 +29,8 @@ export const mdAfterInfer = (owIndex, owCheckIn, owOpaqueCaptures, mdMemoErrs, i
 };
 // what a parameter of memo's function may not hold (no freeze reaches these, or they are state), and what its result may
 // not hold (every call would share it)
-export const MEMO_PARAM_BAD = () => ["Mut", "Borrowed", "State", "StateCell", "Action", "Events", "Listener", "Promise", "Generator", "AsyncGenerator", "Pool", "Compile", "Elem", "FetchResponse", "URLSearchParams", "DataView", "Variable", "Engine", "Instance"];
-export const MEMO_RESULT_BAD = () => ["Mut", "Borrowed", "State", "StateCell", "Action", "Events", "Listener", "Promise", "Generator", "AsyncGenerator", "Iterator", "IterableIterator", "Pool", "Compile", "FetchResponse", "Variable", "Engine", "Instance"];
+export const MEMO_PARAM_BAD = () => ["Mut", "Borrowed", "State", "StateCell", "Action", "Events", "Listener", "Promise", "Generator", "AsyncGenerator", "Elem", "FetchResponse", "URLSearchParams", "DataView", "Variable", "Engine", "Instance"];
+export const MEMO_RESULT_BAD = () => ["Mut", "Borrowed", "State", "StateCell", "Action", "Events", "Listener", "Promise", "Generator", "AsyncGenerator", "Iterator", "IterableIterator", "FetchResponse", "Variable", "Engine", "Instance"];
 // memo(f) (S2.13): each parameter of f takes data, and f's result holds no shared state
 export const mdMemoSig = (holdsWith, ixFnParts, show, owIter, MEMO_PARAM_BAD, MEMO_RESULT_BAD) => (K: IxK, X: MdCtx, O: OwCtx, f: AstNode): IxDiag[] => {
   const t = O.F.types.get(f.nid), parts = ixFnParts(f), holds = holdsWith(X.R.ops);

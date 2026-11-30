@@ -27,7 +27,7 @@ import { blockContent, blockSpans } from "../../../lib/notebook-blocks.ts";
 import { offlineWithAir, setTheme, contrasts, THEME_BASE } from "./theme-check.ts";
 import { RAW_CELLS, RAW_TESTS, POLY, rawOnPage, rawAfterSave, rawExport, rawUnloaded, pickerPaths } from "./verify-raw.ts";
 import { cells as rtCells } from "../rt.ts";
-const { checkSources, compiledKind } = await rtCells();
+const { checkSources, compiledKind, importOf, moduleRecordOf } = await rtCells();
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CORE = "@tomlarkworthy/soundscript";
@@ -36,8 +36,6 @@ const SPEC = "@tomlarkworthy/soundscript-spec";
 // the specification module's tests, by name (a test is named after the statements it checks)
 const SPEC_TESTS = [...readFileSync(join(dirname(fileURLToPath(import.meta.url)), "spec.ojs"), "utf8").matchAll(/^(test_spec_\w+) = /gm)].map((m) => m[1]);
 const SECTIONS = ["@tomlarkworthy/soundscript-reducer", "@tomlarkworthy/soundscript-model", "@tomlarkworthy/soundscript-mandelbrot", "@tomlarkworthy/soundscript-breakout", "@tomlarkworthy/soundscript-polyglot"];
-// the worker pool add-on; only the Mandelbrot section imports it
-const WORKERS = "@tomlarkworthy/soundscript-workers";
 const file = resolve(process.argv[2] && !process.argv[2].startsWith("--") ? process.argv[2] : join(HERE, "../../../../lopebooks/notebooks/soundscript.html"));
 const shot = process.argv.includes("--shot") ? process.argv[process.argv.indexOf("--shot") + 1] : null;
 const SCRATCH = join(HERE, ".scratch");
@@ -55,7 +53,7 @@ console.log(`power: ${power}`);
 
 const CORE_TESTS = ["test_ss_roundtrip", "test_ss_engine_recheck", "test_ss_example_checks", "test_ss_unchanged_source_checks", "test_ss_wrong_type_is_stored_and_rejected", "test_ss_breaking_edit_names_its_cells", "test_ss_copy_keeps_its_name", "test_ss_failed_apply_changes_nothing", "test_ss_instance_keeps_user_ids", "test_ss_deleted_state_is_not_inherited", "test_ss_ref_handle", "test_ss_typed_import", "test_ss_typed_import_plain", "test_ss_typed_import_saved", "test_ss_typed_import_cycle", "ss_registration"];
 const TUTORIAL_TESTS = ["test_shop_total", "test_ss_roundtrip", "test_ss_module_checks", "test_ss_counter", "test_half", "test_async_click",
-  "test_examples_check_as_expected", "test_compile_pool_matches_main", "test_compile_refuses_unchecked", "test_breakout_listener", "test_breakout_memo", "benchmark"];
+  "test_examples_check_as_expected", "test_pool_matches_main", "test_breakout_listener", "test_breakout_memo"];
 
 
 // --- the page's text against the checker, without a browser
@@ -85,6 +83,31 @@ const UNSUPPORTED_PROBES: [string, string, boolean?][] = [
   ["Object.assign({}, …)", "const f = () => Object.assign({}, { a: 1 });"],
   ["JSX spread attribute", "const f = () => { const p = { id: \"a\" }; return <div {...p} />; };", true],
 ];
+// a module @me/probe for the engine rule probes: a generator cell, a cell a DOM cell reaches, a function-valued cell
+const ENGINE_MOD = `type Req = { readonly text: string };
+type Reply = { readonly count: number };
+const lintRequest = (): Req => ({ text: "" });
+const lintReply = (lintRequest: Req): Reply => ({ count: lintRequest.text.length });
+const steps = function* (lintRequest: Req): Generator<number> { yield 1; };
+const view = () => <p>a</p>;
+const shown = (view: Elem): number => 1;
+const fnOut = (): ((n: number) => number) => (n: number) => n;`;
+const I = `const i = (workerEngine) => workerEngine.instantiate("@me/probe");\nconst t = () => action((n: number) => {});\n`;
+const ENGINE_PROBES: Record<string, string> = {
+  "engine-module": `const i = (workerEngine) => workerEngine.instantiate("@me/none");`,
+  "engine-inject": `const i = (workerEngine) => workerEngine.instantiate("@me/probe", { lintRequest: { text: "" } });`,
+  "inject-variable": `const k = (gone: Variable<number>) => 1;`,
+  "engine-member": I + `const u = (i) => i.lintReply;`,
+  "engine-move": I + `const s = (i, t: Action<[number]>) => on(i.shown, t);`,
+  "engine-generator": I + `const s = (i, t: Action<[number]>) => on(i.steps, t);`,
+  "compile-boundary": I + `const f = () => action((g: (n: number) => number) => {});\nconst s = (i, f: Action<[(n: number) => number]>) => on(i.fnOut, f);`,
+};
+const engineProbe = (src: string) => {
+  const m = checkSources({ cells: ENGINE_MOD, tsx: true });
+  const rec = moduleRecordOf("@me/probe", m.exports.types, m.exports.decls, new Map([...m.facts.values()].map((f: any) => [f.name, f.params.map((p: any) => p.name)])), [], []);
+  const ENGINE_T = checkSources({ cells: "const f = () => (e: Engine): Engine => e;", tsx: true }).exports.types.get("f").t.ret;
+  return checkSources({ cells: src, tsx: true, outside: [{ name: "workerEngine", imp: importOf("@tomlarkworthy/soundscript-runtime", "workerEngine", "ok", ENGINE_T, new Map()) }, { name: "@me/probe", mod: rec }] });
+};
 function referenceChecks() {
   const ROOT = join(HERE, "../..");
   const files: string[] = [];
@@ -101,6 +124,9 @@ function referenceChecks() {
   const probed: string[] = [];
   for (const [rule, src] of Object.entries(RULE_PROBES)) { const r = checkSources({ cells: src }); add(r); if (r.cells[0]?.errors.some((e: any) => e.rule === rule)) probed.push(rule); }
   report(probed.length === Object.keys(RULE_PROBES).length, `reference: each rule probe reports its rule (${probed.join(", ")})`);
+  // the engine rules need a page module and a module to instantiate (engine.test.ts has their full cases)
+  const engProbed = Object.entries(ENGINE_PROBES).filter(([rule, src]) => { const r = engineProbe(src); add(r); return r.cells.some((c: any) => [...c.errors, ...c.unsupported].some((e: any) => e.rule === rule)); }).map(([rule]) => rule);
+  report(engProbed.length === Object.keys(ENGINE_PROBES).length, `reference: each engine rule probe reports its rule (${engProbed.join(", ")})`);
   const html = readFileSync(file, "utf8");
   const tut = blockContent(html, TUTORIAL) ?? "";
   const listed = new Set([...tut.matchAll(/\\`\[([a-z][a-z-]*)\]\\`/g)].map((m) => m[1]));
@@ -353,7 +379,7 @@ async function testsOn(page: Page, label: string, boot = true) {
     const idle = await page.evaluate(() => {
       const rt = (window as any).__ojs_runtime;
       const st: Record<string, string> = {};
-      for (const v of rt._variables) if (typeof v._name === "string" && /^test_(ss_|breakout|compile|examples)/.test(v._name) && v._module && [...rt.mains.values()].includes(v._module))
+      for (const v of rt._variables) if (typeof v._name === "string" && /^test_(ss_|breakout|pool|examples)/.test(v._name) && v._module && [...rt.mains.values()].includes(v._module))
         st[v._name] = v._value !== undefined ? "ran" : "pending";
       const ss = [...rt._variables].find((v: any) => v._name === "soundscript" && v._value?.running)?._value;
       const bm = rt.mains.get("@tomlarkworthy/soundscript-breakout");
@@ -520,17 +546,14 @@ async function speed() {
   }
   report(ks.checks === 30 && ks.evals === 0, `lint: 30 lints of width, each a different edit, against the ${ks.cells}-cell tutorial module ran ${ks.checks} module checks and ${ks.evals} cell bodies (want 30 and 0)`);
   measure(`one keystroke's lint of width against the ${ks.cells}-cell tutorial module: median ${ks.median.toFixed(1)} ms, max ${ks.max.toFixed(1)} ms of 30`);
-  // the Mandelbrot timing the tutorial shows (its benchmark cell, measured during boot): the pool and the
-  // main thread give the same bytes, and every worker of the pool answered jobs; the times are measured
+  // the Mandelbrot the tutorial shows (its benchmark cell, measured during boot): rowOf on the main thread gives the
+  // bytes of the picture the pool's copies of the band module made
   await page.waitForFunction(() => (window as any).__ojs_runtime.mains.get("@tomlarkworthy/soundscript-tutorial")._scope.get("benchmark")?._value, null, { timeout: 60000 }).catch(() => {});
   const b = JSON.parse((await read(page, TUTORIAL))?.benchmark?.value ?? "null");
-  const answered: number[] = await page.evaluate(() => [...((window as any).__ojs_runtime.mains.get("@tomlarkworthy/soundscript-mandelbrot")._scope.get("ss_pool")._value.answered ?? [])]);
-  const busy = answered.filter((n) => n > 0).length, jobs = answered.reduce((a, n) => a + n, 0);
-  // the Worker counter the core-only check reads, on a page that has the add-on: one per worker of the pool
-  const made: number = await page.evaluate(() => (window as any).__workersMade);
-  report(!!b && b.same === true && answered.length === b.poolSize && busy === Math.min(b.poolSize, b.bands) && jobs >= b.bands && made === answered.length,
-    `workers: Mandelbrot ${b ? `in ${b.bands} bands: the pool and the main thread give the same bytes (${b.same}); ${busy} of the pool's ${answered.length} workers answered jobs (${JSON.stringify(answered)}, ${jobs} in all); the page constructed ${made} Workers` : "no benchmark"}`);
-  if (b) measure(`Mandelbrot: main thread ${b.mainMs.toFixed(1)} ms, pool of ${b.poolSize} ${b.poolMs.toFixed(1)} ms (medians of ${b.runs})`);
+  const copies = await valueOf(page, TUTORIAL, "workers_copies");
+  report(!!b && b.same === true && typeof copies === "number" && copies >= 1,
+    `workers: Mandelbrot ${b ? `over ${b.rows} rows: rowOf on the main thread and the picture of the pool's ${copies} copies give the same bytes (${b.same})` : "no benchmark"}`);
+  if (b) measure(`Mandelbrot: main thread rowOf ${b.mainMs.toFixed(1)} ms (median of ${b.runs})`);
   // Breakout on the page after a real click on play, counted by frame
   const play = page.getByRole("button", { name: "play", exact: true }).first();
   await play.scrollIntoViewIfNeeded();
@@ -1284,7 +1307,7 @@ function sameBlocks(label: string, a: string, b: string) {
 
 
 // --- real user paths: Playwright mouse and keyboard on the editor and the lopepage menu
-const SECTION_TESTS: Record<string, string[]> = { "@tomlarkworthy/soundscript-reducer": ["test_undo"], "@tomlarkworthy/soundscript-model": ["areaOf4"], "@tomlarkworthy/soundscript-mandelbrot": ["image"], "@tomlarkworthy/soundscript-breakout": ["test_replay"], "@tomlarkworthy/soundscript-polyglot": ["summary", "test_polyglot_listing", "test_polyglot_fromRaw"] };
+const SECTION_TESTS: Record<string, string[]> = { "@tomlarkworthy/soundscript-reducer": ["test_undo"], "@tomlarkworthy/soundscript-model": ["areaHere"], "@tomlarkworthy/soundscript-mandelbrot": ["image"], "@tomlarkworthy/soundscript-breakout": ["test_replay"], "@tomlarkworthy/soundscript-polyglot": ["summary", "test_polyglot_listing", "test_polyglot_fromRaw"] };
 const MOD = process.platform === "darwin" ? "Meta" : "Control";
 let tagN = 0;
 // tags the editor host of a cell's variable so a locator can reach it; null when the cell has none in view
@@ -1317,6 +1340,13 @@ const valueOnce = (page: Page, module: string, cell: string) => page.evaluate(as
   const hung = new Promise((r) => setTimeout(() => r("__HUNG__"), 5000));
   try { return await Promise.race([rt.mains.get(module).value(cell), hung]); } catch (e) { return "THREW " + String((e as Error)?.message ?? e); }
 }, [module, cell]);
+// section 7's image is the whole picture, every copy's rows in (a cell state "ok" holds for null too)
+async function imageWhole(page: Page, label: string) {
+  const M = "@tomlarkworthy/soundscript-mandelbrot";
+  const len = () => page.evaluate(async (m) => { const v = await (window as any).__ojs_runtime.mains.get(m)?.value("image"); return v ? v.length : 0; }, M);
+  const ok = await until(page, async () => (await len()) === 640 * 420 * 4, 30000);
+  report(ok, `${label}: section 7's image is whole (${await len()} bytes, 640×420 RGBA)`);
+}
 async function valueOf(page: Page, module: string, cell: string): Promise<any> {
   for (let i = 0; ; i++) {
     try {
@@ -2647,20 +2677,26 @@ async function tryIts(page: Page, firstOnly = false) {
   const r0 = await runsOf(page, MD);
   await page.getByRole("button", { name: "bump", exact: true }).first().click();
   // every cell that reads bump's change has run once; then 10 frames, in which any extra run would show
-  const RAN = ["doubled", "app", "stamped", "scale", "area", "areaFn", "areaOf4"];
+  // areaOf runs once (its instance takes side and scale as handles); the instance's area reaches areaHere by showAreaHere
+  const RAN = ["doubled", "app", "stamped", "scale", "area"];
   await until(page, async () => { const r = await runsOf(page, MD); return RAN.every((k) => r[k] > (r0[k] ?? 0)); });
   await frames(page, 10);
   const r1 = await runsOf(page, MD);
   const delta = Object.fromEntries(Object.keys(r1).map((k) => [k, r1[k] - (r0[k] ?? 0)]));
   const stampedKind = await page.evaluate(() => [...document.querySelectorAll(".lite-vars tr")].find((tr) => tr.querySelector("td code")?.textContent === "stamped")?.children[2]?.textContent);
-  report(delta.doubled === 1 && delta.app === 1 && delta.stamped === 1 && delta.scale === 1 && delta.area === 1 && delta.areaFn === 1 && delta.areaOf4 === 1 && delta.side === 0 && delta.bump === 0 && stampedKind === "cell: its function applied to its inputs", `try (section 6): one bump, body runs per cell ${JSON.stringify(delta)}; stamped's kind ${JSON.stringify(stampedKind)}`);
+  // areaHere is set by the instance's area through showAreaHere's action, after area itself
+  await until(page, async () => (await valueOf(page, MD, "areaHere")) === (await valueOf(page, MD, "area")));
+  const [areaNow, areaHereNow] = [await valueOf(page, MD, "area"), await valueOf(page, MD, "areaHere")];
+  report(delta.doubled === 1 && delta.app === 1 && delta.stamped === 1 && delta.scale === 1 && delta.area === 1 && (delta.areaOf ?? 0) === 0 && (delta.showAreaHere ?? 0) === 0 && areaHereNow === areaNow && delta.side === 0 && delta.bump === 0 && stampedKind === "cell: its function applied to its inputs", `try (section 6): one bump, body runs per cell ${JSON.stringify(delta)}; areaHere ${areaHereNow}, area ${areaNow}; stamped's kind ${JSON.stringify(stampedKind)}`);
 
   // section 7: measure again
+  // the first measure (at the first whole picture) is in before the press, so a new value is the press's
+  await until(page, async () => !!(await valueOf(page, TUTORIAL, "benchmark")), 30000);
   const b0 = await valueOf(page, TUTORIAL, "benchmark");
   await page.getByRole("button", { name: "measure again" }).first().click();
   await until(page, async () => { const b = await valueOf(page, TUTORIAL, "benchmark"); return !!b && JSON.stringify(b) !== JSON.stringify(b0); }, 30000);
   const b1 = await valueOf(page, TUTORIAL, "benchmark");
-  report(!!b1 && b1.same === true && b1.mainMs > 0 && b1.poolMs > 0 && JSON.stringify(b1) !== JSON.stringify(b0), `try (section 7): measure again times both again: ${JSON.stringify(b1)}`);
+  report(!!b1 && b1.same === true && b1.mainMs > 0 && JSON.stringify(b1) !== JSON.stringify(b0), `try (section 7): measure again times the main thread again: ${JSON.stringify(b1)}`);
 
   // section 9's board says what state the game is in: press play, nothing while playing, press new game when over
   const label = () => page.evaluate(() => { const e = document.querySelector(".lite-game .lite-game-state") as HTMLElement | null; return e ? (e.hidden ? "" : e.textContent) : null; });
@@ -2801,7 +2837,7 @@ async function phone() {
   await page.goto(`file://${file}`);
   await page.waitForFunction(() => { const m = (window as any).__ojs_runtime?.mains?.get("@tomlarkworthy/soundscript-tutorial"); return m?._scope.get("benchmark")?._value && document.querySelectorAll(".lite-graph svg").length === 2; }, null, { timeout: 60000 });
   const m = await page.evaluate(() => {
-    const scrollers = [...document.querySelectorAll(".lite-scroll, .lite-graph-scroll, .cm-scroller, pre, .lite-src, .observablehq--inspect, .observablehq > div > table")].filter((e) => getComputedStyle(e).overflowX === "auto");
+    const scrollers = [...document.querySelectorAll(".lite-scroll, .lite-mandel-box, .lite-graph-scroll, .cm-scroller, pre, .lite-src, .observablehq--inspect, .observablehq > div > table")].filter((e) => getComputedStyle(e).overflowX === "auto");
     const wide = [...document.querySelectorAll(".lp2-pane *")].filter((e) => {
       const r = e.getBoundingClientRect();
       if (!r.width || !(e as HTMLElement).offsetParent || scrollers.some((s) => s !== e && s.contains(e))) return false;
@@ -3033,6 +3069,7 @@ await testsPass(A.page, "original", TUTORIAL, TUTORIAL_TESTS);
   report(g.ballRuns === atBoot && g.y === 180 && g.pulling === 0, `original: after the tests, the page's Breakout is as it booted: ballView computed ${g.ballRuns} times (${atBoot} at boot), ball at y ${g.y}, ${g.pulling} clocks of the page's modules pulled (${g.all} on the page)`);
 }
 for (const m of SECTIONS) await testsPass(A.page, "original", m, SECTION_TESTS[m]);
+await imageWhole(A.page, "original");
 await testsPass(A.page, "original", SPEC, SPEC_TESTS);
 await testsPass(A.page, "original", RAW_CELLS, RAW_TESTS);
 await hookPass(A.page, "original");
@@ -3089,6 +3126,7 @@ await testsOn(B.page, "reopened export");
 await testsPass(B.page, "reopened export", CORE, CORE_TESTS);
 await testsPass(B.page, "reopened export", TUTORIAL, TUTORIAL_TESTS);
 for (const m of SECTIONS) await testsPass(B.page, "reopened export", m, SECTION_TESTS[m]);
+await imageWhole(B.page, "reopened export");
 await testsPass(B.page, "reopened export", SPEC, SPEC_TESTS);
 await testsPass(B.page, "reopened export", RAW_CELLS, RAW_TESTS);
 await rawExport(rawHelpers(), orig, exp1, B.page, rawA);
@@ -3149,14 +3187,11 @@ if (!uiOnly && !speedOnly && !process.argv.includes("--no-variant")) {
   await coreCards(C.page, "core-only README");
   await editorOn(C.page, "core-only", CORE, "bump", "tally: State<number>", "tally: State<string>", "inject-state");
   {
-    // without the add-on: no block of it, none of its variables in the runtime module, and no Worker made by the page
-    const addon = blockFacts(blockContent(readFileSync(file, "utf8"), WORKERS) ?? "");
-    const rt = blockFacts(blockContent(vhtml, "@tomlarkworthy/soundscript-runtime")!);
-    const shared = rt.names.filter((n) => n !== null && addon.names.includes(n));
-    // the core's own lint worker (core.ojs ss_lintPort, one per start) is not the add-on's pool
-    const { made, lint } = await C.page.evaluate(async () => { const w = window as any; const LW = await w.__ojs_runtime.mains.get("@tomlarkworthy/soundscript").value("ss_lintPort"); return { made: w.__workersMade, lint: LW.stats.starts }; });
-    report(!ids(vhtml).has(WORKERS) && addon.names.includes("ss_pool") && !shared.length && rt.newWorker === 0 && made === lint,
-      `core-only: no ${WORKERS} block (the full notebook's defines ${addon.names.filter((n) => n !== null).length} named variables), the runtime module defines none of them (${JSON.stringify(shared)}) and has ${rt.newWorker} new Worker, and the page constructed ${made} Workers after the core tests and the editor, all of them the lint worker's (${lint})`);
+    // no Worker made by the page but the lint worker's and workerEngine's one: the core-only build has no cell on
+    // poolEngine; the core test test_ss_engine_recheck instantiates on workerEngine, which starts one Worker
+    const { made, lint, engines } = await C.page.evaluate(async () => { const w = window as any, core = w.__ojs_runtime.mains.get("@tomlarkworthy/soundscript"); const LW = await core.value("ss_lintPort"); const rtm = await core.value("module @tomlarkworthy/soundscript-runtime"); return { made: w.__workersMade, lint: LW.stats.starts, engines: [...(await rtm.value("liveEngines"))].filter((e: any) => e.kind === "worker").length }; });
+    report(made === lint + engines && engines <= 1,
+      `core-only: the page constructed ${made} Workers after the core tests and the editor: the lint worker's (${lint}) and workerEngine's (${engines}, at most 1), none on a pool`);
   }
   // the editor commands on a SoundScript cell with the language registered; guard_probe is made for it, and deleted by it
   await addCell(C.page, CORE, "doubled", "const guard_probe = (tally: number) => tally * 2;", true);

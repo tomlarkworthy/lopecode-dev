@@ -2,13 +2,13 @@
 // Only the differentials and tests compare against it; nothing shipped imports it, and the build does not reach it.
 // What the compiler and the in-page compile need to know about a cell, read from its function node:
 // parameter names and whether each is typed State<T> or Events<T>, whether it returns state(...), whether it
-// is a generator, and its compile(...) calls. The checker computes these from its own parse (LiteCell
+// is a generator. The checker computes these from its own parse (LiteCell
 // .facts), so a caller holding a check result does not parse the cells again; cellsOf parses source.
 import { parse, kids, type Node } from "./parse.ts";
-import { specOf, compileCalls, type IslandSpec } from "./island.ts";
+// DELIBERATE CHANGE (2026-11-30, compile/pool deleted): no compile(...) calls in the facts (island.ts is gone)
 
 // span: the cell's statement in the source that was parsed, [start, end)
-export type CellInfo = { name: string; span?: [number, number]; params: { name: string; refTyped: boolean; eventsTyped: boolean; boundary?: { shape: unknown; ref: boolean } }[]; returnsRef: boolean; generator: boolean; compiles: IslandSpec[] };
+export type CellInfo = { name: string; span?: [number, number]; params: { name: string; refTyped: boolean; eventsTyped: boolean; boundary?: { shape: unknown; ref: boolean } }[]; returnsRef: boolean; generator: boolean };
 
 // The calls in fn of the prelude function `name`: the callee is that bare name and no parameter or
 // declaration between the call and the cell binds it. A property key, a type member or a local of that name is not one.
@@ -52,7 +52,6 @@ export function factsOf(name: string, fn: Node, stmt?: Node): CellInfo {
     (fn.body.type === "BlockStatement" ? fn.body.body.some((s: Node) => s.type === "ReturnStatement" && isRefCall(s.argument)) : isRefCall(fn.body));
   return {
     name, ...(stmt ? { span: [stmt.start, stmt.end] as [number, number] } : {}), returnsRef, generator: !!fn.generator,
-    compiles: compileCalls(fn).map(specOf).filter((s): s is NonNullable<ReturnType<typeof specOf>> => !!s).map(({ inputs, refs, outputs }) => ({ inputs, refs, outputs })),
     params: fn.params.map((p: Node) => {
       const a = p.typeAnnotation?.typeAnnotation;
       const ref = (n: string) => a?.type === "TSTypeReference" && a.typeName.name === n;

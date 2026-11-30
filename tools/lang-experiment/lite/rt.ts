@@ -1,5 +1,5 @@
-// The cells of the SoundScript sources for bun, run by the Observable Runtime as in the notebook: the four modules the
-// build makes (ts-cells.ts generate): runtime, checker, workers, and the bun-only module of the declarations the page
+// The cells of the SoundScript sources for bun, run by the Observable Runtime as in the notebook: the three modules the
+// build makes (ts-cells.ts generate): runtime, checker, and the bun-only module of the declarations the page
 // drops. Stage 0 (rt-stage0.ts) erases the types with Bun.Transpiler and runs no checker; it is the default, and does
 // not cross shell values at the boundary. SS_RT_STAGE=1 (or cells(1)): stage 1, the modules compiled by the stage-0
 // checker, the page's. They are kept in soundscript/.scratch/rt/<key>/, the key the hash of every file generate reads
@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdir
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { importNotebookModule } from "../../notebook-import.ts";
-import { generate, entryKeys, kitOf, reachable, RUNTIME, CHECKER, WORKERS, BUN, KIT_NAMES, SS_FILES, type Generated } from "./soundscript/ts-cells.ts";
+import { generate, entryKeys, kitOf, reachable, RUNTIME, CHECKER, BUN, KIT_NAMES, SS_FILES, type Generated } from "./soundscript/ts-cells.ts";
 import { KIT0 } from "./rt-stage0.ts";
 import { ojsCompiler, toolchainVersion } from "./rt-compile.ts";
 import { codemirror } from "./infer/cp-lezer-bun.ts";
@@ -23,10 +23,10 @@ import { fnRegEdits, applyRegEdits } from "./fnreg.ts";
 const LITE = import.meta.dir;
 const CACHE = join(LITE, "soundscript/.scratch/rt");
 type Compile = Parameters<typeof generate>[0];
-// the four generated modules, in load order (each imports only the ones before it)
-const MODULES = ["runtime", "checker", "workers", "bun"] as const;
+// the three generated modules, in load order (each imports only the ones before it)
+const MODULES = ["runtime", "checker", "bun"] as const;
 type Mod = (typeof MODULES)[number];
-const MODULE_NAME: Record<Mod, string> = { runtime: RUNTIME, checker: CHECKER, workers: WORKERS, bun: BUN };
+const MODULE_NAME: Record<Mod, string> = { runtime: RUNTIME, checker: CHECKER, bun: BUN };
 // names.json: each module's variables, and under imports the modules it imports
 type Names = Record<Mod, string[]> & { imports: Record<Mod, string[]>; inputs?: Record<string, string[]> };
 // cells of the checker module that bun gives in place of the page's: the parser and the editor's Lezer grammars
@@ -48,7 +48,7 @@ async function sourcesOf(g: Generated, compile: Compile) {
     inputs: Object.fromEntries(MODULES.flatMap((m) => g[m].flatMap((c) => compile(c)).filter((v) => typeof v._name === "string").map((v) => [v._name, v._inputs ?? []]))) } as Names };
 }
 
-export type Loaded = { runtime: Runtime; rt: any; checker: any; workers: any; bun: any; names: Names; dispose: () => void };
+export type Loaded = { runtime: Runtime; rt: any; checker: any; bun: any; names: Names; dispose: () => void };
 export async function loadFrom(dir: string, names: Names): Promise<Loaded> {
   const r = await importNotebookModule(join(dir, "runtime.js"));
   const ms: Record<string, any> = { runtime: r.module };
@@ -57,7 +57,7 @@ export async function loadFrom(dir: string, names: Names): Promise<Loaded> {
     for (const before of MODULES.slice(0, MODULES.indexOf(m))) if (names.imports[m].includes(MODULE_NAME[before])) x.redefine(`module ${MODULE_NAME[before]}`, [], () => ms[before]);
     if (m === "checker") for (const [n, v] of Object.entries(GIVEN)) x.redefine(n, [], () => v);
   }
-  return { runtime: r.runtime, rt: r.module, checker: ms.checker, workers: ms.workers, bun: ms.bun, names, dispose: r.dispose };
+  return { runtime: r.runtime, rt: r.module, checker: ms.checker, bun: ms.bun, names, dispose: r.dispose };
 }
 // the values of names in a loaded checker module (or runtime module)
 export const valuesOf = async (m: any, names: string[]) => Object.fromEntries(await Promise.all(names.map(async (n) => [n, await m.value(n)])));
@@ -124,10 +124,10 @@ export async function load(stage = STAGE): Promise<Loaded> {
 }
 
 // every cell of a loaded Runtime's two modules, by name, as a record that throws on a name that is not a cell (a
-// destructure of a missing cell would give undefined). parser_lib reads the page's attachment and ss_pool starts workers: both are left out (bun
+// destructure of a missing cell would give undefined). parser_lib reads the page's attachment: it is left out (bun
 // gives acorn and tsPlugin); any other cell that throws stops the load.
-const UNLOADED = new Set(["parser_lib", "ss_pool"]);
-// every name of the four modules once, the unloaded left out
+const UNLOADED = new Set(["parser_lib"]);
+// every name of the three modules once, the unloaded left out
 const cellNames = (L: Loaded) => [...new Set(MODULES.flatMap((m) => L.names[m]))].filter((n) => !UNLOADED.has(n));
 async function allCells(L: Loaded): Promise<Record<string, any>> {
   const out: Record<string, any> = {}, errors: string[] = [];

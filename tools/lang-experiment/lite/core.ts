@@ -18,7 +18,7 @@ import type { CellInfo } from "./facts.ts";
 import type { Shape } from "./boundary.ts";
 import type { Ast, AstNode, Parse } from "./acorn/acorn-types.ss.ts";
 import type { IxReg, IxRegCore, IxDiag, IxProbe, IxProbeAsk, IxEngineAsk } from "./infer/ix-types.ss.ts";
-import type { MdReg, MdResult, MdReport, MdCompiled, MdForeign, MdSources, MdMemo, MdEntry, MdDecl, MdEngineTyped } from "./infer/md-types.ss.ts";
+import type { MdReg, MdResult, MdReport, MdForeign, MdSources, MdMemo, MdEntry, MdDecl, MdEngineTyped } from "./infer/md-types.ss.ts";
 import type { PartTrees } from "./acorn/acorn.ss.ts";
 import type { RgCtx, RgReport, RgOrigin } from "./infer/rg-types.ss.ts";
 import { rgRegistryOf, declTreesOf, type RgCells, type RgRegistry } from "./infer/rg-registry.ts";
@@ -138,7 +138,7 @@ export function mdRegistry(strictIndex = true, onCell: (() => void) | null = nul
       convert: (n, tps, look) => R.convert(n, ctx(tps, look)),
       sig: (params, ret, tps, look) => L.rgSig(R.G, R.types, R.expandMemo, R.ifaceMemo, R.Q, params, ret, null, ctx(tps, look), null),
       hasTypeQuery: (n) => L.rgHasTypeQuery(n), cloneProblem: (t) => cloneProblem(t, 0),
-      drain: () => { flush(); return buf.splice(0); }, compile: null, engine: null,
+      drain: () => { flush(); return buf.splice(0); }, engine: null,
       requeue: (ds) => { flush(); buf.push(...ds); },
     };
   };
@@ -164,7 +164,7 @@ export function mdRegistry(strictIndex = true, onCell: (() => void) | null = nul
       cur = at;
       order.push(at);
       const ix = view();
-      return { ix, withHook: (hook: (e: AstNode, options: Ty | null) => MdCompiled, engine: (q: IxEngineAsk) => MdEngineTyped) => ({ ...ix, compile: (e: AstNode, options: Ty | null) => { const r = hook(e, options); ix.requeue(r.out); return r.res; }, engine: (q: IxEngineAsk) => { const r = engine(q); ix.requeue(r.out); return r.t; } }) };
+      return { ix, withHook: (engine: (q: IxEngineAsk) => MdEngineTyped) => ({ ...ix, engine: (q: IxEngineAsk) => { const r = engine(q); ix.requeue(r.out); return r.t; } }) };
     },
     peekType: (n) => R.peek(() => L.rgPeekType(R.G, R.types, R.expandMemo, R.ifaceMemo, R.Q, n, userAst())),
     declDiags: () => {
@@ -225,7 +225,7 @@ export function runCheck(entry: Entry, src: Sources, opts: CheckOpts = {}, L: Rg
   rejectAfterGaps(cells, r.cells.map((c) => c.at), R.order, R.gaps, module);
   const result: LiteResult = { port: r.port, file: r.file, ok: module.length === 0 && cells.every((c) => c.status === "ok"), module, cells, ms: performance.now() - t0 };
   const facts = new Map<string, CellInfo>(r.facts.map((f) => [f.name, {
-    name: f.name, span: [f.span[0] ?? 0, f.span[1] ?? 0], returnsRef: f.returnsRef, generator: f.generator, compiles: f.compiles.map((c) => ({ ...c })),
+    name: f.name, span: [f.span[0] ?? 0, f.span[1] ?? 0], returnsRef: f.returnsRef, generator: f.generator,
     ...(f.casts.length ? { casts: [...f.casts] } : {}),
     ...(f.holes.length ? { holes: [...f.holes] } : {}),
     ...(f.strict === null ? {} : { strict: f.strict }),

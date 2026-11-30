@@ -21,7 +21,7 @@ function declared(st: Node): string {
   const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
   return d.type === "VariableDeclaration" ? d.declarations[0].id.name : d.id.name;
 }
-const WITH = ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts"];
+const WITH = ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts"];
 const CP = CP_FILES.map((f) => `infer/${f}`);
 
 test("CP_FILES is every cp-*.ss.ts file of lite/infer", () => {
@@ -72,7 +72,9 @@ test("cp-diff.ts: no difference on a seventh of the positions and on the facts; 
   const n = (l: string, k: string) => parseInt(l.split(`${k} `)[1] ?? "", 10);
   // S4 (2026-11-22): the codemod dropped mut/freeze/borrow calls from the corpus, 6385 -> 6099 positions
   // 5013d689 (2026-11-26): the Mandelbrot zoom, in 07-workers.tsx and its copy accept-compile/cells.tsx, 344 -> 532 each, 6099 -> 6475
-  expect(out).toContain("complete-diff.ts positions 6475");
+  // 2026-11-30: compile deleted with its fixture accept-compile; 07-workers.tsx is the pool engine page, 06-model.tsx
+  // instantiates 06-area.tsx, and 07-band.tsx is new: 6475 -> 5873
+  expect(out).toContain("complete-diff.ts positions 5873");
   const c = line("completion: ");
   expect(n(c, "DIFFERENT")).toBe(0);
   expect(n(c, "SAME")).toBeGreaterThan(2000);

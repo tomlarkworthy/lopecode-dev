@@ -290,9 +290,6 @@ type Random = () => number;
 type Fetch = (url: string, init?: { readonly method?: string; readonly headers?: { readonly [k: string]: string }; readonly body?: string }) => Promise<Mut<FetchResponse>>;
 type Log = (...args: unknown[]) => void;
 type Invalidation = Promise<void>;
-// compile's type depends on the cell names it is given; core.ts types each call.
-type Compile = (spec: unknown) => unknown;
-interface Pool { readonly size: number }
 // An Events<T> parameter is a handle to a generator cell yielding T, not a dependency on its values.
 // on(events, action) is a Listener; a cell whose whole value is one runs the action for each value.
 interface Events<T> { readonly events: string }

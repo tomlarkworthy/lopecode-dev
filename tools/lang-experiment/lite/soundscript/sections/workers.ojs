@@ -1,6 +1,6 @@
 md`# SoundScript, section 7: running cells on other threads
 
-The cells of section 7 of \`@tomlarkworthy/soundscript-tutorial\`, as live SoundScript cells, in a module of their own because their names are used by other sections. \`inPool\` and \`onMain\` call \`compile\`, which reads this module's cells, so the module defines \`ss_compile\`; \`pool\` is \`ss_pool\`, imported from the add-on \`@tomlarkworthy/soundscript-workers\`.`
+The cells of section 7 of \`@tomlarkworthy/soundscript-tutorial\`, as live SoundScript cells, in a module of their own because their names are used by other sections. \`bands\` instantiates \`@tomlarkworthy/soundscript-mandelbrot-band\` on \`poolEngine\`: one copy on each Worker. \`picture\` is Observable JavaScript: it draws \`image\` on a canvas, and keeps the last picture while \`image\` is null.`
 // %%
 //ss: 07-workers.tsx
 // %%
@@ -8,22 +8,23 @@ picture = {
   // the picture drawn from image, with clicks (a transparent canvas) on it to take the clicks
   const box = this ?? htl.html`<div style="position: relative; width: fit-content; max-width: 100%"><canvas style="display: block; max-width: 100%; height: auto"></canvas></div>`;
   const canvas = box.firstChild;
-  canvas.width = width;
-  canvas.height = height;
-  const data = new ImageData(width, height);
-  data.data.set(image);
-  canvas.getContext("2d").putImageData(data, 0, 0);
+  // a size set again clears the canvas, so only a new size is set: the last picture stays while image is null
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  if (image !== null) {
+    const data = new ImageData(width, height);
+    data.data.set(image);
+    canvas.getContext("2d").putImageData(data, 0, 0);
+  }
   const layer = soundscript.mount(clicks, box.children[1] ?? null);
   if (box.children[1] !== layer) box.replaceChildren(canvas, layer);
   return box;
 }
 // %%
-ss_compile = soundscript.compiler(() => ss_source(workers_module))
-// %%
 viewof workers_module = thisModule()
 // %%
-import { soundscript, ss_source } from "@tomlarkworthy/soundscript"
+import { soundscript } from "@tomlarkworthy/soundscript"
 // %%
-import { ss_pool } from "@tomlarkworthy/soundscript-workers"
+import { poolEngine } from "@tomlarkworthy/soundscript-runtime"
 // %%
 import { thisModule } from "@tomlarkworthy/runtime-sdk"

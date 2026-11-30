@@ -1669,3 +1669,22 @@ describe.if(process.env.SS_POOL_MEASURE === "1")("pool engine: Mandelbrot timing
     console.log(`pool engine, ${n} copies: median ${med.toFixed(1)} ms of 7 [${ts.map((t) => t.toFixed(0)).join(" ")}]`);
   }, 120000);
 });
+
+// section 6 (06-model.tsx, 06-area.tsx): the model module instantiates the area module on hereEngine and feeds it
+// side and scale; a bump changes scale, the instance's area follows, and areaOf (it takes handles) does not run
+// again. stamped is left out: it takes now, which this page does not give. A module that instantiates itself is not
+// used: its record holds the type of its own instance, so each check gives another key (measured 2026-11-30)
+const AREA_MOD = checkModule("@tomlarkworthy/soundscript-area", readFileSync(join(import.meta.dir, "notebook/examples/06-area.tsx"), "utf8"));
+test("section 6: areaOf on hereEngine gives areaHere, which follows bump; areaOf runs once", async () => {
+  const src = readFileSync(join(import.meta.dir, "notebook/examples/06-model.tsx"), "utf8");
+  const noStamp = src.split("\n").filter((l) => !l.startsWith("const stamped")).join("\n").replace(", stamped: string", "").replace(", {stamped}", "");
+  const M = checkModule("@me/model6", noStamp, [], [...ENGINES, { name: "@tomlarkworthy/soundscript-area", mod: AREA_MOD.rec }]);
+  // moveOf is per cell: app is a DOM cell, and area of this module can still move
+  expect([M.rec.dom.includes("app"), M.rec.moveOf.some(([c]: [string]) => c === "area")]).toEqual([true, false]);
+  const p = await open("here", M, { texts: { "@tomlarkworthy/soundscript-area": moduleText(AREA_MOD) } });
+  await p.until(() => p.last("areaHere") === 9);
+  const inst = p.last("areaOf");
+  p.last<() => void>("bump")();
+  await p.until(() => p.last("areaHere") === 18);
+  expect([p.last("area"), p.last("areaHere"), p.values.get("areaOf")!.length, p.last("areaOf") === inst]).toEqual([18, 18, 1, true]);
+}, 60000);

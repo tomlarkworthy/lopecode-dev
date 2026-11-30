@@ -183,7 +183,7 @@ function pass(T: Api, srcs: Src[], ojsCells: Ojs[], defs: { key: string; definit
         if (count && a.ok) for (const v of JSON.parse(a.v) as orig.Variable[]) {
           const kind = orig.compiledKind(v.definition);
           shape(`${label}: ${v.definition === orig.STATE_VALUE ? "state value" : v.name.startsWith("$ss$type$") ? "type cell" : kind?.callee ?? "not ss"}`);
-          for (const i of ["ss_cross", "ss_viewRef", "ss_compileFor", "structuredClone", "URLSearchParams", "invalidation"]) if (v.inputs.includes(i)) shape(`${label}: input ${i}`);
+          for (const i of ["ss_cross", "ss_viewRef", "structuredClone", "URLSearchParams", "invalidation"]) if (v.inputs.includes(i)) shape(`${label}: input ${i}`);
           if (s.tsx && kind) shape(`${label}: tsx`);
         }
         if (a.ok) for (const v of JSON.parse(a.v) as orig.Variable[]) defs.push({ key: `${key} ${v.name}`, definition: v.definition });
@@ -216,8 +216,8 @@ function pass(T: Api, srcs: Src[], ojsCells: Ojs[], defs: { key: string; definit
 const tcTranslate = (T: Api, vs: Ojs["vars"], expression: boolean | undefined) => T.fromObservableVariables(vs, expression === undefined ? {} : { expression });
 // what parseCompiled decides, in plain data, from each side
 const str = (x: unknown) => (typeof x === "string" ? x : null);
-const summary = (p: orig.Compiled | null) => p && { header: { d: str(p.header.d), h: str(p.header.h), t: str(p.header.t) }, headerEnd: p.headerEnd, callee: p.callee, name: p.name, refs: p.refs, fnEnd: p.fn ? p.fn.end : -1, comments: p.comments.map((c) => [c.type === "Block", c.value, c.start, c.end]) };
-const summaryTc = (p: ReturnType<Api["parseCompiled"]>) => p && { header: { d: p.header.d, h: p.header.h, t: p.header.t }, headerEnd: p.headerEnd, callee: p.callee, name: p.name, refs: p.refs, fnEnd: p.fnEnd, comments: p.comments.map((c) => [c.block, c.text, c.start, c.end]) };
+const summary = (p: orig.Compiled | null) => p && { header: { d: str(p.header.d), h: str(p.header.h), t: str(p.header.t) }, headerEnd: p.headerEnd, callee: p.callee, name: p.name, fnEnd: p.fn ? p.fn.end : -1, comments: p.comments.map((c) => [c.type === "Block", c.value, c.start, c.end]) };
+const summaryTc = (p: ReturnType<Api["parseCompiled"]>) => p && { header: { d: p.header.d, h: p.header.h, t: p.header.t }, headerEnd: p.headerEnd, callee: p.callee, name: p.name, fnEnd: p.fnEnd, comments: p.comments.map((c) => [c.block, c.text, c.start, c.end]) };
 
 // ---- the notebook's variables and the .ojs cells (the standard compiler) ----
 const NB = join(ROOT, "../../lopebooks/notebooks/soundscript.html");
@@ -295,11 +295,11 @@ if (process.argv.includes("--controls")) {
     ["tc-cuts", "tcOptionalCut cuts nothing", { tcOptionalCut: () => () => [] }],
     ["tc-cuts", "tcWholeType: no node is a whole type", { tcWholeType: () => () => false }],
     ["tc-free", "tcNotARef: every identifier is a reference", { tcNotARef: () => () => false }],
-    ["tc-build", "tcArgsParts joins arguments with \",\"", { tcArgsParts: (tcArgParts: any, tcT: any) => (info: any, refs: any, IN: any, mod: any) => info.params.flatMap((p: any, i: number) => [...(i > 0 ? [tcT(",")] : []), ...tcArgParts(p, info.name, refs, IN, mod)]) }],
+    ["tc-build", "tcArgsParts joins arguments with \",\"", { tcArgsParts: (tcArgParts: any, tcT: any) => (info: any, IN: any, mod: any) => info.params.flatMap((p: any, i: number) => [...(i > 0 ? [tcT(",")] : []), ...tcArgParts(p, info.name, IN, mod)]) }],
     ["tc-ctx", "tcAcceptedOf accepts every cell", { tcAcceptedOf: () => (r: any) => new Set(r.cells.map((c: any) => c.name)) }],
-    ["tc-decomp", "tcOutside reads no runtime cell", { tcOutside: () => () => ({ ss: false, refs: [] }) }],
+    ["tc-decomp", "tcOutside reads no runtime cell", { tcOutside: () => () => ({ ss: false }) }],
     ["tc-modjs", "tcOwnThis finds no this", { tcOwnThis: () => () => null }],
-    ["tc-build", "tcArgParts: a boundary param crosses as a plain input", { tcArgParts: (tcCaps: any, tcIn: any, tcT: any, tcR: any) => (p: any, cell: any, refs: any, IN: any) => [tcR(p.refTyped ? `viewof ${p.name}` : tcCaps.includes(p.name) ? tcIn(IN, p.name) : p.name)] }],
+    ["tc-build", "tcArgParts: a boundary param crosses as a plain input", { tcArgParts: (tcCaps: any, tcIn: any, tcT: any, tcR: any) => (p: any, cell: any, IN: any) => [tcR(p.refTyped ? `viewof ${p.name}` : tcCaps.includes(p.name) ? tcIn(IN, p.name) : p.name)] }],
   ];
   for (const [file, what, over] of CONTROLS) {
     const L = await cellsWith(over);

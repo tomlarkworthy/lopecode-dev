@@ -36,8 +36,6 @@ export function parse(text: string): Parsed {
 
 // all: every JavaScript cell vouched for (stage 5's prototype rule), else only a cell marked /** pure */
 export function recordsOf(C: any, dir: string, faces: Record<string, string | { cells: string; shell: string }> = {}, all = false) {
-  const IN: Record<string, string> = C.inputsIn(false);
-  const capOf = new Map(["compile", "pool"].map((c) => [IN[c] ?? c, c]));
   const recs = new Map<string, any>(), parsedOf = new Map<string, Parsed>();
   const recordOf = (module: string): any => {
     if (recs.has(module)) return recs.get(module);
@@ -54,7 +52,7 @@ export function recordsOf(C: any, dir: string, faces: Record<string, string | { 
     const types = new Map<string, any>([...ss.map((c): [string, any] => [c.name!, { status: "ok", t: null, dom: false }]), ...(face ? [...face.exports.types] : [])]);
     const depsOf = new Map(parsed.cells.map((c) => [c.name, c.inputs]));
     // the compiled cell's inputs as the Runtime resolves them, and a page capability's source name beside its own
-    const inputs = new Map([...ss.map((c) => c.name!), ...faced].map((n) => [n, (depsOf.get(n) ?? []).flatMap((i) => (capOf.has(i) ? [i, capOf.get(i)!] : [i]))]));
+    const inputs = new Map([...ss.map((c) => c.name!), ...faced].map((n) => [n, depsOf.get(n) ?? []]));
     const shell = js.map((c, i) => ({ name: c.name ?? `(unnamed ${i})`, inputs: c.inputs, vouched: all || c.vouched }));
     const rec = C.moduleRecordOf(module, types, face ? face.exports.decls : new Map(), inputs, shell, imports);
     recs.set(module, rec);

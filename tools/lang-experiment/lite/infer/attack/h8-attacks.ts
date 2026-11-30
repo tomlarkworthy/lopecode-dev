@@ -28,19 +28,6 @@ const obs: A[] = LEAVES.flatMap(([ln, setup, ty, write, read]) => HOLDERS.map(([
   const r = at === "" ? "v" : read("u"), u = at === "" ? "" : `const u = ${at}; `;
   return A(`h8-obs-${ln}-${hn}`, `const a = () => { ${setup}${hold(ty)}${L(write)}return () => p; };\nconst obs = async function* (a: () => ${pty(ty)}) { const v = await a(); ${u}yield [${r}]; ${W}${W}yield [${r}]; };`, { twice: ["obs"] });
 }));
-// compile on the page: a caller's argument, an island cell's local and the result (class A)
-const GO = (outs: string, ins: string, body: string) => `\nconst go = async (compile: Compile) => { const f = compile({ inputs: [${ins.split(",").filter(Boolean).map((x) => JSON.stringify(x)).join(", ")}], refs: [], outputs: [${outs.split(",").map((x) => JSON.stringify(x)).join(", ")}] }); ${body} };`;
-const isl: A[] = [
-  A("h8-isl-arg-identity-late", "const x = () => [1];\nconst y = (x: number[]) => x;" + GO("y", "x", "const xs = [0]; const r = await f({ x: xs }); " + L("xs.push(1);") + "return r.y;")),
-  A("h8-isl-arg-typed-late", "const x = () => new Uint8Array(2);\nconst y = (x: Uint8Array) => x;" + GO("y", "x", "const t = new Uint8Array(2); const r = await f({ x: t }); " + L("t[0] = 1;") + "return r.y;")),
-  A("h8-isl-arg-map-late", "const x = () => new Map<string, number>();\nconst y = (x: Map<string, number>) => x;" + GO("y", "x", "const m = new Map<string, number>(); const r = await f({ x: m }); " + L("m.set(\"k\", 1);") + "return r.y;")),
-  A("h8-isl-arg-in-rec-late", "const x = () => [1];\nconst y = (x: number[]) => ({ x });" + GO("y", "x", "const xs = [0]; const r = await f({ x: xs }); " + L("xs.push(1);") + "return r.y;")),
-  A("h8-isl-local-late", "const x = () => 1;\nconst y = (x: number) => { const xs = [x]; " + L("xs.push(1);") + "return xs; };" + GO("y", "x", "const r = await f({ x: 3 }); return r.y;")),
-  A("h8-isl-between-local-late", "const x = () => 1;\nconst y = (x: number) => { const xs = [x]; " + L("xs.push(1);") + "return xs; };\nconst z = (y: number[]) => ({ y });" + GO("z", "x", "const r = await f({ x: 3 }); return r.z;")),
-  A("h8-isl-typed-local-late", "const x = () => 1;\nconst y = (x: number) => { const t = new Uint8Array(2); " + L("t[0] = 1;") + "return t; };" + GO("y", "x", "const r = await f({ x: 3 }); return r.y;")),
-  A("h8-isl-result-consumer-twice", "const x = () => [1];\nconst y = (x: number[]) => x;" + GO("y", "x", "const xs = [0]; const r = await f({ x: xs }); " + L("xs.push(1);") + "return r.y;") + "\nconst obs = async function* (go: number[]) { yield [go.length]; " + W + W + "yield [go.length]; };", { twice: ["obs"] }),
-  A("h8-isl-result-reused", "const x = () => [1];\nconst y = (x: number[]) => x;" + GO("y", "x", "const xs = [0]; const r = await f({ x: xs }); const q = await f({ x: xs }); return [r.y, q.y];"), { show: ["go"] }),
-];
 // a promise a published function, method, handle or frozen value holds (classes B and C): each throws at publish
 const P = "const t = [0]; const mk = async (x: number[]) => x; const p = mk(t); ";
 const kp: A[] = [
@@ -95,4 +82,4 @@ const fx: A[] = [
   A("h8-re-indices", "const a = () => { const m = /(?<g>a)/d.exec(\"ab\"); return { m }; };", { drive: (p: any) => { const m = p.value("a").m as any; return `array ${Object.isFrozen(m)} indices ${Object.isFrozen(m.indices)} ${Object.isFrozen(m.indices[0])} groups ${Object.isFrozen(m.groups)} ${Object.isFrozen(m.indices.groups)}`; } }),
   A("h8-re-match-yield", "const a = function* () { const m = \"ab\".match(/(?<g>a)/d); yield { m }; };", { drive: (p: any) => String(Object.isFrozen((p.value("a") as any)?.m?.groups ?? {})) }),
 ];
-export const attacks: A[] = [...obs, ...isl, ...kp, ...nm, ...rej, ...fx];
+export const attacks: A[] = [...obs, ...kp, ...nm, ...rej, ...fx];

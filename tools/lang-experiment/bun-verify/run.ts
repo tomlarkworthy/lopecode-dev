@@ -121,7 +121,7 @@ const isMain = (v: any) => [...(rt.mains?.values() ?? [])].includes(v._module);
 
 // The core's and the tutorial's tests are gated by a "run the tests" toggle (tests_on = run_tests ? true : invalidation).
 // As verify.ts does: they must be pending at boot; then each toggle is turned on as a click does (checked, input event).
-const gated = [...rt._variables].filter((v: any) => /^test_(ss_|breakout|compile|examples|async_click)/.test(v._name ?? "") && isMain(v));
+const gated = [...rt._variables].filter((v: any) => /^test_(ss_|breakout|pool|examples|async_click)/.test(v._name ?? "") && isMain(v));
 const ranAtBoot = gated.filter((v: any) => v._value !== undefined).map((v: any) => v._name);
 const toggles: string[] = [];
 for (const v of opt.toggle ? rt._variables : []) {

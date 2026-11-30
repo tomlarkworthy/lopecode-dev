@@ -1,0 +1,5 @@
+md`# SoundScript, section 6: the module of an instance
+
+\`@tomlarkworthy/soundscript-model\` instantiates this module on \`hereEngine\` and feeds it \`side\` and \`scale\`.`
+// %%
+//ss: 06-area.tsx

@@ -17,16 +17,10 @@ readme_use = ss_highlightCode(md`## Using it in a module
 To write SoundScript cells in another module of this notebook, import each capability your cells name:
 
 \`\`\`
-import { ss_now, ss_random, ss_log, ss_fetch, ss_source } from "@tomlarkworthy/soundscript"
-import { ss_pool } from "@tomlarkworthy/soundscript-workers"   // only in a module with a cell that takes pool
+import { ss_now, ss_random, ss_log, ss_fetch } from "@tomlarkworthy/soundscript"
 \`\`\`
 
-A compiled cell takes each cell of \`@tomlarkworthy/soundscript-runtime\` that it uses as an input of its own, named \`ss_<name>\`: \`ss_action\` for a cell that calls \`action\`, \`ss_ref\` for a state cell. The build and the editor add \`import {action as ss_action} from "@tomlarkworthy/soundscript-runtime"\` when a cell first needs it, and leave it when no cell does any more. A plain cell takes none. The checker and compiler are \`soundscript\` of \`@tomlarkworthy/soundscript-checker\`, which the tooling cells of this module use. Add a cell after a SoundScript cell and type a source such as \`const total = (a: number, b: number) => a + b;\`. The editor's header shows the language the cell is stored in. Picking another language there changes the view, not the cell: a SoundScript cell viewed as Observable JavaScript shows its compiled cell text, which cannot be saved from that view, and an Observable JavaScript cell viewed as SoundScript shows \`const <name> = (<inputs>) => <body>;\`, which Shift-Enter stores as SoundScript. A translation the checker rejects is not shown: the pick is refused and names the rule, such as a parameter that reads a cell in another language and has no type. A view that cannot be made (text that does not parse, a \`viewof\` or \`mutable\` cell, a cell with no name, an import, a cell that uses \`this\`) leaves the text as it was and shows the reason beside the picker. A SoundScript cell is checked against the module's other SoundScript cells and, if it is \`ok\`, compiled and defined. A module whose cells call \`compile\` also defines \`ss_compile\`:
-
-\`\`\`
-ss_compile = soundscript.compiler(() => ss_source(my_module))
-viewof my_module = thisModule()   // from @tomlarkworthy/runtime-sdk
-\`\`\``)
+A compiled cell takes each cell of \`@tomlarkworthy/soundscript-runtime\` that it uses as an input of its own, named \`ss_<name>\`: \`ss_action\` for a cell that calls \`action\`, \`ss_ref\` for a state cell. The build and the editor add \`import {action as ss_action} from "@tomlarkworthy/soundscript-runtime"\` when a cell first needs it, and leave it when no cell does any more. A plain cell takes none. The checker and compiler are \`soundscript\` of \`@tomlarkworthy/soundscript-checker\`, which the tooling cells of this module use. Add a cell after a SoundScript cell and type a source such as \`const total = (a: number, b: number) => a + b;\`. The editor's header shows the language the cell is stored in. Picking another language there changes the view, not the cell: a SoundScript cell viewed as Observable JavaScript shows its compiled cell text, which cannot be saved from that view, and an Observable JavaScript cell viewed as SoundScript shows \`const <name> = (<inputs>) => <body>;\`, which Shift-Enter stores as SoundScript. A translation the checker rejects is not shown: the pick is refused and names the rule, such as a parameter that reads a cell in another language and has no type. A view that cannot be made (text that does not parse, a \`viewof\` or \`mutable\` cell, a cell with no name, an import, a cell that uses \`this\`) leaves the text as it was and shows the reason beside the picker. A SoundScript cell is checked against the module's other SoundScript cells and, if it is \`ok\`, compiled and defined. To run another module's cells off the page, a cell takes an engine (\`hereEngine\`, \`workerEngine\` or \`poolEngine\` of \`@tomlarkworthy/soundscript-runtime\`) and calls its \`instantiate\`.`)
 // %%
 readme_capabilities = md`## Capabilities
 
@@ -38,8 +32,6 @@ A capability parameter becomes an input on one of this module's variables:
 | \`random\` | \`ss_random\` |
 | \`fetch\` | \`ss_fetch\` |
 | \`log\` | \`ss_log\` |
-| \`pool\` | \`ss_pool\` of the add-on \`@tomlarkworthy/soundscript-workers\`, not of this module (workers start when a cell that takes \`pool\` first runs) |
-| \`compile\` | \`ss_compile\`, defined by the module that uses it |
 | \`invalidation\` | the runtime's own \`invalidation\` |`
 // %%
 readme_storage = md`## How a cell is recognised and stored
@@ -80,7 +72,6 @@ soundscript.checkSources({ cells, tsx, outside })  // the checker: per cell {nam
 soundscript.check(source, tsx = true, outside, memo?, parts?)  // checkSources, remembered for the last 2 sources; .facts per cell (not enumerable); memo: ss_memo's
 soundscript.compileCell(source, tsx, context, name?)  // one cell's source -> [{name, inputs, definition}]; context: ss_context(module texts); name: the variable's own name, which wins over the declared one
 soundscript.decompileVariable(definition)       // a compiled definition -> the cell's source, or null
-soundscript.compiler(() => source)              // the value of ss_compile: compile(...) for the cells of that source
 soundscript.running(handles?)                   // listeners attached on the page (on these handles only, if given)
 soundscript.pulling(handles?)                   // events cells whose generator is being pulled (of these handles only, if given)
 soundscript.isEvents(value)                     // whether a value is an events cell's handle
@@ -1340,20 +1331,27 @@ ss_language = {
     // stage 6/7: the same definitions, the imports of runtime cells importInputs added and the deletions, go in one
     // message to each engine that holds an instance of the module, in this step (the runtime module's forwardEdit,
     // through ss_engineServices.forward); the lint client adds its new epoch to an edit of the checker or the runtime
+    // the new epoch goes before the edit's messages: an instance holds the checker's new definitions only under the
+    // new epoch, so a request it answered already is not run again with them and the old epoch's memo (lintAnswer
+    // gives null for an older epoch). Sent after them, the instance ran its last request once more in between, a
+    // check nobody reads that mixes the two (the port nulls its answered request for this, lintPortMain defineAll)
+    const lintEdit = module === ss_checkerModule || module === ss_runtimeModule;
+    const memo = lintEdit ? ss_memoStamp.memo() : null, drop = memo === null || memo !== memoAt;
+    if (lintEdit) {
+      const epochDefs = lintPort.editDefs?.("@tomlarkworthy/soundscript-checker", drop) ?? [];
+      if (epochDefs.length) ss_engineServices.forward("@tomlarkworthy/soundscript-checker", epochDefs);
+    }
     for (const [m, bs] of [[module, batches], ...others.map((o) => [o.module, o.batches])]) {
       const name = ss_moduleName(m), defs = bs.flatMap((b) => b.defs);
       const imps = [...new Set(defs.flatMap((d) => d.inputs))].filter((i) => RUNTIME.has(i)).map((i) => ({ module: name, import: { local: i, from: "@tomlarkworthy/soundscript-runtime", remote: RUNTIME.get(i) } }));
       ss_engineServices.forward(name, [...imps, ...defs.map((d) => ({ module: name, name: d.name, inputs: d.inputs, definition: d.definition })),
         ...gone.get(m).map((n) => ({ module: name, name: n, delete: true }))]);
     }
-    // the new epoch once, for the edit the lint client is then told of (define, below), in a message of the checker
-    // module (an engine holds the checker's lintEpoch only if it holds the checker), after the edit's own messages
-    // drop: the memo stamp moved (not a comment-only edit, nor one of a cell checkCells does not reach); only then a
-    // new epoch, and the lint worker's or instance's memo goes
-    if (module === ss_checkerModule || module === ss_runtimeModule) {
-      const memo = ss_memoStamp.memo(), drop = memo === null || memo !== memoAt;
-      const epochDefs = lintPort.editDefs?.("@tomlarkworthy/soundscript-checker", drop) ?? [];
-      if (epochDefs.length) ss_engineServices.forward("@tomlarkworthy/soundscript-checker", epochDefs);
+    // the new epoch (above) once, for the edit the lint client is then told of (define, below), in a message of the
+    // checker module (an engine holds the checker's lintEpoch only if it holds the checker). drop: the memo stamp
+    // moved (not a comment-only edit, nor one of a cell checkCells does not reach); only then a new epoch, and the
+    // lint worker's or instance's memo goes
+    if (lintEdit) {
       // an edit of the checker or the runtime goes to the lint worker's copy too, all its definitions in one message
       const name = module === ss_checkerModule ? "@tomlarkworthy/soundscript-checker" : "@tomlarkworthy/soundscript-runtime";
       // sent: the engines have these definitions already (above); the port sends its own

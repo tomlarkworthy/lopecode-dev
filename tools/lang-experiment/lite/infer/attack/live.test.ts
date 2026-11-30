@@ -71,7 +71,7 @@ test("the programs that need the owner (printed)", () => {
 // process (a late write that throws is an unhandled rejection, which bun:test would count against this test):
 // accepted by the checker; running it changes nothing another cell holds, or throws.
 // holes8: selfhost/freeze-attack3 (islands on the page, promises a kept function captures, rejection reasons) and
-// h8-attacks.ts, read by the observer with promise snapshots, compile islands and two readings per run; rule set R:
+// h8-attacks.ts, read by the observer with promise snapshots and two readings per run (the compile island attacks went with compile, 2026-11-30); rule set R:
 // h9-attacks.ts; m1 step 2: m1-attacks.ts (memo against memoStrip, [mut-nested], R-M), whose 3 controls must fire; k1:
 // k1-attacks.ts (the deep R-K test, the strip), whose 3 controls closure registration stops here (they fire with SS_MEASURE_REG=0);
 // p1: p1-attacks.ts (a function published before its body ends, then a write; S4.11), read by drives and the publish tap,

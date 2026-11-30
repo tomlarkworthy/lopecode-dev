@@ -17,7 +17,7 @@ const accepted = (src: string, tsx = true) => acceptedOf(checkSources({ cells: s
 
 const root = new URL("../..", import.meta.url).pathname;
 const files = [...new Glob("lite/notebook/examples/*.ts*").scanSync(root), ...new Glob("fixtures/*/*/cells.ts*").scanSync(root)].sort();
-let pass = 0, skipped = 0, fail = 0, cells = 0, vars = 0, factsCompared = 0;
+let pass = 0, fail = 0, cells = 0, vars = 0, factsCompared = 0;
 for (const f of files) {
   const src = await Bun.file(root + f).text();
   const tsx = f.endsWith("x");
@@ -35,7 +35,6 @@ for (const f of files) {
     for (const t of texts) {
       let vs;
       try { vs = compileCell(t, tsx, ctx); } catch (e) {
-        if (/not supported by ss_toolchain yet/.test(String(e))) { skipped++; continue; }
         throw e;
       }
       cells++;
@@ -81,7 +80,7 @@ for (const f of ["05-reducer.tsx", "07-workers.tsx", "09-breakout.tsx"]) {
   expect(JSON.stringify(g.get("ticks")?.inputs) === JSON.stringify(["ss_events", "ss_now", "playing", "over", "invalidation"]), "an events cell takes invalidation: " + g.get("ticks")?.inputs);
   expect(JSON.stringify(g.get("onTick")?.inputs) === JSON.stringify(["ss_on", "ss_out", "ss_listen", "ticks", "tick", "invalidation"]) && toolchain.compiledKind(g.get("onTick")!.definition)?.callee === "listen", "on(...) makes a listener that takes invalidation (w1: and ss_out, whose run guards the body): " + g.get("onTick")?.inputs + " " + toolchain.compiledKind(g.get("onTick")!.definition)?.callee);
   const w = by(await Bun.file(root + "lite/notebook/examples/07-workers.tsx").text());
-  expect(JSON.stringify(w.get("inPool")?.inputs) === JSON.stringify(["ss_out", "ss_compileFor", "ss_compile", "width", "height", "maxIter", "view", "ss_pool"]), "compile refs are inputs, in the order the definition reads them: " + w.get("inPool")?.inputs);
+  expect(w.has("bands") && w.has("showBands"), "the pool page's cells compile: " + [...w.keys()].join());
   const m = by(await Bun.file(root + "lite/notebook/examples/06-model.tsx").text());
   // S4 (2026-11-22): 03-mut.ts has no rejected cell any more; two cells the checker rejects, named as before
   const mutSrc = "const xs = () => [1];\nconst leak = (xs: number[]) => { xs.push(2); return 0; };\nconst late = () => { const u = [1]; const f = () => { u.push(2); return 0; }; return f; };";
@@ -101,5 +100,5 @@ for (const f of ["05-reducer.tsx", "07-workers.tsx", "09-breakout.tsx"]) {
   const capMsg = cap?.errors.map((e) => `${e.rule}: ${e.msg}`).join(" | ") ?? "";
   expect(cap?.status === "rejected" && capMsg.startsWith("action-capture: ") && capMsg.includes("(the value of constructor, a cell in another language)") && cap.errors.length === 1, `an outside cell named constructor is that cell's value in an action: ${capMsg}`);
 }
-console.log(`${pass} files pass, ${fail} fail; ${cells} cells, ${vars} variables; ${skipped} cells skipped (pool or compile); ${factsCompared} cells compiled the same from the check's facts`);
+console.log(`${pass} files pass, ${fail} fail; ${cells} cells, ${vars} variables; ${factsCompared} cells compiled the same from the check's facts`);
 if (fail) process.exit(1);

@@ -104,7 +104,8 @@ R.push(tyRow("t1-ok-e-const-copy", AG(`let r: number | string = 1; const y = r; 
 R.push(ctl(tyRow("t1-e-ctl-await-outer", AG(`let r: number | string = 1; const get = async () => { if (typeof r === "number") { await null; return r + 1; } return 0; }; const p = get(); r = "s"; return await p;`), num)));
 
 // F-1, F-2, F-3: names the compiled module binds by name
-for (const cap of ["now", "random", "fetch", "log", "compile", "pool"]) {
+// compile and pool left this list on 2026-11-30: they are no longer capabilities, so a cell may have either name
+for (const cap of ["now", "random", "fetch", "log"]) {
   R.push(tyRow(`t1-f-cap-${cap}`, `const ${cap} = () => 1;\nconst g = (${cap}: number) => ${cap} + 1;`, num));
   R.push(tyRow(`t1-f-cap-${cap}-rec`, `const ${cap} = () => ({ n: 2 });\nconst g = (${cap}: { readonly n: number }) => ${cap}.n;`, num));
 }

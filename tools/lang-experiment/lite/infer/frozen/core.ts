@@ -20,7 +20,7 @@ import { Checker } from "./infer.ts";
 import { ownership, actionEscapes, iterIn, mutIn, stripMut } from "./own.ts";
 import type { Ty } from "../../types.ts";
 // DELIBERATE CHANGE (2026-11-24, d1): the prelude names a compiled cell binds, from the toolchain's own cell (F)
-import { island, specOf, compileCalls } from "./ts/island.ts";
+// DELIBERATE CHANGE (2026-11-30, compile/pool deleted): no compile(...) calls, islands or compile hook (ts/island.ts is gone)
 import { factsOf, type CellInfo } from "./ts/facts.ts";
 import { captures, opaqueCaptures } from "./capture.ts";
 import { kids, isFn } from "./ts/parse.ts";
@@ -250,11 +250,6 @@ export function checkSources(src: Sources, opts: { strictIndex?: boolean; onCell
 
   // dependency order; cycles are errors
   const deps = new Map(cells.map((c) => [c.name, c.fn.params.filter((p: Node) => p.type === "Identifier" && cellNames.has(p.name)).map((p: Node) => p.name as string)]));
-  // compile(...) names cells as strings; they are checked before the cell that names them.
-  for (const c of cells) for (const call of compileCalls(c.fn)) {
-    const sp = specOf(call);
-    if (sp) deps.get(c.name)!.push(...[...sp.inputs, ...sp.refs, ...sp.outputs].filter((n) => cellNames.has(n)));
-  }
   const order: CellDef[] = [];
   const state = new Map<string, number>();
   const byName = new Map(cells.map((c) => [c.name, c]));
@@ -275,40 +270,6 @@ export function checkSources(src: Sources, opts: { strictIndex?: boolean; onCell
   const value = new Map<string, Ty | null>(); // null: no usable type
   const refInner = new Map<string, Ty>();
   const eventsInner = new Map<string, Ty>(); // generator cells: their yield type
-  const OPTIONS = rec({ runtime: named("Pool") }, ["runtime"]);
-  // The type of compile({inputs, refs, outputs, options}): (args: {inputs}) => Promise<{outputs}>.
-  const compileType = (e: Node, env: any, ch: Checker): Ty => {
-    const sp = specOf(e);
-    if (!sp) { ch.unsupported(e, "compile takes { inputs, refs, outputs, options } with literal arrays of cell names"); return ERR; }
-    if (sp.options) {
-      const ot = ch.infer(sp.options, env);
-      if (ot.k !== "err" && !reg.sub(ot, OPTIONS)) ch.err(sp.options, "compile-options", `${show(ot)} is not assignable to { runtime?: Pool }`);
-    }
-    const isl = island(cells.map((c) => ({ name: c.name, params: c.fn.params.map((p: Node) => p.name ?? ""), refCell: refInner.has(c.name) })), sp);
-    let bad = false;
-    for (const p of isl.problems) { ch.err(e, "compile-island", p.msg); bad = true; }
-    for (const n of isl.order) {
-      const c = byName.get(n)!;
-      if (c.fn.async || c.fn.generator) { ch.err(e, "compile-island", `island cell ${n} is ${c.fn.async ? "async" : "a generator"}; an island runs synchronously`); bad = true; }
-      const st = out.get(n)!.status;
-      if (st !== "ok" || out.get(n)!.errors.length) { ch.err(e, "compile-island", `island cell ${n} is ${st === "ok" ? "rejected" : st}`); bad = true; }
-    }
-    const side = (names: string[]) => {
-      const props: Record<string, Ty> = {};
-      for (const n of names) {
-        const t = value.get(n);
-        if (t === null || t === undefined) { if (cellNames.has(n)) ch.err(e, "compile-island", `${n} has no usable type`); bad = true; continue; }
-        const why = uncloneable(t);
-        if (why) { ch.err(e, "compile-boundary", `${n}: ${show(t)} cannot cross to a worker (${why})`); bad = true; }
-        props[n] = t;
-      }
-      return rec(props);
-    };
-    const args = side(sp.inputs);
-    side(sp.refs);
-    const res = side(sp.outputs);
-    return bad ? ERR : { k: "fn", tps: [], ps: [{ n: "args", t: args, opt: false }], ret: named("Promise", res) };
-  };
   const uncloneable = uncloneableWith(reg.ops), admitsUndefined = admitsUndefinedWith(reg.ops), holds = holdsWith(reg.ops);
   // Generator cells some cell takes as Events<T>: the runner gives every reader the handle, so a plain reader is an error.
   const takenAsEvents = new Set<string>(cells.flatMap((c) => (c.fn.params as Node[]).filter((p) => p.typeAnnotation?.typeAnnotation?.type === "TSTypeReference" && p.typeAnnotation.typeAnnotation.typeName.name === "Events").map((p) => p.name as string)));
@@ -331,7 +292,6 @@ export function checkSources(src: Sources, opts: { strictIndex?: boolean; onCell
     { const onE = reg.onErr, onU = reg.onUnsup;
       reg.onErr = (n, rule, msg) => { if (!earlyKeys.has(ekey(n.start, n.end, rule, msg))) onE(n, rule, msg); };
       reg.onUnsup = (n, what) => { if (!earlyKeys.has(ekey(n.start, n.end, "unsupported", what))) onU(n, what); }; }
-    ch.compileHook = (e, env) => compileType(e, env, ch);
     opts.onCell?.(c.name, ch, c.fn);
     castsOf.set(c.name, ch.casts);
     holesOf.set(c.name, ch.holes);
@@ -593,8 +553,8 @@ function nodeAt(root: Node, start: number, end: number, type: string): Node | nu
 // DELIBERATE CHANGE (2026-11-23, m1 step 1): memo(f) (S2.13), the cells' mdMemoSig and mdMemoUses: each parameter of f
 // takes data, its result holds no shared state, and from outside itself f uses only what an action body may, no
 // capability and no state handle or action; a let or a Mut it captures is R-K's
-const MEMO_PARAM_BAD = ["Mut", "Borrowed", "State", "StateCell", "Action", "Events", "Listener", "Promise", "Generator", "AsyncGenerator", "Pool", "Compile", "Elem", "FetchResponse", "URLSearchParams", "DataView"];
-const MEMO_RESULT_BAD = ["Mut", "Borrowed", "State", "StateCell", "Action", "Events", "Listener", "Promise", "Generator", "AsyncGenerator", "Iterator", "IterableIterator", "Pool", "Compile", "FetchResponse"];
+const MEMO_PARAM_BAD = ["Mut", "Borrowed", "State", "StateCell", "Action", "Events", "Listener", "Promise", "Generator", "AsyncGenerator", "Elem", "FetchResponse", "URLSearchParams", "DataView"];
+const MEMO_RESULT_BAD = ["Mut", "Borrowed", "State", "StateCell", "Action", "Events", "Listener", "Promise", "Generator", "AsyncGenerator", "Iterator", "IterableIterator", "FetchResponse"];
 function memoErrs(cellFn: Node, ch: Checker, reg: Registry, tainted: Map<string, string>): { node: Node; msg: string }[] {
   const out: { node: Node; msg: string }[] = [], holds = holdsWith(reg.ops), F = ch.facts;
   const tail = "; a memoised function may use from outside itself only inputs that hold no state and the consts and functions made from them, since a stored result would not see a change: pass the value as an argument";

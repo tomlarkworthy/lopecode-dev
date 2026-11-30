@@ -8,11 +8,10 @@ export type MdStatus = "ok" | "rejected" | "unsupported" | "blocked";
 export type MdReport = { readonly rule: string; readonly line: number; readonly msg: string };
 export type MdForeignValue = { readonly name: string; readonly marker: string | null; readonly line: number; readonly t: Ty };
 export type MdForeign = { readonly reports: MdReport[]; readonly rest: { readonly kind: string; readonly line: number }[]; readonly values: MdForeignValue[] };
-export type MdCompiled = { readonly res: IxCompile; readonly out: IxDiag[] };
-// one cell's registry (ix-types IxReg), and the same with core.ts's compile hook, whose reports the glue puts back in
-// the registry's report buffer
+// one cell's registry (ix-types IxReg), and the same with the engine hook, whose reports the glue puts back in the
+// registry's report buffer
 export type MdEngineTyped = { readonly t: Ty; readonly out: IxDiag[] };
-export type MdCellReg = { readonly ix: IxReg; readonly withHook: (hook: (e: AstNode, options: Ty | null) => MdCompiled, engine: (q: IxEngineAsk) => MdEngineTyped) => IxReg };
+export type MdCellReg = { readonly ix: IxReg; readonly withHook: (engine: (q: IxEngineAsk) => MdEngineTyped) => IxReg };
 // the registry as the module check calls it (core.ts). loadUser reads the declarations from the tree the check parsed;
 // cell takes the start of the cell's function, so the glue knows which cell a report or a gap belongs to
 export type MdReg = {
@@ -68,7 +67,7 @@ export type MdParamInfo = { readonly name: string; readonly refTyped: boolean; r
 // facts.ts CellInfo
 export type MdInfo = {
   readonly name: string; readonly span: number[]; readonly params: MdParamInfo[]; readonly returnsRef: boolean;
-  readonly generator: boolean; readonly compiles: IslandSpec[]; readonly casts: TypeShape[]; readonly holes: boolean[];
+  readonly generator: boolean; readonly casts: TypeShape[]; readonly holes: boolean[];
   // y1 (2026-11-24): the cell's value type names no promise, so the run time refuses one in it (null: not known)
   readonly strict: boolean | null;
 };
@@ -107,8 +106,8 @@ export type MdWrites = {
   readonly listener: boolean; readonly boundaries: Map<string, MdBoundary> | null; readonly views: [string, { readonly ty: Ty; readonly cell: string }][];
 };
 // incr2 (r8): what a key reads of a cell's own text, kept in its entry and taken again while the text is the same: the
-// text, the names it holds, whether it calls compile and, if so, its string literals; and the facts' returnsRef
-export type MdText = { readonly text: string; readonly names: Set<string>; readonly calls: boolean; readonly strs: string[]; readonly ref: boolean };
+// text, the names it holds, its string literals; and the facts' returnsRef
+export type MdText = { readonly text: string; readonly names: Set<string>; readonly strs: string[]; readonly ref: boolean };
 // incr2: a cell's entry: its key, its record with each position and line relative to the cell's statement, its writes,
 // its text facts (null in a stored memo); r8: the digest of all the module's declarations as its key was made (dg) and
 // the declaration digests of the names its text holds then (gs), taken by a later check whose dg is the same

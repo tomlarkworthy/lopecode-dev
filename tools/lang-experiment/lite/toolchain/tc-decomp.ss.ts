@@ -31,21 +31,17 @@ export const tcCallAt = (childrenOf) => (root: AstNode, pos: number): { readonly
   }
   return null;
 };
-// outside the function: whether anything reads a runtime cell, and the ref names of compileFor(input, "name", {"ref": ref})
-export const tcOutside = (tcRtCall, tcRuntimeInputs, childrenOf) => (root: AstNode, fnNid: number): { readonly ss: boolean; readonly refs: string[] } => {
+// outside the function: whether anything reads a runtime cell
+export const tcOutside = (tcRtCall, tcRuntimeInputs, childrenOf) => (root: AstNode, fnNid: number): { readonly ss: boolean } => {
   let ss = false;
-  const refs: Mut<string[]> = [];
   const todo: Mut<AstNode[]> = [root];
   for (let n = todo.pop(); n !== undefined; n = todo.pop()) {
     if (n.nid === fnNid) continue;
     // the deep freeze every plain cell's value goes through (ss_out) does not make it take runtime cells
-    if ((n.type === "Identifier" && tcRuntimeInputs.has(n.name) && tcRuntimeInputs.get(n.name) !== "out") || tcRtCall(n, ["cross", "viewRef", "compileFor"]) !== null) ss = true;
-    const o = n.type === "CallExpression" && tcRtCall(n, ["compileFor"]) !== null ? n.arguments[2] : undefined;
-    if (o !== undefined && o.type === "ObjectExpression")
-      for (const p of o.properties) if (p.type === "Property" && p.key.type === "Literal") refs.push(String(p.key.value));
+    if ((n.type === "Identifier" && tcRuntimeInputs.has(n.name) && tcRuntimeInputs.get(n.name) !== "out") || tcRtCall(n, ["cross", "viewRef"]) !== null) ss = true;
     for (const k of childrenOf(n).toReversed()) todo.push(k.node);
   }
-  return { ss, refs: refs };
+  return { ss };
 };
 export const tcParseCompiled = (parseTree, tcLangOf, tcLANG, tcHeaderOf, tcCallAt, tcOutside, tcRtCall) => (definition: string): TcCompiled | null => {
   if (tcLangOf(definition) !== "ss") return null;
@@ -60,7 +56,7 @@ export const tcParseCompiled = (parseTree, tcLangOf, tcLANG, tcHeaderOf, tcCallA
   const found = tcCallAt(p.ast.program, head.end);
   const out = tcOutside(p.ast.program, found === null ? -1 : found.fn.nid);
   const comments = cs.map((c) => ({ block: c.block, text: c.text, start: c.start - 1, end: c.end - 1 }));
-  if (found === null) return { comments, header, headerEnd: head.end - 1, fnEnd: -1, hasFn: false, callee: null, name: null, refs: out.refs };
+  if (found === null) return { comments, header, headerEnd: head.end - 1, fnEnd: -1, hasFn: false, callee: null, name: null };
   const { call, fn, up } = found;
   const calleeNid = call.type === "CallExpression" ? call.callee.nid : -1;
   const listen = fn.nid === calleeNid && up !== null && up.type === "CallExpression" && tcRtCall(up, ["listen"]) !== null && up.arguments[0] !== undefined && up.arguments[0].nid === call.nid ? up : null;
@@ -69,12 +65,12 @@ export const tcParseCompiled = (parseTree, tcLangOf, tcLANG, tcHeaderOf, tcCallA
   const holder = listen !== null ? listen : callee === "ref" || callee === "events" ? call : null;
   const named = holder !== null && holder.type === "CallExpression" ? holder.arguments[1] : undefined;
   const name = named !== undefined && named.type === "Literal" && typeof named.value === "string" ? named.value : null;
-  return { comments, header, headerEnd: head.end - 1, fnEnd: fn.end - 1, hasFn: true, callee, name, refs: out.refs };
+  return { comments, header, headerEnd: head.end - 1, fnEnd: fn.end - 1, hasFn: true, callee, name };
 };
 export const tcKinds = () => new Map([["plain", "cell"], ["apply", "cell"], ["listen", "listener"], ["ref", "ref"], ["events", "events"]]);
 export const tcCompiledKind = (tcParseCompiled, tcKinds) => (definition: string): TcKind | null => {
   const p = tcParseCompiled(definition);
-  return p === null || p.callee === null ? null : { callee: p.callee, kind: tcKinds.get(p.callee) ?? null, refs: p.refs };
+  return p === null || p.callee === null ? null : { callee: p.callee, kind: tcKinds.get(p.callee) ?? null };
 };
 // the cell source a variable holds: the header's d, or h + the function with each kept comment put back + t
 export const tcDecompileVariable = (tcParseCompiled, tcUnesc, tcUnkeep) => (definition: string): string | null => {

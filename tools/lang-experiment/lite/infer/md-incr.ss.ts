@@ -84,32 +84,16 @@ export const mdTextOf = (mdNamesIn, childrenOf, mdReturnsRef) => (X: MdCtx, d: M
   const text = X.src.slice(d.stmt.start, d.stmt.end);
   if (e !== null && e.t !== null && e.t.text === text) return e.t;
   const strs: Mut<string[]> = [];
-  let calls = false;
   const walk = (x: AstNode): void => {
-    if (x.type === "CallExpression" && x.callee.type === "Identifier" && x.callee.name === "compile") calls = true;
     if (x.type === "Literal" && typeof x.value === "string") strs.push(x.value);
     for (const k of childrenOf(x)) walk(k.node);
   };
   walk(d.stmt);
-  return { text, names: mdNamesIn(d.stmt), calls, strs: [...new Set(strs)], ref: mdReturnsRef(d.fn) };
-};
-// the cells a compile(...) call in d may run: the cell names its strings hold, and the cells those take, again and
-// again; none when d calls no compile
-export const mdIslandOf = () => (X: MdCtx, t: MdText): string[] => {
-  if (!t.calls) return [];
-  const strs: Mut<string[]> = t.strs.filter((s) => X.cellNames.has(s));
-  const seen: Mut<Set<string>> = new Set();
-  while (strs.length) {
-    const n = strs.pop() ?? "";
-    if (seen.has(n)) continue;
-    seen.add(n);
-    for (const p of X.byName.get(n)?.fn.params ?? []) if (p.type === "Identifier" && X.cellNames.has(p.name)) strs.push(p.name);
-  }
-  return [...seen].toSorted();
+  return { text, names: mdNamesIn(d.stmt), strs: [...new Set(strs)], ref: mdReturnsRef(d.fn) };
 };
 // the key of d as its check starts: the settings, its text and the errors its fresh record holds (lines from its own),
-// then for each name it holds what that name is to the module, and the cells its compile calls may run
-export const mdKeyOf = (mdHash, mdIface, mdIslandOf, typeKey, mdDigest, mdImportClash) => (X: MdCtx, M: MdMod, d: MdDef, t: MdText, K: MdKeyCtx, cache: Mut<Map<string, string>>): string => {
+// then for each name it holds what that name is to the module
+export const mdKeyOf = (mdHash, mdIface, typeKey, mdDigest, mdImportClash) => (X: MdCtx, M: MdMod, d: MdDef, t: MdText, K: MdKeyCtx, cache: Mut<Map<string, string>>): string => {
   const line = X.line(d.stmt.start);
   const fresh = (M.out.get(d.name)?.errors ?? []).map((e) => `${e.rule}@${e.line - line}:${e.msg}`);
   const parts: Mut<string[]> = [K.settings, t.text, ...fresh];
@@ -132,10 +116,6 @@ export const mdKeyOf = (mdHash, mdIface, mdIslandOf, typeKey, mdDigest, mdImport
   }
   // engines (stage 2): a string the cell holds that names a module given by its record (engine.instantiate)
   for (const s of t.strs) { const m = X.outside.get(s)?.mod ?? null; if (m !== null) parts.push(`module:${s}:${m.key}`); }
-  for (const n of mdIslandOf(X, t)) {
-    const c = X.byName.get(n);
-    parts.push(`island:${n}:${c === undefined ? "-" : mdHash(X.src.slice(c.stmt.start, c.stmt.end))}:${mdIface(X, M, n, cache)}`);
-  }
   return mdHash(parts.join("\u0001"));
 };
 // r with every position moved by dp and every line by dl (an entry keeps them relative to the cell's statement)

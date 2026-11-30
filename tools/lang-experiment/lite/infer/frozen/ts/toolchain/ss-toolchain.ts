@@ -20,10 +20,11 @@ export { langOf, LANG };
 // the prelude functions, and h, the JSX element function lowered JSX calls
 const PRELUDE = [...PRELUDE_FNS, "h"];
 // the runtime module's cells a compiled cell can take: the built-ins its body uses and what its compiled form calls
-export const RUNTIME_CELLS = [...PRELUDE, "ref", "events", "listen", "cross", "viewRef", "compileFor", "rejected", "release", "out", "SsMap", "SsSet", "SsURL", "closure", "methods"];
+// DELIBERATE CHANGE (2026-11-30, compile/pool deleted): no compileFor runtime cell
+export const RUNTIME_CELLS = [...PRELUDE, "ref", "events", "listen", "cross", "viewRef", "rejected", "release", "out", "SsMap", "SsSet", "SsURL", "closure", "methods"];
 // DELIBERATE CHANGE (2026-11-22, holes7): no tdz runtime cell (deepFreeze throws on a capture in its dead zone)
 // A capability parameter or a runtime cell -> the input that provides it: ss_<name>, except invalidation, the
-// runtime's own. ss_compile is defined in each module that compiles, because compile reads that module's cells; a
+// runtime's own. A
 // runtime cell is imported from the runtime module under that name, and the runtime module takes its own cell
 // (inputsIn(true)). Context.inputs is the table of the module a cell is compiled for.
 export const inputsIn = (runtimeModule: boolean): Record<string, string> =>
@@ -305,17 +306,16 @@ function compileChecked(text: string, tsx: boolean, ctx: Context): Built & { key
   const globals = [...OJS_INPUT_GLOBALS, ...used.filter((n) => IN[n] === n)].map((g) => [g, Math.min(...[...globalRefs(loweredFn, g)].map((n) => n.start))] as const).filter(([, at]) => at < Infinity).sort((a, b) => a[1] - b[1]).map(([g]) => g);
   // a cell that calls the prelude's on(...) is a listener: the checker allows on(...) only as the cell's whole value
   const kind = info.returnsRef ? "ref" : info.generator && ctx.events.has(info.name) ? "events" : preludeCalls(fn, "on").size ? "listener" : "cell";
-  const refs = [...new Set(info.compiles.flatMap((s) => s.refs))];
+  // DELIBERATE CHANGE (2026-11-30, compile/pool deleted): no compile refs
   const inner = `${LANG}${header({ h: text.slice(0, fn.start), t: text.slice(fn.end) })}${regTyped}`;
   // a parameter's argument, r spelling each input. A State<T> parameter takes the handle variable; a
-  // capability the variable that provides it; compile, compileFor over ss_compile with the refs of its calls
-  // (it re-runs, and returns new functions, when one changes). A cell in another language crosses checked
+  // capability the variable that provides it. A cell in another language crosses checked
   // (boundary.ts): its value as a frozen copy, reused per module, cell and parameter; as a State, the value
   // of its viewof (a view, or an imported state cell's handle), with each written value checked.
   const mod = JSON.stringify(ctx.module ?? null);
   const arg = (p: CellInfo["params"][number], r: (i: string) => string) => {
     const input = p.refTyped ? `viewof ${p.name}` : Object.hasOwn(CAPABILITIES, p.name) ? IN[p.name] : p.name;
-    if (p.name === "compile") return `${r(IN.compileFor)}(${r(input)}, ${JSON.stringify(info.name)}, {${refs.map((x) => `${JSON.stringify(x)}: ${r(x)}`).join(", ")}})`;
+    // DELIBERATE CHANGE (2026-11-30, compile/pool deleted): a parameter named compile is an ordinary input
     if (!p.boundary) return r(input);
     const shape = JSON.stringify(p.boundary.shape);
     return p.boundary.ref ? `${r(IN.viewRef)}(${r(input)}, ${shape}, ${JSON.stringify(p.name)})` : `${r(IN.cross)}(${r(input)}, ${shape}, ${JSON.stringify(`${info.name}.${p.name}`)}, ${mod})`;
@@ -360,7 +360,7 @@ export function compileModule(src: string, tsx: boolean, accepted: ReadonlySet<s
 // name: the cell name ref, events or listen is given. null for a definition that is not SoundScript.
 // Remembered per definition text.
 export type Shape = "plain" | "apply" | "listen" | "ref" | "events" | "rejected";
-export type Compiled = { comments: acorn.Comment[]; header: Record<string, string>; headerEnd: number; call: any; fn: any; callee: Shape | null; name: string | null; refs: string[] };
+export type Compiled = { comments: acorn.Comment[]; header: Record<string, string>; headerEnd: number; call: any; fn: any; callee: Shape | null; name: string | null };
 // the runtime cell a call calls by its input in any module, when it is one of names
 const rtCall = (n: any, names: readonly string[]): string | null =>
   n?.type === "CallExpression" && n.callee.type === "Identifier" ? names.find((x) => n.callee.name === x || n.callee.name === INPUTS[x]) ?? null : null;
@@ -389,15 +389,13 @@ export function parseCompiled(definition: string): Compiled | null {
       for (const c of children(n)) find(c, n);
     };
     find(root, null);
-    // outside the function: does anything read a runtime cell, and the names in compileFor(input, "name", {"ref": ref, ...})
+    // outside the function: does anything read a runtime cell
+    // DELIBERATE CHANGE (2026-11-30, compile/pool deleted): no compileFor and no refs
     let ss = false;
-    const refs: string[] = [];
     const scan = (n: any) => {
       if (n === fn) return;
       // DELIBERATE CHANGE (2026-11-22, stage A): ss_out around a plain cell does not make it take runtime cells
-      if ((n.type === "Identifier" && RUNTIME_INPUTS.has(n.name) && RUNTIME_INPUTS.get(n.name) !== "out") || rtCall(n, ["cross", "viewRef", "compileFor"])) ss = true;
-      if (rtCall(n, ["compileFor"]) && n.arguments[2]?.type === "ObjectExpression")
-        for (const p of n.arguments[2].properties) if (p.type === "Property" && p.key.type === "Literal") refs.push(String(p.key.value));
+      if ((n.type === "Identifier" && RUNTIME_INPUTS.has(n.name) && RUNTIME_INPUTS.get(n.name) !== "out") || rtCall(n, ["cross", "viewRef"])) ss = true;
       for (const c of children(n)) scan(c);
     };
     scan(root);
@@ -405,18 +403,18 @@ export function parseCompiled(definition: string): Compiled | null {
     const listen = call && fn === call.callee && rtCall(up, ["listen"]) && up.arguments[0] === call ? up : null;
     const callee = (!call ? null : fn === call.callee ? (listen ? "listen" : ss ? "apply" : "plain") : rtCall(call, ["ref", "events", "rejected"])) as Shape | null;
     const named = (listen ?? (callee === "ref" || callee === "events" ? call : null))?.arguments[1];
-    out = { comments, header: JSON.parse(head.value.slice(3)), headerEnd: head.end, call, fn, callee, name: named?.type === "Literal" && typeof named.value === "string" ? named.value : null, refs };
+    out = { comments, header: JSON.parse(head.value.slice(3)), headerEnd: head.end, call, fn, callee, name: named?.type === "Literal" && typeof named.value === "string" ? named.value : null };
   }
   if (parsedCompiled.size > 4096) parsedCompiled.delete(parsedCompiled.keys().next().value!);
   parsedCompiled.set(definition, out);
   return out;
 }
 // what a compiled definition is: its shape (Compiled callee) and its kind, "cell" (plain or apply), "listener",
-// "ref", "events", or null for a rejected cell; with its compile refs. null for any other definition
+// "ref", "events", or null for a rejected cell. null for any other definition
 const KINDS: Record<Shape, string | null> = { plain: "cell", apply: "cell", listen: "listener", ref: "ref", events: "events", rejected: null };
-export const compiledKind = (definition: string): { callee: Shape; kind: string | null; refs: string[] } | null => {
+export const compiledKind = (definition: string): { callee: Shape; kind: string | null } | null => {
   const p = parseCompiled(definition);
-  return p?.callee ? { callee: p.callee, kind: KINDS[p.callee], refs: p.refs } : null;
+  return p?.callee ? { callee: p.callee, kind: KINDS[p.callee] } : null;
 };
 // The cell source a variable holds; null for a variable that is not SoundScript or is a generated part of a cell.
 // The source is in the comments and the function that follow the marker, whatever wraps the call around them

@@ -1,8 +1,8 @@
 // An accepted program run in runCells, every value a cell was fulfilled with read again after the run: a value that
 // reads differently changed after a cell exposed it. A function is read by calling it with no arguments.
 // Events run: cells.ts scheduler.frame is replaced by a queue the run pumps (no timer, no requestAnimationFrame).
-// From selfhost/freeze-attack3/harness.ts (2026-11-22, holes8): the checker's verdicts go in as `checked`, so compile
-// islands run; each promise a value reaches is followed and its value (or rejection reason) read when it settles and
+// From selfhost/freeze-attack3/harness.ts (2026-11-22, holes8): the checker's verdicts go in as `checked`; each
+// promise a value reaches is followed and its value (or rejection reason) read when it settles and
 // again at the end; a cell named in `twice` must give one reading per run of it.
 import { runCells, type Verdicts } from "../../browser/run.ts";
 import { cells as rtCells } from "../../rt.ts";

@@ -1,9 +1,8 @@
-// The decisions of stdlib/runtime.ts's check, checkCells, joinCells and compiler: the key a check is remembered by, the
-// recency rule of their caches, the stand-ins for cells that do not parse, an island's key and which cells refuse it.
+// The decisions of stdlib/runtime.ts's check and checkCells: the key a check is remembered by, the recency rule of
+// their caches, and the stand-ins for cells that do not parse.
 export type CheckOutside = { readonly name: string; readonly view?: boolean; readonly imp?: ImportedCell | null; readonly mod?: ModuleRecord | null };
 export type CellText = { readonly declared: string | null; readonly lines: number; readonly parseError: string | null };
 export type StoodIn = { readonly texts: readonly (number | string)[]; readonly unparsed: readonly (readonly [string, string])[] };
-export type CellVerdict = { readonly name: string; readonly ok: boolean };
 
 // the key a check is remembered by
 // (an imported cell by its key, importOf)
@@ -37,11 +36,3 @@ export const standIns = () => (cells: readonly CellText[]): StoodIn => {
   }
   return { texts: texts, unparsed: unparsed };
 };
-// the caller and island cells the checker did not accept (the last verdict of a name)
-export const refusedCells = () => (verdicts: readonly CellVerdict[], caller: string, order: readonly string[]): readonly string[] => {
-  const ok = new Map(verdicts.map((v) => [v.name, v.ok]));
-  return [caller, ...order].filter((n) => ok.get(n) !== true);
-};
-// an island's key, new unless its text has one; a key is never reused for other text
-export const islandKey = () => (known: string | undefined, made: number, caller: string): { readonly key: string; readonly made: number } =>
-  known !== undefined ? { key: known, made } : { key: `island${made + 1}:${caller}`, made: made + 1 };

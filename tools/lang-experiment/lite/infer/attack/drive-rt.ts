@@ -4,8 +4,7 @@
 // freeze-attack10/rt10.ts, lite/stdlib/runtime.test.ts load()). observeCompiled is observe.ts observeProgram's
 // counterpart (the same readings, tap, drive and twice rules); run-sets.ts --rt runs every set through it.
 // Capabilities as the notebook defines them (core.ojs, stdlib/build.ts): ss_now performance.now, ss_random Math.random,
-// ss_log (collected in logs), ss_fetch (a Response of fetchBody, or the global), ss_compile stdlib compiler() over the
-// program's source, ss_pool browser/workers.ts pagePool (bun's Worker); actions named after their cell (core.ojs actionNamer).
+// ss_log (collected in logs), ss_fetch (a Response of fetchBody, or the global); actions named after their cell (core.ojs actionNamer).
 // Definitions are evaluated in strict mode, as realize() (runtime-sdk) evaluates them in a module script. Not provided: the editor, the page's own
 // module (a variable of another notebook module), Observable's stdlib beyond Generators.input.
 // Settling waits on setImmediate turns (the Runtime's own frame under bun), no timer; frames are pumped as observe.ts does.
@@ -15,7 +14,7 @@ import { ser, follow, promiseChanges, tapStart, type Prog, type Observed } from 
 import type { Rec, Verdicts } from "../../browser/run.ts";
 import { input } from "../../../../../vendor/observable-stdlib/src/generators/input.js";
 import { cells as rtCells } from "../../rt.ts";
-const { scheduler, pagePool, checkSources } = await rtCells();
+const { scheduler, checkSources } = await rtCells();
 const T = await rtCells();
 const ss = await rtCells();
 const P = await rtCells();
@@ -48,8 +47,6 @@ export async function observeCompiled(p: RtProg & { checked?: Verdicts }, nFrame
   const fetchCap = fv !== undefined ? async () => ({ ok: true, status: 200, json: async () => fv(), text: async () => "", arrayBuffer: async () => new ArrayBuffer(0) })
     : p.fetchBody === undefined ? globalThis.fetch.bind(globalThis) : async () => new Response(p.fetchBody);
   m.define("ss_fetch", [], () => fetchCap);
-  m.define("ss_compile", [], () => ss.compiler(() => p.src));
-  m.define("ss_pool", [], () => pagePool());
   for (const [n, [ins, f]] of Object.entries(p.outside ?? {})) m.define(n, ins, f);
   const first = new Map<string, { obj: unknown; s: string; run: number }[]>();
   const recs = new Map<string, Rec>();

@@ -19,7 +19,6 @@ export type Shape =
 export type PointerLike = { readonly offsetX?: number; readonly clientX?: number; readonly offsetY?: number; readonly clientY?: number; readonly timeStamp?: number; readonly pointerId?: number; readonly buttons?: number };
 export type Ptr = { readonly x: number; readonly y: number; readonly t: number; readonly id: number; readonly buttons: number };
 export type Place = readonly [string, number] | null;
-export type Compiler = { for(caller: string, refs: { readonly [k: string]: unknown }): unknown };
 export type Data = null | undefined | boolean | number | string | bigint | symbol | readonly Data[] | { readonly [k: string]: Data };
 
 // the ownership built-ins, which the checker gives their meaning: at run time mut returns its argument; freeze (a deep
@@ -99,11 +98,6 @@ export const orderKeyed = () => <L,>(list: readonly L[], places: readonly Place[
 // The body of a cell the checker did not accept: it raises the checker's messages and runs nothing else.
 export const rejected = () => (name: string, why: readonly string[]): never => {
   throw new Error(`${name} does not check: ${why.join("; ")}`);
-};
-// compile for the calling cell, from the module's ss_compile (stdlib/runtime.ts compiler)
-export const compileFor = () => (c: Compiler | null | undefined, caller: string, refs: { readonly [k: string]: unknown }): unknown => {
-  if (c === null || c === undefined || typeof c.for !== "function") throw new Error(`${caller} takes compile, and this module defines no ss_compile = ss.compiler(...)`);
-  return c.for(caller, refs);
 };
 // the pool engine's copy of an instance (stdlib/engines.ts poolFor) takes its index and the number of copies in
 // place of these; everywhere else there is one copy

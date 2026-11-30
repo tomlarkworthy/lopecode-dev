@@ -5,8 +5,7 @@
 // elsewhere. Types are erased with ../browser/erase.ts. Names are unique across the files, and
 // imports between them are unaliased, so an import is dropped and the name is the cell. A declaration
 // that neither the `soundscript` object nor a test cell reaches is left out. Each module ends with the
-// test_* cells of runtime-tests.ojs or checker-tests.ojs. What WORKERS_ROOTS reach and neither module keeps is a
-// third module, the worker pool add-on, which a module imports only to run compile's islands on workers.
+// test_* cells of runtime-tests.ojs or checker-tests.ojs.
 // A SoundScript section (SS_FILES) is cells already: each of its cells is compiled by compileCellText, as the
 // notebook compiles a SoundScript cell, and kept whole, type declarations included, so the notebook can check
 // and edit it. The TypeScript files that re-export its types (BOOTSTRAP) give no cells.
@@ -38,11 +37,8 @@ const LITE = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const ENTRY = join(LITE, "soundscript/entry.ts");
 export const RUNTIME = RUNTIME_MODULE;
 export const CHECKER = "@tomlarkworthy/soundscript-checker";
-export const WORKERS = "@tomlarkworthy/soundscript-workers";
 // the declarations no page cell reaches, which bun tools import: a fourth module that only lite/rt.ts loads
 export const BUN = "@tomlarkworthy/soundscript-bun";
-// the add-on's roots: ss_pool = pagePool()
-const WORKERS_ROOTS = ["pagePool"];
 // the checker's cells the lint worker observes in its copy of the checker (core.ojs ss_lintPort), and an engine instance of it (lintAnswer), which no other cell takes
 const CHECKER_ROOTS = ["lintReply", "lintAnswer"];
 // stage 6: the runtime module's cells a page imports that no other cell takes (stdlib/engines.ts)
@@ -59,30 +55,28 @@ const VOUCHED_FILES = new Set([
   "stdlib/lint.ts", "core.ts", "toolchain/ss-toolchain.ts", "toolchain/tc-shell.ts", "intrinsics.ts", "parse.ts",
   "acorn/acorn-shell.ts", "facts.ts", "infer/rg-registry.ts", "jsx/lower.ts",
 ]);
-const RUNTIME_FILES = ["flags.ts", "../prelude.runtime.ts", "freeze.ts", "runtime.ss.ts", "events.ss.ts", "store.ss.ts", "render.ss.ts", "cross.ss.ts", "types.ss.ts", "shape.ss.ts", "checks.ss.ts", "boundary.ts", "jsx/h.ts", "jsx/render.ts", "browser/cells.ts", "pool.ss.ts", "browser/workers.ts", "engine-host.ts", "stdlib/engines.ts"];
+const RUNTIME_FILES = ["flags.ts", "../prelude.runtime.ts", "freeze.ts", "runtime.ss.ts", "events.ss.ts", "store.ss.ts", "render.ss.ts", "cross.ss.ts", "types.ss.ts", "shape.ss.ts", "checks.ss.ts", "boundary.ts", "jsx/h.ts", "jsx/render.ts", "browser/cells.ts", "engine-host.ts", "stdlib/engines.ts"];
 const SPLIT = "stdlib/runtime.ts";
 // SoundScript sections, in the order of their modules in the notebook, and the files bun reaches that link them
-// (types.ts imports types.ss.ts, subtype.ss.ts, walks.ss.ts, island.ss.ts and messages.ss.ts, shape-ss.ts shape.ss.ts, checks-ss.ts checks.ss.ts, runtime-ss.ts runtime.ss.ts, events.ss.ts, store.ss.ts, render.ss.ts and cross.ss.ts, acorn/index.ts the acorn sections, infer-ss.ts the sections of lite/infer, through link.ts)
+// (types.ts imports types.ss.ts, subtype.ss.ts, walks.ss.ts and messages.ss.ts, shape-ss.ts shape.ss.ts, checks-ss.ts checks.ss.ts, runtime-ss.ts runtime.ss.ts, events.ss.ts, store.ss.ts, render.ss.ts and cross.ss.ts, acorn/index.ts the acorn sections, infer-ss.ts the sections of lite/infer, through link.ts)
 const INFER = [...IX_FILES, ...OW_FILES, ...MD_FILES, ...RG_FILES, ...CP_FILES].map((f) => `infer/${f}`);
 const TOOLCHAIN = TC_FILES.map((f) => `toolchain/${f}`);
-export const SS_SOURCES = ["runtime.ss.ts", "events.ss.ts", "store.ss.ts", "render.ss.ts", "cross.ss.ts", "types.ss.ts", "shape.ss.ts", "checks.ss.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts", ...INFER, ...TOOLCHAIN, "stdlib/lint-face.ss.ts"];
-// the add-on's SoundScript sections (runtime-ss.ts links pool.ss.ts)
-const SS_ADDON_SOURCES = ["pool.ss.ts"];
-export const SS_FILES = new Set([...SS_SOURCES, ...SS_ADDON_SOURCES]);
+export const SS_SOURCES = ["runtime.ss.ts", "events.ss.ts", "store.ss.ts", "render.ss.ts", "cross.ss.ts", "types.ss.ts", "shape.ss.ts", "checks.ss.ts", "subtype.ss.ts", "walks.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts", ...INFER, ...TOOLCHAIN, "stdlib/lint-face.ss.ts"];
+export const SS_FILES = new Set(SS_SOURCES);
 // the module a section's cells go to when no cell of the other module reaches them (its type declarations)
-export const SS_HOME: Record<string, string> = { "runtime.ss.ts": RUNTIME, "events.ss.ts": RUNTIME, "store.ss.ts": RUNTIME, "render.ss.ts": RUNTIME, "cross.ss.ts": RUNTIME, "types.ss.ts": CHECKER, "shape.ss.ts": CHECKER, "checks.ss.ts": CHECKER, "subtype.ss.ts": CHECKER, "walks.ss.ts": CHECKER, "island.ss.ts": CHECKER, "messages.ss.ts": CHECKER, "acorn/acorn-types.ss.ts": CHECKER, "acorn/acorn-kids.ss.ts": CHECKER, "acorn/acorn.ss.ts": CHECKER, "acorn/syntax.ss.ts": CHECKER, "pool.ss.ts": WORKERS, "stdlib/lint-face.ss.ts": CHECKER, ...Object.fromEntries([...INFER, ...TOOLCHAIN].map((f) => [f, CHECKER])) };
+export const SS_HOME: Record<string, string> = { "runtime.ss.ts": RUNTIME, "events.ss.ts": RUNTIME, "store.ss.ts": RUNTIME, "render.ss.ts": RUNTIME, "cross.ss.ts": RUNTIME, "types.ss.ts": CHECKER, "shape.ss.ts": CHECKER, "checks.ss.ts": CHECKER, "subtype.ss.ts": CHECKER, "walks.ss.ts": CHECKER, "messages.ss.ts": CHECKER, "acorn/acorn-types.ss.ts": CHECKER, "acorn/acorn-kids.ss.ts": CHECKER, "acorn/acorn.ss.ts": CHECKER, "acorn/syntax.ss.ts": CHECKER, "stdlib/lint-face.ss.ts": CHECKER, ...Object.fromEntries([...INFER, ...TOOLCHAIN].map((f) => [f, CHECKER])) };
 // the sections whose cells a section takes, checked with it as in the notebook, where they are one module
 const SS_CHECKED_WITH: Record<string, string[]> = { "shape.ss.ts": ["types.ss.ts"], "checks.ss.ts": ["types.ss.ts"], "store.ss.ts": ["events.ss.ts"], "render.ss.ts": ["runtime.ss.ts"], "cross.ss.ts": ["runtime.ss.ts"], "subtype.ss.ts": ["types.ss.ts"], "walks.ss.ts": ["types.ss.ts", "subtype.ss.ts"], "acorn/acorn-kids.ss.ts": ["acorn/acorn-types.ss.ts"], "acorn/acorn.ss.ts": ["acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts"], "acorn/syntax.ss.ts": ["acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "messages.ss.ts"],
-  ...Object.fromEntries(INFER.map((f) => [f, ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts"]])),
+  ...Object.fromEntries(INFER.map((f) => [f, ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts"]])),
   // the tc cells take the acorn cells and md-facts, which is checked with the infer sections
-  ...Object.fromEntries(TOOLCHAIN.map((f) => [f, ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts", ...INFER]])) };
+  ...Object.fromEntries(TOOLCHAIN.map((f) => [f, ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts", ...INFER]])) };
 // sections checked as one module, once, each with the sections every one of them is checked with: a cell of one takes cells of the others
 const SS_GROUPS = [INFER, TOOLCHAIN];
 // a section whose cells take a cell of a TypeScript file of the module, checked with those files as its shell (S9.1)
 const SS_SHELL: Record<string, string[]> = { "stdlib/lint-face.ss.ts": ["stdlib/lint.ts"], "acorn/acorn.ss.ts": ["acorn/acorn-shell.ts"], "acorn/syntax.ss.ts": ["acorn/acorn-shell.ts"], ...Object.fromEntries(INFER.map((f) => [f, ["acorn/acorn-shell.ts"]])),
   ...Object.fromEntries(TOOLCHAIN.map((f) => [f, ["acorn/acorn-shell.ts", "toolchain/tc-shell.ts"]])) };
 export const BOOTSTRAP = ["stdlib/lint-face-ss.ts", "types.ts", "runtime-ss.ts", "shape-ss.ts", "checks-ss.ts", "acorn/index.ts", "infer-ss.ts", "toolchain/tc-index.ts"];
-const CHECKER_FILES = ["parse.ts", "intrinsics.ts", "subtype.ss.ts", "walks.ss.ts", "island.ss.ts", "island.ts", "facts.ts", "messages.ss.ts", "acorn/acorn-shell.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts", ...INFER, "infer/rg-registry.ts", "core.ts", "stdlib/lint.ts", "stdlib/lint-face.ss.ts", "stdlib/records.ts", "stdlib/lint-client.ts", "infer/cp-lezer.ts", "complete.ts", "jsx/lower.ts", "browser/erase.ts", "toolchain/ss-toolchain.ts", "toolchain/tc-shell.ts", ...TOOLCHAIN];
+const CHECKER_FILES = ["parse.ts", "intrinsics.ts", "subtype.ss.ts", "walks.ss.ts", "facts.ts", "messages.ss.ts", "acorn/acorn-shell.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts", ...INFER, "infer/rg-registry.ts", "core.ts", "stdlib/lint.ts", "stdlib/lint-face.ss.ts", "stdlib/records.ts", "stdlib/lint-client.ts", "infer/cp-lezer.ts", "complete.ts", "jsx/lower.ts", "browser/erase.ts", "toolchain/ss-toolchain.ts", "toolchain/tc-shell.ts", ...TOOLCHAIN];
 // the third-party imports, and the cells of the checker module that provide them
 const THIRD_PARTY: Record<string, { namespace?: string; names?: string[] }> = { acorn: { namespace: "acorn" }, "@sveltejs/acorn-typescript": { names: ["tsPlugin"] } };
 export const PARSER_FILE = "acorn-typescript.js.gz";
@@ -108,7 +102,7 @@ const PARSER_CELLS = [
 const GLOBALS = new Set(["MessageChannel", "globalThis", "structuredClone", "Event", "EventTarget", "Generators", "Response"]);
 // each section's heading and, per module it gives cells to, one sentence on what those cells do in the notebook
 // (keyed by source file; a file that gives a module cells and has no sentence for it stops the build)
-const SECTIONS: Record<string, { title: string; checkerTitle?: string; runtime?: string; checker?: string; workers?: string }> = {
+const SECTIONS: Record<string, { title: string; checkerTitle?: string; runtime?: string; checker?: string }> = {
   "../prelude.runtime.ts": { title: "State cells and actions", runtime: "Each state cell's handle and the record behind it, `action`, and the commit timer. It runs action bodies and does what the cells of the section \"Writes, reads and commits\" decide." },
   "engine-host.ts": { title: "Engines", runtime: "`engineOf` is an engine on the page: `instantiate` gives an instance of a module whose members are listened to with `on`, and each `Variable` input feeds the instance. `engineMain` is the instance side, which runs in a worker or on this thread." },
   "stdlib/engines.ts": { title: "The engine cells", runtime: "`hereEngine` and `workerEngine` are the engines a module imports. They wait for `engineServices`, which the notebook's tooling defines; `forwardEdit` sends an edit of a module to the engines that hold an instance of it." },
@@ -121,14 +115,12 @@ const SECTIONS: Record<string, { title: string; checkerTitle?: string; runtime?:
   "cross.ss.ts": { title: "What a crossing decides", runtime: "The decisions of `cross` and `checkShape` that need no read of the value: the message of a mismatch and how a long path is cut, a value's description from what was read of it, whether a primitive fits its shape, what to do with each declared property of a record, which shape an array element is checked against, and, once per union shape, the tag that picks a member, which members could take each kind of value, and which mismatch a union that no member took reports. These cells are SoundScript." },
   "types.ss.ts": { title: "Types", checker: "How the checker represents a type, and union, substitution, widening and display over those types. These cells are SoundScript." },
   "shape.ss.ts": { title: "Shapes of annotations", checker: "`shapeAt` turns a type into the shape the runtime checks a value from another language against, or says why the type cannot be checked there: a recursive alias is a ref, with its definition listed once, and a function, a promise, an index signature or a type nested too deep is refused. `boundaryShapeAt` also takes a function type as the whole annotation. These cells are SoundScript." },
-  "checks.ss.ts": { title: "Keys and stand-ins of a module check", checker: "The decisions of `check`, `checkCells` and `compiler`: the key a check is remembered by, which remembered results and island keys are kept (the 2, 16 or 64 used last), the stand-in of a cell that does not parse and its name, an island's key, and which cells refuse an island. These cells are SoundScript." },
+  "checks.ss.ts": { title: "Keys and stand-ins of a module check", checker: "The decisions of `check` and `checkCells`: the key a check is remembered by, which remembered results are kept, and the stand-in of a cell that does not parse and its name. These cells are SoundScript." },
   "boundary.ts": { title: "Values from other languages", checkerTitle: "Shapes for values from other languages", runtime: "`cross` and `checkShape` check a value from a cell in another language against a shape and return a deep-frozen copy; for a function, `cross` returns a function that checks and copies each call's result. They read the value, keep the walk's stack and the objects open and already copied, and freeze the copies; what they decide is in the section \"What a crossing decides\".", checker: "`boundaryShape` gives the checker the shape the section \"Shapes of annotations\" makes of a parameter's annotation, with the error as `{ error }`." },
   "jsx/h.ts": { title: "Elements", runtime: "`h` makes the element values that compiled JSX evaluates to." },
   "jsx/render.ts": { title: "Rendering", runtime: "`create` and `patch` turn element values into DOM nodes, and patch a node in place when its tag is unchanged. They describe the new element and the DOM children as data, and apply the operations that `propOps` and `childOps` return." },
   "browser/cells.ts": { title: "Events and listeners", runtime: "Events cells' handles and generators and the listeners `on` makes. It runs the generators and the actions, and does what the cells of the section \"Delivering events\" decide; `sweep` stops what no variable holds." },
-  "pool.ss.ts": { title: "What the pool does next", workers: "`poolStep` takes the pool's state and one event (a job run, a post made or failed, a worker's answer or error) and returns the next state and the effects to perform: post a job to a worker, resolve it or reject it. These cells are SoundScript." },
-  "browser/workers.ts": { title: "Worker pool", checkerTitle: "Running an island on the page", workers: "The pool of web workers that runs the islands `compile` makes. It holds the workers and the jobs' promises, and posts and settles as the cells of the section \"What the pool does next\" decide.", checker: "`runHere` runs an island on the page when no pool is given." },
-  "stdlib/runtime.ts": { title: "Running a compiled cell", checkerTitle: "Checking a module for the editor and compile", runtime: "What compiled state, events and listener cells call (`ref`, `events`, `listen`), with `viewRef` and `mount`.", checker: "`check` and `checkCells` check a module's cells and keep recent results; `compiler` checks and builds the island of a `compile(...)` call." },
+  "stdlib/runtime.ts": { title: "Running a compiled cell", checkerTitle: "Checking a module for the editor", runtime: "What compiled state, events and listener cells call (`ref`, `events`, `listen`), with `viewRef` and `mount`.", checker: "`check` and `checkCells` check a module's cells and keep recent results." },
   "parse.ts": { title: "Parser", checker: "Parses TypeScript and TSX with acorn and acorn-typescript, and keeps the comments." },
   "acorn/acorn-shell.ts": { title: "The parser for typed trees", checker: "`acornParse` parses with the parsers of the section \"Parser\" and rebuilds the tree as plain data: each node numbered in pre-order, a node that does not fit its row as `Other`, a syntax error as a value. `acornPartParse` keeps each cell's parse by its text (an LRU); `acornSplits` says whether a module's cells parse one by one as their joined text does, and `acornParseAt` gives one cell's tree moved to where the cell sits in the module. These are the cells of the typed trees that are not checked." },
   "acorn/acorn-types.ss.ts": { title: "Node types", checker: "The type of a parse, generated: one record per node type acorn and acorn-typescript can produce, `Other` for any other node, and `Parse`, the tree or acorn's error. These cells are SoundScript." },
@@ -144,8 +136,6 @@ const SECTIONS: Record<string, { title: string; checkerTitle?: string; runtime?:
   "infer/rg": { title: "Declarations over typed trees", checker: "The declarations the checker knows by name, read from the typed tree of the prelude, the capabilities, JSX, a module's foreign declarations and its own type declarations; the conversion of type syntax to the checker's types, the expansion of aliases and an interface's members, which the cells of the section \"Subtyping and unification\" take. `checkSources` builds its registry from these cells. These cells are SoundScript." },
   "infer/cp": { title: "Completion and cell facts over typed trees", checker: "What the editor offers at the cursor: the mode the text before it is in (a member, a name, a parameter list, a type, a JSX attribute or nothing), the copies of the cell checked with a placeholder there, and the options from the types those checks find; an annotation for a value from another language and the edit that adds a parameter. With them, what the compiler reads from each cell of a source over the typed tree: its parameters, whether it returns `state(...)`, whether it is a generator, its `compile(...)` calls, and the free references to a global. These cells are SoundScript." },
   "infer/ow": { title: "Ownership", checker: "The rules for `mut`, `freeze` and `borrow` over one checked cell, and the action bodies that use a value depending on state; the wording of that report is the cell `captureMessage`. These cells are SoundScript." },
-  "island.ss.ts": { title: "The cells an island runs", checker: "`islandWith` orders the cells a `compile(...)` call runs, everything upstream of its outputs and stopping at its inputs and refs, and lists what is wrong with the call. These cells are SoundScript." },
-  "island.ts": { title: "Islands", checker: "Reads a `compile(...)` call from a cell and gives it to `islandWith`." },
   "facts.ts": { title: "Cell facts", checker: "`cellsOf` and `factsOf` give what the compiler reads from a cell's function as the cells of the section \"Completion and cell facts over typed trees\" find it, and throw a parse error." },
   "messages.ss.ts": { title: "Reserved names and the action-capture message", checker: "Which names a cell may not use, and the wording of the message for an action that uses a value depending on state. These cells are SoundScript." },
   "stdlib/lint-face.ss.ts": { title: "The lint check on an engine", checker: "`lintAsk` and `lintStored` are what a page gives an instance of this module, and `lintAnswer` is what it gives back, typed: a value of `lintAnswerOf` or `lintStoredOf` is checked where it crosses. An answer is made only for a request asked under the epoch of the stored entries." },
@@ -373,7 +363,7 @@ const patternNames = (p: Node, out: string[]): void => {
 };
 export const entryKeys = (): string[] => exportedNames(ENTRY).filter((k) => k !== "default").sort();
 
-export type Generated = { runtime: string[]; checker: string[]; workers: string[]; bun: string[]; stats: Record<string, unknown> };
+export type Generated = { runtime: string[]; checker: string[]; bun: string[]; stats: Record<string, unknown> };
 
 // the files whose declarations become cells
 export const CELL_FILES = [...RUNTIME_FILES, SPLIT, ...CHECKER_FILES];
@@ -440,10 +430,8 @@ export function generate(compile: Compile, ssKeys: string[], K: Kit): Generated 
   const runtimeSide = (g: Group) => (RUNTIME_FILES.includes(g.file) || g.file === SPLIT) && !reaches(g);
   const inRuntime = closure([...rootsOf(ssKeys).filter(runtimeSide), ...rootsOf(tests[RUNTIME].inputs), ...rootsOf(RUNTIME_ROOTS)]);
   // a SoundScript section is kept whole: the notebook checks its cells against its type declarations
-  const kept = closure([...rootsOf(ssKeys), ...rootsOf(CHECKER_ROOTS), ...rootsOf(tests[CHECKER].inputs), ...inRuntime, ...groups.filter((g) => SS_FILES.has(g.file) && SS_HOME[g.file] !== WORKERS)]);
+  const kept = closure([...rootsOf(ssKeys), ...rootsOf(CHECKER_ROOTS), ...rootsOf(tests[CHECKER].inputs), ...inRuntime, ...groups.filter((g) => SS_FILES.has(g.file))]);
   for (const g of kept) g.module = inRuntime.has(g) || SS_HOME[g.file] === RUNTIME ? RUNTIME : CHECKER;
-  for (const g of closure([...rootsOf(WORKERS_ROOTS), ...groups.filter((g) => SS_HOME[g.file] === WORKERS)])) if (!kept.has(g)) { g.module = WORKERS; kept.add(g); }
-  for (const g of groups) if (SS_HOME[g.file] === WORKERS && g.module !== WORKERS) throw new Error(`${g.stmts[0].names[0]} of ${g.file} is taken by the ${g.module} module; the add-on's cells stay in the add-on`);
   const dropped = groups.filter((g) => !kept.has(g));
   for (const g of kept) if (g.module === RUNTIME) {
     if (CHECKER_FILES.includes(g.file)) throw new Error(`runtime cell ${g.stmts[0].names[0]} is declared in the checker's ${g.file}`);
@@ -451,8 +439,8 @@ export function generate(compile: Compile, ssKeys: string[], K: Kit): Generated 
   }
   for (const g of kept) if (g.module === RUNTIME) for (const d of g.deps) if (d.module !== RUNTIME) throw new Error(`runtime cell ${g.stmts[0].names[0]} takes checker cell ${d.stmts[0].names[0]}`);
   // names other cells take, plus every exported name
-  const cells = { [RUNTIME]: [] as string[], [CHECKER]: [] as string[], [WORKERS]: [] as string[], [BUN]: [] as string[] };
-  const lineKey = (m: string) => (m === RUNTIME ? "runtime" : m === CHECKER ? "checker" : "workers");
+  const cells = { [RUNTIME]: [] as string[], [CHECKER]: [] as string[], [BUN]: [] as string[] };
+  const lineKey = (m: string) => (m === RUNTIME ? "runtime" : "checker");
   const shapes = { single: 0, block: 0, ss: 0, groups: [] as string[][] };
   let lastFile = "";
   const emit = (g: Group, src: string) => {
@@ -496,7 +484,7 @@ export function generate(compile: Compile, ssKeys: string[], K: Kit): Generated 
     const key = SECTION_OF[g.file] ?? g.file;
     if (key !== lastFile) {
       lastFile = key;
-      for (const m of [RUNTIME, CHECKER, WORKERS]) {
+      for (const m of [RUNTIME, CHECKER]) {
         if (!groups.some((x) => (SECTION_OF[x.file] ?? x.file) === key && x.module === m && kept.has(x))) continue;
         const sec = SECTIONS[key], line = sec?.[lineKey(m)];
         if (!sec || !line) throw new Error(`SECTIONS has no ${lineKey(m)} sentence for ${key}, which gives that module cells`);
@@ -515,7 +503,7 @@ export function generate(compile: Compile, ssKeys: string[], K: Kit): Generated 
   // inputs that are neither cells nor the parser's: globals, listed
   const known = new Set([...owner.keys(), ...groups.map((g) => g.name).filter(Boolean), ...tests[RUNTIME].names, ...tests[CHECKER].names, "acorn", "tsPlugin", "parser_lib", "codemirror", "md", "FileAttachment", "soundscript", ...RUNTIME_INPUTS.keys()]);
   const strays = new Set<string>();
-  for (const m of [RUNTIME, CHECKER, WORKERS, BUN]) for (const src of cells[m]) for (const v of compile(src)) for (const i of v._inputs ?? []) if (!known.has(i)) strays.add(i);
+  for (const m of [RUNTIME, CHECKER, BUN]) for (const src of cells[m]) for (const v of compile(src)) for (const i of v._inputs ?? []) if (!known.has(i)) strays.add(i);
   const unexpected = [...strays].filter((n) => !GLOBALS.has(n));
   if (unexpected.length) throw new Error(`generated cells take ${unexpected.join(", ")}, which no cell defines and GLOBALS does not list`);
   // cross-module imports: the checker module takes runtime cells
@@ -544,34 +532,21 @@ export function generate(compile: Compile, ssKeys: string[], K: Kit): Generated 
     `md\`# SoundScript runtime\n\nWhat compiled SoundScript cells call: state cells, actions and the write queue, events and listeners, the JSX renderer, and the checks on values from cells in other languages. This module imports nothing. Examples are in \\\`@tomlarkworthy/soundscript-tutorial\\\`.\n\nThe build generates these cells from \\\`tools/lang-experiment/prelude.runtime.ts\\\` and the TypeScript sources in \\\`tools/lang-experiment/lite/\\\`, so an edit made here is lost at the next build.\``,
     ...cells[RUNTIME],
   ];
-  // the add-on takes the cells it needs from the other two modules; nothing takes a cell of it but the module that imports ss_pool
   const namesOf = (m: string) => new Set(cells[m].flatMap((src) => compile(src).map((v) => v._name).filter((n): n is string => !!n)));
   const checkerNames = namesOf(CHECKER);
-  const workersTakes = [...new Set(cells[WORKERS].flatMap((src) => compile(src).flatMap((v) => v._inputs ?? [])))].sort();
-  const workersNames = namesOf(WORKERS);
-  for (const m of [RUNTIME, CHECKER]) for (const src of cells[m]) for (const v of compile(src)) for (const i of v._inputs ?? []) if (workersNames.has(i)) throw new Error(`${m} cell ${v._name} takes the add-on's ${i}`);
-  // it hosts SoundScript cells, so it imports rejected as ss_rejected, as the checker module does
-  const hostsSs = stmts.some((s) => s.kind === "ss" && SS_HOME[s.file] === WORKERS);
-  const fromModule = (names: Set<string>, m: string) => { const xs = [...workersTakes.filter((n) => names.has(n)), ...(m === RUNTIME ? workersTakes.filter((i) => RUNTIME_INPUTS.has(i) && i !== INPUTS.rejected).map((i) => `${RUNTIME_INPUTS.get(i)} as ${i}`) : []), ...(m === RUNTIME && hostsSs ? [`rejected as ${INPUTS.rejected}`] : [])]; return xs.length ? [`import { ${xs.join(", ")} } from "${m}"`] : []; };
-  const workers = [
-    `md\`# SoundScript workers\n\nA worker pool for \\\`compile\\\`. A module whose cells take \\\`pool\\\` imports \\\`ss_pool\\\` from here; a notebook that does not import it starts no worker.\n\nThe build generates these cells from \\\`tools/lang-experiment/lite/browser/workers.ts\\\` and \\\`tools/lang-experiment/lite/pool.ss.ts\\\`, so an edit made here is lost at the next build.\``,
-    "ss_pool = pagePool()",
-    ...cells[WORKERS],
-    ...fromModule(runtimeNames, RUNTIME), ...fromModule(checkerNames, CHECKER),
-  ];
-  // the bun module takes what it needs from the other three; no page module takes from it
+  // the bun module takes what it needs from the other two; no page module takes from it
   const bunNames = namesOf(BUN);
-  for (const m of [RUNTIME, CHECKER, WORKERS]) for (const src of cells[m]) for (const v of compile(src)) for (const i of v._inputs ?? []) if (bunNames.has(i)) throw new Error(`${m} cell ${v._name} takes the bun module's ${i}`);
+  for (const m of [RUNTIME, CHECKER]) for (const src of cells[m]) for (const v of compile(src)) for (const i of v._inputs ?? []) if (bunNames.has(i)) throw new Error(`${m} cell ${v._name} takes the bun module's ${i}`);
   const bunTakes = [...new Set(cells[BUN].flatMap((src) => compile(src).flatMap((v) => v._inputs ?? [])))].filter((n) => !bunNames.has(n)).sort();
-  const homeOf = (n: string) => (runtimeNames.has(n) ? RUNTIME : checkerNames.has(n) ? CHECKER : workersNames.has(n) ? WORKERS : RUNTIME_INPUTS.has(n) ? RUNTIME : ["acorn", "tsPlugin", "codemirror"].includes(n) ? CHECKER : null);
+  const homeOf = (n: string) => (runtimeNames.has(n) ? RUNTIME : checkerNames.has(n) ? CHECKER : RUNTIME_INPUTS.has(n) ? RUNTIME : ["acorn", "tsPlugin", "codemirror"].includes(n) ? CHECKER : null);
   const unhomed = bunTakes.filter((n) => !homeOf(n) && !GLOBALS.has(n));
   if (unhomed.length) throw new Error(`the bun module takes ${unhomed.join(", ")}, which no module gives out`);
-  const bun = [RUNTIME, CHECKER, WORKERS].flatMap((m) => {
+  const bun = [RUNTIME, CHECKER].flatMap((m) => {
     const xs = bunTakes.filter((n) => homeOf(n) === m).map((n) => (RUNTIME_INPUTS.has(n) && !runtimeNames.has(n) ? `${RUNTIME_INPUTS.get(n)} as ${n}` : n));
     return xs.length ? [`import { ${xs.join(", ")} } from "${m}"`] : [];
   }).concat(cells[BUN]);
   return {
-    runtime, checker, workers, bun,
-    stats: { statements: stmts.length, dropped: dropped.flatMap((g) => g.stmts.flatMap((s) => s.names)), tests: { runtime: tests[RUNTIME].names, checker: tests[CHECKER].names }, singleCells: shapes.single, blockCells: shapes.block, soundScriptCells: shapes.ss, groups: shapes.groups, globals: [...strays].sort(), runtimeCells: runtime.length, checkerCells: checker.length, workersCells: workers.length, workersImports: workersTakes.filter((n) => runtimeNames.has(n) || checkerNames.has(n)), imported: takes.size },
+    runtime, checker, bun,
+    stats: { statements: stmts.length, dropped: dropped.flatMap((g) => g.stmts.flatMap((s) => s.names)), tests: { runtime: tests[RUNTIME].names, checker: tests[CHECKER].names }, singleCells: shapes.single, blockCells: shapes.block, soundScriptCells: shapes.ss, groups: shapes.groups, globals: [...strays].sort(), runtimeCells: runtime.length, checkerCells: checker.length, imported: takes.size },
   };
 }

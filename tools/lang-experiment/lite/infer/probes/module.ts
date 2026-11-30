@@ -1,5 +1,5 @@
 // Modules for the whole-module comparison (diff.ts --module) that reach core.ts's module rules the corpus meets fewer
-// than five times: foreign.d.ts, cells in other languages, compile options and boundaries, duplicates, the crash path.
+// than five times: foreign.d.ts, cells in other languages, duplicates, the crash path.
 import type { Sources } from "../../core.ts";
 
 const foreign = `/** pure */ declare const pureN: number;
@@ -47,31 +47,6 @@ export const t6 = (plain: <T>(x: T) => T) => 15;
 export const u1 = (plain: (x: number) => number) => state(plain);
 export const u2 = (u1: StateCell<(x: number) => number>) => 16;
 export const u3 = function* (plain: (x: number) => number) { yield plain; };`, outside } },
-  { key: "compile-options", src: { cells: `export const x = () => 1;
-export const y = (x: number) => x + 1;
-export const c1 = (compile) => compile({ inputs: ["x"], outputs: ["y"], options: { runtime: 1 } });
-export const c2 = (compile) => compile({ inputs: ["x"], outputs: ["y"], options: 5 });
-export const c3 = (compile) => compile({ inputs: ["x"], outputs: ["y"], options: { other: true } });
-export const c4 = (compile, pool) => compile({ inputs: ["x"], outputs: ["y"], options: { runtime: pool } });
-export const c7 = (compile) => compile({ inputs: ["x"], outputs: ["y"], options: { runtime: "w" } });
-export const c8 = (compile) => compile({ inputs: ["x"], outputs: ["y"], options: { runtime: [1] } });
-export const c9 = (compile) => compile({ inputs: ["x"], outputs: ["y"], options: { runtime: true, more: 1 } });
-export const c10 = (compile, now) => compile({ inputs: ["x"], outputs: ["y"], options: { runtime: now } });
-export const c5 = (compile) => compile({ inputs: ["x"], outputs: ["y"], options: "fast" });
-export const c6 = (compile) => compile({ inputs: ["x"], outputs: ["y"], options: [1] });`, tsx: true } },
-  { key: "compile-boundary", src: { cells: `export const f = () => (n: number) => n;
-export const p = async () => 1;
-export const m = () => mut([1]);
-export const sc = () => state(1);
-export const out1 = (f) => f;
-export const out2 = (p: number) => p;
-export const k1 = (compile) => compile({ inputs: ["f"], outputs: ["out1"] });
-export const k2 = (compile) => compile({ inputs: ["p"], outputs: ["out2"] });
-export const k3 = (compile) => compile({ refs: ["sc"], outputs: ["out2"] });
-export const k4 = (compile) => compile({ inputs: ["nope"], outputs: ["out1"] });
-export const k5 = (compile) => compile({ inputs: [x], outputs: ["out1"] });
-export const k6 = (compile) => compile({ outputs: ["out1", "f"], inputs: ["f"] });
-export const k7 = (compile) => compile({ outputs: ["m"] });`, tsx: true } },
   { key: "duplicates", src: { cells: `export const a = () => 1;
 export const a = () => 2;
 export const b = () => 3;

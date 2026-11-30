@@ -48,7 +48,7 @@ md`**S1.8** One \`const\` or \`let\` statement can declare several cells: \`cons
 // %%
 md`**S1.9** A cell that takes itself is \`[cycle]\`. A cell that takes a cell that takes it back, directly or through other cells, is also \`[cycle]\` ("dependency cycle a -> b -> a"). The checker rejects every cell on the cycle. Cells that read each other through imports between modules are \`[import-cycle]\` (S11.16).`
 // %%
-md`**S1.10** A top-level \`type\` or \`interface\` cannot have the name of a type of the checker. Such a declaration is \`[builtin-type-name]\`. The names are \`Array ReadonlyArray Record Js ValueOf String Number Boolean RegExp RegExpMatchArray Map Set Error Promise ArrayBuffer URL URLSearchParams Float32Array Float64Array Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Mut Borrowed State StateCell Action Events Listener Generator Iterable ArrayLike Clock Random Fetch FetchResponse Log Invalidation Compile Pool Cast Elem Child PointerData CommonProps ButtonProps InputProps CanvasProps IntrinsicElements Variable Engine Instance\`. The declaration is not loaded, and the cells of the module read the type of the checker with that name.
+md`**S1.10** A top-level \`type\` or \`interface\` cannot have the name of a type of the checker. Such a declaration is \`[builtin-type-name]\`. The names are \`Array ReadonlyArray Record Js ValueOf String Number Boolean RegExp RegExpMatchArray Map Set Error Promise ArrayBuffer URL URLSearchParams Float32Array Float64Array Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Mut Borrowed State StateCell Action Events Listener Generator Iterable ArrayLike Clock Random Fetch FetchResponse Log Invalidation Cast Elem Child PointerData CommonProps ButtonProps InputProps CanvasProps IntrinsicElements Variable Engine Instance\`. The declaration is not loaded, and the cells of the module read the type of the checker with that name.
 
 Since 2026-11-23, a type alias that is defined by itself is \`[type-cycle]\`, and is not loaded. An alias is defined by itself when no object, array, tuple or function type is between the alias and its own name. Names, unions, intersections, parentheses and generic aliases that return an argument do not count as between: \`type Key = Key\`, \`type A = B | number; type B = A\`. A use of such an alias adds no error of its own, so the program has one \`[type-cycle]\` for each alias (since 2026-11-23, a9; before that, each use was also \`[unknown-type]\`). \`type Tree = { readonly kids: readonly Tree[] }\` is accepted.`
 // %%
@@ -74,7 +74,7 @@ spec_rejects_1 = [
   { statement: "S1.9", rule: "cycle", source: "const a = (b: number) => b + 1;\nconst b = (a: number) => a + 1;" },
   { statement: "S1.10", rule: "builtin-type-name", source: "type Listener = { readonly n: number };" },
   { statement: "S1.10", rule: "builtin-type-name", source: "interface Array<T> { readonly length: number; push(x: T): number }" },
-  { statement: "S1.10", rule: "builtin-type-name", source: "type Pool = { readonly size: number };\nconst a = (pool: Pool) => pool.size;" },
+  { statement: "S1.10", rule: "builtin-type-name", source: "type Clock = { readonly size: number };\nconst a = (now: Clock) => now();" },
   { statement: "S1.10", rule: "type-cycle", source: "type Key = Key;" },
   { statement: "S1.10", rule: "type-cycle", source: "type A = B | number;\ntype B = A;" },
   { statement: "S1.10", rule: "type-cycle", source: "type Box<T> = T;\ntype K = Box<K>;" }
@@ -350,9 +350,9 @@ test_spec_S1_10 = {
   spec_is([...names].sort(), soundscript.builtinTypeNames());
   const bad = names.filter((n) => JSON.stringify(spec_rulesOf({ source: `type ${n} = { readonly n: number };` })) !== '["builtin-type-name"]');
   if (bad.length) throw new Error(`not rejected: ${bad.join(", ")}`);
-  // the cells read the built-in: a user Array without @mutates does not let push through, a user Pool does not retype the capability
+  // the cells read the built-in: a user Array without @mutates does not let push through, a user Clock does not retype the capability
   spec_is(spec_rulesOf({ source: "interface Array<T> { push(x: T): number }\nconst xs = () => [1];\nconst w = (xs) => xs.push(1);" }), ["builtin-type-name", "mutating-method"]);
-  spec_is(spec_rulesOf({ source: "type Pool = { readonly m: number };\nconst a = (pool: Pool) => pool.m;" }), ["builtin-type-name", "no-member"]);
+  spec_is(spec_rulesOf({ source: "type Clock = { readonly m: number };\nconst a = (now: Clock) => now.m;" }), ["builtin-type-name", "no-member"]);
   spec_is(spec_okCells("type ListenerOf = { readonly n: number };\nconst one = () => (l: ListenerOf): number => l.n;"), "one:ok");
   return `${spec_rejectsFor("S1.10")}; the list is the checker's, all ${names.length} names rejected; the cells read the built-in; another name is accepted`;
 }
@@ -397,7 +397,7 @@ An input annotated with the wrapped type, such as \`Promise<number>\`, is \`[inj
 
 The runtime awaits the value of a cell. Thus, since 2026-11-23 (a9), the value type has no \`Promise\` at any level, in each member of a union. \`Promise<Promise<number>>\` gives \`number\`. The same applies to a cell that is not async and returns \`Promise.resolve(5)\`, to a generator that yields a promise, and to a state cell that holds a promise. A promise inside a record or an array is not awaited and keeps its type. A \`State<T>\` or \`Events<T>\` input keeps the promise: \`read\` and the action of a listener get the promise itself.`
 // %%
-md`**S2.5** The capabilities are the inputs \`now: Clock\`, \`random: Random\`, \`fetch: Fetch\`, \`log: Log\`, \`invalidation: Invalidation\`, \`compile: Compile\` and \`pool: Pool\`. \`Clock\` and \`Random\` are \`() => number\`. Any other annotation on a capability, such as \`now: number\`, is \`[inject-type]\`. The value of \`pool\` is not part of the core. A module with a cell that takes \`pool\` imports \`ss_pool\` from the add-on \`@tomlarkworthy/soundscript-workers\`.`
+md`**S2.5** The capabilities are the inputs \`now: Clock\`, \`random: Random\`, \`fetch: Fetch\`, \`log: Log\` and \`invalidation: Invalidation\`. \`Clock\` and \`Random\` are \`() => number\`. Any other annotation on a capability, such as \`now: number\`, is \`[inject-type]\`.`
 // %%
 md`**S2.6** A body can name:
 
@@ -481,7 +481,7 @@ md`**S2.10** Reserved names. Each use in this statement is \`[reserved-name]\`.
 - Since 2026-11-23, a name that starts with \`ss_\` or \`$ss$\` is reserved in the same places. The compiler gives the runtime cells that a compiled cell takes the names \`ss_<name>\`. It adds calls of \`ss_closure\` and \`ss_methods\` with a list whose parameter is \`ss_i\`. It names a duplicate or a type \`$ss$…\`. A binding with such a name would replace these.
 - A cell cannot have the name \`Generators\` or \`invalidation\`. Compiled cells take these from the module. A parameter with the name \`invalidation\` is the capability (S2.5).
 - Since 2026-11-24, a cell cannot take the name of a prelude function or \`h\`. The list is \`tcPrelude\` of the toolchain: \`state\`, \`action\`, \`snapshot\`, \`equals\`, \`on\`, \`read\`, \`messageOf\`, \`memo\`, \`cast\` and \`h\`. A compiled cell that uses one of them binds it from the runtime module, and a cell with that name conflicts with the binding. The runtime module defines these names and is exempt. The checker identifies the runtime module by the identity of the module that it gets, not by the names of its cells. A parameter or a local with the name of a prelude function is \`[prelude-shadow]\` (S2.6). A parameter or a local named \`h\` is accepted in a cell with no JSX.
-- Since 2026-11-24 (t1), a cell cannot take the name of a capability or of a global that a compiled cell takes by name from outside the module. These are each capability (\`now\`, \`random\`, \`fetch\`, \`log\`, \`invalidation\`, \`compile\`, \`pool\`, the list \`tcCaps\` of the compiler), each global that the compiler passes as an input (\`structuredClone\`, \`URLSearchParams\`), and each global that the checker declares (\`Map\`, \`Set\`, \`URL\`, \`JSON\`, \`Math\`, \`Object\`, \`parseInt\` and the others of \`ALLOWED_GLOBALS\`). A compiled cell that reads such a name reads the capability or the global, not the cell. The module run as one script reads the cell. The two runners thus gave different values.
+- Since 2026-11-24 (t1), a cell cannot take the name of a capability or of a global that a compiled cell takes by name from outside the module. These are each capability (\`now\`, \`random\`, \`fetch\`, \`log\`, \`invalidation\`, the list \`tcCaps\` of the compiler), each global that the compiler passes as an input (\`structuredClone\`, \`URLSearchParams\`), and each global that the checker declares (\`Map\`, \`Set\`, \`URL\`, \`JSON\`, \`Math\`, \`Object\`, \`parseInt\` and the others of \`ALLOWED_GLOBALS\`). A compiled cell that reads such a name reads the capability or the global, not the cell. The module run as one script reads the cell. The two runners thus gave different values.
 - A cell name that contains \`$\` is reserved. The runners give the handle of a state cell the name \`x$ref\`.
 - In a cell that has JSX, a binding with the name \`h\` is reserved: a local, a parameter, a function name or a \`catch\` parameter, in any pattern. Each element is a call \`h(...)\`, which would call the binding.
 - Since 2026-11-23 (a9), a cell whose text contains \`/*ss\` or \`/*{lang:"ss"}*/\` is reserved, in a string, a comment or a type. The compiler marks the text that it adds with these characters. In a string, write the text in two parts: \`"/" + "*ss"\`.
@@ -688,7 +688,7 @@ test_spec_S2_4 = {
 // %%
 test_spec_S2_5 = {
   await spec_shown;
-  spec_is(spec_okCells("const a = (now: Clock, random: Random, fetch: Fetch, log: Log, invalidation: Invalidation) => now() + random();\nconst b = (now, random, fetch, log, invalidation, compile, pool) => now() + random();"), "a:ok,b:ok");
+  spec_is(spec_okCells("const a = (now: Clock, random: Random, fetch: Fetch, log: Log, invalidation: Invalidation) => now() + random();\nconst b = (now, random, fetch, log, invalidation) => now() + random();"), "a:ok,b:ok");
   return `${spec_rejectsFor("S2.5")}; every capability is accepted, annotated or not`;
 }
 // %%
@@ -1405,8 +1405,7 @@ test_spec_S4_6_holes8 = {
   // holes8 (2026-11-22): a function the cell keeps that captures a promise is [mut-capture], and (x1, 2026-11-24) a
   // promise given the type unknown is [forgets]; a rejection reason is deep-frozen,
   // one reason for every reader; a native Map from structuredClone is published as a frozen copy; a match array's
-  // groups and indices are frozen; an action's arguments are frozen all or none; an island on the page takes and
-  // gives structured clones, as a worker does
+  // groups and indices are frozen; an action's arguments are frozen all or none
   const V = await spec_load("const k = () => { const p = Promise.resolve([1]); return () => p; };\nconst k2 = () => { const p: unknown = Promise.resolve([1]); return () => p; };\nconst n = () => ({ m: structuredClone(new Map([[\"k\", 1]])) });\nconst g = () => ({ m: /(?<g>a)/d.exec(\"ab\") });\nconst s = () => state(0);\nconst add = (s: State<number>) => action((a: number[], b: Iterable<number>) => { s.set(a.length); });", {});
   const tries = (fs) => fs.map((f) => { try { f(); return "no throw"; } catch (x) { return x instanceof TypeError ? "TypeError" : String(x); } });
   let got;
@@ -1422,10 +1421,8 @@ test_spec_S4_6_holes8 = {
     try { add(xs, [1].values()); } catch {}
     got = [...k, e1 === e2, ...tries([() => { e1.message = "y"; }, () => n.m.set("j", 2)]), Object.isFrozen(g.m.groups), Object.isFrozen(g.m.indices), Object.isFrozen(xs)];
   } finally { V.dispose(); }
-  const c = soundscript.compiler(() => soundscript.joinCells(["const x = () => [1];", "const y = (x: number[]) => x;", "const go = (compile: Compile) => compile({ inputs: [\"x\"], refs: [], outputs: [\"y\"] });"]));
-  const ys = [0], out = await c.for("go", {})({ inputs: ["x"], refs: [], outputs: ["y"] })({ x: ys });
-  spec_is([...got, out.y === ys, Object.isFrozen(ys), Object.isFrozen(out.y)], ["[mut-capture]", "[forgets]", true, "TypeError", "TypeError", true, true, false, false, false, true]);
-  return "a captured promise is [mut-capture], and one typed unknown is [forgets]; a rejection reason is frozen and the same for two readers; a structuredClone Map, a match array's groups and indices are frozen; an action that throws on an argument freezes none; an island on the page clones in and out";
+  spec_is(got, ["[mut-capture]", "[forgets]", true, "TypeError", "TypeError", true, true, false]);
+  return "a captured promise is [mut-capture], and one typed unknown is [forgets]; a rejection reason is frozen and the same for two readers; a structuredClone Map, a match array's groups and indices are frozen; an action that throws on an argument freezes none";
 }
 // %%
 test_spec_S4_7 = spec_shown && (spec_rejectsFor("S4.7"))
@@ -2475,7 +2472,7 @@ md`**S8.5** A state cell keeps its value only through the last value of its vari
 // %%
 md`**S8.6** A listener in the broken part ends when the edit is applied. Nothing is delivered to it after that. When the part is repaired, the listener attaches again, one time.`
 // %%
-md`**S8.7** \`compile\` does not run an island that holds a cell that is not ok. An island of ok cells runs when another cell of the module does not parse.`
+md`**S8.7** Removed on 2026-11-30, with \`compile\`.`
 // %%
 md`**S8.8** An edit checks a cell again only when the key of the cell changed. Each cell has a key: its text, the settings of the check, and what it reads of each name that it holds. Examples are the type of a cell that it takes, the text of each type declaration that it reaches, and whether a name is a cell in another language (S11.10). For each imported cell, the key also holds its module, its name, its type and the declarations that the type names (S11.12, S11.13). A cell whose key is the key of its last check keeps the result of that check. The notebook keeps the result on the compiled definition of the cell; the editor keeps the result of an edit that it has not stored, and drops that result when it stores the edit. The result is the same as a check of the whole module. \`test_spec_S8_8\` compares the two after each step. The whole module is checked again on the first check after the notebook loads, for a completion, and when a cell holds a form that the check of one cell does not cover, such as \`Promise\` with no type argument. A cell whose compiled definition is frozen, or is shared with another cell, is checked again on each check.`
 // %%
@@ -2684,18 +2681,6 @@ test_spec_S8_8_import = {
     ["another type", spec_imp(spec_xdata.replace("(): Row[]", "(): Row[] | null"), "@me/data", "rows"), false], ["a declaration's text", spec_imp(spec_xdata.replace("{ v: number }", "{v: number}"), "@me/data", "rows"), false]];
   const out = cases.map(([what, x, same]) => { const k = keyOf(x.imp); if ((k[0] === base[0]) !== same || k[1] !== base[1] || k[0] === undefined) throw new Error(`${what}: the key of total is ${k[0] === base[0] ? "the same" : "new"}, of other ${k[1] === base[1] ? "the same" : "new"}`); return `${what}: ${same ? "kept" : "new"}`; });
   return `total's key, other's kept throughout: ${out.join("; ")}`;
-}
-// %%
-test_spec_S8_7 = {
-  await spec_shown;
-  const texts = ["const x = () => 1;", "const y = (x: number) => x + 1;", "const bad = (x: number) => x +;", "const z = (bad: number) => bad;", "const go = (compile: Compile) => compile({ inputs: [\"x\"], refs: [], outputs: [\"y\"] });"];
-  const c = soundscript.compiler(() => soundscript.joinCells(texts));
-  const r = await c.for("go", {})({ inputs: ["x"], refs: [], outputs: ["y"] })({ x: 41 });
-  spec_is(r.y, 42);
-  let refused = "";
-  try { c.for("go", {})({ inputs: ["bad"], refs: [], outputs: ["z"] }); } catch (e) { refused = e.message; }
-  if (!/not ok by the checker/.test(refused)) throw new Error(`gave ${JSON.stringify(refused)}`);
-  return `the island x, y runs (y is 42) beside an unparsable cell; ${refused}`;
 }
 // %%
 md`## 9. Foreign values and the shell
@@ -3589,9 +3574,7 @@ md`- A type declared two times. The first is used. The second is a module-level 
 // %%
 md`- A top-level \`declare const\` is \`[module-level]\` today (S1.4). It is not decided if an ambient declaration is correct in a module of cells.`
 // %%
-md`- A cell in another language read by an island of \`compile(...)\`. Today it is rejected: the name of such a cell, for example \`k\`, as an island input is \`[compile-island]\` with the message "no cell k".`
-// %%
-md`- \`compile(...)\` and \`pool\` outside S2.5 and S8.7. The checker has three rules for them that no statement gives: \`[compile-island]\` (an island that is not a set of ok, synchronous cells), \`[compile-options]\` (options other than \`{ runtime?: Pool }\`) and \`[compile-boundary]\` (an island input that cannot be sent to a worker, such as a function).`
+md`- Engines: \`hereEngine\`, \`workerEngine\`, \`poolEngine\`, \`Variable\`, \`Engine\` and \`Instance\`. No statement gives them yet. The checker has seven rules for them: \`[engine-move]\`, \`[engine-module]\`, \`[engine-inject]\`, \`[engine-member]\`, \`[engine-generator]\`, \`[engine-state]\` and \`[compile-boundary]\` (an input that cannot be sent to a worker, such as a function).`
 // %%
 md`- A dependency cycle that goes through a cell in another language. The checker gets only the names of those cells, not their inputs, so it cannot see such a cycle.`
 // %%

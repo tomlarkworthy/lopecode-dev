@@ -1,5 +1,5 @@
 // Unit tests for lite/stdlib/runtime.ts and prelude.runtime.ts: events and listeners (exactly once),
-// action atomicity, flush atomicity, run-count and island-cache bounds. Run: bun lite/stdlib/runtime.test.ts
+// action atomicity, flush atomicity and run-count bounds. Run: bun lite/stdlib/runtime.test.ts
 // the Runtime's frames; g6 runs them by hand
 import { cells as rtCells } from "../rt.ts";
 let raf = (f: () => void) => void setTimeout(f, 1);
@@ -242,13 +242,6 @@ await run("r_action_stack", async () => {
   for (const v of p.vars.values()) { ss.release(v._value); v.delete(); }
   p.runtime.dispose();
 });
-{
-  // (e) a state cell holding an action given to a compile island
-  const src = AREF.replace(/const view[\s\S]*$/, "") + "\nexport const label = (current: Action<[]>) => 1;\nexport const viaInput = (compile: Compile) => compile({ inputs: [\"current\"], refs: [], outputs: [\"label\"] });\nexport const viaRef = (compile: Compile) => compile({ inputs: [], refs: [\"current\"], outputs: [\"label\"] });\n";
-  const r = checkSources({ cells: src, tsx: true });
-  report("e compile with a state cell holding an action", r.cells.filter((c) => c.name.startsWith("via")).map((c) => `${c.name} ${c.status} ${c.errors.map((e) => `[${e.rule}] ${e.msg}`).join("; ")}`));
-}
-
 const val = (h: any) => h.value;
 const told = (h: EventTarget) => { const n = { count: 0 }; h.addEventListener("input", () => n.count++); return n; };
 
@@ -272,40 +265,6 @@ await run("c2_flush_is_all_or_nothing", async () => {
   P.action(() => { c.update((v: number) => v + 1); c.update((v: number) => v * 10); })();
   const woke = await Promise.race([pending, tick(200).then(() => "timeout")]);
   ok("c2_later_flush_chains_and_wakes", woke === 20 && val(c) === 20, `woke ${woke} c ${val(c)}`);
-});
-
-await run("c3_island_cache_bounded", async () => {
-  let i = 0;
-  const c = ss.compiler(() => `const x = () => 1;\nexport const y = (x: number) => x + ${i};\nexport const go = (compile: Compile) => compile({ inputs: ["x"], refs: [], outputs: ["y"] });\n`);
-  const jobs: any[] = [];
-  const pool = { size: 1, run: async (job: any) => { jobs.push(job); return job; } };
-  const spec = { inputs: ["x"], refs: [], outputs: ["y"], options: { runtime: pool } } as any;
-  for (i = 0; i < 200; i++) await c.for("go", {})(spec)({ x: 1 });
-  ok("c3_island_cache_size_bounded", c.islands() <= 64, `size ${c.islands()}`);
-  const jsOf = new Map<string, string>();
-  for (const j of jobs) { if (jsOf.has(j.key) && jsOf.get(j.key) !== j.js) { jsOf.set(j.key, "CONFLICT"); break; } jsOf.set(j.key, j.js); }
-  ok("c3_keys_never_reused_for_other_text", ![...jsOf.values()].includes("CONFLICT") && jsOf.size === 200, `distinct ${jsOf.size}`);
-  i = 0;
-  const again: any = await c.for("go", {})(spec)({ x: 1 });
-  ok("c3_evicted_island_gets_fresh_key", again.js === "const y = (x) => x + 0;" && !jsOf.has(again.key), `key ${again.key}`);
-  const here: any = await c.for("go", {})({ inputs: ["x"], refs: [], outputs: ["y"] } as any)({ x: 41 });
-  ok("c3_evicted_island_runs_correctly", here.y === 41, JSON.stringify(here));
-  for (i = 199; i >= 190; i--) await c.for("go", {})(spec)({ x: 1 });
-  const keyOf = (n: number) => jobs.filter((j) => j.js === `const y = (x) => x + ${n};`).map((j) => j.key);
-  ok("c3_recent_island_keeps_key", new Set(keyOf(199)).size === 1, JSON.stringify(keyOf(199)));
-});
-
-
-await run("c4_island_results_frozen", async () => {
-  const c = ss.compiler(() => `const x = () => 1;\nexport const y = (x: number) => [x, 2];\nexport const m = (x: number) => new Map([["k", x]]);\nexport const go = (compile: Compile) => compile({ inputs: ["x"], refs: [], outputs: ["y", "m"] });\n`);
-  const refuses = (f: () => unknown) => { try { f(); return false; } catch (e) { return e instanceof TypeError; } };
-  const here: any = await c.for("go", {})({ inputs: ["x"], refs: [], outputs: ["y", "m"] } as any)({ x: 1 });
-  ok("c4_here_array_refuses_write", refuses(() => here.y.push(3)) && here.y.length === 2, JSON.stringify(here.y));
-  ok("c4_here_map_refuses_write", refuses(() => here.m.set("k", 9)) && here.m.get("k") === 1, String(here.m.get("k")));
-  const pool = { size: 1, run: async () => ({ y: [1, 2], m: new Map([["k", 1]]) }) };
-  const there: any = await c.for("go", {})({ inputs: ["x"], refs: [], outputs: ["y", "m"], options: { runtime: pool } } as any)({ x: 1 });
-  ok("c4_pool_array_refuses_write", refuses(() => there.y.push(3)) && there.y.length === 2, JSON.stringify(there.y));
-  ok("c4_pool_map_refuses_write", refuses(() => there.m.set("k", 9)) && there.m.get("k") === 1, String(there.m.get("k")));
 });
 
 // flush groups: each top-level action call applies or is dropped on its own, in call order
