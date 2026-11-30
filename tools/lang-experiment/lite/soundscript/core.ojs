@@ -625,6 +625,7 @@ ss_engineServices = {
       // the modules a page module imports, off its module variables (no parse of its text at an instance's start)
       importsOf: (n) => { const m = out().moduleNamed(n); return m ? [...m._scope.values()].filter((v) => v._type === 1 && String(v._name).startsWith("module ")).map((v) => v._name.slice(7)) : null; },
       // stage 8: a module made after load has no saved text; the exporter's serialisation of the live module is one
+      gone: (n) => !out().moduleNamed(n),
       textOf: async (n) => { const c = bytes(n); if (c) return text(c); try { return (await exportModuleJS(n)).source; } catch { return null; } } },
   });
   ss_runtimeModule.redefine("engineServices", [], () => services);
@@ -2196,6 +2197,8 @@ test_ss_engine_recheck = {
     if (ss_language.countsOf(M).readers.checked !== k0.checked + 1) throw new Error(`readers: ${JSON.stringify(ss_language.countsOf(M).readers)}`);
     return "a module that instantiates m is compiled again when m's record changes: a JavaScript cell of m vouched for outside apply (the lifecycle), and an edit of m through apply in its own step";
   } finally {
+    // the modules that instantiate NAME first (their instances end), then NAME leaves the page
+    for (const v of [...runtime._variables]) if (made.includes(v._module) && v._module !== made[0]) { soundscript.release(v._value); v.delete(); }
     runtime.mains.delete(NAME);
     const all = new Set(made);
     for (const v of [...runtime._variables]) if (all.has(v._module)) { soundscript.release(v._value); v.delete(); }

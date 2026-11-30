@@ -306,6 +306,8 @@ export type PageHooks = {
   // stage 8: the text of a module the sources do not have (a module the page made after load): the exporter's
   // serialisation of the live module (core.ojs: exportModuleJS), or null
   textOf?: (module: string) => Promise<string | null>;
+  // a module that was on the page and is not now (its instances end, nothing is reported); absent: no module is
+  gone?: (module: string) => boolean;
 };
 // store: the edits kept for an instance that starts later (stdlib/engines.ts gives every engine the one editLog).
 // The engine starts nothing until its first message (an instance's start): then it reads sources (a function is
@@ -314,7 +316,7 @@ export type PageHooks = {
 export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promise<EngineSources>), P: PageHooks, store: EditStore = new Map(), onBoot: () => void = () => {}, given: Readonly<Record<string, unknown>> = {}) {
   let seq = 0, oseq = 0, ready = false;
   const subs = new Map<number, { value: (v: unknown) => void; error: (e: string) => void }>(), waiting = new Map<number, (m: Msg) => void>(), disposed = new Set<number>(), onDisposed = new Map<number, () => void>();
-  const stats = { instances: 0, started: 0, disposed: 0, values: 0, feeds: 0, skipped: 0, errors: 0 };
+  const stats = { instances: 0, started: 0, disposed: 0, values: 0, feeds: 0, skipped: 0, errors: 0, gone: 0 };
   const tkey = transportKey();
   let T: ReturnType<typeof transport> | null = null, src: EngineSources | null = null, booted = false, closed = false;
   const got = (m: Msg) => {
@@ -339,7 +341,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promi
     while (todo.length) {
       const n = todo.pop()!;
       if (n === src!.capsModule || out.includes(n)) continue;
-      if (!texts.has(n)) throw new Error(`the page has no module ${n}`);
+      if (!texts.has(n)) throw Object.assign(new Error(`the page has no module ${n}`), { missing: n });
       out.push(n);
       todo.push(...importsOfModule(n));
     }
@@ -416,7 +418,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promi
     // observed again after that starts a new one (instantiate is a description), which has state of its own
     let id = ++seq, running = false, runs = 0, bridges: any[] = [];
     const key = `${module}#${id}`; // the members' handles are this Instance's, whichever instance runs it
-    const live = new Set<number>();
+    const live = new Set<number>(), closers = new Set<() => void>();
     const startUp = () => {
       if (running) return;
       running = true;
@@ -431,7 +433,13 @@ export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promi
         try {
           const closure = closureOf(module);
           T!.post({ t: "start", id: sid, module, closure, modules: unsent(closure), defs: keptOf(closure), inject: Object.keys(inputs).map((cell) => ({ cell, state: states.has(cell) })) });
-        } catch (e) { running = false; for (const b of bridges) b.delete(); bridges = []; throw e; }
+        } catch (e) {
+          running = false; for (const b of bridges) b.delete(); bridges = [];
+          // a module that left the page (P.gone): the instance ends, its members are done, and nothing is reported
+          const n = (e as any)?.missing;
+          if (typeof n === "string" && P.gone?.(n)) { stats.gone++; for (const c of [...closers]) c(); return; }
+          throw e;
+        }
       });
       // each input: a named page variable that observes the cell and feeds its values (public Module API only). Its
       // name starts "dynamic ", which the exporter leaves out. It feeds a value only when it is not the value fed
@@ -490,7 +498,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promi
           q.length = 0;
           if (live.size === 0) end();
         };
-        return {
+        const self = {
           next() {
             if (done) return Promise.resolve({ value: undefined, done: true });
             observe();
@@ -499,7 +507,11 @@ export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promi
           },
           return() { pause(); done = true; wake?.({ value: undefined, done: true }); wake = null; return Promise.resolve({ value: undefined, done: true }); },
           pause, observe,
+          // the instance's module left the page: this member ends
+          close() { if (oid !== null) { subs.delete(oid); live.delete(oid); oid = null; } done = true; q.length = 0; wake?.({ value: undefined, done: true }); wake = null; },
         };
+        closers.add(() => self.close());
+        return self;
       };
       if (raw) { makers.set(cell, make); continue; }
       let it: any = null;

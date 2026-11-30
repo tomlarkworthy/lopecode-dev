@@ -151,7 +151,7 @@ const ACORN_TEXT = readFileSync(Bun.resolveSync("acorn", import.meta.dir).replac
 // inspector does), and an engine of the kind given
 // built (stage 6): the engines are the built runtime module's cells (REF.rtm), given these services; noObserve: the
 // listener cell showLint is not observed until observeAll
-type PageOpts = { pool?: number; importsOf?: (module: string) => readonly string[] | null; onCellsOf?: (module: string, callers: readonly (string | null)[]) => void; textOf?: (module: string) => Promise<string | null>; texts?: Record<string, string>; extra?: [string, string][]; contents?: [string, any][]; built?: { flags: Readonly<Record<string, string>>; noObserve?: boolean; keepLog?: boolean } };
+type PageOpts = { gone?: (module: string) => boolean; pool?: number; importsOf?: (module: string) => readonly string[] | null; onCellsOf?: (module: string, callers: readonly (string | null)[]) => void; textOf?: (module: string) => Promise<string | null>; texts?: Record<string, string>; extra?: [string, string][]; contents?: [string, any][]; built?: { flags: Readonly<Record<string, string>>; noObserve?: boolean; keepLog?: boolean } };
 async function pageOf(kind: EngineKind, pageSrc: Mod, opts: PageOpts = {}) {
   await load(); // makes the runtime module's text for this key
   const L = await load();
@@ -174,6 +174,7 @@ async function pageOf(kind: EngineKind, pageSrc: Mod, opts: PageOpts = {}) {
     importsOf: opts.importsOf,
     changed: () => tick(),
     textOf: opts.textOf,
+    gone: opts.gone,
   };
   // the runtime module's two engine cells, as the page imports them (a plain import of a SoundScript cell)
   const engines: Record<EngineKind, any> = opts.built ? await (async () => {
@@ -1246,6 +1247,18 @@ for (const kind of ["here", "worker"] as EngineKind[]) test(`${kind}: an edit wi
   p.E.forward("@me/imp", [...imps, { module: "@me/imp", name: "other", inputs: [], definition: "() => 2" }]);
   await p.until(() => p.last<any[]>("othersSeen").length >= 2);
   expect({ others: p.last("othersSeen"), reads: p.last("readsSeen") }).toEqual({ others: [1, 2], reads: [[1]] });
+});
+
+// an instance whose module left the page before its start ends: its member is done and nothing is reported (the
+// page's gone); the control, with no gone, reports "the page has no module" (the late control above)
+for (const kind of ["here", "worker"] as EngineKind[]) test(`${kind}: an instance whose module left the page ends with no page error`, async () => {
+  const err = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const p = await open(kind, PAGE_LATE[kind], { textOf: () => Promise.resolve(null), gone: (n) => n === "@me/late" });
+    // the start's error, when there is one, is reported in the same step that counts gone
+    await p.until(() => p.E.stats.gone >= 1);
+    expect({ gone: p.E.stats.gone, outs: p.last("outs"), errors: err.mock.calls.map((c) => c.map(String).join(" ")).filter((l) => l.includes("@me/late")) }).toEqual({ gone: 1, outs: [], errors: [] });
+  } finally { err.mockRestore(); }
 });
 
 // stage 9: an SsSet member arrives on the page as a frozen SsSet (the Map test's twin)
