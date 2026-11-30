@@ -9,6 +9,7 @@ import { join } from "node:path";
 import * as acorn from "acorn";
 import { cells, load, cacheKey } from "./rt.ts";
 import { engineOf, importsOf, type EngineKind, type EditDef } from "./engine-host.ts";
+import { poolFor, pools, liveEngines } from "./stdlib/engines.ts";
 import { importNotebookModule } from "../../notebook-import.ts";
 const C = await cells();
 // bun has no animation frames: a frame is the next microtask (only the page's pulls use it; no test waits on one)
@@ -150,7 +151,7 @@ const ACORN_TEXT = readFileSync(Bun.resolveSync("acorn", import.meta.dir).replac
 // inspector does), and an engine of the kind given
 // built (stage 6): the engines are the built runtime module's cells (REF.rtm), given these services; noObserve: the
 // listener cell showLint is not observed until observeAll
-type PageOpts = { importsOf?: (module: string) => readonly string[] | null; onCellsOf?: (module: string, callers: readonly (string | null)[]) => void; textOf?: (module: string) => Promise<string | null>; texts?: Record<string, string>; extra?: [string, string][]; contents?: [string, any][]; built?: { flags: Readonly<Record<string, string>>; noObserve?: boolean; keepLog?: boolean } };
+type PageOpts = { pool?: number; importsOf?: (module: string) => readonly string[] | null; onCellsOf?: (module: string, callers: readonly (string | null)[]) => void; textOf?: (module: string) => Promise<string | null>; texts?: Record<string, string>; extra?: [string, string][]; contents?: [string, any][]; built?: { flags: Readonly<Record<string, string>>; noObserve?: boolean; keepLog?: boolean } };
 async function pageOf(kind: EngineKind, pageSrc: Mod, opts: PageOpts = {}) {
   await load(); // makes the runtime module's text for this key
   const L = await load();
@@ -186,7 +187,10 @@ async function pageOf(kind: EngineKind, pageSrc: Mod, opts: PageOpts = {}) {
     const of = (x: unknown) => new Proxy({}, { get: (_t, k) => { if (k === "fromBuilt") return true; const e = [...live].find((y) => y.engine === x); return e ? e[k] : k === "close" ? () => {} : k === "engine" ? x : undefined; } });
     return { here: of(await REF.rtm.value("hereEngine")), worker: of(await REF.rtm.value("workerEngine")) };
   })() : { here: engineOf("here", sources, hooks), worker: engineOf("worker", sources, hooks) };
-  const E = engines[kind];
+  // the pool engine (stdlib/engines.ts poolFor) of opts.pool copies, on the same services
+  const pool: any = opts.pool ? await poolFor({ sources: async () => ({ ...sources, flagsModule: RTM }), hooks } as any, opts.pool) : null;
+  if (pool) pm.define(C.importName(RTM, "poolEngine"), [], () => pool);
+  const E = pool ?? engines[kind];
   const vars = new Map<string, any>();
   const obs = (name: string) => ({ fulfilled: (v: unknown) => { (values.get(name) ?? values.set(name, []).get(name)!).push(v); tick(); }, rejected: (e: unknown) => { (values.get(name) ?? values.set(name, []).get(name)!).push({ error: String(e) }); tick(); } });
   for (const k of ["here", "worker"] as EngineKind[]) pm.define(C.importName(RTM, `${k}Engine`), [], () => engines[k].engine);
@@ -218,7 +222,7 @@ async function pageOf(kind: EngineKind, pageSrc: Mod, opts: PageOpts = {}) {
   // a page variable given in JavaScript, for a value no checked cell can make
   const raw = (name: string, fn: () => unknown) => { vars.get(name).define(name, [], fn); };
   const del = (name: string) => { const v = vars.get(name); vars.delete(name); v.delete(); release(last(name)); };
-  const dispose = () => { engines.here.close(); engines.worker.close(); L.dispose(); };
+  const dispose = () => { engines.here.close(); engines.worker.close(); if (pool) pools.get(pool)?.close(); L.dispose(); };
   const observeAll = () => pm.variable(obs("showLint")).define(null, ["showLint"], (x: unknown) => x);
   return { E, engines, pm, rt, L, values, until, tick, last, edit, raw, del, dispose, observeAll, parsed };
 }
@@ -1228,6 +1232,22 @@ for (const kind of ["here", "worker"] as EngineKind[]) test(`${kind}: stage 8: a
   } finally { err.mockRestore(); }
 }, 120000);
 
+// an edit that names again an import the instance has (an edit's imports of runtime cells, as the page forwards
+// them) keeps that import: its readers do not compute again (engine-host defineIn)
+const IMP = checkModule("@me/imp", `const base = (): StateCell<number> => state(1);
+const reads = (base: number): readonly number[] => [base];
+const other = (): number => 1;`);
+const PAGE_IMP = both((k) => checkModule(`@me/imp-${k}`, `const lint = (${k}Engine) => ${k}Engine.instantiate("@me/imp");${listOf("readsSeen", "addReads", "(readonly number[])", "reads")}${listOf("othersSeen", "addOther", "number", "other")}`, [], [...ENGINES, { name: "@me/imp", mod: IMP.rec }]));
+for (const kind of ["here", "worker"] as EngineKind[]) test(`${kind}: an edit with an import the instance already has does not compute that import's readers again`, async () => {
+  const p = await open(kind, PAGE_IMP[kind], { texts: { "@me/imp": moduleText(IMP) } });
+  await p.until(() => (p.last<any[]>("readsSeen") ?? []).length >= 1 && (p.last<any[]>("othersSeen") ?? []).length >= 1);
+  const imps = [...new Set(IMP.vars.flatMap((v: any) => v.inputs))].filter((i: any) => RUNTIME_OF.has(i)).map((i: any) => ({ module: "@me/imp", import: { local: i, from: RTM, remote: RUNTIME_OF.get(i)! } }));
+  expect(imps.length).toBeGreaterThan(0);
+  p.E.forward("@me/imp", [...imps, { module: "@me/imp", name: "other", inputs: [], definition: "() => 2" }]);
+  await p.until(() => p.last<any[]>("othersSeen").length >= 2);
+  expect({ others: p.last("othersSeen"), reads: p.last("readsSeen") }).toEqual({ others: [1, 2], reads: [[1]] });
+});
+
 // stage 9: an SsSet member arrives on the page as a frozen SsSet (the Map test's twin)
 const SETS = checkModule("@me/sets", `const mk = (): Set<number> => new Set([1, 2]);`);
 const PAGE_SETS = both((k) => checkModule(`@me/sets-${k}`, `const lint = (${k}Engine) => ${k}Engine.instantiate("@me/sets");${listOf("sets", "addSet", "Set<number>", "mk")}`, [], [...ENGINES, { name: "@me/sets", mod: SETS.rec }]));
@@ -1458,4 +1478,157 @@ test("engine-lint-2b: ss_memoStore refuses exports made under another stamp, and
   expect([s2.faceOf(CK), s2.held(CK, "F2"), s2.held(CK, "F1")]).toEqual(["F2", next, same]);
   m.dispose();
   m2.dispose();
+});
+
+// the pool engine (stdlib/engines.ts poolFor): n copies of a module, each on its own Worker, each told its index
+// (poolIndex, poolSize: cells of the runtime module the engine gives each copy). The band module computes the rows
+// y with y % poolSize === poolIndex; each part says the number of copies, so the page knows when an image is whole
+const POOL_TYPES = `type View = { readonly cx: number; readonly cy: number; readonly span: number };
+type Job = { readonly width: number; readonly height: number; readonly maxIter: number; readonly view: View; readonly key: string };
+type Part = { readonly key: string; readonly size: number; readonly index: number; readonly rows: readonly (readonly [number, Uint8ClampedArray])[] };`;
+const BAND_SRC = `${POOL_TYPES}
+const job = (): Job => ({ width: 0, height: 0, maxIter: 0, view: { cx: 0, cy: 0, span: 1 }, key: "" });
+const rowOf = () => (job: Job, y: number): Uint8ClampedArray => new Uint8ClampedArray(job.width * 4).fill(y);
+const band = (job: Job, rowOf: (job: Job, y: number) => Uint8ClampedArray, poolIndex: number, poolSize: number): Part => ({
+  key: job.key, size: poolSize, index: poolIndex,
+  rows: Array.from({ length: Math.max(0, Math.ceil((job.height - poolIndex) / poolSize)) }, (_, k): readonly [number, Uint8ClampedArray] => [poolIndex + k * poolSize, rowOf(job, poolIndex + k * poolSize)]),
+});`;
+const NUM_T = C.checkSources({ cells: "const f = (): number => 1;", tsx: true }).exports.types.get("f").t;
+const BAND = checkModule("@me/band", BAND_SRC, [], ["poolIndex", "poolSize"].map((n) => ({ name: n, imp: C.importOf(RTM, n, "ok", NUM_T, new Map()) })));
+// its text imports poolIndex and poolSize from the runtime module, as a module's plain import of a cell does
+const BAND_TEXT = (() => {
+  const t = moduleText(BAND), at = t.lastIndexOf("  return main;");
+  const lines = [...(t.includes(`module ${RTM}`) ? [] : [loader(RTM)]), ...["poolIndex", "poolSize"].flatMap((n) => [imp(n, RTM, n), imp(C.importName(RTM, n), RTM, n)])];
+  return t.slice(0, at) + lines.join("\n") + "\n" + t.slice(at);
+})();
+const POOL_PAGE_SRC = `const width = (): number => 4;
+const height = (): number => 10;
+const maxIter = (): number => 50;
+const view = (): View => ({ cx: -0.75, cy: 0, span: 3.5 });
+const job = (width: number, height: number, maxIter: number, view: View): Job => ({ width, height, maxIter, view, key: \`\${width} \${height} \${maxIter} \${view.cx} \${view.cy} \${view.span}\` });
+const bands = (poolEngine, job: Variable<Job>) => poolEngine.instantiate("@me/band", { job });
+const got = (): StateCell<Map<number, Part>> => state<Map<number, Part>>(new Map());
+const takePart = (got: State<Map<number, Part>>) => action((p: Part) => got.update((m) => new Map([...m, [p.index, p]])));
+const showBands = (bands, takePart: Action<[Part]>) => on(bands.band, takePart);
+const image = (got: Map<number, Part>, job: Job): Uint8ClampedArray | null => {
+  const parts = [...got.values()].filter((p) => p.key === job.key);
+  if (parts.length === 0 || parts.length < (parts[0]?.size ?? 1)) return null;
+  const out = new Uint8ClampedArray(job.width * job.height * 4);
+  for (const p of parts) for (const [y, r] of p.rows) out.set(r, y * job.width * 4);
+  return out;
+};
+const arrivals = (): StateCell<readonly (readonly [number, string])[]> => state<readonly (readonly [number, string])[]>([]);
+const addArrival = (arrivals: State<readonly (readonly [number, string])[]>) => action((p: Part) => arrivals.update((l) => [...l, [p.index, p.key]]));
+const showArrivals = (bands, addArrival: Action<[Part]>) => on(bands.band, addArrival);`;
+const POOL_HAND = checkModule("@me/pool-hand", POOL_PAGE_SRC.replace("const height = (): number => 10;", "const height = (): number => 12;").split("\n").filter((l) => !l.startsWith("const show")).join("\n"), [], [...ENGINES, { name: "poolEngine", imp: C.importOf(RTM, "poolEngine", "ok", ENGINE_T, new Map()) }, { name: "@me/band", mod: null as any }].slice(0, -1).concat([{ name: "@me/band", mod: (mods.get("@me/band") as any).rec }]));
+const POOL_PAGE = checkModule("@me/pool-page", POOL_PAGE_SRC, [], [...ENGINES, { name: "poolEngine", imp: C.importOf(RTM, "poolEngine", "ok", ENGINE_T, new Map()) }, { name: "@me/band", mod: BAND.rec }]);
+// a whole image of height h, width 4: each row's bytes are its row number
+// event-loop turns until f holds (no timer): a close runs in the delivery step after a listener goes
+const turns = async (f: () => boolean) => { for (let i = 0; i < 10000 && !f(); i++) await new Promise((r) => setImmediate(r)); };
+const wholeOf = (h: number) => { const o = new Uint8ClampedArray(4 * h * 4); for (let y = 0; y < h; y++) o.fill(y, y * 16, (y + 1) * 16); return o; };
+const keyOf = (h: number) => `4 ${h} 50 -0.75 0 3.5`;
+
+describe("pool engine", () => {
+  const openPool = (n: number) => open("worker", POOL_PAGE, { pool: n, extra: [["@me/band", BAND_TEXT]] });
+  test("each copy gives its rows, told its index and the number of copies; the image is whole when every copy's part is in", async () => {
+    const p = await openPool(3);
+    await p.until(() => p.last("image") != null);
+    expect([...p.last<Uint8ClampedArray>("image")]).toEqual([...wholeOf(10)]);
+    const parts = [...p.last<Map<number, any>>("got").values()].filter((x) => x.key === keyOf(10)).sort((a, b) => a.index - b.index);
+    expect(parts.map((x) => [x.index, x.size, x.rows.map((r: any) => r[0])])).toEqual([[0, 3, [0, 3, 6, 9]], [1, 3, [1, 4, 7]], [2, 3, [2, 5, 8]]]);
+    // three copies, each running the instance: statsOf and probe give one answer per copy
+    const pe = pools.get(p.E)!;
+    expect((await pe.statsOf(p.last("bands"))).length).toBe(3);
+    expect((await pe.probe(p.last("bands"), ["poolIndex", "poolSize"], RTM)).map((o: any) => [o.poolIndex?.value, o.poolSize?.value])).toEqual([[0, 3], [1, 3], [2, 3]]);
+  }, 60000);
+
+  test("one copy's values arrive in the order it gives them; an edit of the job reaches every copy", async () => {
+    const p = await openPool(2);
+    await p.until(() => p.last("image") != null);
+    for (const h of [11, 12, 13]) p.edit(`const height = (): number => ${h};`);
+    await p.until(() => p.last<Uint8ClampedArray | null>("image")?.length === 4 * 13 * 4);
+    expect([...p.last<Uint8ClampedArray>("image")]).toEqual([...wholeOf(13)]);
+    // per copy: its keys in the order the page fed them (a copy may skip a job the page replaced before it ran)
+    const order = [10, 11, 12, 13].map(keyOf);
+    for (const k of [0, 1]) {
+      const seen = p.last<readonly (readonly [number, string])[]>("arrivals").filter(([i]) => i === k).map(([, key]) => order.indexOf(key));
+      expect(seen.at(-1)).toBe(3);
+      expect(seen).toEqual([...seen].sort((a, b) => a - b));
+    }
+  }, 60000);
+
+  // Workers do not accumulate: edits keep the copies; no observed member closes them (their Workers end); a listener
+  // again makes new ones; a replaced pool engine closes its copies and instantiates no more
+  test("the copies are closed when no member is observed and when the engine is replaced; edits keep them", async () => {
+    const base = liveEngines.size;
+    const p = await openPool(3);
+    await p.until(() => p.last("image") != null);
+    expect(liveEngines.size - base).toBe(3);
+    for (const h of [11, 12, 13]) p.edit(`const height = (): number => ${h};`);
+    await p.until(() => p.last<Uint8ClampedArray | null>("image")?.length === 4 * 13 * 4);
+    expect(liveEngines.size - base).toBe(3);
+    const pe = pools.get(p.E)!;
+    p.del("showBands");
+    p.del("showArrivals");
+    await turns(() => pe.instances() === 0);
+    expect([pe.instances(), liveEngines.size - base]).toEqual([0, 0]);
+    p.edit(`const showBands = (bands, takePart: Action<[Part]>) => on(bands.band, takePart);`);
+    p.edit(`const height = (): number => 14;`);
+    await p.until(() => p.last<Uint8ClampedArray | null>("image")?.length === 4 * 14 * 4);
+    expect([pe.instances(), liveEngines.size - base]).toEqual([1, 3]);
+    expect([...p.last<Uint8ClampedArray>("image")]).toEqual([...wholeOf(14)]);
+    pe.close();
+    expect([pe.instances(), liveEngines.size - base]).toEqual([0, 0]);
+    expect(() => p.E.instantiate("@me/band", {})).toThrow("replaced");
+  }, 60000);
+
+  // the page's cells alone (no listener, so no copy runs): parts given to takePart in an order the copies can give
+  // them, each copy's in the order it computed them. Copy 1 is late: its part of height 10 comes after copy 0's of 12
+  test("a copy still on an old job: its late part holds the old key, the image waits for its part of the current job", async () => {
+    const p = await open("worker", POOL_HAND, {});
+    const part = (h: number, index: number, fill?: number) => ({ key: keyOf(h), size: 2, index, rows: Array.from({ length: h }, (_, y) => y).filter((y) => y % 2 === index).map((y) => [y, new Uint8ClampedArray(16).fill(fill ?? y)]) });
+    const take = (x: unknown) => p.last<(x: unknown) => void>("takePart")(x);
+    await p.until(() => p.values.has("image"));
+    take(part(12, 0));
+    take(part(10, 1, 99));
+    await p.until(() => p.last<Map<number, any>>("got").get(1)?.key === keyOf(10));
+    expect(p.last("image")).toBe(null);
+    take(part(12, 1));
+    await p.until(() => p.last("image") != null);
+    expect([...p.last<Uint8ClampedArray>("image")]).toEqual([...wholeOf(12)]);
+    // a copy's part of the current job given again replaces its own entry: two parts of copy 0 are not a picture
+    take(part(10, 0));
+    take(part(10, 0));
+    await p.until(() => p.last<Map<number, any>>("got").get(0)?.key === keyOf(10) && p.last("image") === null);
+    expect([...p.last<Map<number, any>>("got").values()].map((x) => [x.index, x.key])).toEqual([[0, keyOf(10)], [1, keyOf(12)]]);
+  }, 60000);
+});
+
+// L3, run only with SS_POOL_MEASURE=1: the tutorial's Mandelbrot (07-band.tsx, 640x420, 600 iterations) on the pool
+// engine, the time from a page edit of the view to the whole image, median of 7 after one warm-up
+const BAND_REAL = checkModule("@me/band-real", readFileSync(join(import.meta.dir, "notebook/examples/07-band.tsx"), "utf8"), [], ["poolIndex", "poolSize"].map((n) => ({ name: n, imp: C.importOf(RTM, n, "ok", NUM_T, new Map()) })));
+const BAND_REAL_TEXT = (() => {
+  const t = moduleText(BAND_REAL), at = t.lastIndexOf("  return main;");
+  const lines = [...(t.includes(`module ${RTM}`) ? [] : [loader(RTM)]), ...["poolIndex", "poolSize"].flatMap((n) => [imp(n, RTM, n), imp(C.importName(RTM, n), RTM, n)])];
+  return t.slice(0, at) + lines.join("\n") + "\n" + t.slice(at);
+})();
+const REAL_PAGE_SRC = (cx: string) => POOL_PAGE_SRC.replace("(): number => 4;", "(): number => 640;").replace("(): number => 10;", "(): number => 420;").replace("(): number => 50;", "(): number => 600;")
+  .replace("cx: -0.75,", `cx: ${cx},`).replace('"@me/band"', '"@me/band-real"');
+const REAL_PAGE = checkModule("@me/pool-real", REAL_PAGE_SRC("-0.75"), [], [...ENGINES, { name: "poolEngine", imp: C.importOf(RTM, "poolEngine", "ok", ENGINE_T, new Map()) }, { name: "@me/band-real", mod: BAND_REAL.rec }]);
+describe.if(process.env.SS_POOL_MEASURE === "1")("pool engine: Mandelbrot timing", () => {
+  for (const n of [1, Math.max(1, Math.min(8, (navigator.hardwareConcurrency ?? 2) - 1))]) test(`${n} copies`, async () => {
+    const p = await open("worker", REAL_PAGE, { pool: n, extra: [["@me/band-real", BAND_REAL_TEXT]] });
+    await p.until(() => p.last("image") != null);
+    const ts: number[] = [];
+    for (let k = 1; k <= 8; k++) {
+      const cx = `${-0.75 + k * 1e-12}`;
+      const before = p.last("image"), t0 = performance.now();
+      p.edit(`const view = (): View => ({ cx: ${cx}, cy: 0, span: 3.5 });`);
+      // the image of this job: a new value, made after every copy's part of the new key came in
+      await p.until(() => p.last<any>("job")?.view.cx === Number(cx) && p.last("image") != null && p.last("image") !== before && [...p.last<Map<number, any>>("got").values()].filter((x) => x.key === p.last<any>("job").key).length >= n);
+      if (k > 1) ts.push(performance.now() - t0);
+    }
+    const med = [...ts].sort((a, b) => a - b)[3];
+    console.log(`pool engine, ${n} copies: median ${med.toFixed(1)} ms of 7 [${ts.map((t) => t.toFixed(0)).join(" ")}]`);
+  }, 120000);
 });

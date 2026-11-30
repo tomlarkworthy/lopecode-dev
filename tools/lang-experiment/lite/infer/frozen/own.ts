@@ -283,6 +283,9 @@ export function ownership(cellFn: Node, ch: Checker): Rule[] {
   const typedSafeB = (b: Binding): boolean => {
     if (b.cellParam) return true;
     const d = b.node && parent.get(b.node);
+    // DELIBERATE CHANGE (2026-11-30, pool L2): a plain parameter of a function given to action(...), never assigned:
+    // the body cannot write it, and no caller can (each call deep-freezes its arguments, S4.6)
+    if (b.kind === "param" && !b.assigned && !isNamed(b.t, "Mut") && !!d && ch.actionBodies.has(d) && d.params.includes(b.node)) return true;
     return b.kind === "const" && !isNamed(b.t, "Mut") && !!d && d.type === "VariableDeclarator" && !!d.init && fresh(d.init);
   };
   const typedSafe = (e: Node): boolean => {

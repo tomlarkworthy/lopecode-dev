@@ -88,7 +88,7 @@ export const rgRegistry = (L: RgCells = rgRecord, strictIndex = true): RgRegistr
 // the type names the registry knows before a module's own declarations, sorted (registry.ts's until 2026-11-22)
 // stage 6 (engines): the import of an engine cell of the runtime module (stdlib/engines.ts hereEngine, workerEngine),
 // a JavaScript cell the checker gives the type Engine (the tooling's ss_outside gives it to a reader of that import)
-export const ENGINE_CELLS = ["hereEngine", "workerEngine"];
+export const ENGINE_CELLS = ["hereEngine", "workerEngine", "poolEngine"];
 export const engineImport = (cell: string): ImportedCell => {
   const t = checkSources({ cells: "const f = () => (e: Engine): Engine => e;", tsx: true }).exports!.types.get("f")!.t as any;
   return importOf(tcPRELUDE_HOME, cell, "ok", t.ret, new Map());

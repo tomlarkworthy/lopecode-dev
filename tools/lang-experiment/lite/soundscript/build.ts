@@ -55,6 +55,10 @@ const SECTIONS = [
   { name: "@tomlarkworthy/soundscript-reducer", ojs: "sections/reducer.ojs" },
   { name: "@tomlarkworthy/soundscript-model", ojs: "sections/model.ojs" },
   { name: "@tomlarkworthy/soundscript-mandelbrot", ojs: "sections/workers.ojs" },
+  // section 7 on poolEngine, beside the compile/pool one until that is deleted; the band module it instantiates comes
+  // first: the section is checked against its record
+  { name: "@tomlarkworthy/soundscript-mandelbrot-band", ojs: "sections/mandelbrot-band.ojs" },
+  { name: "@tomlarkworthy/soundscript-mandelbrot-pool", ojs: "sections/workers-pool.ojs" },
   { name: "@tomlarkworthy/soundscript-breakout", ojs: "sections/breakout.ojs" },
   { name: "@tomlarkworthy/soundscript-polyglot", ojs: "sections/polyglot.ojs" },
 ];
@@ -306,6 +310,24 @@ function buildLintPage() {
   return buildModule(LINT_PAGE, "(lint page)", [], ["//ss: ./.scratch/lint-page/lint-page.tsx", `import { workerEngine } from "${RUNTIME}"`],
     [{ name: "workerEngine", imp: C1.engineImport("workerEngine") }, { name: CHECKER, mod: rec }] as any);
 }
+// the band module takes the runtime module's poolIndex and poolSize; the pool Mandelbrot section takes poolEngine and
+// the band module's record, made from its built text as the lint page's is from the checker's
+const BAND = "@tomlarkworthy/soundscript-mandelbrot-band";
+function sectionOutside(name: string): { name: string }[] {
+  if (name === BAND) { const num = checkSources({ cells: "const f = (): number => 1;", tsx: true }).exports!.types.get("f")!.t; return ["poolIndex", "poolSize"].map((n) => ({ name: n, imp: C1.importOf(RUNTIME, n, "ok", num, new Map()) })); }
+  if (name !== "@tomlarkworthy/soundscript-mandelbrot-pool") return [];
+  const dir = join(HERE, ".scratch/band");
+  mkdirSync(dir, { recursive: true });
+  const band = sections.find((s) => s.html.includes(`id="${BAND}"`));
+  for (const [m, text] of [[BAND, band && blockContent(band.html, BAND)], [RUNTIME, blockContent(runtimeMod.html, RUNTIME)]] as const) {
+    if (!text) throw new Error(`the Mandelbrot section: no module ${m}`);
+    writeFileSync(join(dir, `${m.split("/")[1]}.js`), text);
+  }
+  // the face is checked with the runtime cells band takes (poolIndex, poolSize) given, else band is not ok in the record
+  const face = `${readFileSync(join(EXAMPLES, "07-band.tsx"), "utf8")}\n\nconst poolIndex = (): number => 0;\n\nconst poolSize = (): number => 1;`;
+  const rec = recordsOf(C1, dir, { [BAND]: face }).recordOf(BAND);
+  return [{ name: "poolEngine", imp: C1.engineImport("poolEngine") }, { name: BAND, mod: rec }] as any;
+}
 let core, tutorial, rawCells, spec, sections: ReturnType<typeof buildModule>[] = [], runtimeMod, checkerMod, workersMod, generated;
 // the keys of ss: what entry.ts exports
 const ssKeys = entryKeys();
@@ -344,7 +366,8 @@ try {
     });
     tutorial = buildModule(TUTORIAL, "tutorial.ojs", files);
     workersMod = buildModule(WORKERS, "(generated workers)", [], generated.workers);
-    sections = SECTIONS.map((x) => buildModule(x.name, x.ojs, []));
+    sections = [];
+    for (const x of SECTIONS) sections.push(buildModule(x.name, x.ojs, [], undefined, sectionOutside(x.name)));
   }
   if (withSpec) spec = buildModule(SPEC, "spec.ojs", []);
 } finally {

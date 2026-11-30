@@ -105,3 +105,7 @@ export const compileFor = () => (c: Compiler | null | undefined, caller: string,
   if (c === null || c === undefined || typeof c.for !== "function") throw new Error(`${caller} takes compile, and this module defines no ss_compile = ss.compiler(...)`);
   return c.for(caller, refs);
 };
+// the pool engine's copy of an instance (stdlib/engines.ts poolFor) takes its index and the number of copies in
+// place of these; everywhere else there is one copy
+export const poolIndex = (): number => 0;
+export const poolSize = (): number => 1;

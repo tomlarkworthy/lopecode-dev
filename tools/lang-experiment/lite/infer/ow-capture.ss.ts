@@ -282,6 +282,11 @@ export const owTypedIn = (owTyKids, OW_UNFREEZABLE) => {
 export const owTypedSafeB = (owFresh, isNamed) => (O: OwCtx, b: IxBinding): boolean => {
   if (b.cellParam) return true;
   const d = O.T.parent.get(b.nid);
+  // a plain parameter of a function given to action(...), never assigned: the body cannot write it (it is not Mut),
+  // and no caller can (each call deep-freezes its arguments, S4.6: a typed array is copied, and one already frozen
+  // was given under a type with no Mut). A typed-array kind the language types and freezeAt does not copy (DataView)
+  // would make this unsound
+  if (b.kind === "param" && !b.assigned && !isNamed(b.t, "Mut") && d !== undefined && (d.type === "ArrowFunctionExpression" || d.type === "FunctionExpression") && O.F.actionBodies.has(d.nid) && d.params.some((p) => p.nid === b.nid)) return true;
   return b.kind === "const" && !isNamed(b.t, "Mut") && d !== undefined && d.type === "VariableDeclarator" && d.init !== null && owFresh(O, d.init);
 };
 // an expression that holds no typed array a name in this cell can still write: a fresh copy, a safe binding, a

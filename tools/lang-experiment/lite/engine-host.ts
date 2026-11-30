@@ -36,6 +36,8 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
   const blobUrl = (s: string) => URL.createObjectURL(new Blob([s], { type: "text/javascript" }));
   const g = globalThis as any;
   let flags: Readonly<Record<string, string>> = Object.freeze({}), flagsModule = "";
+  // pool: cells of the runtime module this engine's instances take in place of the module's own (poolIndex, poolSize)
+  let given: Readonly<Record<string, unknown>> = Object.freeze({});
   let R: any = null, capsName = "", Generators: any = null, names: { state: string; ref: string } = { state: "", ref: "" };
   const urls = new Map<string, string>(), loaded = new Map<string, Promise<any>>();
   const instances = new Map<number, any>();
@@ -76,7 +78,7 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
       inst.mods.set(name, x);
       try { x.redefine(`module ${capsName}`, [], () => inst.capsMod); } catch {}
       for (const n of importsOfText.get(name) ?? []) if (n !== capsName) try { x.redefine(`module ${n}`, [], () => modOf(inst, n)); } catch {}
-      if (name === flagsModule) x.redefine("measureFlags", [], () => flags);
+      if (name === flagsModule) { x.redefine("measureFlags", [], () => flags); for (const [k, v] of Object.entries(given)) x.redefine(k, [], () => v); }
     }
     return inst.mods.get(name);
   };
@@ -98,7 +100,7 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
       if (!m) continue;
       const name = d.import ? d.import.local : d.name;
       if (injected(inst, d.module, name)) continue;
-      if (d.module === flagsModule && name === "measureFlags") continue; // the page's record stays
+      if (d.module === flagsModule && (name === "measureFlags" || Object.hasOwn(given, name))) continue; // the page's record and the pool's cells stay
       if (d.delete) { try { m.redefine(name, [], () => {}).delete(); } catch {} continue; }
       if (d.import) {
         const from = d.import.from === capsName ? inst.capsMod : inst.mods.get(d.import.from);
@@ -120,6 +122,7 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
     names = m.names;
     flags = Object.freeze({ ...(m.flags ?? {}) });
     flagsModule = m.flagsModule ?? "";
+    given = Object.freeze({ ...(m.given ?? {}) });
     // a module's attachments are read through window.lopecode.contentSync, as on the page; in a worker, from those sent
     const contents = new Map(m.contents ?? []);
     if (contents.size && !g.window?.lopecode) g.window = { ...(g.window ?? {}), lopecode: { contentSync: (id: string) => contents.get(id) ?? { status: 404 } } };
@@ -304,7 +307,8 @@ export type PageHooks = {
 // store: the edits kept for an instance that starts later (stdlib/engines.ts gives every engine the one editLog).
 // The engine starts nothing until its first message (an instance's start): then it reads sources (a function is
 // called then), makes its Worker or channel, and calls onBoot; until it is ready every message waits (outbox)
-export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promise<EngineSources>), P: PageHooks, store: EditStore = new Map(), onBoot: () => void = () => {}) {
+// given: runtime-module cells its instances take in place of their own (stdlib/engines.ts poolFor: poolIndex, poolSize)
+export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promise<EngineSources>), P: PageHooks, store: EditStore = new Map(), onBoot: () => void = () => {}, given: Readonly<Record<string, unknown>> = {}) {
   let seq = 0, oseq = 0, ready = false;
   const subs = new Map<number, { value: (v: unknown) => void; error: (e: string) => void }>(), waiting = new Map<number, (m: Msg) => void>(), disposed = new Set<number>(), onDisposed = new Map<number, () => void>();
   const stats = { instances: 0, started: 0, disposed: 0, values: 0, feeds: 0, skipped: 0, errors: 0 };
@@ -369,7 +373,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promi
       src = s;
       texts = new Map(s.modules);
       T = transport(kind, (m) => { got(m); P.changed?.(); }, tkey);
-      T!.post({ t: "init", runtime: s.runtime, capsModule: s.capsModule, names: s.names, contents: s.contents, flags: s.flags, flagsModule: s.flagsModule });
+      T!.post({ t: "init", runtime: s.runtime, capsModule: s.capsModule, names: s.names, contents: s.contents, flags: s.flags, flagsModule: s.flagsModule, given });
       onBoot();
       for (const f of waitBoot.splice(0)) f();
     }).catch((e) => { booted = false; console.error("engine: the sources could not be read:", e); }).finally(release);
@@ -397,11 +401,14 @@ export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promi
   // instantiate is a description (Tom 2026-11-29): it has no effect; the instance starts at the first pull of one of
   // its members, which is when a listener attaches to it
   // each fed value reaches the instance in order (stage 9: no one-value edge; the lint client sends one request at a time)
-  const instantiate = (module: string, inputs: Record<string, unknown> = {}) => {
+  // raw (stdlib/engines.ts poolFor): the cells and state cells given, and each member's iterator maker returned in
+  // place of members, which the pool merges over its copies
+  const instantiate = (module: string, inputs: Record<string, unknown> = {}, raw: { cells: string[]; states: string[] } | null = null) => {
     stats.instances++;
     for (const [cell, h] of Object.entries(inputs)) if (!P.isVariable(h)) throw new Error(`instantiate ${module}: ${cell} is not a Variable`);
     // callers: the modules of the handles given, which the page's cellsOf may refuse (core.ojs ss_language instantiating)
-    const cells = P.cellsOf(module, Object.values(inputs).map((h: any) => h.module ?? null)), states = new Set(P.stateCellsOf(module));
+    const cells = raw ? raw.cells : P.cellsOf(module, Object.values(inputs).map((h: any) => h.module ?? null)), states = new Set(raw ? raw.states : P.stateCellsOf(module));
+    const makers = new Map<string, () => any>();
     // the instance now: it starts at the first observed member and ends when no member is observed; a member
     // observed again after that starts a new one (instantiate is a description), which has state of its own
     let id = ++seq, running = false, runs = 0, bridges: any[] = [];
@@ -491,12 +498,13 @@ export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promi
           pause, observe,
         };
       };
+      if (raw) { makers.set(cell, make); continue; }
       let it: any = null;
       inst[cell] = P.member(inst, null, `${key}.${cell}`, () => (it = make()), () => it?.pause(), () => it?.observe());
     }
     const out = Object.freeze(inst);
     engineIds.set(out, id);
-    return out;
+    return raw ? { out, makers } : out;
   };
   const ask = (m: Msg) => new Promise<Msg>((res) => { const s = ++oseq; waiting.set(s, res); outbox(() => T!.post({ ...m, seq: s })); });
   // a test's read of an instance's log lines, observers and modules, after every message sent before it

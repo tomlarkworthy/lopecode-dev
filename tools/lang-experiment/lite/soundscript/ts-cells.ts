@@ -46,7 +46,7 @@ const WORKERS_ROOTS = ["pagePool"];
 // the checker's cells the lint worker observes in its copy of the checker (core.ojs ss_lintPort), and an engine instance of it (lintAnswer), which no other cell takes
 const CHECKER_ROOTS = ["lintReply", "lintAnswer"];
 // stage 6: the runtime module's cells a page imports that no other cell takes (stdlib/engines.ts)
-const RUNTIME_ROOTS = ["hereEngine", "workerEngine"];
+const RUNTIME_ROOTS = ["hereEngine", "workerEngine", "poolEngine", "poolIndex", "poolSize"];
 // in dependency order; where each declaration goes is decided in generate() ("module placement")
 // stage 7: the JavaScript files whose every cell is vouched for (S12.9), one trust statement per file: each file
 // holds cells that the lint's closure reaches (lintAnswer, .eng/s6/fit.ts), and its cells read only their inputs and

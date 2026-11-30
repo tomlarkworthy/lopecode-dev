@@ -607,6 +607,7 @@ ss_engineServices = {
   const latest = () => { const l = ss_engineSessions.latest; if (!l.soundscript || !l.outside) throw new Error("engine services: ss_outside is not made yet"); return l; };
   const ss = () => latest().soundscript, out = () => latest().outside;
   const services = Object.freeze({
+    ready: ss_engineSessions.latest.ready,
     sources: async () => {
       // an engine computed before ss_outside is made waits for it here (ss_outside is not an input of this cell)
       await ss_engineSessions.latest.ready;
