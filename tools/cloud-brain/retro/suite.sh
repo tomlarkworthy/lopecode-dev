@@ -5,6 +5,9 @@
 # found ../tools/cloud-brain/brain.ts); as retro in the root-owned submodule, others fail on EACCES (retro 2026-11-29).
 # Usage: tools/cloud-brain/retro/suite.sh [bun test args]   from lopecode-dev; bun's output on stdout, its exit code.
 C=$(cd "$(dirname "$0")/../../.." && pwd); D=/data/retro/cbd-suite
+# the machine's root filesystem is new at each boot, so /etc/passwd lost the user made the day before (retro 2026-11-30)
+id retro >/dev/null 2>&1 || useradd -M -d /data/retro -u 1002 -U retro || exit 2
+mkdir -p /data/retro && chown retro: /data/retro || exit 2
 rm -rf "$D" && git clone -q "$C/cloud-brain-dev" "$D" || exit 2
 # deploy/ as sync.ts wrote it (its service modules are git-ignored)
 cp -a "$C/cloud-brain-dev/deploy/." "$D/deploy/" && ln -sfn "$C/tools/node_modules" "$D/node_modules" && chown -R retro: "$D" || exit 2
