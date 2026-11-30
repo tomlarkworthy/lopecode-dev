@@ -10,6 +10,8 @@ if [ "$(id -u)" != 0 ]; then
   rm -rf "$D" && git clone -q "$C/cloud-brain-dev" "$D" || exit 2
   cp -a "$C/cloud-brain-dev/deploy/." "$D/deploy/" && ln -sfn "$C/tools/node_modules" "$D/node_modules" || exit 2
   echo "suite.sh: cloud-brain-dev $(git -C "$C/cloud-brain-dev" rev-parse --short HEAD) as $(id -un) in $D"
+  # the box's environment has not the image's PLAYWRIGHT_BROWSERS_PATH: 2 tests of tab-tests failed on 11-30 with no chromium in $HOME/.cache
+  [ -z "$PLAYWRIGHT_BROWSERS_PATH" ] && [ -d /opt/ms-playwright ] && export PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
   cd "$D" && exec env -u BRAIN -u BRAIN_URL TMPDIR=/tmp timeout 900 bun test "${@:-tests/}"
 fi
 # the machine's root filesystem is new at each boot, so /etc/passwd lost the user made the day before (retro 2026-11-30)

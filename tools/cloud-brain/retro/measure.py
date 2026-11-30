@@ -7,6 +7,8 @@
 import json,collections,re,os,sys,datetime,statistics,bisect
 S=os.environ.get("S","/tmp/retro")
 E=json.load(open(S+"/events.json"))
+# a hidden issue's events come to a token without `by` or a body (12, of test issues, on 2026-11-30); the mode token's run crashed on them
+E=[e for e in E if "by" in e]
 try: DEP=json.load(open(S+"/deploys7d.json"))
 except Exception: DEP=None
 args=sys.argv[1:]
