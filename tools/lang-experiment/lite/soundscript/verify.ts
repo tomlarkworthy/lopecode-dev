@@ -525,7 +525,8 @@ async function speed() {
     const mod = marker === "ss_runtimeModule" ? core._scope.get(marker)._value : [...rt._variables].find((x: any) => x._name === marker)._module;
     const ss = [...rt._variables].find((x: any) => x._name === "soundscript" && x._module._scope.has("parser_lib"))._value;
     const vars = [...rt._variables].filter((v: any) => v._module === mod && ss.langOf(String(v._definition)) === "ss");
-    const states = check(mod).states;
+    // why "verify": this check is the verifier's own, which engine-lint-2 leaves out of the page's checks of the checker
+    const states = check(mod, undefined, "verify").states;
     const notOk = vars.map((v: any) => ss.keyOfVariable(v._name)).filter((k: string) => !k.startsWith("type ") && states.get(k)?.state !== "ok");
     const edits: string[] = [];
     for (const v of vars) {
@@ -782,7 +783,7 @@ const MEMO_HELPERS = `(async () => {
   const rt = window.__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript"), get = (n) => core.value(n);
   const H = { cellsOf: await get("ss_moduleCells"), nameOf: await get("ss_moduleName"), outsideOf: await get("ss_outside"), runtimeM: await get("ss_runtimeModule") };
   H.checker = [...rt._variables].find((x) => x._name === "parser_lib")._module;
-  H.fresh = async () => { H.ss = await get("soundscript"); H.lang = await get("ss_language"); H.check = await get("ss_check"); H.store = await get("ss_memoStore"); H.stamp = await get("ss_memoStamp"); H.save = await get("ss_memoSave"); };
+  H.fresh = async () => { H.ss = await get("soundscript"); H.lang = await get("ss_language"); H.check = ((c) => (m) => c(m, undefined, "verify"))(await get("ss_check")); H.store = await get("ss_memoStore"); H.stamp = await get("ss_memoStamp"); H.save = await get("ss_memoSave"); };
   H.varOf = (mod, key) => [...rt._variables].find((v) => v._module === mod && H.ss.langOf(String(v._definition)) === "ss" && H.ss.keyOfVariable(v._name) === key);
   H.whole = (mod) => H.ss.checkSources({ cells: H.cellsOf(mod).map((c) => c.text).join("\\n\\n"), tsx: true, outside: H.outsideOf(mod) });
   H.same = (a, b) => JSON.stringify({ c: a.cells, m: a.module }) === JSON.stringify({ c: b.cells, m: b.module });
@@ -918,7 +919,7 @@ async function recheckMark(page: Page) {
       if (c?.kind !== "engine") return null;
       const lp = await core.value("module @tomlarkworthy/soundscript-lint-page"), rtm = await core.value("module @tomlarkworthy/soundscript-runtime");
       const host: any = [...(await rtm.value("liveEngines"))].find((e: any) => e.kind === "worker");
-      return { c, inst: lp._scope.get("lintOnEngine")?._value ?? null, started: host?.stats.started ?? null, starts: c.stats.starts, onPage: (await core.value("ss_outside")).stats.checkerOnPage };
+      return { c, inst: lp._scope.get("lintOnEngine")?._value ?? null, started: host?.stats.started ?? null, starts: c.stats.starts, onPage: ((s) => s.checkerOnPage - (s.why.verify ?? 0))((await core.value("ss_outside")).stats) };
     };
     const e0 = await engineSide();
     const ep1 = H.lang.epoch();
@@ -1122,7 +1123,8 @@ async function lintWorker(page: Page, on: "port" | "engine" = "port") {
     report(x.main === 1 && x.same && x.rt > 0, `${who}: a reply that came after ${what} was not used: the apply was made here (${x.main}), the same module: ${x.same}; ss_roundtrip: ${x.rt}`);
   const ft = r.freshTypes;
   report(ft.took && ft.hits.primed > 0 && ft.hits.found === ft.hits.primed && ft.hits.checked === 0, `${who}: a fresh worker's first check of the checker (sent during its boot) took the stored memo: ${ft.hits.found} of ${ft.hits.primed} entries found, ${ft.hits.checked} cells checked`);
-  report(r.warmed.ran && r.warmed.warm === 1 && r.warmed.user && r.warmed.queued >= 1, `${who}: the warm-up checked the checker in a fresh worker (${r.warmed.warm}); a user's check sent while it computed waited (${r.warmed.queued}) and got this thread's result: ${r.warmed.user}`);
+  // on the engine the warm-up is a whole check, on lane 1, so the user's check (lane 0) need not wait for it
+  report(r.warmed.ran && r.warmed.warm === 1 && r.warmed.user && r.warmed.queued >= (on === "engine" ? 0 : 1), `${who}: the warm-up checked the checker in a fresh worker (${r.warmed.warm}); a user's check sent while it computed waited (${r.warmed.queued}${on === "engine" ? ", 0 allowed: lane 1 has the warm-up" : ""}) and got this thread's result: ${r.warmed.user}`);
   report(r.fallback.same && r.fallback.failed.includes("broken") && !r.fallback.usable, `${who}: a worker that fails to start (${r.fallback.failed.split("\n")[0]}) leaves the check on this thread, the same result: ${r.fallback.same}`);
   report(r.off, `${who}: with the worker off, lint gives its diagnostics at once (an array)`);
 }
