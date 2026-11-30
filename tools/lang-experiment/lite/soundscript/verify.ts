@@ -53,7 +53,7 @@ const measure = (what: string) => { console.log(`measure ${what}`); measurements
 const power = Bun.spawnSync(["pmset", "-g", "batt"], { stdout: "pipe" }).stdout.toString().match(/'([^']+)'/)?.[1] ?? "unknown";
 console.log(`power: ${power}`);
 
-const CORE_TESTS = ["test_ss_roundtrip", "test_ss_example_checks", "test_ss_unchanged_source_checks", "test_ss_wrong_type_is_stored_and_rejected", "test_ss_breaking_edit_names_its_cells", "test_ss_copy_keeps_its_name", "test_ss_failed_apply_changes_nothing", "test_ss_instance_keeps_user_ids", "test_ss_deleted_state_is_not_inherited", "test_ss_ref_handle", "test_ss_typed_import", "test_ss_typed_import_plain", "test_ss_typed_import_saved", "test_ss_typed_import_cycle", "ss_registration"];
+const CORE_TESTS = ["test_ss_roundtrip", "test_ss_engine_recheck", "test_ss_example_checks", "test_ss_unchanged_source_checks", "test_ss_wrong_type_is_stored_and_rejected", "test_ss_breaking_edit_names_its_cells", "test_ss_copy_keeps_its_name", "test_ss_failed_apply_changes_nothing", "test_ss_instance_keeps_user_ids", "test_ss_deleted_state_is_not_inherited", "test_ss_ref_handle", "test_ss_typed_import", "test_ss_typed_import_plain", "test_ss_typed_import_saved", "test_ss_typed_import_cycle", "ss_registration"];
 const TUTORIAL_TESTS = ["test_shop_total", "test_ss_roundtrip", "test_ss_module_checks", "test_ss_counter", "test_half", "test_async_click",
   "test_examples_check_as_expected", "test_compile_pool_matches_main", "test_compile_refuses_unchecked", "test_breakout_listener", "test_breakout_memo", "benchmark"];
 
@@ -711,6 +711,10 @@ const shadowApply = (page: Page) => page.evaluate(async () => {
 });
 const exportPage = (page: Page) => page.evaluate(async () => {
   const rt = (window as any).__ojs_runtime;
+  // test_ss_engine_recheck runs again after a checker edit (its inputs are made again) and names its module in
+  // runtime.mains while it runs: the export waits for a run in flight (with the tests off its promise never settles)
+  const on = [...rt._variables].find((v: any) => v._name === "ss_tests_on")?._value === true;
+  if (on) await Promise.allSettled([...rt._variables].filter((v: any) => v._name === "test_ss_engine_recheck").map((v: any) => v._promise));
   let v = [...rt._variables].find((v: any) => v._name === "exportToHTML" && typeof v._value === "function");
   if (!v) {
     v = [...rt._variables].find((v: any) => v._name === "exportToHTML");
