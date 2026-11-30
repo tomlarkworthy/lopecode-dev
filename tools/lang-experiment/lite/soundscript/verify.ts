@@ -1341,6 +1341,29 @@ async function unmovable() {
 // window, apply: an apply of a checker cell that reads an unvouched cell (compiled rejected, so lintAnswer reaches the
 // runtime's release: [engine-move]). The engines never get its definition: the lint page is checked under the
 // apply's record (with its own definitions and the imports it adds) in the apply's step, and rejected there
+// twin sources: two modules with the same texts share one check; each plain reader's import names its own source
+// (the import record memo was keyed by the cell only: test_ss_typed_import_plain's flake, 2026-11-30)
+async function twinSources() {
+  const A = await open(file);
+  const r = await A.page.evaluate(async () => {
+    const rt = (window as any).__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
+    const L = await core.value("ss_language"), ss = await core.value("soundscript"), name = await core.value("ss_moduleName"), out: string[] = [];
+    const mod = async (texts: string[], setup = (m: any) => {}) => { const m = rt.module(); m.define(ss.INPUTS.rejected, [], () => ss.rejected); setup(m); for (const t of texts) await L.apply(t, [], { module: { module: m } }); return m; };
+    const T = "const curried = () => (k: number) => (x: number): number => k * x;", R = "const six = (curried) => curried(2)(3);";
+    const ins = (m: any) => m._scope.get("six")._inputs.map((i: any) => i._name).filter((n: string) => n.startsWith("ss_imp_")).join();
+    for (const first of [true, false]) {
+      const S2 = await mod([T]), S1 = await mod([T]), M2 = await mod([], (m) => m.import("curried", S2));
+      const M1 = await mod([], (m) => { m.define("module @me/twin", [], () => S1); m.define("curried", ["module @me/twin", "@variable"], (_: any, v: any) => v.import("curried", _)); });
+      await M1.value("curried"); await M2.value("curried");
+      for (const m of first ? [M1, M2] : [M2, M1]) await L.apply(R, [], { module: { module: m } });
+      out.push(ins(M1) === ss.importName("@me/twin", "curried") && ins(M2) === ss.importName(name(S2), "curried") ? "ok" : `${ins(M1)} | ${ins(M2)}`);
+      for (const v of [...rt._variables]) if ([S1, S2, M1, M2].includes(v._module)) v.delete();
+    }
+    return out;
+  });
+  await A.page.close();
+  report(r.every((x: string) => x === "ok"), `twin sources: two modules with the same texts, one named; each reader's import names its own source, named reader first and second: ${r.join(", ")}`);
+}
 async function applyWindow() {
   if (process.env.SS_VERIFY_LINT_ENGINE !== "1") return;
   const A = await open(file);
@@ -3167,6 +3190,7 @@ if (process.argv.includes("--focus-repro")) {
   await browser.close();
   process.exit(0);
 }
+if (process.argv.includes("--twin-only")) { await twinSources(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--hang-only")) { await unmovable(); await applyWindow(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--broken-repro")) {
   // brokenState's check on a reopened export, n times, without open()'s wait for the spec tests: the check must
@@ -3317,6 +3341,7 @@ await crossLint();
 await outsideSync();
 await unmovable();
 await applyWindow();
+await twinSources();
 if (QUICK) throw new QuickDone();
 enter("reopened export");
 
