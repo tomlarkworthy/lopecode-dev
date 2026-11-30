@@ -993,8 +993,10 @@ async function lintWorker(page: Page, on: "port" | "engine" = "port") {
       const send = LW.check, hold: any[] = [];
       let called: () => void = () => {};
       const sent = new Promise<void>((res) => { called = res; });
-      // only the apply's request (it carries keys) is held: an editor's lint sent meanwhile goes on
-      LW.check = (q: any, owner: any) => (!q.keys ? send(q, owner) : new Promise((res) => { hold.push([q, owner, res]); called(); }));
+      // only this apply's request is held. The notebook's own tests apply in other modules meanwhile; holding one of
+      // those let this apply's check be made after between() (vq46), so its reply was rightly used
+      const mine = (q: any) => q.keys && q.source === E && q.moduleName === "@tomlarkworthy/soundscript-tutorial";
+      LW.check = (q: any, owner: any) => (!mine(q) ? send(q, owner) : new Promise((res) => { hold.push([q, owner, res]); called(); }));
       const m0 = counts.apply.main, p = lang.apply(E, [width()]);
       await sent;
       LW.check = send;
