@@ -11,7 +11,7 @@ export const ixTypeArgs = (ixConvert) => (K: IxK, V: IxVars, env: IxEnv, n: AstN
   for (const t of n.params) out.push(ixConvert(K, V, env, t));
   return out;
 };
-export const ixCall = (ixFlatMapArg, ixSplitLiteral, ixLookup, ixPreludeCall, ixCompileCall, ixNewSigs, ixCallSigs, ixApplyAll, ixFact, ixGap, ixJsonArg) => (K: IxK, T: IxTypes, V: IxVars, W: IxFlows, C: IxCtls, env: IxEnv, e: AstNode, expected: Ty | null): Ty => {
+export const ixCall = (ixFlatMapArg, ixSplitLiteral, ixLookup, ixPreludeCall, ixCompileCall, ixInstantiateCall, ixNewSigs, ixCallSigs, ixApplyAll, ixFact, ixGap, ixJsonArg) => (K: IxK, T: IxTypes, V: IxVars, W: IxFlows, C: IxCtls, env: IxEnv, e: AstNode, expected: Ty | null): Ty => {
   if (e.type !== "CallExpression" && e.type !== "NewExpression") return ixGap(C, `call node ${e.type}`);
   const callee = e.callee;
   if (e.type === "CallExpression" && callee.type === "Identifier") {
@@ -19,6 +19,11 @@ export const ixCall = (ixFlatMapArg, ixSplitLiteral, ixLookup, ixPreludeCall, ix
     if (b?.kind === "prelude") return ixPreludeCall(K, T, V, W, C, env, e, callee.name, expected);
     if (b?.kind === "param" && b.t.k === "named" && b.t.n === "Compile") return ixCompileCall(K, T, V, W, C, env, e);
     if (b && (b.kind === "fn" || b.kind === "const") && b.fnNode >= 0) ixFact(C, { k: "helper", at: e.nid, id: b.id });
+  }
+  // engines: x.instantiate(...) where the name x has the type Engine (a parameter, or a local)
+  if (e.type === "CallExpression" && callee.type === "MemberExpression" && !callee.computed && callee.object.type === "Identifier" && callee.property.type === "Identifier" && callee.property.name === "instantiate") {
+    const b = ixLookup(V, env, callee.object.name);
+    if (b !== null && b !== undefined && b.t.k === "named" && b.t.n === "Engine") return ixInstantiateCall(K, T, V, W, C, env, e);
   }
   const found = e.type === "NewExpression" ? ixNewSigs(K, T, V, W, C, env, e) : ixCallSigs(K, T, V, W, C, env, e, expected);
   if (found.k === "done") return found.t;
@@ -169,6 +174,24 @@ export const ixObjectFreeze = (ixErr, ERR) => (K: IxK, T: IxTypes, V: IxVars, W:
   ixErr(K, C, e, "object-freeze", "Object.freeze takes one object or array literal");
   for (const x of e.arguments) K.infer(K, T, V, W, C, env, x.type === "SpreadElement" ? x.argument : x);
   return ERR;
+};
+// engine.instantiate("<module>", { cell: handle }): the engine and each value of the object are inferred here, the
+// module check's hook types the call (md-compile.ss.ts mdInstantiateType)
+export const ixInstantiateCall = (ixUnsup, ERR) => (K: IxK, T: IxTypes, V: IxVars, W: IxFlows, C: IxCtls, env: IxEnv, e: CallExpression): Ty => {
+  if (e.callee.type === "MemberExpression") K.infer(K, T, V, W, C, env, e.callee.object);
+  const [lit, obj, ...rest] = e.arguments;
+  if (lit !== undefined && lit.type !== "Literal") K.infer(K, T, V, W, C, env, lit.type === "SpreadElement" ? lit.argument : lit);
+  const given: Mut<(readonly [string | null, Ty, AstNode])[]> = [];
+  if (obj !== undefined && obj.type === "ObjectExpression") {
+    for (const p of obj.properties) {
+      const key = p.type === "Property" && !p.computed && p.key.type === "Identifier" ? p.key.name : null;
+      given.push([key, K.infer(K, T, V, W, C, env, p.type === "Property" ? p.value : p.type === "SpreadElement" ? p.argument : p), p]);
+    }
+  } else if (obj !== undefined) K.infer(K, T, V, W, C, env, obj.type === "SpreadElement" ? obj.argument : obj);
+  for (const x of rest) K.infer(K, T, V, W, C, env, x.type === "SpreadElement" ? x.argument : x);
+  const hook = K.reg.engine;
+  if (hook === null) { ixUnsup(K, C, e, "instantiate outside a module check"); return ERR; }
+  return hook({ k: "instantiate", e, given });
 };
 // compile({ inputs, refs, outputs, options }): typed from the cell graph by core.ts; the port infers the options
 export const ixCompileCall = (ixUnsup, ixGap, ERR) => (K: IxK, T: IxTypes, V: IxVars, W: IxFlows, C: IxCtls, env: IxEnv, e: CallExpression): Ty => {

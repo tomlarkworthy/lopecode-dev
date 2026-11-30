@@ -241,7 +241,7 @@ export const ixNamedMember = (ixUm, ixMemberless, ixInActionOnly, ixReportMissin
   let bad = false;
   for (const m of ixUm(K.reg, ot)) {
     if (m.k === "err") { bad = true; out.push(ERR); continue; }
-    if (ixMemberless(m)) { ixErr(K, C, e, "type", `${show(m)} has no members`); bad = true; continue; }
+    if (ixMemberless(m)) { if (isNamed(m, "Instance")) ixErr(K, C, e, "engine-member", "a member of an instance is read only as the first argument of on(...)"); else ixErr(K, C, e, "type", `${show(m)} has no members`); bad = true; continue; }
     if (K.reg.expand(m).k === "err") { bad = true; out.push(ERR); continue; }
     const p = K.reg.member(m, name);
     if (!p) { missing.push(m); bad = true; out.push(ERR); continue; }

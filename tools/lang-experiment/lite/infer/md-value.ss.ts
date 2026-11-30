@@ -15,10 +15,11 @@ export const mdKept = (ixMayHoldFn, show) => (R: IxRegCore, name: string, fedBy:
   fedBy !== null && ixMayHoldFn(R, t) ? [{ rule: "action-capture", line, msg: `${what} ${show(t)}, which may be or hold a function from another language (${name} ${fedBy}); ${then}` }] : [];
 // a state cell's content: not undefined, no State or StateCell in it, no function from another language
 export const mdStateRules = (mdKept, admitsUndefinedWith, holdsWith, show) => (R: IxReg, X: MdCtx, name: string, fedBy: string | null, line: number, inner: Ty): MdErr[] => {
-  const nested = holdsWith(X.R.ops)(inner, ["State", "StateCell"]);
+  const nested = holdsWith(X.R.ops)(inner, ["State", "StateCell"]), inst = holdsWith(X.R.ops)(inner, ["Instance"]);
   return [
     ...(admitsUndefinedWith(X.R.ops)(inner) ? [{ rule: "state-undefined", line, msg: `a state cell's value may not be undefined (its type is ${show(inner)}): Observable skips an undefined value, so the cell would never have one. Use null` }] : []),
     ...(nested ? [{ rule: "state-in-state", line, msg: `a state cell holds ${show(inner)}, which contains ${nested}; a state cell's content may not contain a State or StateCell` }] : []),
+    ...(inst ? [{ rule: "engine-state", line, msg: `a state cell holds ${show(inner)}, which contains ${inst}; a state cell may not hold an instance (for now)` }] : []),
     ...mdKept(R, name, fedBy, line, "a state cell holds", inner, "an action that reads the state cell could call it"),
   ];
 };

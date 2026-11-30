@@ -57,6 +57,9 @@ export const tcFirstComment = (js: string): string | null => {
   } catch {}
   return first;
 };
+// stage 6 (engines): a JavaScript cell is vouched for when the first comment of its definition is /** pure */, a trust
+// statement by its author: it reads only its inputs and the vouched builtins, so an engine may run it (moduleRecordOf)
+export const vouchedOf = (js: string): boolean => tcFirstComment(js) === "* pure ";
 // plain JavaScript's error for an expression, null when it parses
 export const tcJsError = (text: string): string | null => {
   try { acorn.parseExpressionAt(text, 0, { ecmaVersion: "latest" }); return null; } catch (e) { return (e as Error).message; }

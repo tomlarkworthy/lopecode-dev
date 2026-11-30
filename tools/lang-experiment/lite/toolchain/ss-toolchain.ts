@@ -14,7 +14,7 @@ import {
 } from "./tc-index.ts";
 import type { CellInfo } from "../facts.ts";
 import type { TcCtx, TcInfo, TcCheck, TcCompiled, TcShape } from "./tc-index.ts";
-export { declaredNameAt, declaredName, tokensOf, paramsOf, type Token } from "./tc-shell.ts";
+export { declaredNameAt, declaredName, tokensOf, paramsOf, vouchedOf, type Token } from "./tc-shell.ts";
 
 // the cells this file calls, as one record (TC, tc-reg.ss.ts)
 export { tcCALLS };
@@ -68,6 +68,7 @@ export function toolchainOf(L: TcCalls) {
   };
   const fromTc = (c: TcCtx, facts: ReadonlyMap<string, CellInfo> | null = null): Context => ({ generators: c.generators, events: c.events, accepted: c.accepted, facts, why: c.why });
   const toCheck = (r: CheckLike): TcCheck => ({ cells: r.cells.map(toCheckCell), facts: factsOf(r.facts), unparsed: r.unparsed ? new Map(r.unparsed) : null });
+  const kinds = new Map<string, { callee: string; kind: string | null; refs: string[] } | null>();
   const langs = new Map<string, string | null>(), parsed = new Map<string, Compiled | null>(), decompiled = new Map<string, string | null>();
   const langOf = (js: string): string | null => remembered(langs, js, () => L.tcLangOf(js));
   const parseCompiled = (d: string): Compiled | null => remembered(parsed, d, () => { const p = L.tcParseCompiled(d); return p === null ? null : { ...p, ...(p.hasFn ? callAt(d, p.headerEnd) : { call: null, fn: null }) }; });
@@ -103,7 +104,8 @@ export function toolchainOf(L: TcCalls) {
     compileCellText: (t: string, tsx: boolean, c?: Context, nameHint: string | null = null): string => L.tcCompileCellText(t, tsx, toTc(c), nameHint),
     compileModule: (src: string, tsx: boolean, accepted: ReadonlySet<string> | null = null): Variable[] => L.tcCompileModule(src, tsx, accepted ? new Set(accepted) : null),
     langOf, parseCompiled,
-    compiledKind: (d: string) => { const p = parseCompiled(d); return p === null || p.callee === null ? null : { callee: p.callee, kind: L.tcKinds.get(p.callee) ?? null, refs: p.refs }; },
+    // the kind needs no call and fn, so it skips parseCompiled's callAt (an acorn parse of the whole call)
+    compiledKind: (d: string) => remembered(kinds, d, () => { const p = L.tcParseCompiled(d); return p === null || p.callee === null ? null : { callee: p.callee, kind: L.tcKinds.get(p.callee) ?? null, refs: p.refs }; }),
     decompileVariable: (d: string): string | null => remembered(decompiled, d, () => L.tcDecompileVariable(d)),
     decompileModule: (ds: string[]): string => L.tcDecompileModule(ds),
     fromObservableVariables: (vars: { name: string | null; inputs: string[]; definition: string }[], opts: { expression?: boolean } = {}): Translated => {

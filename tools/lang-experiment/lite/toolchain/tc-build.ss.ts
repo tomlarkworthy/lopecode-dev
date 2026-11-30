@@ -73,7 +73,9 @@ export const tcErasesToJs = (tcJsErrorOf, tcModifierAt, kidsOf) => (typed: strin
 export const tcGlobalsInOrder = (tcGlobalRefStarts) => (prog: AstNode, names: string[]): string[] =>
   names.map((g) => ({ g, at: Math.min(...tcGlobalRefStarts(prog, g)) })).filter((x) => x.at < Infinity).toSorted((a, b) => a.at - b.at).map((x) => x.g);
 // a parameter's argument: the State handle, a capability's input, compileFor over ss_compile, or a crossing
-export const tcArgParts = (tcCaps, tcIn, tcT, tcR) => (p: TcParam, cell: string, refs: string[], IN: Map<string, string>, mod: string): TcPart[] => {
+export const tcArgParts = (tcCaps, tcIn, tcT, tcR) => (p: TcParam, cell: string, refs: string[], IN: Map<string, string>, mod: string, handles: readonly string[] = []): TcPart[] => {
+  // x: Variable<T> (engines, stage 3): a handle to the cell x of this module, not an input on its values
+  if (handles.includes(p.name)) return [tcR(tcIn(IN, "variable")), tcT(`(${mod}, ${JSON.stringify(p.name)})`)];
   const input = p.refTyped ? `viewof ${p.name}` : tcCaps.includes(p.name) ? tcIn(IN, p.name) : p.name;
   if (p.name === "compile")
     return [tcR(tcIn(IN, "compileFor")), tcT("("), tcR(input), tcT(`, ${JSON.stringify(cell)}, {`), ...refs.flatMap((x, i) => [tcT(`${i > 0 ? ", " : ""}${JSON.stringify(x)}: `), tcR(x)]), tcT("})")];
@@ -84,11 +86,11 @@ export const tcArgParts = (tcCaps, tcIn, tcT, tcR) => (p: TcParam, cell: string,
   if (b.ref) return [tcR(tcIn(IN, "viewRef")), tcT("("), tcR(input), tcT(`, ${shape}, ${JSON.stringify(p.name)})`)];
   return [tcR(tcIn(IN, "cross")), tcT("("), tcR(input), tcT(`, ${shape}, ${JSON.stringify(`${cell}.${p.name}`)}, ${mod})`)];
 };
-export const tcArgsParts = (tcArgParts, tcT) => (info: TcInfo, refs: string[], IN: Map<string, string>, mod: string): TcPart[] =>
-  info.params.flatMap((p, i) => [...(i > 0 ? [tcT(", ")] : []), ...tcArgParts(p, info.name, refs, IN, mod)]);
+export const tcArgsParts = (tcArgParts, tcT) => (info: TcInfo, refs: string[], IN: Map<string, string>, mod: string, handles: readonly string[] = []): TcPart[] =>
+  info.params.flatMap((p, i) => [...(i > 0 ? [tcT(", ")] : []), ...tcArgParts(p, info.name, refs, IN, mod, handles)]);
 // the cell's expression, in text order: ref/events(this|module, name, [args], fn[, invalidation]), listen((fn)(args), …), or (fn)(args)
-export const tcExprParts = (tcArgsParts, tcIn, tcT, tcR, tcM) => (kind: string, info: TcInfo, refs: string[], IN: Map<string, string>, mod: string, globals: string[], regs: string[], inner: string, mode: string): TcPart[] => {
-  const args = tcArgsParts(info, refs, IN, mod), name = JSON.stringify(info.name), seen = [...globals, ...regs].map(tcM);
+export const tcExprParts = (tcArgsParts, tcIn, tcT, tcR, tcM) => (kind: string, info: TcInfo, refs: string[], IN: Map<string, string>, mod: string, globals: string[], regs: string[], inner: string, mode: string, handles: readonly string[] = []): TcPart[] => {
+  const args = tcArgsParts(info, refs, IN, mod, handles), name = JSON.stringify(info.name), seen = [...globals, ...regs].map(tcM);
   if (kind === "ref" || kind === "events")
     return [tcR(tcIn(IN, kind)), tcT(`(${kind === "ref" ? "this" : mod}, ${name}, [`), ...args, tcT("], "), ...seen, tcT(inner), ...(kind === "events" ? [tcT(", "), tcR("invalidation")] : []), tcT(")")];
   // w1 (2026-11-24): the body runs under the guard runCells puts around a cell (freeze.ts out.run, out.cell)
@@ -97,7 +99,7 @@ export const tcExprParts = (tcArgsParts, tcIn, tcT, tcR, tcM) => (kind: string, 
   return [tcR(tcIn(IN, "out")), tcT(".cell(() => "), ...seen, tcT(`(${inner})(`), ...args, tcT(`), ${name}${mode})`)];
 };
 // after the checks and the erasure: the inputs, the kind and the definition
-export const tcAssemble = (tcPrelude, tcOjsInputGlobals, tcGlobalRefStarts, tcGlobalsInOrder, mdPreludeCalls, tcExprParts, tcBuiltOf, tcVariableName, tcLANG, tcHeader, tcIn, tcINPUTS, tcT, tcR, tcFnRegs, tcCastEdits, tcApplyEdits) =>
+export const tcAssemble = (tcPrelude, tcOjsInputGlobals, tcGlobalRefStarts, tcGlobalsInOrder, mdPreludeCalls, mdAnn, mdRefName, tcExprParts, tcBuiltOf, tcVariableName, tcLANG, tcHeader, tcIn, tcINPUTS, tcT, tcR, tcFnRegs, tcCastEdits, tcApplyEdits) =>
   (text: string, fn: AstNode, info: TcInfo, prog: AstNode, typed: string, ctx: TcCtx): TcBuilt => {
     const IN = ctx.inputs ?? tcINPUTS;
     const used = tcPrelude.filter((n) => tcGlobalRefStarts(prog, n).length > 0);
@@ -113,7 +115,9 @@ export const tcAssemble = (tcPrelude, tcOjsInputGlobals, tcGlobalRefStarts, tcGl
     // y1 (2026-11-24): freeze.ts publishOut's mode when the check says the value type names no promise: 1, +2 async, +4 generator
     const mode = info.strict === true && (fn.type === "ArrowFunctionExpression" || fn.type === "FunctionExpression" || fn.type === "FunctionDeclaration")
       ? `, ${1 + (fn.async ? 2 : 0) + (fn.generator ? 4 : 0)}` : "";
-    const expr = tcExprParts(kind, info, refs, IN, JSON.stringify(ctx.module), globals, reg.uses.map((u) => tcIn(IN, u)), inner, mode);
+    const ps = fn.type === "ArrowFunctionExpression" || fn.type === "FunctionExpression" || fn.type === "FunctionDeclaration" ? fn.params : [];
+    const handles = ps.flatMap((p) => (p.type === "Identifier" && mdRefName(mdAnn(p)) === "Variable" ? [p.name] : []));
+    const expr = tcExprParts(kind, info, refs, IN, JSON.stringify(ctx.module), globals, reg.uses.map((u) => tcIn(IN, u)), inner, mode, handles);
     const block = bound.length > 0;
     const parts = block ? [tcT("{ const "), ...bound.flatMap(([n, c], i) => [tcT(`${i > 0 ? ", " : ""}${n} = `), tcR(tcIn(IN, c))]), tcT("; return "), ...expr, tcT("; }")] : expr;
     const b = tcBuiltOf(tcVariableName(info.name), kind === "ref", block, parts);

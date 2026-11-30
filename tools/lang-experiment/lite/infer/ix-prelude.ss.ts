@@ -114,9 +114,24 @@ export const ixReadCall = (ixInActionOnly, ixErr, show, ERR) => (K: IxK, T: IxTy
   if (t.k !== "named" || t.n !== "State") { ixErr(K, C, a, "type", `read needs a State<T>, got ${show(t)}`); return ERR; }
   return t.args[0] ?? ERR;
 };
-export const ixOnCall = (ixErr, named, show, ERR) => (K: IxK, T: IxTypes, V: IxVars, W: IxFlows, C: IxCtls, env: IxEnv, e: CallExpression): Ty => {
+// engines (stage 2): on(instance.cell, action), instance a parameter of type Instance: the cell's type there, by the
+// module check's hook (md-compile.ss.ts mdObserveType); null when h is not that form
+export const ixOnInstance = (ixLookup, ERR) => (K: IxK, T: IxTypes, V: IxVars, W: IxFlows, C: IxCtls, env: IxEnv, h: AstNode): Ty | null => {
+  if (h.type !== "MemberExpression" || h.computed || h.object.type !== "Identifier" || h.property.type !== "Identifier") return null;
+  const b = ixLookup(V, env, h.object.name);
+  if (b === undefined || b === null || b.t.k !== "named" || b.t.n !== "Instance") return null;
+  const inst = K.infer(K, T, V, W, C, env, h.object), hook = K.reg.engine;
+  return hook === null ? ERR : hook({ k: "observe", at: h, inst, cell: h.property.name });
+};
+export const ixOnCall = (ixErr, ixOnInstance, named, show, ERR) => (K: IxK, T: IxTypes, V: IxVars, W: IxFlows, C: IxCtls, env: IxEnv, e: CallExpression): Ty => {
   const [h, act] = e.arguments;
   if (e.arguments.length !== 2 || h === undefined || act === undefined) { ixErr(K, C, e, "arity", "on takes an events handle and an action"); return named("Listener"); }
+  const out = ixOnInstance(K, T, V, W, C, env, h);
+  if (out !== null) {
+    if (out.k !== "err") K.check(K, T, V, W, C, env, act, named("Action", { k: "tup", els: [out] }), false, false);
+    else K.infer(K, T, V, W, C, env, act);
+    return named("Listener");
+  }
   const s = K.infer(K, T, V, W, C, env, h);
   if (s.k === "err") return named("Listener");
   if (s.k !== "named" || s.n !== "Events") { ixErr(K, C, h, "type", `on needs an Events<T>, got ${show(s)}`); return named("Listener"); }

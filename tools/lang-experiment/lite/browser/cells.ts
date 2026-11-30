@@ -37,16 +37,24 @@ let making: { make: (...a: unknown[]) => Gen; args: unknown[] } | null = null;
 export const scheduler = { frame: (f: () => void) => void requestAnimationFrame(f) };
 
 // events and effects on one stack, so an effect's follow-up runs before the effects after it, as a nested call would
+let feeding = 0;
 function feed(first: DeliveryEvent) {
   const work: (DeliveryEvent | Effect)[] = [first];
-  while (work.length) {
-    const x = work.pop()!;
-    if ("fx" in x) { const next = perform(x); if (next) work.push(next); continue; }
-    const r = step(delivery, x);
-    delivery = r.state;
-    for (let i = r.effects.length - 1; i >= 0; i--) work.push(r.effects[i]);
-  }
+  feeding++;
+  try {
+    while (work.length) {
+      const x = work.pop()!;
+      if ("fx" in x) { const next = perform(x); if (next) work.push(next); continue; }
+      if (x.t === "listen" || x.t === "releaseListener" || x.t === "releaseAction" || x.t === "sweep") feedSeen.push(x);
+      const r = step(delivery, x);
+      delivery = r.state;
+      for (let i = r.effects.length - 1; i >= 0; i--) work.push(r.effects[i]);
+    }
+  } finally { feeding--; }
+  if (feeding === 0 && feedSeen.length) memberIdle(feedSeen.splice(0));
 }
+// the events of the outermost feed, nested ones included, that may start or end a member's observation
+const feedSeen: DeliveryEvent[] = [];
 function perform(e: Effect): DeliveryEvent | void {
   switch (e.fx) {
     case "frame": { const { hid, epoch } = e; return scheduler.frame(() => feed({ t: "pull", hid, epoch })); }
@@ -155,5 +163,34 @@ export function release(v: unknown) {
 // sweep is spared once: it may be a value the runtime has not assigned yet; a parked one was a value.
 export function sweep(values: Set<unknown>) {
   const c = sweepCandidates(delivery);
-  feed({ t: "sweep", heldListeners: c.lids.filter((i) => values.has(listenerObjects.get(i))), heldHandles: c.hids.filter((i) => values.has(handleObjects.get(i))) });
+  // a member handle (engines) is held while the instance that owns it is a value
+  const held = (h: object | undefined) => !!h && (values.has(h) || values.has(owners.get(h)));
+  feed({ t: "sweep", heldListeners: c.lids.filter((i) => values.has(listenerObjects.get(i))), heldHandles: c.hids.filter((i) => held(handleObjects.get(i))) });
+}
+
+// Engines (stage 3). x: Variable<T> compiles to variable(module, "x"): a handle to the cell x, which reads no value
+const VARIABLE = Symbol.for("ss.variable");
+export const variable = (module: string | null, name: string) => Object.freeze({ [VARIABLE]: true, module, name });
+export const isVariable = (v: unknown): v is { module: string | null; name: string } => !!v && typeof v === "object" && Object.hasOwn(v, VARIABLE);
+// A member of an instance, inst.cell, is an events handle (one per instance and cell) whose generator gives the
+// values the instance's cell computes, so on(inst.cell, action) is an ordinary listener (S7.4). owner: the instance,
+// which holds the handle for sweep. idle: called when the handle has had a listener and has none after a listener
+// attached elsewhere or was released (not on the invalidation of a listener cell that runs again). back: called when
+// a listener attaches to it again after idle. Its generator ends with its last listener, as an events cell's does;
+// a listener that attaches after that runs it again, since the instance that owns it still holds it
+const owners = new WeakMap<object, object>(), idleOf = new Map<number, { armed: boolean; idle: boolean; f: () => void; back: () => void; run: () => void }>();
+export function member(owner: object, module: string | null, name: string, make: () => Gen, idle: () => void, back: () => void = () => {}): Handle {
+  const h = events(module, name, [], make, null);
+  owners.set(h, owner);
+  idleOf.set(idFor(h), { armed: false, idle: false, f: idle, back, run: () => void events(module, name, [], make, null) });
+  return h;
+}
+function memberIdle(evs: DeliveryEvent[]) {
+  if (idleOf.size === 0) return;
+  for (const ev of evs) {
+    if (ev.t !== "listen") continue;
+    const x = idleOf.get(ev.hid);
+    if (x) { x.armed = true; if (!generators.has(ev.hid)) x.run(); if (x.idle) { x.idle = false; x.back(); } }
+  }
+  for (const [hid, x] of idleOf) if (x.armed && !x.idle && runningCount(delivery, [hid]) === 0) { x.idle = true; x.armed = false; x.f(); }
 }

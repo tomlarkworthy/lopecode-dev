@@ -27,4 +27,4 @@ export const { cpFactCalls, cpMembersOf, cpPH, cpCompletionsAt, cpTypeNames, cpA
   PROTO_MEMBER_MSG, mdProtoMembers, mdCheckSources, rgConvert, rgFresh, rgFreshCtl, rgPeekClose, rgPeekOpen,
   rgTake, rgExpand, rgIfaceRec, rgQuietGo, rgSub, rgLoad, rgSkip, rgLiteral, rgSig, RG_CONVERSION_MEMBERS,
   RG_GAP_RULE, rgBuiltin, rgForeignValues, rgGlobals, rgHasTypeQuery, rgIsTypedArray, rgMayHide, rgMissingUser,
-  rgMustParse, importOf, importName, rgOriginOf, rgPeekType, rgRecord, rgRestOf, rgUserDeclSpans } = cells;
+  rgMustParse, importOf, importName, moduleRecordOf, rgOriginOf, rgPeekType, rgRecord, rgRestOf, rgUserDeclSpans } = cells;

@@ -128,7 +128,7 @@ export const mdKeep = (hasErrWith, show) => (X: MdCtx, M: MdMod, d: MdDef, rec: 
 };
 // one cell's check, given the problems of the declarations it names (ds): its record before they are added (own), and
 // the first thing the port does not implement, or null; null when the cell is checked already
-export const mdCell = (ixKnot, ixFreshCtl, ixDrain, mdSyntax, mdInject, mdTainted, mdFedBy, mdMarkStateful, owTaintCaptures, captureMessage, mdDiag, mdHookOf, mdRunChecks, ixOut, mdRecord, mdValueRules, mdKeep) => (X: MdCtx, M: MdMod, d: MdDef, ds: IxDiag[]): MdCellRun | null => {
+export const mdCell = (ixKnot, ixFreshCtl, ixDrain, mdSyntax, mdInject, mdTainted, mdFedBy, mdMarkStateful, owTaintCaptures, captureMessage, mdDiag, mdHookOf, mdEngineType, mdRunChecks, ixOut, mdRecord, mdValueRules, mdKeep) => (X: MdCtx, M: MdMod, d: MdDef, ds: IxDiag[]): MdCellRun | null => {
   const rec = M.out.get(d.name);
   if (M.value.has(d.name) || rec === undefined) return null;
   const R = X.R.cell(d.fn.start);
@@ -144,7 +144,7 @@ export const mdCell = (ixKnot, ixFreshCtl, ixDrain, mdSyntax, mdInject, mdTainte
   for (const cap of byName) mdDiag(X, L, cap.at, "action-capture", captureMessage(cap));
   ixDrain(K, C);
   const hook = mdHookOf(R.ix, X, M.value, M.refInner, M.out, { ...rec, errors: L.errors });
-  const K2: IxK = ixKnot(R.withHook(hook), X.src, X.cellNames, X.R.allowed, X.probe);
+  const K2: IxK = ixKnot(R.withHook(hook, (q) => mdEngineType(X, R.ix, q)), X.src, X.cellNames, X.R.allowed, X.probe);
   const run = mdRunChecks(K2, C, X, d, injected, tainted, new Set(byName.map((c) => c.at.nid)));
   const r1 = mdRecord(X, L, rec, ixOut(C.diags), ixOut(C.unsup));
   const v = mdValueRules(K2.reg, X, d, run.fnT, fedBy);

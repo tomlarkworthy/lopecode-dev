@@ -91,7 +91,7 @@ export const mdTextOf = (mdNamesIn, childrenOf, mdReturnsRef) => (X: MdCtx, d: M
     for (const k of childrenOf(x)) walk(k.node);
   };
   walk(d.stmt);
-  return { text, names: mdNamesIn(d.stmt), calls, strs: calls ? [...new Set(strs)] : [], ref: mdReturnsRef(d.fn) };
+  return { text, names: mdNamesIn(d.stmt), calls, strs: [...new Set(strs)], ref: mdReturnsRef(d.fn) };
 };
 // the cells a compile(...) call in d may run: the cell names its strings hold, and the cells those take, again and
 // again; none when d calls no compile
@@ -122,7 +122,7 @@ export const mdKeyOf = (mdHash, mdIface, mdIslandOf, typeKey, mdDigest, mdImport
     if (K.dups.has(n)) p.push("dup");
     const g = mdDigest(X.decls, cache, n);
     if (g !== null) p.push(`type:${g}`);
-    // cross-module types: a type declaration an import brings, by its texts
+    // cross-module types: a type declaration an import or an instance brings, by its texts
     const it = X.importTexts.get(n);
     if (it !== undefined) p.push(`imptype:${[...it].toSorted().join("\u0002")}`);
     const o = X.outside.get(n);
@@ -130,6 +130,8 @@ export const mdKeyOf = (mdHash, mdIface, mdIslandOf, typeKey, mdDigest, mdImport
     if (o !== undefined) p.push(`outside:${o.view}` + (i === null ? "" : `:import:${i.key}:${mdImportClash(X, i).join(",")}`));
     parts.push(`${n}=${p.length ? p.join(";") : "absent"}`);
   }
+  // engines (stage 2): a string the cell holds that names a module given by its record (engine.instantiate)
+  for (const s of t.strs) { const m = X.outside.get(s)?.mod ?? null; if (m !== null) parts.push(`module:${s}:${m.key}`); }
   for (const n of mdIslandOf(X, t)) {
     const c = X.byName.get(n);
     parts.push(`island:${n}:${c === undefined ? "-" : mdHash(X.src.slice(c.stmt.start, c.stmt.end))}:${mdIface(X, M, n, cache)}`);

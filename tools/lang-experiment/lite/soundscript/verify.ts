@@ -746,7 +746,7 @@ async function pickRejected(file: string) {
     await page.waitForFunction(() => !!document.querySelector(`[data-verify="pick-check"] .e5-cell-language-reason`)?.textContent, null, { timeout: 30000 }).catch(() => {});
     const reason = (await host.locator(".e5-cell-language-reason").first().textContent().catch(() => null)) ?? "";
     const picker = await host.locator("select.e5-cell-language").first().evaluate((x: HTMLSelectElement) => x.value), t1 = await text(), s1 = await at();
-    report(t0 === "check = checksRun_cells.check" && t1 === t0 && picker === "ojs" && /\[boundary-unannotated\]/.test(reason) && s1?.def === s0?.def && s1?.names === s0?.names && !s1?.names.split(",").includes("ss_release"),
+    report(/^check = [^]*checksRun_cells\.check/.test(t0) && t1 === t0 && picker === "ojs" && /\[boundary-unannotated\]/.test(reason) && s1?.def === s0?.def && s1?.names === s0?.names && !s1?.names.split(",").includes("ss_release"),
       `language pick: SoundScript on the checker's check (it reads checksRun_cells, another language) is refused: ${JSON.stringify(reason)}; text ${JSON.stringify(t1)}, select ${picker}, definition unchanged ${s1?.def === s0?.def}, variables unchanged ${s1?.names === s0?.names}`);
   } finally { await page.close(); }
 }
@@ -835,14 +835,17 @@ async function memoPerModule(page: Page) {
 // them "rechecking" until the reply; control: a lint with no checker edit before it is not marked
 async function recheckMark(page: Page) {
   // a committed cell the checker rejects: a checker edit rebuilds the editor's state with the same text
+  // and an unsaved draft in another editor, which that rebuild keeps
+  const other = await openEditor(page, TUTORIAL, "clear");
   const host = await openEditor(page, TUTORIAL, "bad_attr_type");
-  if (!host) return report(false, "rechecking mark: no editor for bad_attr_type");
-  const tag = await host.getAttribute("data-verify");
-  const r = await page.evaluate(async ([src, t]) => {
+  if (!host || !other) return report(false, "rechecking mark: no editor for bad_attr_type or clear");
+  const tag = await host.getAttribute("data-verify"), tag2 = await other.getAttribute("data-verify");
+  const r = await page.evaluate(async ([src, t, t2]) => {
     await (0, eval)(src);
     const H = (window as any).__MH, h = document.querySelector(`[data-verify="${t}"]`)!;
     const EV = [...(window as any).__ojs_runtime._variables].find((v: any) => v._name === "EditorView")._value;
     const view = EV.findFromDOM(h.querySelector(".cm-editor")), text = view.state.doc.toString();
+    const v2 = EV.findFromDOM(document.querySelector(`[data-verify="${t2}"]`)!.querySelector(".cm-editor")), text2 = v2.state.doc.toString();
     const fr = () => new Promise((res) => requestAnimationFrame(res));
     // the frame caps only turn a hang into a failure
     const until = async (f: () => boolean) => { for (let i = 0; i < 3000 && !f(); i++) await fr(); return f(); };
@@ -859,24 +862,48 @@ async function recheckMark(page: Page) {
     await H.lang.apply(ls, [H.varOf(H.checker, "lineIn")]);
     const K = H.varOf(H.checker, "checkKey"), ks = await H.lang.decompile([K]);
     if (!ks.includes('(tsx ? "x" : "s")')) return { err: "checkKey has no key prefix to edit" };
+    const draft = text2 + "\n// an unsaved draft";
+    v2.dispatch({ changes: { from: 0, to: v2.state.doc.length, insert: draft } });
+    const st2 = v2.state;
+    // the mark can last less than a frame (a small module's lint once the worker has the edit): a MutationObserver sees it
+    let first: { kept: number; same: boolean } | null = null;
+    const mo = new MutationObserver(() => { if (!first && marked()) first = { kept: ranges(), same: EV.findFromDOM(h.querySelector(".cm-editor")) === view && view.state.doc.toString() === text }; });
+    mo.observe(view.dom, { attributes: true, attributeFilter: ["data-e5-lint"] });
+    const forceLinting = [...(window as any).__ojs_runtime._variables].find((v: any) => v._name === "codemirror" && v._value?.forceLinting)._value.forceLinting;
     await H.lang.apply(ks.replace('(tsx ? "x" : "s")', '(tsx ? "x2" : "s")'), [K]);
-    const cold = H.lang.rechecking();
-    const seen = await until(() => marked());
-    const kept = ranges(), same = EV.findFromDOM(h.querySelector(".cm-editor")) === view && view.state.doc.toString() === text;
+    const cold = H.lang.rechecking(), usable = H.lang.lintPort?.usable?.() ?? null;
+    // the lint starts in this task: with other editors open, another module's reply can end the recheck before the
+    // lint the rebuild starts. A change and its undo leave the text and let forceLinting run the lint at once.
+    view.dispatch({ changes: { from: view.state.doc.length, insert: " " } });
+    view.dispatch({ changes: { from: view.state.doc.length - 1, to: view.state.doc.length } });
+    forceLinting(view);
+    const seen = await until(() => !!first);
+    // a rebuild makes a new document (a transaction with no change keeps the old one)
+    const kept2 = { rebuilt: await until(() => v2.state.doc !== st2.doc), draft: v2.state.doc.toString() === draft };
+    v2.dispatch({ changes: { from: 0, to: v2.state.doc.length, insert: text2 } });
+    const kept = first?.kept ?? 0, same = first?.same ?? false;
     const cleared = await until(() => !marked());
+    mo.disconnect();
     await H.lang.apply(ks, [H.varOf(H.checker, "checkKey")]);
     await until(() => !H.lang.rechecking() && !marked());
-    return { diag, control, commentCold, comment, cold, seen, kept, same, cleared, after: ranges() };
-  }, [MEMO_HELPERS, tag] as [string, string]);
+    return { usable, kept2, diag, control, commentCold, comment, cold, seen, kept, same, cleared, after: ranges() };
+  }, [MEMO_HELPERS, tag, tag2] as [string, string, string]);
+  report(!r.err && r.kept2?.rebuilt && r.kept2.draft, `editor draft: a checker edit rebuilds another editor's state (${r.kept2?.rebuilt}) and keeps its unsaved draft (${r.kept2?.draft})`);
   report(!r.err && !r.commentCold && r.comment.wide && !r.comment.memo, `memo stamp: a comment added to the checker's lineIn changes its definition (the wide stamp: ${r.comment?.wide}) and keeps the memo stamp (changed: ${r.comment?.memo}) and the worker's memo (no recheck: ${!r.commentCold})${r.err ? "; " + r.err : ""}`);
-  report(r.diag && !r.control.marked && r.cold && r.seen && r.kept > 0 && r.same && r.cleared && r.after > 0,
-    `rechecking mark: after an edit of checkKey the worker checks cold (${r.cold}); a lint then marks the editor "rechecking" (${r.seen}) and keeps the last diagnostics (${r.kept} ranges, same text: ${r.same}); the reply clears the mark (${r.cleared}) and gives ${r.after} ranges; control, no checker edit: not marked (${!r.control.marked})`);
+  report(r.diag && !r.control.marked && r.cold && r.usable && r.seen && r.kept > 0 && r.same && r.cleared && r.after > 0,
+    `rechecking mark: after an edit of checkKey the worker checks cold (${r.cold}); a lint then marks the editor "rechecking" (${r.seen}) and keeps the last diagnostics (${r.kept} ranges, same text: ${r.same}); the reply clears the mark (${r.cleared}) and gives ${r.after} ranges; control, no checker edit: not marked (${!r.control.marked}); the port usable after the edit: ${r.usable}`);
 }
-async function lintWorker(page: Page) {
-  const r = await page.evaluate(async (src) => {
+// stage 7 (browser check 5): on = "engine" runs the same rows against ss_language's chosen port when it is the engine
+// (LINT_ON_ENGINE true in the build): its stats (replies, superseded, queued, defines, lastDefs, lastHits, failed) are
+// the lint client's (stdlib/lint-client.ts). Stage 8: the S8.3 rows run on the engine too. Its module is a page
+// module (SoundScript cells a, b, c, named in the core module), the engine has its text from the exporter (textOf),
+// and the client's watch observes c in an instance of it as a page cell does (on)
+async function lintWorker(page: Page, on: "port" | "engine" = "port") {
+  const r = await page.evaluate(async ([src, on]) => {
     await (0, eval)(src);
     const H = (window as any).__MH, rt = (window as any).__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
-    const LW = await core.value("ss_lintPort"), lang = H.lang;
+    const lang = H.lang, LW = on === "engine" ? lang.lintPort : await core.value("ss_lintPort");
+    if (on === "engine" && LW.kind !== "engine") throw new Error("lintWorker engine: the build's ss_language does not use the engine (LINT_ON_ENGINE is false)");
     const tut = rt.mains.get("@tomlarkworthy/soundscript-tutorial");
     const of = (mod: any, key: string) => { const v = H.varOf(mod, key); return { v, src: H.ss.decompileVariable(String(v._definition)) }; };
     const pick = (x: any) => JSON.stringify(x && { problems: x.problems, effect: x.effect, key: x.key, ok: x.ok, store: x.store, state: x.state });
@@ -916,8 +943,15 @@ async function lintWorker(page: Page) {
     const seen: number[][] = [];
     let wake: (() => void) | null = null;
     const saw = (n: number) => new Promise<void>((res) => { wake = () => { if (seen.length >= n) { wake = null; res(); } }; wake(); });
+    // on the engine: the module is made on the page after load, as a user makes one
+    const tm = on === "engine" ? rt.module() : null, tmName = on === "engine" ? core.variable({}).define(`module ${T}`, [], () => tm) : null;
+    if (tm) {
+      await core.value(`module ${T}`);
+      for (const t of ["const a = (): number => 1;", "const b = (): number => 1;", "const c = (a: number, b: number): readonly number[] => [a, b];"])
+        if ((await lang.apply(t, [], { module: { module: tm } })) === undefined) throw new Error(`S8.3 module: not stored: ${t}`);
+    }
     LW.define([{ module: T, name: "a", inputs: [], definition: "() => 1" }, { module: T, name: "b", inputs: [], definition: "() => 1" }, { module: T, name: "c", inputs: ["a", "b"], definition: "(a, b) => [a, b]" }], false);
-    LW.watch(T, "c", (v: number[]) => { seen.push(v); wake?.(); });
+    const unwatch = await LW.watch(T, "c", (v: number[]) => { seen.push(v); wake?.(); }, "readonly number[]");
     await saw(1);
     LW.define([{ module: T, name: "a", inputs: [], definition: "() => 2" }, { module: T, name: "b", inputs: [], definition: "() => 2" }], false);
     await saw(2);
@@ -927,6 +961,8 @@ async function lintWorker(page: Page) {
     LW.define([{ module: T, name: "b", inputs: [], definition: "() => 3" }], false);
     await saw(4);
     const apart = seen.slice(2);
+    if (typeof unwatch === "function") unwatch();
+    if (tm) { tmName.delete(); for (const v of [...rt._variables]) if (v._module === tm) v.delete(); }
     // the edit path: an edit of the checker is one message with all its definitions, and the worker gives this
     // thread's result after it
     const n0 = LW.stats.defines;
@@ -1001,28 +1037,29 @@ async function lintWorker(page: Page) {
     LW.control.breakInit = false; LW.restart();
     const off = (() => { LW.control.off = true; const d = lang.lint(L.src, [L.v]); LW.control.off = false; return Array.isArray(d); })();
     return { rows, first, stale, two, together, apart, edited, viaWorker, freshTypes, warmed, fallback, off };
-  }, MEMO_HELPERS);
-  for (const x of r.rows) report(x.same && x.diags, `lint worker: ${x.what} edit: the worker's result ${x.same ? "is" : "is NOT"} this thread's, its diagnostics ${x.diags ? "are" : "are NOT"} (ok ${x.ok}, ${x.problems} problems, effect ${x.effect}; ${x.worker} worker replies)`);
-  report(r.rows.some((x) => !x.ok) && r.rows.some((x) => x.effect) && r.rows.at(-1)!.worker > 0, `lint worker: the edits include a rejected cell and an effect on other cells, and the worker answered them`);
-  report(r.first?.primed > 0 && r.first.hits === r.first.found && r.first.found >= r.first.primed, `lint worker: a fresh worker's first request (two module checks, as edited and as stored) took ${r.first?.hits} of the ${r.first?.found} entries it found; ${r.first?.primed} were read from the memo file`);
-  report(r.stale.first === null && r.stale.second && r.stale.dropped >= 1, `lint worker: of two requests before a reply the first gives ${r.stale.first}, the second this thread's result: ${r.stale.second} (superseded ${r.stale.dropped})`);
-  report(r.two.x && r.two.y && r.two.queued >= 1, `lint worker: requests of two editors before a reply each get this thread's result (${r.two.x}, ${r.two.y}); the later one waited in the queue (${r.two.queued})`);
+  }, [MEMO_HELPERS, on] as const);
+  const who = on === "engine" ? "lint engine" : "lint worker";
+  for (const x of r.rows) report(x.same && x.diags, `${who}: ${x.what} edit: the worker's result ${x.same ? "is" : "is NOT"} this thread's, its diagnostics ${x.diags ? "are" : "are NOT"} (ok ${x.ok}, ${x.problems} problems, effect ${x.effect}; ${x.worker} worker replies)`);
+  report(r.rows.some((x) => !x.ok) && r.rows.some((x) => x.effect) && r.rows.at(-1)!.worker > 0, `${who}: the edits include a rejected cell and an effect on other cells, and the worker answered them`);
+  report(r.first?.primed > 0 && r.first.hits === r.first.found && r.first.found >= r.first.primed, `${who}: a fresh worker's first request (two module checks, as edited and as stored) took ${r.first?.hits} of the ${r.first?.found} entries it found; ${r.first?.primed} were read from the memo file`);
+  report(r.stale.first === null && r.stale.second && r.stale.dropped >= 1, `${who}: of two requests before a reply the first gives ${r.stale.first}, the second this thread's result: ${r.stale.second} (superseded ${r.stale.dropped})`);
+  report(r.two.x && r.two.y && r.two.queued >= 1, `${who}: requests of two editors before a reply each get this thread's result (${r.two.x}, ${r.two.y}); the later one waited in the queue (${r.two.queued})`);
   const pairs = (xs: number[][]) => JSON.stringify(xs);
-  report(pairs(r.together) === "[[1,1],[2,2]]" && pairs(r.apart) === "[[3,2],[3,3]]" && r.apart.some(([a, b]: number[]) => a !== b), `lint worker: S8.3, a and b defined in one message: c saw ${pairs(r.together)} (no new a with an old b); the control in two messages: ${pairs(r.apart)}`);
-  report(r.edited.messages === 1 && r.edited.defs > 0 && r.edited.same && r.edited.usable, `lint worker: an applied edit of the checker's lineIn sent ${r.edited.messages} message (${r.edited.defs} definitions), and the worker's next check is this thread's: ${r.edited.same}${r.edited.same ? "" : ` ${r.edited.w?.slice(0, 300)} vs ${r.edited.m?.slice(0, 300)}`}`);
+  report(pairs(r.together) === "[[1,1],[2,2]]" && pairs(r.apart) === "[[3,2],[3,3]]" && r.apart.some(([a, b]: number[]) => a !== b), `${who}: S8.3, a and b defined in one message: c saw ${pairs(r.together)} (no new a with an old b); the control in two messages: ${pairs(r.apart)}`);
+  report(r.edited.messages === 1 && r.edited.defs > 0 && r.edited.same && r.edited.usable, `${who}: an applied edit of the checker's lineIn sent ${r.edited.messages} message (${r.edited.defs} definitions), and the worker's next check is this thread's: ${r.edited.same}${r.edited.same ? "" : ` ${r.edited.w?.slice(0, 300)} vs ${r.edited.m?.slice(0, 300)}`}`);
   const vw = r.viaWorker, c0 = JSON.parse(vw.c0);
   report(vw.counts.apply.worker > c0.apply.worker && vw.planned.length > 0 && vw.same && vw.rt > 0,
-    `lint worker: an apply that rejects the tutorial's width was checked and planned in the worker (applies ${c0.apply.worker} -> ${vw.counts.apply.worker}); it compiled again ${vw.planned.join(", ")}; the module is the one an apply here gives: ${vw.same}; ss_roundtrip: ${vw.rt}`);
-  report(vw.types.took && vw.types.n > 0 && vw.types.cells > 0 && vw.types.same, `lint worker: the visualizer's types were checked in the worker ${vw.types.n} time(s); the ${vw.types.cells} typed tutorial cells have this thread's types: ${vw.types.same}`);
+    `${who}: an apply that rejects the tutorial's width was checked and planned in the worker (applies ${c0.apply.worker} -> ${vw.counts.apply.worker}); it compiled again ${vw.planned.join(", ")}; the module is the one an apply here gives: ${vw.same}; ss_roundtrip: ${vw.rt}`);
+  report(vw.types.took && vw.types.n > 0 && vw.types.cells > 0 && vw.types.same, `${who}: the visualizer's types were checked in the worker ${vw.types.n} time(s); the ${vw.types.cells} typed tutorial cells have this thread's types: ${vw.types.same}`);
   report(vw.counts.recompile.skipped > c0.recompile.skipped && vw.again === 0 && vw.cR.recompile.worker > vw.counts.recompile.worker,
-    `lint worker: the settle after that apply compiled nothing (skipped ${c0.recompile.skipped} -> ${vw.counts.recompile.skipped}); a recompile asked for after it was planned in the worker and changed ${vw.again} cells`);
+    `${who}: the settle after that apply compiled nothing (skipped ${c0.recompile.skipped} -> ${vw.counts.recompile.skipped}); a recompile asked for after it was planned in the worker and changed ${vw.again} cells`);
   for (const [what, x] of [["the module's cells in other languages changed", vw.outsideChanged], ["a checker edit was sent", vw.checkerSent]] as const)
-    report(x.main === 1 && x.same && x.rt > 0, `lint worker: a reply that came after ${what} was not used: the apply was made here (${x.main}), the same module: ${x.same}; ss_roundtrip: ${x.rt}`);
+    report(x.main === 1 && x.same && x.rt > 0, `${who}: a reply that came after ${what} was not used: the apply was made here (${x.main}), the same module: ${x.same}; ss_roundtrip: ${x.rt}`);
   const ft = r.freshTypes;
-  report(ft.took && ft.hits.primed > 0 && ft.hits.found === ft.hits.primed && ft.hits.checked === 0, `lint worker: a fresh worker's first check of the checker (sent during its boot) took the stored memo: ${ft.hits.found} of ${ft.hits.primed} entries found, ${ft.hits.checked} cells checked`);
-  report(r.warmed.ran && r.warmed.warm === 1 && r.warmed.user && r.warmed.queued >= 1, `lint worker: the warm-up checked the checker in a fresh worker (${r.warmed.warm}); a user's check sent while it computed waited (${r.warmed.queued}) and got this thread's result: ${r.warmed.user}`);
-  report(r.fallback.same && r.fallback.failed.includes("broken") && !r.fallback.usable, `lint worker: a worker that fails to start (${r.fallback.failed.split("\n")[0]}) leaves the check on this thread, the same result: ${r.fallback.same}`);
-  report(r.off, `lint worker: with the worker off, lint gives its diagnostics at once (an array)`);
+  report(ft.took && ft.hits.primed > 0 && ft.hits.found === ft.hits.primed && ft.hits.checked === 0, `${who}: a fresh worker's first check of the checker (sent during its boot) took the stored memo: ${ft.hits.found} of ${ft.hits.primed} entries found, ${ft.hits.checked} cells checked`);
+  report(r.warmed.ran && r.warmed.warm === 1 && r.warmed.user && r.warmed.queued >= 1, `${who}: the warm-up checked the checker in a fresh worker (${r.warmed.warm}); a user's check sent while it computed waited (${r.warmed.queued}) and got this thread's result: ${r.warmed.user}`);
+  report(r.fallback.same && r.fallback.failed.includes("broken") && !r.fallback.usable, `${who}: a worker that fails to start (${r.fallback.failed.split("\n")[0]}) leaves the check on this thread, the same result: ${r.fallback.same}`);
+  report(r.off, `${who}: with the worker off, lint gives its diagnostics at once (an array)`);
 }
 // the memo stamp (core.ojs ss_memoStamp.memo): an edit of a SoundScript type cell of the checker that checkCells does not
 // reach keeps the memo, and the next check of the checker takes its entries and equals a cold checkSources; controls:
@@ -2962,7 +2999,10 @@ await mandelZoom(A.page);
 await memoStored(A.page, "original");
 await memoPerModule(A.page);
 await recheckMark(A.page);
-await lintWorker(A.page);
+// browser check 5 (stage 7): the same rows on the engine, for a build with LINT_ON_ENGINE true (the port's rows are
+// not run then: they would start a port worker on that build)
+if (process.env.SS_VERIFY_LINT_ENGINE === "1") await lintWorker(A.page, "engine");
+else await lintWorker(A.page);
 await treesDropped(A.page);
 await optionsSave(A.page);
 

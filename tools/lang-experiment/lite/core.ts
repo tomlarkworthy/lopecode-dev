@@ -6,19 +6,19 @@
 // The glue left in TypeScript: the registry (infer/rg-registry.ts) as the record each cell's check is handed; which load
 // or cell each report goes to; a form the registry cells do not read (a gap) as a rejection; and the result as
 // LiteResult.
-import { cloneProblemWith, ALLOWED_GLOBALS, PRELUDE_FNS, type Ty, type ImportedCell } from "./types.ts";
+import { cloneProblemWith, ALLOWED_GLOBALS, PRELUDE_FNS, type Ty, type ImportedCell, type ModuleRecord } from "./types.ts";
 import { tcPrelude, tcCaps, tcOjsInputGlobals, tcCAPABILITIES, tcPRELUDE_HOME } from "./toolchain/tc-index.ts";
 import { parseTree } from "./acorn/index.ts";
 import {
   mdCheckSources, rgFreshCtl, rgConvert, rgExpand, rgIfaceRec, rgSig, rgLiteral, rgQuietGo, rgSub, rgFresh, rgPeekOpen, rgPeekClose, rgLoad, rgTake,
   rgIsTypedArray, rgOriginOf, rgHasTypeQuery, rgBuiltin, rgGlobals, rgRestOf, rgForeignValues, rgSkip, rgPeekType, rgMayHide,
-  mdProtoMembers, PROTO_MEMBER_MSG, rgRecord, rgMustParse, rgMissingUser, rgUserDeclSpans, RG_GAP_RULE, RG_CONVERSION_MEMBERS,
+  mdProtoMembers, PROTO_MEMBER_MSG, rgRecord, rgMustParse, rgMissingUser, rgUserDeclSpans, RG_GAP_RULE, RG_CONVERSION_MEMBERS, importOf,
 } from "./infer-ss.ts";
 import type { CellInfo } from "./facts.ts";
 import type { Shape } from "./boundary.ts";
 import type { Ast, AstNode, Parse } from "./acorn/acorn-types.ss.ts";
-import type { IxReg, IxRegCore, IxDiag, IxProbe, IxProbeAsk } from "./infer/ix-types.ss.ts";
-import type { MdReg, MdResult, MdReport, MdCompiled, MdForeign, MdSources, MdMemo, MdEntry, MdDecl } from "./infer/md-types.ss.ts";
+import type { IxReg, IxRegCore, IxDiag, IxProbe, IxProbeAsk, IxEngineAsk } from "./infer/ix-types.ss.ts";
+import type { MdReg, MdResult, MdReport, MdCompiled, MdForeign, MdSources, MdMemo, MdEntry, MdDecl, MdEngineTyped } from "./infer/md-types.ss.ts";
 import type { PartTrees } from "./acorn/acorn.ss.ts";
 import type { RgCtx, RgReport, RgOrigin } from "./infer/rg-types.ss.ts";
 import { rgRegistryOf, declTreesOf, type RgCells, type RgRegistry } from "./infer/rg-registry.ts";
@@ -42,14 +42,15 @@ export type LiteCell = {
 export type LiteResult = {
   port: string; file: string; ok: boolean; module: LiteError[]; cells: LiteCell[]; ms: number;
   readonly facts?: ReadonlyMap<string, CellInfo>; readonly probe?: { found: IxProbe | null; reg: RgRegistry };
-  readonly exports?: { types: Map<string, { status: string; t: Ty | null }>; decls: Map<string, MdDecl> };
+  readonly exports?: { types: Map<string, { status: string; t: Ty | null; dom: boolean }>; decls: Map<string, MdDecl> };
 };
 
 // outside: the module's cells in other languages (Observable JavaScript, raw), by name; view when the
 // module also has `viewof <name>` (an Observable JavaScript view, or a SoundScript state cell imported with its
 // viewof). A SoundScript cell takes one through an annotated parameter (boundary.ts).
 // imp (cross-module types, 2026-11-29): the variable is imported from a checked SoundScript module (importOf)
-export type Outside = { name: string; view?: boolean; imp?: ImportedCell | null };
+// mod (engines, stage 2): the entry named by a module's name is the record of that module (moduleRecordOf)
+export type Outside = { name: string; view?: boolean; imp?: ImportedCell | null; mod?: ModuleRecord | null };
 // home (d1): the identity of the module the cells are in (PRELUDE_HOME's cells may take the prelude's names)
 export type Sources = { cells: string; tsx?: boolean; foreign?: string | null; shell?: string | null; name?: string; outside?: readonly Outside[] | null; home?: string | null };
 // per parameter that names an outside cell: its value's shape, and whether it is taken as State (its viewof)
@@ -85,6 +86,13 @@ const declTrees = (): [Ast, RgOrigin][] => (DECL_TREES ??= declTreesOf(parseTree
 // a registry over the cells L (the shipped ones by default), the three declaration texts loaded
 export const rgRegistry = (L: RgCells = rgRecord, strictIndex = true): RgRegistry => rgRegistryOf(L, strictIndex, declTrees());
 // the type names the registry knows before a module's own declarations, sorted (registry.ts's until 2026-11-22)
+// stage 6 (engines): the import of an engine cell of the runtime module (stdlib/engines.ts hereEngine, workerEngine),
+// a JavaScript cell the checker gives the type Engine (the tooling's ss_outside gives it to a reader of that import)
+export const ENGINE_CELLS = ["hereEngine", "workerEngine"];
+export const engineImport = (cell: string): ImportedCell => {
+  const t = checkSources({ cells: "const f = () => (e: Engine): Engine => e;", tsx: true }).exports!.types.get("f")!.t as any;
+  return importOf(tcPRELUDE_HOME, cell, "ok", t.ret, new Map());
+};
 export const builtinTypeNames = (): string[] => [...rgRecord.rgBuiltin(rgRegistry().types)].sort();
 
 // core with each method run inside around
@@ -130,7 +138,7 @@ export function mdRegistry(strictIndex = true, onCell: (() => void) | null = nul
       convert: (n, tps, look) => R.convert(n, ctx(tps, look)),
       sig: (params, ret, tps, look) => L.rgSig(R.G, R.types, R.expandMemo, R.ifaceMemo, R.Q, params, ret, null, ctx(tps, look), null),
       hasTypeQuery: (n) => L.rgHasTypeQuery(n), cloneProblem: (t) => cloneProblem(t, 0),
-      drain: () => { flush(); return buf.splice(0); }, compile: null,
+      drain: () => { flush(); return buf.splice(0); }, compile: null, engine: null,
       requeue: (ds) => { flush(); buf.push(...ds); },
     };
   };
@@ -156,7 +164,7 @@ export function mdRegistry(strictIndex = true, onCell: (() => void) | null = nul
       cur = at;
       order.push(at);
       const ix = view();
-      return { ix, withHook: (hook: (e: AstNode, options: Ty | null) => MdCompiled) => ({ ...ix, compile: (e: AstNode, options: Ty | null) => { const r = hook(e, options); ix.requeue(r.out); return r.res; } }) };
+      return { ix, withHook: (hook: (e: AstNode, options: Ty | null) => MdCompiled, engine: (q: IxEngineAsk) => MdEngineTyped) => ({ ...ix, compile: (e: AstNode, options: Ty | null) => { const r = hook(e, options); ix.requeue(r.out); return r.res; }, engine: (q: IxEngineAsk) => { const r = engine(q); ix.requeue(r.out); return r.t; } }) };
     },
     peekType: (n) => R.peek(() => L.rgPeekType(R.G, R.types, R.expandMemo, R.ifaceMemo, R.Q, n, userAst())),
     declDiags: () => {
@@ -206,7 +214,7 @@ export function runCheck(entry: Entry, src: Sources, opts: CheckOpts = {}, L: Rg
   const t0 = performance.now();
   const R = mdRegistry(opts.strictIndex ?? true, opts.onCell ?? null, L);
   let r: MdResult;
-  const S: MdSources = { cells: src.cells, tsx: !!src.tsx, foreign: src.foreign ?? null, shell: src.shell ?? null, name: src.name ?? null, outside: (src.outside ?? []).map((o) => ({ name: o.name, view: !!o.view, imp: o.imp ?? null })), probe: opts.probe ?? null,
+  const S: MdSources = { cells: src.cells, tsx: !!src.tsx, foreign: src.foreign ?? null, shell: src.shell ?? null, name: src.name ?? null, outside: (src.outside ?? []).map((o) => ({ name: o.name, view: !!o.view, imp: o.imp ?? null, mod: o.mod ?? null })), probe: opts.probe ?? null,
     // d1: the toolchain's prelude names, which the module that defines the prelude keeps as its own cells
     bound: src.home === tcPRELUDE_HOME ? [] : tcPrelude, prior: (opts.strictIndex ?? true) ? opts.memo ?? null : null,
     parts: opts.memo ? opts.parts ?? null : null, trees: opts.memo ? opts.trees ?? null : null };
@@ -225,7 +233,8 @@ export function runCheck(entry: Entry, src: Sources, opts: CheckOpts = {}, L: Rg
   }]));
   Object.defineProperty(result, "facts", { value: facts, enumerable: false });
   // cross-module types: each cell's status and type, and the type declarations, for importOf
-  const types = new Map(r.cells.map((c) => [c.name, { status: c.status, t: r.values.get(c.name) ?? null }]));
+  const gens = new Set(r.facts.filter((f) => f.generator).map((f) => f.name));
+  const types = new Map(r.cells.map((c) => [c.name, { status: c.status, t: r.values.get(c.name) ?? null, dom: r.dom.has(c.name), gen: gens.has(c.name) }]));
   Object.defineProperty(result, "exports", { value: { types, decls: r.decls }, enumerable: false });
   if (opts.probe) Object.defineProperty(result, "probe", { value: { found: r.probe, reg: R.R }, enumerable: false });
   const fmt = (d: IxDiag) => `${d.rule} @${d.start}-${d.end} ${d.msg}`;

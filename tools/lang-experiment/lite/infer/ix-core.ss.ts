@@ -266,7 +266,7 @@ export const ixNarrowByProp = (ixFilter, propT) => (R: IxRegCore, t: Ty, k: stri
   return test(propT(p));
 });
 // the runtime handles of these have none of the members their declarations give them to be nominal
-export const ixMemberless = (isNamed) => (m: Ty): boolean => isNamed(m, "Action") || isNamed(m, "StateCell") || isNamed(m, "Events") || isNamed(m, "Listener");
+export const ixMemberless = (isNamed) => (m: Ty): boolean => isNamed(m, "Action") || isNamed(m, "StateCell") || isNamed(m, "Events") || isNamed(m, "Listener") || isNamed(m, "Variable") || isNamed(m, "Engine") || isNamed(m, "Instance");
 export const IX_MUTATING_OPS = () => new Set(["=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=", "||=", "??="]);
 // Action<[A, B]> called as (a0: A, a1: B) => void
 export const ixActionFn = (VOID) => (args: Ty): Fn => ({ k: "fn", tps: [], ps: (args.k === "tup" ? args.els : []).map((t, i) => ({ n: "a" + i, t, opt: false })), ret: VOID });

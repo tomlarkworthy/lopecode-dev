@@ -186,7 +186,7 @@ export const ixPropOf = (ixUm, ixMemberless, ixMemberMissing, ixErr, propT, unio
   const out: Mut<Ty[]> = [];
   for (const m of ixUm(K.reg, t)) {
     if (m.k === "err") return ERR;
-    if (ixMemberless(m)) { ixErr(K, C, at, "type", `${show(m)} has no members`); return ERR; }
+    if (ixMemberless(m)) { if (m.k === "named" && m.n === "Instance") ixErr(K, C, at, "engine-member", "a member of an instance is read only as the first argument of on(...)"); else ixErr(K, C, at, "type", `${show(m)} has no members`); return ERR; }
     const p = K.reg.member(m, k);
     if (!p) { ixMemberMissing(K, C, m, k, at, m); return ERR; }
     out.push(propT(p));

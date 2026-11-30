@@ -3,13 +3,14 @@
 // A compiled cell is its typed function applied to its inputs; a state cell is ss_ref(...), an events cell
 // ss_events(...), a listener ss_listen(...), and a state cell's value variable is Observable's Generators.input(handle).
 import { isRefHandle, viewHandle } from "../../prelude.runtime.ts";
+import { measureFlags } from "../flags.ts";
 import { h, type Elem } from "../jsx/h.ts";
 import { create, patch, kidOf, drawnOf } from "../jsx/render.ts";
 import { keepsNode, deepFreeze } from "../runtime-ss.ts";
 import { lowerJsx } from "../jsx/lower.ts";
 import { erase } from "../browser/erase.ts";
-import { on, events, listen, running, pulling, isEvents, release, sweep, cellsOf, setListenerOrder, listenerOrderChanged } from "../browser/cells.ts";
-export { setListenerOrder, listenerOrderChanged, events, listen };
+import { on, events, listen, running, pulling, isEvents, release, sweep, cellsOf, setListenerOrder, listenerOrderChanged, variable, isVariable, member } from "../browser/cells.ts";
+export { setListenerOrder, listenerOrderChanged, events, listen, variable, isVariable, member };
 export { cellsOf };
 import { island, type IslandSpec } from "../island.ts";
 import { runHere, type Pool } from "../browser/workers.ts";
@@ -38,7 +39,7 @@ export const checksRun = () => checked;
 // keep takes the entries of this check (core.ojs ss_memo keeps them on the cells' definitions). The build and the
 // gates give none and check whole. SS_MEASURE_INCR = 0 on the page turns the memo off, for A/B measurement.
 export type IncrMemo = { find: (name: string) => MdEntry | null; keep: (entries: Map<string, MdEntry>) => void };
-export const incrOn = (): boolean => (globalThis as { SS_MEASURE_INCR?: unknown }).SS_MEASURE_INCR !== 0;
+export const incrOn = (): boolean => measureFlags.SS_MEASURE_INCR !== "0";
 // incr2 (D3): the parts' trees as they crossed the boundary, by key (text and where the part sits), so a tree is
 // copied once: an LRU of at least 4096 trees and of at least three times the most parts of one check
 const kept = new Map<string, Parse>();

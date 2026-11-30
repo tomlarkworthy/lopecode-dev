@@ -11,7 +11,8 @@ export type MdForeign = { readonly reports: MdReport[]; readonly rest: { readonl
 export type MdCompiled = { readonly res: IxCompile; readonly out: IxDiag[] };
 // one cell's registry (ix-types IxReg), and the same with core.ts's compile hook, whose reports the glue puts back in
 // the registry's report buffer
-export type MdCellReg = { readonly ix: IxReg; readonly withHook: (hook: (e: AstNode, options: Ty | null) => MdCompiled) => IxReg };
+export type MdEngineTyped = { readonly t: Ty; readonly out: IxDiag[] };
+export type MdCellReg = { readonly ix: IxReg; readonly withHook: (hook: (e: AstNode, options: Ty | null) => MdCompiled, engine: (q: IxEngineAsk) => MdEngineTyped) => IxReg };
 // the registry as the module check calls it (core.ts). loadUser reads the declarations from the tree the check parsed;
 // cell takes the start of the cell's function, so the glue knows which cell a report or a gap belongs to
 export type MdReg = {
@@ -33,7 +34,8 @@ export type MdReg = {
   readonly proto: Set<string>;
   readonly inputs: Set<string>;
 };
-export type MdOutside = { readonly name: string; readonly view: boolean; readonly imp?: ImportedCell | null };
+// mod (engines): the outside entry named by a module's name, the record of that module (a cell name never has one)
+export type MdOutside = { readonly name: string; readonly view: boolean; readonly imp?: ImportedCell | null; readonly mod?: ModuleRecord | null };
 export type MdSources = {
   readonly cells: string; readonly tsx: boolean; readonly foreign: string | null; readonly shell: string | null;
   readonly name: string | null; readonly outside: MdOutside[]; readonly probe: IxProbeAsk | null;
@@ -74,7 +76,9 @@ export type MdInfo = {
 export type MdResult = { readonly port: string; readonly file: string; readonly ok: boolean; readonly module: MdErr[]; readonly cells: MdCellRec[]; readonly facts: MdInfo[]; readonly gap: string | null; readonly probe: IxProbe | null; readonly entries: Map<string, MdEntry>;
   // cross-module types (2026-11-29): the module's type declarations, which a consumer of its cells loads, and each
   // cell's value type
-  readonly decls: Map<string, MdDecl>; readonly values: Map<string, Ty | null> };
+  readonly decls: Map<string, MdDecl>; readonly values: Map<string, Ty | null>;
+  // engines (stage 2): the cells whose value holds an Elem (DOM cells)
+  readonly dom: Set<string> };
 
 // a cell of the module: its name (a stand-in for a name declared again), function and statement
 export type MdDef = { readonly name: string; readonly fn: FnNode; readonly stmt: AstNode };

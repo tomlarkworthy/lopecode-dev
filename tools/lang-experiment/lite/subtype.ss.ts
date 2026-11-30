@@ -187,7 +187,7 @@ export const someFnSub = () => (fnSub: FnSub) => (fs: Fn[], c: Fn, seen: Mut<Set
 // signature would: no index and every member optional (holes step 9; a call-less record held any function before)
 // w1 (2026-11-24, the forgetting rule): the named types that are not plain data: the handles, Mut, a response, an
 // element, the pool, a promise, a generator or an iterable
-export const NOT_PLAIN = () => new Set(["Action", "State", "StateCell", "Events", "Listener", "Mut", "Borrowed", "FetchResponse", "Elem", "Pool", "Promise", "Generator", "AsyncGenerator", "Iterator", "IterableIterator", "Iterable"]);
+export const NOT_PLAIN = () => new Set(["Action", "State", "StateCell", "Events", "Listener", "Mut", "Borrowed", "FetchResponse", "Elem", "Pool", "Promise", "Generator", "AsyncGenerator", "Iterator", "IterableIterator", "Iterable", "Variable", "Engine", "Instance"]);
 // t is plain data: it holds no function, Action, State or Events handle, Mut, promise, iterator or response, nor unknown,
 // object or a type parameter, which may hold one; a named type with a then or next member is a promise or an iterator.
 // An alias met again on the walk counts as plain (what it adds is walked where it was first met)

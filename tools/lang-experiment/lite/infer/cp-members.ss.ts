@@ -4,7 +4,7 @@
 // the placeholder identifier the checked copy of the cell has at the cursor
 export const cpPH = () => "__ss_complete__";
 // types whose members a cell may not read: handles and actions are used whole
-export const CP_NO_MEMBERS = () => new Set(["Action", "StateCell", "Events", "Listener", "Compile"]);
+export const CP_NO_MEMBERS = () => new Set(["Action", "StateCell", "Events", "Listener", "Compile", "Variable", "Engine", "Instance"]);
 // a declared interface's property names; Iterable and ArrayLike offer none
 export const cpIfaceNames = () => (reg: CpReg, n: string): string[] => (n === "Iterable" || n === "ArrayLike" ? [] : reg.ifaceKeys(n) ?? []);
 // memberNames: the names a value of type x has, before the read rules

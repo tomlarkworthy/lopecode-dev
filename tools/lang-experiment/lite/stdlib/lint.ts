@@ -6,6 +6,7 @@
 // inputsRuntime, moduleName}. memoFor(which, texts): the memo of the check "after" (as edited) or "before" (as stored).
 import { checkCells, contextFromCheck, isDuplicateKey, compileCell, cellStates } from "./runtime.ts";
 import { inputsIn, keyOfVariable } from "../toolchain/ss-toolchain.ts";
+import { lintStoredRec, lintEpoch, type LintAsk, type LintAnswer, type LintStoredRec } from "./lint-face-ss.ts";
 
 export type LintQ = {
   source: string; before: string[]; index: number; takesCell: boolean; takesOther: boolean; named: string | null; hint: string | null;
@@ -90,8 +91,14 @@ export const lintPlan = (ctx: any, texts: string[], keys: string[], skip: (strin
   texts.map((t, i) => (skip.includes(keys[i] ?? null) ? null : compileCell(t, true, ctx, keys[i] ?? null)));
 // one check of a module's cells (q.before): each cell's type, and with q.keys the plan of a recompile under the compile
 // context of that check (core.ojs ss_context), skipping the cells in q.skip
+// the last whole check: the settle's plan and typesInWorker ask for the same texts one after the other. A hit needs the
+// same check function (an edit in checkCells' reach makes another), module, texts, outside and runtime flag
+export const lintLastWhole: { k: any[] | null; after: any } = { k: null, after: null };
 export const lintWhole = (memoFor: MemoFor, q: any): any => {
-  const after = checkCells(q.before, true, q.outside, memoFor("before", q.before)).result;
+  const k = [checkCells, q.moduleName, q.before, JSON.stringify(q.outside ?? null), q.inputsRuntime], L = lintLastWhole;
+  const same = !!L.k && L.k.every((x, i) => (i === 2 ? x.length === k[2].length && x.every((t: string, j: number) => t === k[2][j]) : x === k[i]));
+  const after = same ? L.after : checkCells(q.before, true, q.outside, memoFor("before", q.before)).result;
+  if (!same) { L.k = k; L.after = after; }
   const ctx = { ...contextFromCheck(after), inputs: inputsIn(q.inputsRuntime), module: q.moduleName };
   return { types: after.cells.map((c: any) => [c.name, c.value ?? null]), plan: q.keys ? lintPlan(ctx, q.before, q.keys, q.skip) : null };
 };
@@ -105,23 +112,68 @@ export const lintApplyPart = (r: any, q: LintQ & { keys: string[] }): any => ({
 // --- the lint worker's cells: in the worker's copy of the checker, the page redefines lintRequest for each request
 // and observes lintReply. lintMemos is the worker's memo, per module, kept between requests (the stored entries of a
 // module are put in before its first request); unused on the page, where nothing observes these cells.
-export const lintMemos = new Map<string, Map<string, any>>();
+// stage 5 (engines, a prototype): lintMemos is made from lintStored, the stored entries a page gives an instance of this
+// module, so they are in before its first request by dataflow (the port's "memo" message is not needed). lintStored
+// is JSON text {epoch, modules: [[module, entries]]}, entries as ss_memoStore.raw gives them; its entries are used only
+// when its epoch is lintEpoch, which a page's edit of a checker cell redefines in the same message (the port clears
+// its memos on each edit). The default gives no entries
+// stage 6 (choice 8): lintAsk carries the epoch it is asked under, and lintAnswer answers it only when lintEpoch and the
+// stored record's epoch are that epoch. So the order in which stored and a request arrive does not change the answer:
+// a request that arrives first waits for the stored record of its epoch, and a request of an older epoch (one an edit
+// of the checker made stale) gets no answer. A page feeds one stored record for each epoch ({epoch, modules: []} when
+// it has no entries); until it does, lintStored is "", which is no epoch, and no request is answered
+const memoDec = (_k: string, v: any) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
+const memoEnc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
+export const lintStoredOf = (stored: string): LintStoredRec => (stored ? JSON.parse(stored) : { epoch: -1, modules: [] });
+export const lintMemosOf = (s: LintStoredRec, epoch: number): Map<string, Map<string, any>> => {
+  const out = new Map<string, Map<string, any>>();
+  if (s.epoch !== epoch) return out;
+  for (const [module, raw] of s.modules) out.set(module, new Map(JSON.parse(raw, memoDec)));
+  return out;
+};
+export const lintMemos = lintMemosOf(lintStoredRec, lintEpoch);
 export const lintRequest: { seq: number; q: LintQ } | null = null;
 // the reply to the newest request: its number, its time, the memo's counts and the part of lintCore's result the page reads
 export const lintRun = (x: { seq: number; q: LintQ }) => {
   let mm = lintMemos.get(x.q.moduleName ?? "");
   if (!mm) lintMemos.set(x.q.moduleName ?? "", (mm = new Map()));
-  const memo = mm, kept = new Set();
+  const memo = mm, kept = new Set(), fresh = new Map<string, any>();
   let found = 0, hits = 0, checked = 0;
   const memoFor = () => ({
     find: (n: string) => { const e = memo.get(n) ?? null; if (e) { found++; kept.add(e.own); } return e; },
-    keep: (entries: Map<string, any>) => { for (const [n, e] of entries) { if (kept.has(e.own)) hits++; else checked++; memo.set(n, e); } },
+    keep: (entries: Map<string, any>) => { for (const [n, e] of entries) { if (kept.has(e.own)) hits++; else { checked++; fresh.set(n, e); } memo.set(n, e); } },
   });
   // q.whole: a check of the module, its types and (q.keys) a recompile's plan; else an edit's lint, and with q.keys apply's plan
   const t0 = performance.now(), q: any = x.q;
-  if (q.whole) { const w = lintWhole(memoFor, q); return { seq: x.seq, ms: performance.now() - t0, hits: { hits, found, checked, primed: memo.size }, r: w }; }
+  const size0 = memo.size;
+  if (q.whole) { const w = lintWhole(memoFor, q); return { seq: x.seq, ms: performance.now() - t0, hits: { hits, found, checked, primed: memo.size, before: size0 }, r: w, fresh }; }
   const r: any = lintCore(memoFor, q);
   const out = { early: r.early, problems: r.problems, effect: r.effect, key: r.key, defNames: r.defNames, state: r.state, status: r.status, ...(q.keys && !r.early && !q.takesOther ? lintApplyPart(r, q) : {}) };
-  return { seq: x.seq, ms: performance.now() - t0, hits: { hits, found, checked, primed: memo.size }, r: out };
+  return { seq: x.seq, ms: performance.now() - t0, hits: { hits, found, checked, primed: memo.size, before: size0 }, r: out, fresh };
 };
 export const lintReply = lintRequest === null ? null : lintRun(lintRequest);
+// stage 5: the same check as an instance's input and output, plain text across the engine: lintAsk {seq, q} with q as
+// JSON text, lintAnswer {seq, a, fresh}: a, the reply without its time, and fresh, the entries the check made that
+// the memo did not have (the page adds them to its store), both JSON text with Maps and Sets tagged
+// stage 7: a request whose check throws is answered with {error} (the port's worker posts its error), so the page's
+// request does not wait for an answer an error in the instance would never give
+export const lintAnswerOf = (x: LintAsk): LintAnswer => {
+  try {
+    const q = JSON.parse(x.q, memoDec), r = lintRun({ seq: x.seq, q });
+    return { seq: x.seq, a: JSON.stringify({ hits: r.hits, r: r.r }, memoEnc), fresh: JSON.stringify([[q.moduleName ?? "", [...r.fresh]]], memoEnc) };
+  } catch (e) {
+    return { seq: x.seq, a: JSON.stringify({ error: String((e as Error)?.stack ?? e) }), fresh: "[]" };
+  }
+};
+// lintAsk, lintStored, lintStoredRec and lintAnswer are SoundScript cells of lint-face.ss.ts
+// stage 6: the page's cells of the lint check on an engine, in SoundScript (core.ojs ss_lintEngine defines them in a
+// module of their own when ss_language's switch is on). askLint and storeLint are the page's writes; lintNow is the
+// newest answer, one at a time. The types LintAsk and LintAnswer are the checker module's, from its record. latest false: each request is answered in order (a control)
+export const LINT_PAGE_SOURCE = (engine: string, latest = true): string => `const lintAsks = (): StateCell<LintAsk | null> => state<LintAsk | null>(null);
+const lintStoredNow = (): StateCell<string> => state<string>("");
+const askLint = (lintAsks: State<LintAsk | null>) => action((a: LintAsk) => lintAsks.set(a));
+const storeLint = (lintStoredNow: State<string>) => action((s: string) => lintStoredNow.set(s));
+const lintOnEngine = (${engine}, lintAsks: Variable<LintAsk | null>, lintStoredNow: Variable<string>) => ${engine}.instantiate("@tomlarkworthy/soundscript-checker", { lintAsk: lintAsks, lintStored: lintStoredNow }${latest ? ', { latest: ["lintAsk"] }' : ""});
+const lintNow = (): StateCell<LintAnswer | null> => state<LintAnswer | null>(null);
+const takeLint = (lintNow: State<LintAnswer | null>) => action((x: LintAnswer | null) => lintNow.set(x));
+const showLint = (lintOnEngine, takeLint: Action<[LintAnswer | null]>) => on(lintOnEngine.lintAnswer, takeLint);`;

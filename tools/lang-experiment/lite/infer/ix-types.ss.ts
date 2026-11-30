@@ -109,6 +109,7 @@ export type IxRegCore = {
   readonly cloneProblem?: (t: Ty) => string | null;
   readonly drain?: () => IxDiag[];
   readonly compile?: ((e: AstNode, options: Ty | null) => IxCompile) | null;
+  readonly engine?: ((q: IxEngineAsk) => Ty) | null;
 };
 export type IxReg = {
   readonly isAlias: (n: string) => boolean;
@@ -134,7 +135,13 @@ export type IxReg = {
   readonly drain: () => IxDiag[];
   // core.ts's compile hook, run until it asks for the type of the options expression, then again with it
   readonly compile: ((e: AstNode, options: Ty | null) => IxCompile) | null;
+  // engines (stage 2): the module check's hook for engine.instantiate(...) and for on(instance.cell, ...)
+  readonly engine: ((q: IxEngineAsk) => Ty) | null;
 };
+// given: each property of the injection object, its key (null: not name: value) and the type of its value
+export type IxInstantiateAsk = { readonly k: "instantiate"; readonly e: AstNode; readonly given: readonly (readonly [string | null, Ty, AstNode])[] };
+export type IxObserveAsk = { readonly k: "observe"; readonly at: AstNode; readonly inst: Ty; readonly cell: string };
+export type IxEngineAsk = IxInstantiateAsk | IxObserveAsk;
 export type IxCompile = { k: "options"; at: AstNode } | { k: "done"; t: Ty };
 // what one cell's check is given
 export type IxInput = {

@@ -1520,8 +1520,13 @@ const _125gzhe = function _editor_manager(editedCell,globalThis,codemirror,liter
     languageId = id;
     view.dispatch({ effects: languageSlot.reconfigure(ext) });
   };
+  // a rebuild for the same cell whose stored text did not change (a language's checker was edited) keeps the draft
+  const was = code_editor_view.__e5Stored, draft = code_editor_view.state.doc.toString();
+  const keep = was?.key === key && was.text === decompiled && draft !== decompiled;
+  code_editor_view.__e5Stored = { key, text: decompiled };
   const state = EditorState.create({
-    doc: decompiled,
+    doc: keep ? draft : decompiled,
+    ...(keep ? { selection: code_editor_view.state.selection } : {}),
     extensions: [
       cellIdFacet.of(key),
       EditorView.updateListener.of(u => states.set(u.state.facet(cellIdFacet), u.state)),

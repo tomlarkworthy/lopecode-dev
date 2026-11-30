@@ -14,15 +14,20 @@ export const mdRefName = () => (ann: AstNode | null): string | null =>
 export const mdDiag = () => (X: MdCtx, L: MdL, at: AstNode, rule: string, msg: string): void => {
   L.errors = [...L.errors, { rule, line: X.line(at.start), msg }];
 };
-// a handle parameter (State<T>, Events<T>) naming a cell: the cell's inner type must be T both ways
+// a handle parameter (State<T>, Events<T>, Variable<T>) naming a cell: the cell's inner type must be T both ways
 export const mdInjectHandle = (mdDiag, isNamed, show, ixGap) => (K: IxK, C: IxCtls, X: MdCtx, M: MdMod, L: MdL, p: Identifier, ann: AstNode, wrapper: string): Ty => {
   const st = wrapper === "State", name = p.name;
-  const inner = (st ? M.refInner : M.eventsInner).get(name);
+  const inner = wrapper === "Variable" ? M.value.get(name) ?? undefined : (st ? M.refInner : M.eventsInner).get(name);
   const want = K.reg.convert(ann, [], null);
   const wrapped = want.k === "named" && isNamed(want, wrapper);
   const a0 = want.k === "named" && wrapped ? want.args[0] : undefined;
   // core.ts reads want.args[0] unguarded
-  if (wrapped && a0 === undefined) return ixGap(C, "State or Events with no type argument");
+  if (wrapped && a0 === undefined) return ixGap(C, "State, Events or Variable with no type argument");
+  // engines (stage 2): a Variable is a handle to the cell (an input edge for instantiate); its value type must be a T
+  if (wrapper === "Variable") {
+    if (inner === undefined || a0 === undefined || !K.reg.sub(inner, a0)) mdDiag(X, L, p, "inject-variable", `${name}: the cell's type ${inner === undefined ? "is not known" : show(inner)} is not assignable to ${show(a0 ?? want)}`);
+    return want;
+  }
   // e1 (2026-11-23), B4: a state cell is written and read, so its type is T both ways; an events cell's values only
   // reach the listener, so what it yields must be a T (a yielded object literal is exact and not the other way)
   const ok = inner !== undefined && a0 !== undefined && K.reg.sub(inner, a0) && (!st || K.reg.sub(a0, inner));
@@ -133,6 +138,90 @@ export const importOf = (mdHash, tyTextOf) => (from: string, cell: string, statu
   const texts = [...decls.values()].filter((d) => seen.has(d.name)).toSorted((a, b) => a.start - b.start).map((d): [string, string] => [d.name, d.text]);
   return { from, cell, t, why: null, decls: texts, key: mdHash(JSON.stringify([from, cell, tyTextOf(t), texts])) };
 };
+// engines: the capabilities that exist only on the page, which a module that moves may not take
+export const PAGE_CAPS = () => ["compile", "pool"];
+// stage 5 (2026-11-29, a prototype of two rule changes). ENGINE_MOVE_WHOLE true: as stage 4, instantiate rejects a
+// module that has any reason not to move. false: on(instance.cell, ...) rejects a cell whose upstream closure has one,
+// since only an observed cell and what it reaches through its inputs compute in an instance
+export const ENGINE_MOVE_WHOLE = () => false;
+// the builtins a vouched JavaScript cell may take: every engine has them (FileAttachment through the engine's
+// attachments). [] restores stage 4. The DOM builtins always block; globalThis is not here (its reads are flags)
+export const VOUCHED_BUILTINS = () => ["structuredClone", "Response", "DecompressionStream", "Event", "EventTarget", "FileAttachment"];
+// stage 6: the cells an engine defines in each instance in place of the module's own (engine-host.ts): such a
+// cell of the runtime module (tcPRELUDE_HOME, named again here: the section does not see it) reads nothing in the instance, so it gives no reason and has no inputs there
+export const ENGINE_GIVEN = () => ({ module: "@tomlarkworthy/soundscript-runtime", cells: ["measureFlags"] });
+export const DOM_BUILTINS = () => ["document", "window", "HTMLElement", "md", "htl", "html", "svg", "Inputs", "DOM"];
+// a type that holds the named type n (an Engine a module that moves may not take, Tom 2026-11-29)
+export const tyHolds = () => (t: Ty, n: string): boolean => {
+  const todo: Mut<Ty[]> = [t];
+  for (let x = todo.pop(); x !== undefined; x = todo.pop()) {
+    if (x.k === "named") { if (x.n === n) return true; todo.push(...x.args); }
+    else if (x.k === "arr") todo.push(x.el);
+    else if (x.k === "tup" || x.k === "union") todo.push(...(x.k === "tup" ? x.els : x.ts));
+    else if (x.k === "fn") todo.push(...x.ps.map((q) => q.t), x.ret, ...(x.rest === undefined ? [] : [x.rest]));
+    else if (x.k === "rec") todo.push(...[...x.props.values()].map((q) => q.t), ...(x.index === undefined ? [] : [x.index]));
+  }
+  return false;
+};
+// the record of the module name for a module that instantiates it, from its latest check (types, decls), each cell's
+// inputs, its JavaScript cells and its imports. A cell can move when it and every cell it reaches through its inputs
+// (into imported modules too) is a SoundScript cell or a vouched JavaScript cell that takes only those and
+// VOUCHED_BUILTINS, and none takes one of PAGE_CAPS or an Engine. move: the reasons of all cells; moveOf: per cell
+export const moduleRecordOf = (importOf, mdHash, PAGE_CAPS, VOUCHED_BUILTINS, DOM_BUILTINS, ENGINE_GIVEN, tyHolds) => (name: string, types: Map<string, { status: string; t: Ty | null; dom: boolean; gen?: boolean }>, decls: Map<string, MdDecl>, inputs: Map<string, readonly string[]>, shell: readonly ShellCell[], imports: readonly ModuleImport[]): ModuleRecord => {
+  const cells = [...types].map(([n, e]) => importOf(name, n, e.status, e.t, decls));
+  const given: readonly string[] = name === ENGINE_GIVEN.module ? ENGINE_GIVEN.cells : [];
+  const local = new Set([...types.keys(), ...shell.filter((j) => j.vouched || given.includes(j.name)).map((j) => j.name)]);
+  const imported = new Map(imports.map((i): [string, ModuleImport] => [i.local, i]));
+  // an Engine: a local cell's type, or an imported cell's type in its module's record
+  const typeOf = (c: string): Ty | null => {
+    const i = imported.get(c);
+    if (i !== undefined) return i.from.cells.find((x) => x.cell === i.cell)?.t ?? null;
+    return types.get(c)?.t ?? null;
+  };
+  // each cell's own reasons and its inputs
+  const own: Mut<Map<string, readonly string[]>> = new Map(), edges: Mut<Map<string, readonly string[]>> = new Map();
+  const add = (n: string, why: string) => { own.set(n, [...(own.get(n) ?? []), why]); };
+  for (const [n, ins] of inputs) { edges.set(n, ins); for (const c of ins) if (PAGE_CAPS.includes(c)) add(n, `${n} takes ${c}, which exists only on the page`); }
+  for (const j of shell) edges.set(j.name, given.includes(j.name) ? [] : j.inputs);
+  for (const [n, ins] of edges) for (const c of ins) { const t = typeOf(c); if (t !== null && tyHolds(t, "Engine")) add(n, `${n} takes ${c}, an Engine; an instance does not start instances`); }
+  for (const j of shell) {
+    if (given.includes(j.name)) continue;
+    if (!j.vouched) add(j.name, `${j.name} is a JavaScript cell that is not vouched for`);
+    else for (const c of j.inputs) {
+      if (DOM_BUILTINS.includes(c)) add(j.name, `${j.name} is vouched for but takes ${c}, which exists only on the page`);
+      else if (!local.has(c) && !imported.has(c) && !VOUCHED_BUILTINS.includes(c)) add(j.name, `${j.name} is vouched for but takes ${c}, which is not a SoundScript or vouched cell`);
+    }
+  }
+  const move: Mut<string[]> = [...own.values()].flatMap((l) => l);
+  for (const i of new Set(imports.map((x) => x.from))) for (const why of i.move) move.push(`${i.name}: ${why}`);
+  // per cell: its own reasons, those an imported input has in its record, and those of the local cells it reaches
+  const at: Mut<Map<string, readonly string[]>> = new Map();
+  for (const [n, ins] of edges) {
+    const l: Mut<Set<string>> = new Set(own.get(n) ?? []);
+    for (const c of ins) { const i = imported.get(c); if (i !== undefined) for (const why of i.from.moveOf.find(([k]) => k === i.cell)?.[1] ?? []) l.add(`${i.from.name}: ${why}`); }
+    at.set(n, [...l]);
+  }
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [n, ins] of edges) {
+      const cur = at.get(n) ?? [], l: Mut<Set<string>> = new Set(cur);
+      for (const c of ins) if (!imported.has(c)) for (const why of at.get(c) ?? []) l.add(why);
+      if (l.size > cur.length) { at.set(n, [...l]); grew = true; }
+    }
+  }
+  const moveOf = [...at].filter(([, l]) => l.length > 0).toSorted((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+  // the DOM cells, then every cell that reads one (an import's own reach included)
+  const dom: Mut<Set<string>> = new Set([...types].flatMap(([n, e]) => (e.dom ? [n] : [])));
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const [n, ins] of inputs) {
+      if (dom.has(n)) continue;
+      if (ins.some((c) => dom.has(c) || (imported.get(c)?.from.dom.includes(imported.get(c)?.cell ?? "") ?? false))) { dom.add(n); grew = true; }
+    }
+  }
+  const out = [...dom].toSorted(), gen = [...types].flatMap(([n, e]) => (e.gen === true ? [n] : []));
+  return { name, cells, move, moveOf, dom: out, gen, key: mdHash(JSON.stringify([name, cells.map((c) => c.key), move, moveOf, out, gen])) };
+};
 // the annotation of a parameter given a value type: the value must be assignable to it, and not hide an Action
 export const mdInjectAnn = (mdDiag, ixHides, isNamed, show, forgotWith, extraParamsWith) => (K: IxK, C: IxCtls, X: MdCtx, L: MdL, p: Identifier, ann: AstNode | null, vt: Ty): Ty => {
   if (ann === null) return vt;
@@ -155,7 +244,8 @@ export const mdInjectParam = (mdAnn, mdRefName, mdDiag, mdInjectCell, mdInjectFo
     mdDiag(X, L, p, "inject-events", ref === "Source" ? "Source was renamed Events: type this parameter Events<...>" : "Sub was renamed Listener, and no cell may take a listener");
     return ERR;
   }
-  const wrapper = ref === "State" || ref === "Events" ? ref : null;
+  const wrapper = ref === "State" || ref === "Events" || ref === "Variable" ? ref : null;
+  if (wrapper === "Variable" && !X.cellNames.has(name)) { mdDiag(X, L, p, "inject-variable", `${name} is not a cell of this module; a Variable is a handle to one`); return ERR; }
   let vt: Ty = ERR;
   if (X.cellNames.has(name)) {
     const r = mdInjectCell(K, C, X, M, L, p, ann, wrapper);

@@ -5,6 +5,7 @@
 // and performs the effects.
 import { deepFreeze, published, freezeAt, publishedAt, madeFnIn, closure, SsMap, SsSet, evaluating, emptyStore, storeStep, isIdle, committedOf, updateSees, readSees, refPlan, type StoreState, type StoreEvent, type StoreEffect, type StoreRecord, type Seen } from "./lite/runtime-ss.ts";
 export { mut, freeze, borrow } from "./lite/runtime-ss.ts";
+import { measureFlags } from "./lite/flags.ts";
 // the names of the prelude functions, which lite/link.ts puts in each linked cell's scope (the checker's list is
 // types.ss.ts PRELUDE_FNS; link.test.ts checks the two are equal)
 export const PRELUDE_NAMES = ["state", "action", "snapshot", "equals", "on", "read", "messageOf", "memo", "cast"];
@@ -100,7 +101,7 @@ export const publishTap: { f: ((where: string, v: unknown) => void) | null } = {
 // publishSeen: a measurement hook told each such value first (null outside measurement runs). In a bun process
 // SS_MEASURE_BODYFN=0 turns the throw off and =log prints a line for each value that reaches a function (measurement only)
 export const publishSeen: { f: ((where: string, v: unknown) => void) | null } = { f: null };
-const BODYFN = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SS_MEASURE_BODYFN;
+const BODYFN = measureFlags.SS_MEASURE_BODYFN;
 function noBodyFn(where: string, v: unknown): void {
   if (publishSeen.f !== null) publishSeen.f(where, v);
   if (BODYFN === "log" && madeFnIn(v, true) !== null) console.warn(`SS-BODYFN ${madeFnIn(v) !== null ? "made" : "published"}: ${where}`);

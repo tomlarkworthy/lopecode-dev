@@ -170,6 +170,13 @@ export const tyTextOf = (tyJson) => (t: Ty): string => JSON.stringify(tyJson(t))
 // makes one only for a plain import (S11.14): the value does not cross a boundary, and the cell reads it through its
 // own import of the cell (MdBoundary.imp)
 export type ImportedCell = { readonly from: string; readonly cell: string; readonly t: Ty | null; readonly why: string | null; readonly decls: readonly (readonly [string, string])[]; readonly key: string };
+// engines (stage 2): what a module that instantiates another is given for it: each cell as an import (importOf), why
+// it cannot move to another engine (move, the whole module: empty when it can; moveOf, per cell, the reasons of the
+// cells it reaches through its inputs, cells with none left out), and the cells a DOM cell (a value holding an Elem) reaches
+export type ModuleRecord = { readonly name: string; readonly key: string; readonly cells: readonly ImportedCell[]; readonly move: readonly string[]; readonly moveOf: readonly (readonly [string, readonly string[]])[]; readonly dom: readonly string[]; readonly gen: readonly string[] };
+// a JavaScript cell of a module, its inputs, and whether it is vouched for; an import of a cell of another module
+export type ShellCell = { readonly name: string; readonly inputs: readonly string[]; readonly vouched: boolean };
+export type ModuleImport = { readonly local: string; readonly from: ModuleRecord; readonly cell: string };
 // t with no closed record type: what a Mut or a state cell holds may be replaced or written by other values
 export const inexact = () => {
   function go(t: Ty, d: number): Ty {

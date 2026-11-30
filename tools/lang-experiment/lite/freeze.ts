@@ -5,13 +5,14 @@
 // deepFreeze freezes plain data: arrays, records whose prototype is Object.prototype or null, SsMap, SsSet, their
 // keys and values. A native Map or Set met in a slot it can still write is replaced by a frozen SsMap/SsSet copy.
 // It leaves every other object as it is: functions, class instances, typed arrays, Dates, Promises, DOM nodes.
+import { measureFlags } from "./flags.ts";
 const NMap = Map, NSet = Set, NURL = URL;
 const FROZEN = new WeakSet<object>(), DONE = new WeakSet<object>(), LENT = new WeakSet<object>();
 const refuse = (o: object, op: string, what: string) => { if (FROZEN.has(o)) throw new TypeError(`${op} on a frozen ${what}: a value cannot change after its cell returns`); };
 // m1 (2026-11-28): a new SsMap/SsSet is filled with the native set/add, not through the overrides below: the map is
 // new, so it is not frozen, and the native constructor's call per entry to this.set cost 2.3x the copy (bun, 1000
 // entries: 31 µs, 14 µs). Same entries, order and TypeError for a non-object entry. SS_MEASURE_MAPCOPY=0: as before
-const MAPCOPY_ON = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.SS_MEASURE_MAPCOPY !== "0";
+const MAPCOPY_ON = measureFlags.SS_MEASURE_MAPCOPY !== "0";
 const nset = NMap.prototype.set, nadd = NSet.prototype.add;
 const fillMap = (m: Map<unknown, unknown>, it: Iterable<unknown>) => {
   for (const e of it) { if (e === null || (typeof e !== "object" && typeof e !== "function")) throw new TypeError(`Iterator value ${String(e)} is not an entry object`); nset.call(m, (e as ArrayLike<unknown>)[0], (e as ArrayLike<unknown>)[1]); }
@@ -46,7 +47,7 @@ export class SsSet extends NSet {
 const CAPS = Symbol("ss captures");
 // measurement switches (2026-11-22, rule set R, selfhost/NOTES-checker-port.md): with SS_MEASURE_REG=0 in a bun process
 // closure() and methods() register nothing; with SS_MEASURE_FREEZE=0 deepFreeze returns its argument. Off in a browser
-const MEASURE_ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+const MEASURE_ENV = measureFlags;
 // x1 (2026-11-24): with SS_MEASURE_GUARD=0 the async guard (guardAsync) holds nothing, as before x1
 // y1 (2026-11-24): with SS_MEASURE_HANDOVER=0 a published value is not refused for a response, an async iterator or a
 // promise its cell's type does not name (handOver), as before y1

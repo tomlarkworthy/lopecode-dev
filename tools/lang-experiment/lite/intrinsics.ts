@@ -297,6 +297,11 @@ interface Pool { readonly size: number }
 // on(events, action) is a Listener; a cell whose whole value is one runs the action for each value.
 interface Events<T> { readonly events: string }
 interface Listener { readonly listener: string }
+// engines (stage 2, 2026-11-29): a Variable<T> parameter is a handle to the cell of that name, not a dependency on its
+// values; engine.instantiate("<module>", { cell: handle }) is an Instance, whose members are read only by on(...)
+interface Variable<T> { readonly variable: string }
+interface Engine { readonly engine: string }
+interface Instance<T, M, D, G, R> { readonly instance: string }
 interface State<T> {
   set(v: T): void;
   update(f: (v: T) => T): void;
