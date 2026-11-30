@@ -373,6 +373,14 @@ test("both engines give equal results for the lint shape and the same edits", as
   expect(out[1]).toEqual(out[0]);
 });
 
+// item 3: the handle registry is the page's, so the first instances of one module on two engines must not share a key
+// (a listener of the second instance's member would take the first's handle, and the second instance never starts)
+test("two engines on one page, each with an instance of the same module: their members are not the same handles", async () => {
+  const p = await open("here");
+  const x: any = p.engines.here.engine.instantiate("@me/lint"), y: any = p.engines.worker.engine.instantiate("@me/lint");
+  expect(x.lintReply).not.toBe(y.lintReply);
+});
+
 test("the compiled instantiating cell takes a handle to ask, not ask, and decompiles to its source", () => {
   const v = PAGE.worker.vars.find((x) => x.name === "lint")!;
   expect(v.inputs).toEqual(["ss_out", C.importName(RTM, "workerEngine"), "ss_variable"]);
@@ -970,6 +978,22 @@ for (const kind of ["here", "worker"] as EngineKind[]) describe(`engine ${kind},
     console.log(kind, "client rows", JSON.stringify(rows));
     expect(rows.every((r) => r.same)).toBe(true);
     expect(c.stats.replies).toBe(rows.length);
+  }, 180000);
+
+  // item 3: the whole checks have a session of their own (startWhole), so a lint sent after one does not wait behind it
+  if (kind === "worker") test("two lanes: a lint sent while a whole check runs is answered first; both answers are this thread's", async () => {
+    const A = await clientOn(kind), B = await openReal(kind, PAGE_REAL[kind], { texts: BUILT_TEXTS, contents: CONTENTS }, true);
+    const c = lintClient({ start: async () => sessionOf(A.p), startWhole: async () => sessionOf(B), memoRaw: () => null, stamp: () => 0, checker: CK, runtime: RTM });
+    await c.check(EDITS[0][1], {});
+    const order: string[] = [];
+    const w = c.check(HEAVY_C, {}).then((r) => { order.push("whole"); return r; });
+    const l = c.check(EDITS[1][1], {}).then((r) => { order.push("lint"); return r; });
+    const [wr, lr] = await Promise.all([w, l]);
+    expect(order).toEqual(["lint", "whole"]);
+    expect(JSON.stringify(part(lr))).toBe(JSON.stringify(await refOf(EDITS[1][1])));
+    const { epoch, ...rest } = wr;
+    expect(jsonOf(rest)).toBe(jsonOf(await runRef(HEAVY_C)));
+    expect(c.stats.starts).toBe(2);
   }, 180000);
 
   test("the memo: the stored entries go in with a module's first request; each answer's new entries come back and are kept", async () => {

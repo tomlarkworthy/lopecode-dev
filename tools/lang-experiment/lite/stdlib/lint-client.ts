@@ -34,41 +34,56 @@ export type LintClientOpts = {
   // module on the checker's engine as a page cell observes it (on(inst.name, action)); type is the cell's type.
   // Gives the function that stops it
   watch?: (module: string, name: string, f: (v: unknown) => void, type: string) => Promise<() => void>;
+  // item 3: the session of the whole checks (q.whole: a recompile's plan, a module's types), an instance of its own on
+  // an engine of its own, so a lint does not wait behind one. Started at the first whole check; absent, or when its
+  // start fails, the whole checks go to the one session
+  startWhole?: () => Promise<LintSession>;
 };
 const enc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
 const dec = (_k: string, v: any) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
 type Req = { q: any; owner: unknown; resolve: (r: any) => void; seq?: number; at?: number; epoch?: number };
 export const lintClient = (o: LintClientOpts) => {
-  const stats = { starts: 0, failed: null as string | null, superseded: 0, queued: 0, replies: 0, defines: 0, lastDefs: 0, lastHits: null as any, ms: [] as number[], rtt: [] as number[], pageMs: 0, stores: 0, storedEntries: 0, freshEntries: 0, nulled: 0, errors: 0 };
+  const stats = { startSpans: [] as [number, number, number][], starts: 0, failed: null as string | null, superseded: 0, queued: 0, replies: 0, defines: 0, lastDefs: 0, lastHits: null as any, ms: [] as number[], rtt: [] as number[], pageMs: 0, stores: 0, storedEntries: 0, freshEntries: 0, nulled: 0, errors: 0 };
   const control = { off: false, breakInit: false };
-  let S: Promise<LintSession | null> | null = null, live: LintSession | null = null, dead = false, seq = 0, epoch = 0, expected = o.stamp();
+  let dead = false, seq = 0, epoch = 0, expected = o.stamp(), told = 0;
   // an answer carries the epoch it was asked under (r.epoch, as the port's); onEpoch's listeners are told when the
   // epoch moves (an editor marks diagnostics of an older one; a listener that returns false is forgotten)
-  let busy: Req | null = null, gen = 0, told = 0;
   const listeners = new Set<() => unknown>();
   const withEpoch = (r: any, e: number | undefined) => { if (r && typeof r === "object") r.epoch = e; return r; };
-  const queue: Req[] = [];
+  // a lane: a session, its request in the instance and its queue. Lane 0 takes every request but the whole checks,
+  // lane 1 (o.startWhole) those. The epoch, the record and the stamp are the client's, so an edit reaches both
+  type Lane = { n: number; start: (() => Promise<LintSession>) | null; S: Promise<LintSession | null> | null; live: LintSession | null; busy: Req | null; queue: Req[]; gen: number; failed: boolean; stale: boolean };
+  const lane = (n: number, start: (() => Promise<LintSession>) | null): Lane => ({ n, start, S: null, live: null, busy: null, queue: [], gen: 0, failed: false, stale: false });
+  const lanes = [lane(0, o.start), lane(1, o.startWhole ?? null)];
+  const laneOf = (q: any) => (q?.whole && lanes[1].start && !lanes[1].failed ? lanes[1] : lanes[0]);
   // the record of the current epoch: per module, its entries (stored, then the deltas)
   let record = new Map<string, Map<string, unknown>>();
   const inStep = () => o.stamp() === expected;
-  const fail = (why: string) => {
+  const shut = (L: Lane) => {
+    for (const x of [...(L.busy ? [L.busy] : []), ...L.queue]) x.resolve(false);
+    L.busy = null;
+    L.queue.length = 0;
+    try { L.live?.close(); } catch {}
+    L.live = null;
+  };
+  // lane 0 failing ends the client (the port's fail); lane 1 failing gives its requests false (checked on this
+  // thread) and sends later whole checks to lane 0
+  const fail = (why: string, L: Lane = lanes[0]) => {
     stats.failed = why;
-    dead = true;
-    for (const x of [...(busy ? [busy] : []), ...queue]) x.resolve(false);
-    busy = null;
-    queue.length = 0;
-    try { live?.close(); } catch {}
-    live = null;
+    if (L.n === 0) { dead = true; for (const x of lanes) shut(x); } else { L.failed = true; shut(L); }
   };
-  const storeNow = () => {
-    if (!live) return;
-    stats.stores++;
-    live.store(JSON.stringify({ epoch, modules: [...record].map(([m, es]) => [m, JSON.stringify([...es], enc)]) }));
+  // only: the one lane to store to
+  const storeNow = (only: Lane | null = null) => {
+    const live = lanes.filter((L) => L.live && (only === null || L === only));
+    for (const L of live) L.stale = false;
+    if (!live.length) return;
+    const s = JSON.stringify({ epoch, modules: [...record].map(([m, es]) => [m, JSON.stringify([...es], enc)]) });
+    for (const L of live) { stats.stores++; L.live!.store(s); }
   };
-  const answered = (x: { seq: number; a: string; fresh: string } | null) => {
-    if (!x || !busy || x.seq !== busy.seq) return;
-    const b = busy;
-    busy = null;
+  const answered = (L: Lane) => (x: { seq: number; a: string; fresh: string } | null) => {
+    if (!x || !L.busy || x.seq !== L.busy.seq) return;
+    const b = L.busy;
+    L.busy = null;
     stats.replies++;
     if (o.now && b.at !== undefined) stats.rtt.push(o.now() - b.at);
     const p0 = o.now?.();
@@ -76,45 +91,50 @@ export const lintClient = (o: LintClientOpts) => {
     try {
       A = JSON.parse(x.a, dec);
       if (typeof A?.ms === "number") stats.ms.push(A.ms);
+      let n = 0;
       for (const [m, es] of JSON.parse(x.fresh, dec) as [string, [string, unknown][]][]) {
         const mm = record.get(m) ?? record.set(m, new Map()).get(m)!;
-        for (const [k, e] of es) { mm.set(k, e); stats.freshEntries++; }
+        for (const [k, e] of es) { mm.set(k, e); stats.freshEntries++; n++; }
       }
+      // item 3: the other lane takes these entries before its next request (post), so the lint session's next check
+      // finds what a whole check made (a store replaces the instance's memo with the record)
+      if (n && b.epoch === epoch) for (const y of lanes) if (y !== L) y.stale = true;
     } catch (e) { A = { error: String(e) }; }
     if (p0 !== undefined) stats.pageMs += o.now!() - p0;
     if (!A || typeof A !== "object") A = { error: `an answer of ${x.a}` };
     if (A.error) { stats.errors++; b.resolve(false); }
     else {
       stats.lastHits = A.hits ?? null;
-      if (b.owner !== null && queue.some((y) => y.owner === b.owner)) { stats.superseded++; b.resolve(null); } else b.resolve(withEpoch(A.r, b.epoch));
+      if (b.owner !== null && L.queue.some((y) => y.owner === b.owner)) { stats.superseded++; b.resolve(null); } else b.resolve(withEpoch(A.r, b.epoch));
     }
-    next();
+    next(L);
   };
-  const start = () => {
-    if (S) return S;
+  const start = (L: Lane = lanes[0]) => {
+    if (L.S) return L.S;
     stats.starts++;
-    stats.failed = null;
-    dead = false;
-    const g = ++gen;
-    S = (async () => {
+    if (L.n === 0) { stats.failed = null; dead = false; }
+    const g = ++L.gen;
+    L.S = (async () => {
       if (control.breakInit) throw new Error("a broken start (test)");
-      const s = await o.start();
+      const t0 = o.now?.();
+      const s = await L.start!();
+      if (t0 !== undefined) stats.startSpans.push([L.n, t0, o.now!()]);
       // a restart while this start waited: this session is not the client's
-      if (g !== gen) { try { s.close(); } catch {} return null; }
-      s.onAnswer(answered);
-      live = s;
+      if (g !== L.gen) { try { s.close(); } catch {} return null; }
+      s.onAnswer(answered(L));
+      L.live = s;
       o.forward?.(o.checker, [{ module: o.checker, name: "lintEpoch", inputs: [], definition: `() => ${epoch}` }]);
       storeNow();
       return s;
-    })().catch((e) => { if (g === gen) fail(String((e as Error)?.message ?? e)); return null; });
-    return S;
+    })().catch((e) => { if (g === L.gen) fail(String((e as Error)?.message ?? e), L); return null; });
+    return L.S;
   };
   // a request that cannot be sent (no session, a stored memo or a query that does not serialise) gives false
-  const post = (x: Req) => {
+  const post = (L: Lane, x: Req) => {
     let q: string;
     const p0 = o.now?.();
     try {
-      if (!live) throw new Error("no session");
+      if (!L.live) throw new Error("no session");
       const m = x.q.moduleName ?? "";
       if (!record.has(m)) {
         const raw = o.memoRaw(m), es = new Map<string, unknown>(raw ? JSON.parse(raw, dec) : []);
@@ -123,33 +143,35 @@ export const lintClient = (o: LintClientOpts) => {
         storeNow();
       }
       q = JSON.stringify(x.q, enc);
+      if (L.stale) storeNow(L);
     } catch {
       stats.errors++;
       x.resolve(false);
-      next();
+      next(L);
       return;
     }
-    busy = x;
+    L.busy = x;
     x.seq = ++seq;
     x.at = p0;
     x.epoch = epoch;
-    live!.ask({ seq: x.seq, epoch, q });
+    L.live!.ask({ seq: x.seq, epoch, q });
     if (p0 !== undefined) stats.pageMs += o.now!() - p0;
   };
-  const next = () => { if (!busy && queue.length && live) post(queue.shift()!); };
+  const next = (L: Lane) => { if (!L.busy && L.queue.length && L.live) post(L, L.queue.shift()!); };
   // a started session takes the request in this step (the port posts it at once too)
   const check = (q: any, owner: unknown = null): Promise<any> => {
     if (control.off || !inStep()) return Promise.resolve(false);
-    if (live && !dead) return enqueue(q, owner);
-    return start().then((s) => (!s || dead ? false : enqueue(q, owner)));
+    const L = laneOf(q);
+    if (L.live && !dead) return enqueue(L, q, owner);
+    return start(L).then((s) => (!s || dead ? (L.n === 1 && L.failed && !dead ? check(q, owner) : false) : enqueue(L, q, owner)));
   };
-  const enqueue = (q: any, owner: unknown): Promise<any> =>
+  const enqueue = (L: Lane, q: any, owner: unknown): Promise<any> =>
     new Promise((resolve) => {
       const x: Req = { q, owner, resolve };
-      if (!busy) return post(x);
-      for (const y of queue.filter((y) => owner !== null && y.owner === owner)) { stats.superseded++; y.resolve(null); queue.splice(queue.indexOf(y), 1); }
+      if (!L.busy) return post(L, x);
+      for (const y of L.queue.filter((y) => owner !== null && y.owner === owner)) { stats.superseded++; y.resolve(null); L.queue.splice(L.queue.indexOf(y), 1); }
       stats.queued++;
-      queue.push(x);
+      L.queue.push(x);
     });
   // the definitions an edit of module adds to its own message to the engines: a new epoch for the checker's lint
   // drop false (the memo stamp did not move: a comment, or a cell checkCells does not reach): no new epoch
@@ -172,13 +194,13 @@ export const lintClient = (o: LintClientOpts) => {
     if (!drop) return;
     if (epoch !== told) { told = epoch; for (const f of [...listeners]) if (f() === false) listeners.delete(f); }
     record = new Map();
-    if (busy) { stats.nulled++; const b = busy; busy = null; b.resolve(null); }
+    for (const L of lanes) if (L.busy) { stats.nulled++; const b = L.busy; L.busy = null; b.resolve(null); }
     storeNow();
-    next();
+    for (const L of lanes) next(L);
   };
-  const warm = () => { if (!S && !control.off && inStep()) void start(); };
-  const idle = () => !busy && !queue.length;
-  const restart = () => { gen++; if (live || S) fail("restarted"); S = null; dead = false; record = new Map(); };
+  const warm = () => { if (!lanes[0].S && !control.off && inStep()) void start(); };
+  const idle = () => lanes.every((L) => !L.busy && !L.queue.length);
+  const restart = () => { const had = lanes.some((L) => L.live || L.S); for (const L of lanes) { L.gen++; shut(L); L.S = null; L.failed = false; } if (had) stats.failed = "restarted"; dead = false; record = new Map(); };
   // a module's entries in the record, as ss_memoStore.raw gives them (JSON text)
   const entriesOf = (module: string) => JSON.stringify([...(record.get(module) ?? new Map())], enc);
   const watch = (module: string, name: string, f: (v: unknown) => void, type = "unknown") => {

@@ -713,7 +713,40 @@ const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watch
     try { await m.value("watched"); } catch (e) { close(); throw e; }
     return close;
   };
-  const client = lintClient({ start, memoRaw: (n) => ss_memoStore.raw(n), stamp: () => ss_memoStamp(), checker: CK, runtime: RTM,
+  // item 3: the whole checks' session (lintClient startWhole), made at the first whole check: the lint page's built
+  // cells defined again in a module of their own (no check, no compile), with the engine import given an engine of
+  // its own (a second Worker), and ss_variable and ss_listen naming this module, so its handles and its listener are
+  // its own (a listener is keyed by its cell and module name: the lint page's name would end the first session's)
+  let wholeEngine = null, wn = 0;
+  const startWhole = async () => {
+    const lp = await ss_module.value(`module ${LP}`), variable = await lp.value("ss_variable"), listen = await lp.value("ss_listen");
+    wholeEngine ??= await (await ss_runtimeModule.value("engineFor"))("worker", ss_engineServices);
+    const mname = `${LP}~whole-${++wn}`, m = runtime.module(), states = latest().outside.stateCellsNamed(LP);
+    // the variables the session reads and their inputs in the lint page, each as built: its definition and inputs (a
+    // dynamic import's module cell gives the same runtime module), a static import as an import; the Runtime's own
+    // (@variable, invalidation) are the new module's. The one ss_imp_ cell is the engine import (as watch's). Only
+    // these: with no ss_rejected the module is not one the tooling hosts, so no edit pass checks it (as watch's)
+    const need = new Set(), walk = (n) => { const v = lp._scope.get(n); if (!v || need.has(n) || n === "@variable" || n === "invalidation") return; need.add(n); if (!(v._inputs.length === 1 && v._inputs[0]._module !== lp)) for (const i of v._inputs) walk(i._name); };
+    for (const n of ["lintNow", "showLint", "lintOnEngine", "askLint", "storeLint"]) walk(n);
+    for (const name of need) {
+      const v = lp._scope.get(name);
+      const from = v._inputs.length === 1 && v._inputs[0]._module !== lp ? v._inputs[0] : null;
+      // the module name the compiled cells give a Variable and a listener's key is this module's
+      if (name === "ss_variable") m.define(name, [], () => (mod, cell) => variable(mod === LP ? mname : mod, cell));
+      else if (name === "ss_listen") m.define(name, [], () => (l, cell, inv, mod) => listen(l, cell, inv, mod === LP ? mname : mod));
+      else if (name.startsWith("ss_imp_")) m.define(name, [], () => wholeEngine);
+      else if (from) m.import(from._name, name, from._module);
+      else m.variable().define(name, v._inputs.map((i) => i._name), v._definition);
+    }
+    ss_engineServices.sessions.set(mname, { m, states });
+    let f = () => {};
+    const stop = observeIn(m, [["lintNow", (x) => f(x)], ["showLint", null], ["lintOnEngine", null]], states);
+    const close = () => { stop(); ss_engineServices.sessions.delete(mname); for (const v of [...runtime._variables]) if (v._module === m) v.delete(); };
+    try { await m.value("lintOnEngine"); } catch (e) { close(); throw e; }
+    const ask = await m.value("askLint"), store = await m.value("storeLint");
+    return { ask, store, onAnswer: (g) => { f = g; }, close };
+  };
+  const client = lintClient({ start, startWhole, memoRaw: (n) => ss_memoStore.raw(n), stamp: () => ss_memoStamp(), checker: CK, runtime: RTM,
     forward: (m, defs, keep) => ss_engineServices.forward(m, defs, keep), now: () => performance.now(), watch });
   // made again (rarely now: an edit of one of its inputs): this client stops, so a holder of the old ss_language
   // checks on this thread and does not wait on a session of the old cell

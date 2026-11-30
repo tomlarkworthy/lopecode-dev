@@ -256,6 +256,7 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
 const freezeDeep = (v: any): any => { const holds = (x: any): boolean => { if (!x || typeof x !== "object") return false; if (ArrayBuffer.isView(x) || x instanceof ArrayBuffer) return true; if (Object.isFrozen(x)) return false; let h = false; for (const k of Reflect.ownKeys(x)) h = holds(x[k]) || h; if (!h) Object.freeze(x); return h; }; holds(v); return v; };
 let hooks = 0;
 export const transportKey = () => `__ssEngine${++hooks}`;
+let instanceKeys = 0;
 export function transport(kind: EngineKind, onMessage: (m: Msg) => void, key = transportKey()) {
   if (kind === "worker") {
     const url = URL.createObjectURL(new Blob([`(${engineMain})((m) => self.postMessage(m), (f) => { self.onmessage = (e) => f(e.data); }, ${JSON.stringify(key)})`], { type: "text/javascript" }));
@@ -417,7 +418,9 @@ export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promi
     // the instance now: it starts at the first observed member and ends when no member is observed; a member
     // observed again after that starts a new one (instantiate is a description), which has state of its own
     let id = ++seq, running = false, runs = 0, bridges: any[] = [];
-    const key = `${module}#${id}`; // the members' handles are this Instance's, whichever instance runs it
+    // the members' handles are this Instance's, whichever instance runs it. Numbered over all engines: the handle
+    // registry is the page's, so the first instances of one module on two engines must not share a key
+    const key = `${module}#${++instanceKeys}`;
     const live = new Set<number>(), closers = new Set<() => void>();
     const startUp = () => {
       if (running) return;
