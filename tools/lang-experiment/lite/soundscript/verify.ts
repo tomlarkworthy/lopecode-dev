@@ -1160,7 +1160,8 @@ async function crossLint() {
   const r = await A.page.evaluate(async (src) => {
     await (0, eval)(src);
     const H = (window as any).__MH, rt = (window as any).__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
-    const LW = await core.value("ss_lintPort"), tut = rt.mains.get("@tomlarkworthy/soundscript-tutorial");
+    // the port ss_language chose (the engine client on a LINT_ON_ENGINE build)
+    const LW = (await core.value("ss_language")).lintPort, tut = rt.mains.get("@tomlarkworthy/soundscript-tutorial");
     const isImp = [...rt._variables].find((v: any) => v._name === "isImportCell" && typeof v._value === "function")._value;
     const pick = (x: any) => JSON.stringify(x && { problems: x.problems, effect: x.effect, key: x.key, ok: x.ok, store: x.store, state: x.state });
     const o = H.outsideOf(tut).find((x: any) => x.imp && x.imp.t !== null && x.imp.why === null);
@@ -3018,10 +3019,13 @@ await testsPass(A.page, "original", TUTORIAL, TUTORIAL_TESTS);
   const g = await A.page.evaluate(() => {
     const rt = (window as any).__ojs_runtime, bm = rt.mains.get("@tomlarkworthy/soundscript-breakout");
     const ss = [...(window as any).__ojs_runtime._variables].find((x: any) => x._name === "soundscript" && x._value)._value;
-    return { ballRuns: bm._scope.get("ballView")._version, y: bm._scope.get("world")._value.ball.y, pulling: ss.pulling() };
+    // the clocks of the page's own modules (its mains), as at boot; all: every handle pulled on the page (on a
+    // LINT_ON_ENGINE build the lint session's own handle is one, which no module of the page holds)
+    const own = [...rt._variables].filter((v: any) => [...rt.mains.values()].includes(v._module) && ss.isEvents(v._value)).map((v: any) => v._value);
+    return { ballRuns: bm._scope.get("ballView")._version, y: bm._scope.get("world")._value.ball.y, pulling: ss.pulling(own), all: ss.pulling() };
   });
   const atBoot = bootBallRuns.get("original");
-  report(g.ballRuns === atBoot && g.y === 180 && g.pulling === 0, `original: after the tests, the page's Breakout is as it booted: ballView computed ${g.ballRuns} times (${atBoot} at boot), ball at y ${g.y}, ${g.pulling} clocks pulled`);
+  report(g.ballRuns === atBoot && g.y === 180 && g.pulling === 0, `original: after the tests, the page's Breakout is as it booted: ballView computed ${g.ballRuns} times (${atBoot} at boot), ball at y ${g.y}, ${g.pulling} clocks of the page's modules pulled (${g.all} on the page)`);
 }
 for (const m of SECTIONS) await testsPass(A.page, "original", m, SECTION_TESTS[m]);
 await testsPass(A.page, "original", SPEC, SPEC_TESTS);
