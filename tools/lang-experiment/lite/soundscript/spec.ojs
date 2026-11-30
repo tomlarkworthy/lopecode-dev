@@ -3540,6 +3540,358 @@ test_spec_S11_17 = {
   } finally { X.dispose(); }
 }
 // %%
+md`## 12. Engines
+
+An engine runs the cells of a module in a Runtime of its own: an instance. A cell of the page gives the instance its inputs and listens to its cells. The checker accepts a listener only when the cells that it observes can run away from the page.`
+// %%
+md`**S12.1** A parameter \`x: Variable<T>\` gets a handle to the cell \`x\` of the same module, not its values. The type of the cell must be assignable to \`T\`. If it is not, the parameter is \`[inject-variable]\`. A handle has no members: a member read is \`[type]\`. A handle to an imported cell is \`[inject-variable]\`.`
+// %%
+md`**S12.2** An engine is the value of a cell of the runtime module: \`hereEngine\`, \`workerEngine\` or \`poolEngine\`. A cell takes an engine through a plain import, and its type is \`Engine\`. An \`Engine\` has one member, \`instantiate\`. Any other member is \`[type]\`.`
+// %%
+md`**S12.3** \`engine.instantiate("<module>", { cell: handle })\` gives an \`Instance\`. The first argument is a string literal that names a checked SoundScript module of the notebook. If it is not, the call is \`[engine-module]\`. The second argument is an object literal. Each key is an ok cell of the module, and each value is a \`Variable\` whose type fits that cell. If not, the call is \`[engine-inject]\`. A third argument is \`[engine-inject]\`. The type of the instance is the record of the ok cells of the module. A type of the module with the name of a type that this module declares is \`[import-type-clash]\`.`
+// %%
+md`**S12.4** The call of \`instantiate\` starts nothing. An \`Instance\` can be the value of a cell, the input of another cell and a part of an array or a record. In a state cell it is \`[engine-state]\`. As an argument of a memo it is \`[memo-pure]\`.`
+// %%
+md`**S12.5** A member of an instance is read only as the first argument of \`on\`. \`on(inst.cell, a)\` is a \`Listener\` (S7.2, S7.3), and \`a\` must accept the value type of the cell. Over an async cell the action gets the resolved value. A member that is not an ok SoundScript cell of the module is \`[engine-member]\`. A member read in any other place is rejected: \`inst.x\`, \`inst["x"]\` and a destructuring pattern are \`[engine-member]\`, and other forms get the rule of the form. A generator cell as a member is \`[engine-generator]\`.`
+// %%
+md`**S12.6** \`on(inst.cell, a)\` is \`[engine-move]\` unless the cell and each cell that it reaches can move. The cells of imported modules are included. A cell can move when it is SoundScript or vouched JavaScript (S12.7) and takes none of these: an \`Engine\`, \`document\`, \`window\`, \`HTMLElement\`, \`md\`, \`htl\`, \`html\`, \`svg\`, \`Inputs\`, \`DOM\`. A JavaScript cell that is not vouched cannot move. A cell that is a DOM cell, or that reaches one, cannot move. The message gives each reason with its cell, and with its module when the cell is in an imported module. A cell that no observed cell reaches is not judged, and it does not compute in the instance.`
+// %%
+md`**S12.7** A JavaScript cell is vouched when the first comment of its definition is \`/** pure */\`. A vouched cell can take \`structuredClone\`, \`Response\`, \`DecompressionStream\`, \`Event\`, \`EventTarget\` and \`FileAttachment\`, and no other builtin. A vouched cell that takes another builtin, such as \`globalThis\`, cannot move. The mark is trusted and not checked, as a function from another language is (S11.11): the person who writes the mark states that the cell needs nothing of the page.`
+// %%
+md`**S12.8** Each injected input and each observed member must have a type that \`structuredClone\` keeps. A function is an example of a type that it does not keep. Such an input or member is \`[compile-boundary]\`. The value of a member comes to the page as a deep-frozen copy. A \`Map\` or a \`Set\` comes as a frozen map or set. A typed array or an \`ArrayBuffer\`, alone or in a record, crosses as a copy in each direction, and the sender keeps its own.`
+// %%
+md`**S12.9** Each value of an injected cell goes to the instance, in order. A value that is the same page value as the last one is not sent again. An injected state cell is sent when its write commits. An error in an observed cell and a value that cannot be sent go to the console of the page. The action is not called for them, and the next value is delivered. An error in an injected cell puts the cells of the instance that read it in error.`
+// %%
+md`**S12.10** An instance starts when a listener first attaches to one of its members. Only the module, the modules that it imports and the runtime module are loaded in the instance. When the last listener ends, the instance ends. A listener that attaches after that starts a new instance, with state cells of its own. An edit of the cell that calls \`instantiate\` makes a new instance and ends the old one. An instance whose module left the page before the instance started ends with no error.`
+// %%
+md`**S12.11** \`hereEngine\` runs the instance on the thread of the page. \`workerEngine\` runs it in one Worker. The two give equal values. A cell can choose the engine when it runs, and only the chosen engine starts an instance.`
+// %%
+md`**S12.12** \`poolEngine\` makes n copies of the instance, each in its own Worker. n is the number of cores less one, at least 1 and at most 8. Each injected value goes to every copy. Copy k reads \`poolIndex\` = k and \`poolSize\` = n, which are cells of the runtime module. On the other engines they are 0 and 1. A member gives the values of every copy. The values of one copy come in the order that the copy computes them. The values of different copies come in any order.`
+// %%
+md`**S12.13** An edit of a module goes in one step to each instance of that module (S8.3), and the state cells of the instance keep their values. A state cell that the edit changes is made again. The notebook keeps a record of each module: the types of its cells and its vouch marks. When the record changes, each cell that instantiates the module is checked again. While the record is the same, such a cell keeps the result of its check (S8.8).`
+// %%
+md`These are the cells of this section. \`spec_s12\` has a module and a second module that instantiates it. Some sentences have no test on this page: the errors of S12.9, the state of a new instance (S12.10), that only the chosen engine starts (S12.11), the order between copies (S12.12) and the state that an edit keeps (S12.13). The tests of the engines outside the browser test them, but not the order between copies.`
+// %%
+spec_engines = () => {
+  // spec_modules, with modules named in runtime.mains: instantiate takes a module by its name, and the engine reads a
+  // handle by the name of its module. use: a module that imports the three engines. watch: a listener runs only
+  // while something observes it, as a cell in view does. here: hereEngine's page engine. dispose ends the instances
+  // first, then the modules leave the page
+  const X = spec_modules(), names = [], users = [];
+  const name = (m, n) => {
+    if (runtime.mains.has(n)) throw new Error(`${n} is a module of the page`);
+    runtime.mains.set(n, m);
+    names.push(n);
+    return m;
+  };
+  const named = async (n, texts, setup) => name(await X.mod(texts, setup), n);
+  const use = async (n, texts, setup = () => {}) => {
+    const m = await X.mod([], (m) => { for (const e of ["hereEngine", "workerEngine", "poolEngine"]) m.import(e, ss_runtimeModule); setup(m); });
+    name(m, n);
+    users.push(m);
+    for (const t of texts) if (await ss_language.apply(t, [], { module: { module: m } }) === undefined) throw new Error(`not stored: ${t}`);
+    return m;
+  };
+  const watch = (m, n) => m.variable({}).define(null, [n], (x) => x);
+  const edit = (m, n, text) => ss_language.apply(text, [m._scope.get(n)], { module: { module: m } });
+  const here = async () => [...(await ss_runtimeModule.value("liveEngines"))].find((e) => e.kind === "here");
+  const msg = (m, n) => ss_check(m).result.cells.find((x) => x.name === n).errors.map((e) => e.msg).join("; ");
+  const dispose = () => {
+    for (const v of [...runtime._variables]) if (users.includes(v._module)) { soundscript.release(v._value); v.delete(); }
+    for (const n of names) runtime.mains.delete(n);
+    X.dispose();
+  };
+  return { ...X, named, use, watch, edit, here, msg, dispose };
+}
+// %%
+spec_s12_listen = (module, member, type, engine = "hereEngine", inject = true) => [
+  // the cells of a module that feeds n to an instance of module and keeps each value of member in seen
+  "const n = (): StateCell<number> => state(0);",
+  "const setN = (n: State<number>) => action((v: number) => n.set(v));",
+  inject ? `const inst = (${engine}, n: Variable<number>) => ${engine}.instantiate(${JSON.stringify(module)}, { n });` : `const inst = (${engine}) => ${engine}.instantiate(${JSON.stringify(module)});`,
+  `const seen = (): StateCell<readonly ${type}[]> => state<readonly ${type}[]>([]);`,
+  `const add = (seen: State<readonly ${type}[]>) => action((v: ${type}) => seen.update((l) => [...l, v]));`,
+  `const ln = (inst, add: Action<[${type}]>) => on(inst.${member}, add);`
+]
+// %%
+spec_s12_run = ["const n = () => 0;", "const twice = (n: number): number => n * 2;", "const later = async (n: number): Promise<number> => n + 1;",
+  "const rec = (n: number) => ({ n, xs: [n] });", "const map = (n: number) => new Map([[\"n\", n]]);", "const base = () => 10;", "const plus = (n: number, base: number): number => n + base;"]
+// %%
+spec_s12_doms = ["document", "window", "HTMLElement", "md", "htl", "html", "svg", "Inputs", "DOM"]
+// %%
+spec_s12 = {
+  // the checker's verdicts for the cells of one module that instantiates @tomlarkworthy/spec-s12-a, and of a second
+  // that declares a type the first module also declares. Each test_spec_S12_n reads its cells here
+  await spec_shown;
+  const X = spec_engines(), A = "@tomlarkworthy/spec-s12-a";
+  try {
+    const pure = (inputs) => new Function(...inputs, "return /** pure */ 1;");
+    const M = await X.named(A, [
+      "type Row = { readonly v: number };", "const row = (): Row => ({ v: 1 });", "const n = () => 0;", "const twice = (n: number): number => n * 2;",
+      "const later = async (n: number): Promise<number> => n + 1;", "const gen = function* () {\n  yield 1;\n};",
+      "const fn = () => (x: number) => x;", "const bad = (): number => \"x\";",
+      "const viaRaw = (raw: number) => raw + 1;", "const viaPure = (pure: number) => pure + 1;", "const viaKit = (kit: number) => kit + 1;",
+      "const viaGlobal = (glob: number) => glob + 1;", "const viaSneaky = (sneaky: string) => sneaky;",
+      "const shown = () => <p>a</p>;", "const viaShown = (shown: Elem) => 1;", "const viaEngine = (hereEngine): number => 1;",
+      ...spec_s12_doms.map((b) => `const via_${b} = (js_${b}: number) => 1;`)
+    ], (m) => {
+      m.import("hereEngine", ss_runtimeModule);
+      m.define("raw", [], () => 1);
+      m.define("pure", [], () => /** pure */ 1);
+      m.define("kit", ["structuredClone", "Response", "DecompressionStream", "Event", "EventTarget", "FileAttachment"], pure(["a", "b", "c", "d", "e", "f"]));
+      m.define("glob", ["globalThis"], pure(["g"]));
+      // vouched, and it reads the page in its body: the mark is not checked
+      m.define("sneaky", [], () => /** pure */ typeof document);
+      for (const b of spec_s12_doms) m.define(`js_${b}`, [b], pure(["x"]));
+    });
+    const on = (n, member, type = "number") => `const ${n} = (inst, ${type === "number" ? "add" : "addOther"}: Action<[${type}]>) => on(inst.${member}, ${type === "number" ? "add" : "addOther"});`;
+    const I = (args) => `hereEngine.instantiate(${JSON.stringify(A)}${args})`;
+    const U = await X.use(`${A}-user`, [
+      "const n = (): number => 1;", "const s = (): string => \"a\";", "const g = () => (x: number) => x;",
+      `const inst = (hereEngine, n: Variable<number>) => ${I(", { n }")};`,
+      `const wrongT = (hereEngine, s: Variable<number>) => ${I(", { n: s }")};`,
+      `const imported = (hereEngine, twice: Variable<number>) => ${I(", { n: twice }")};`,
+      "const member = (n: Variable<number>) => n.value;", "const engMember = (hereEngine) => hereEngine.other;",
+      "const noMod = (hereEngine) => hereEngine.instantiate(\"@tomlarkworthy/spec-s12-none\");",
+      "const notLit = (hereEngine, s: string) => hereEngine.instantiate(s);",
+      `const third = (hereEngine, n: Variable<number>) => ${I(", { n }, 1")};`,
+      `const noKey = (hereEngine, n: Variable<number>) => ${I(", { nope: n }")};`,
+      `const notVar = (hereEngine) => ${I(", { n: 1 }")};`,
+      `const toBad = (hereEngine, n: Variable<number>) => ${I(", { bad: n }")};`,
+      `const injFn = (hereEngine, g: Variable<(x: number) => number>) => ${I(", { fn: g }")};`,
+      "const chosen = (hereEngine, workerEngine, s: string): Engine => (s === \"a\" ? hereEngine : workerEngine);",
+      `const byChosen = (chosen) => chosen.instantiate(${JSON.stringify(A)});`,
+      "const st = (inst) => state(inst);", "const peek = (inst) => inst.twice;",
+      "const seen = (): StateCell<readonly number[]> => state<readonly number[]>([]);",
+      "const add = (seen: State<readonly number[]>) => action((v: number) => seen.update((l) => [...l, v]));",
+      "const addOther = () => action((v: string) => {});", "const addFn = () => action((f: (x: number) => number) => {});",
+      on("lnOk", "twice"), on("lnLater", "later"), on("lnType", "twice", "string"), on("lnNothing", "nothing"), on("lnBad", "bad"), on("lnGen", "gen"),
+      "const lnFn = (inst, addFn: Action<[(x: number) => number]>) => on(inst.fn, addFn);",
+      ...["Raw", "Pure", "Kit", "Global", "Sneaky", "Shown", "Engine"].map((k) => on(`ln${k}`, `via${k}`, k === "Sneaky" ? "string" : "number")),
+      ...spec_s12_doms.map((b) => on(`lnDom_${b}`, `via_${b}`))
+    ], (m) => m.import("twice", M));
+    const clash = await X.use(`${A}-clash`, ["type Row = string;", `const inst = (hereEngine) => ${I("")};`]);
+    const cells = Object.fromEntries(ss_check(U).result.cells.map((c) => [c.name, { verdict: X.verdict(U, c.name), value: c.value, msg: X.msg(U, c.name) }]));
+    return { cells, clash: X.verdict(clash, "inst") };
+  } finally { X.dispose(); }
+}
+// %%
+spec_s12_is = (names, want) => {
+  // each named cell of spec_s12 has the verdict want (a string, or a function of the name)
+  const got = names.map((n) => [n, spec_s12.cells[n]?.verdict ?? "missing"]);
+  const bad = got.filter(([n, v]) => v !== (typeof want === "function" ? want(n) : want));
+  if (bad.length) throw new Error(bad.map(([n, v]) => `${n}: ${v}`).join("; "));
+  return names.join(", ");
+}
+// %%
+test_spec_S12_1 = {
+  await spec_shown;
+  spec_s12_is(["inst"], "ok");
+  spec_s12_is(["wrongT", "imported"], "rejected inject-variable");
+  spec_s12_is(["member"], "rejected type");
+  return "a handle of the right type is ok; a string cell as Variable<number>, and a handle to an imported cell, are [inject-variable]; a member of a handle is [type]";
+}
+// %%
+test_spec_S12_2 = {
+  await spec_shown;
+  spec_s12_is(["engMember"], "rejected type");
+  spec_s12_is(["chosen", "byChosen"], "ok");
+  return "hereEngine.other is [type]; a cell of type Engine that chooses between two imported engines, and its instantiate, are ok";
+}
+// %%
+test_spec_S12_3 = {
+  await spec_shown;
+  spec_s12_is(["noMod", "notLit"], "rejected engine-module");
+  spec_s12_is(["third", "noKey", "notVar", "toBad"], "rejected engine-inject");
+  spec_is(spec_s12.clash, "rejected import-type-clash");
+  return "a name that is no module, and a name that is not a literal, are [engine-module]; a third argument, a key that is no cell, a value that is not a handle, and a cell that is not ok are [engine-inject]; a type Row of both modules is [import-type-clash]";
+}
+// %%
+test_spec_S12_4 = {
+  await spec_shown;
+  spec_s12_is(["st"], "rejected engine-state");
+  return "state(inst) is [engine-state]";
+}
+// %%
+test_spec_S12_5 = {
+  await spec_shown;
+  spec_s12_is(["lnOk", "lnLater"], "ok");
+  if (spec_s12.cells.lnOk.value !== "Listener") throw new Error(`lnOk is ${spec_s12.cells.lnOk.value}`);
+  spec_s12_is(["lnType"], "rejected type");
+  spec_s12_is(["peek", "lnNothing", "lnBad"], "rejected engine-member");
+  spec_s12_is(["lnGen"], "rejected engine-generator");
+  return "on(inst.twice, add) is a Listener; over the async later, an action of number is ok; an action of string is [type]; inst.twice outside on, a member that is no cell, and one that is not ok are [engine-member]; a generator is [engine-generator]";
+}
+// %%
+test_spec_S12_6 = {
+  await spec_shown;
+  // twice reaches no JavaScript cell: raw, which only viaRaw reads, is not judged for lnOk
+  spec_s12_is(["lnOk", "lnPure"], "ok");
+  spec_s12_is(["lnRaw", "lnShown", "lnEngine", ...spec_s12_doms.map((b) => `lnDom_${b}`)], "rejected engine-move");
+  const m = spec_s12.cells.lnRaw.msg;
+  if (!m.includes("viaRaw of @tomlarkworthy/spec-s12-a") || !m.includes("raw")) throw new Error(`the message: ${m}`);
+  return `a cell that reaches an unvouched JavaScript cell, a DOM cell or an Engine, and a vouched cell that takes any of ${spec_s12_doms.join(", ")}, is [engine-move]; ${m}`;
+}
+// %%
+test_spec_S12_7 = {
+  await spec_shown;
+  spec_s12_is(["lnKit", "lnSneaky"], "ok");
+  spec_s12_is(["lnGlobal"], "rejected engine-move");
+  return "a vouched cell that takes structuredClone, Response, DecompressionStream, Event, EventTarget and FileAttachment moves, and so does one whose body reads document; one that takes globalThis does not";
+}
+// %%
+test_spec_S12_8 = {
+  await spec_shown;
+  spec_s12_is(["lnFn", "injFn"], "rejected compile-boundary");
+  const X = spec_engines(), B = "@tomlarkworthy/spec-s12-8";
+  try {
+    await X.named(B, spec_s12_run);
+    const R = await X.use(`${B}-rec`, spec_s12_listen(B, "rec", "{ readonly n: number; readonly xs: readonly number[] }"));
+    for (const [m, k] of [[R, "rec"]]) for (const n of ["inst", "seen", "add", "ln"]) if (X.verdict(m, n) !== "ok") throw new Error(`${k} ${n}: ${X.verdict(m, n)}`);
+    X.watch(R, "ln");
+    if (!(await X.frames(async () => (await X.value(R, "seen")).length))) throw new Error("no value came back");
+    const [r] = await X.value(R, "seen");
+    if (!Object.isFrozen(r) || !Object.isFrozen(r.xs) || r.xs[0] !== 0) throw new Error(`rec: ${JSON.stringify(r)}, frozen ${Object.isFrozen(r)}, xs frozen ${Object.isFrozen(r?.xs)}`);
+    return "a function member and a function input are [compile-boundary]; a record member comes deep-frozen";
+  } finally { X.dispose(); }
+}
+// %%
+test_spec_S12_8_map = {
+  await spec_shown;
+  const X = spec_engines(), B = "@tomlarkworthy/spec-s12-8-map";
+  try {
+    await X.named(B, spec_s12_run);
+    const M = await X.use(`${B}-user`, spec_s12_listen(B, "map", "Map<string, number>"));
+    X.watch(M, "ln");
+    if (!(await X.frames(async () => (await X.value(M, "seen")).length))) throw new Error("no value came back");
+    const [m] = await X.value(M, "seen");
+    let wrote = true;
+    try { m.set("k", 1); } catch { wrote = false; }
+    if (!Object.isFrozen(m) || m.get("n") !== 0 || wrote || m.has("k")) throw new Error(`map: a ${Object.getPrototypeOf(m)?.constructor?.name}, frozen ${Object.isFrozen(m)}, n ${m?.get?.("n")}, set took ${wrote}`);
+    return "a Map member comes as a frozen map that set does not change";
+  } finally { X.dispose(); }
+}
+// %%
+test_spec_S12_9 = {
+  await spec_shown;
+  const X = spec_engines(), B = "@tomlarkworthy/spec-s12-9";
+  try {
+    await X.named(B, spec_s12_run);
+    const U = await X.use(`${B}-user`, spec_s12_listen(B, "twice", "number"));
+    X.watch(U, "ln");
+    const setN = await X.value(U, "setN"), seen = () => X.value(U, "seen");
+    if (!(await X.frames(async () => (await seen()).length === 1))) throw new Error(`seen ${JSON.stringify(await seen())}`);
+    // each write commits before the next; each committed value is sent, and the instance's twice comes back in order
+    for (const [v, k] of [[1, 2], [2, 3]]) { setN(v); if (!(await X.frames(async () => (await seen()).length >= k))) throw new Error(`after n = ${v}: seen ${JSON.stringify(await seen())}`); }
+    // 2 again is the same page value as the last one: it is not sent, so the value after 4 is 3's (sent again, the instance would give 4 again)
+    setN(2);
+    await spec_flush();
+    setN(3);
+    if (!(await X.frames(async () => (await seen()).length >= 4))) throw new Error(`after n = 3: seen ${JSON.stringify(await seen())}`);
+    spec_is(await seen(), [0, 2, 4, 6]);
+    return `n written 1, 2, 2, 3 on the page, each after the last came back: the instance's twice came back as ${JSON.stringify(await seen())}`;
+  } finally { X.dispose(); }
+}
+// %%
+test_spec_S12_10 = {
+  await spec_shown;
+  const X = spec_engines(), B = "@tomlarkworthy/spec-s12-10";
+  try {
+    await X.named(B, spec_s12_run);
+    // the module first with no listener: inst is computed, and the instance has not started (S12.4)
+    const texts = spec_s12_listen(B, "twice", "number");
+    const U = await X.use(`${B}-user`, texts.slice(0, 5));
+    const h = await X.here(), inst = await X.value(U, "inst");
+    const loaded = async () => ((await h.statsOf(inst))?.mods ?? []).includes(B);
+    if (await loaded()) throw new Error("the instance started before a listener attached");
+    if (await ss_language.apply(texts[5], [], { module: { module: U } }) === undefined) throw new Error("ln not stored");
+    const w = X.watch(U, "ln");
+    if (!(await X.frames(async () => (await X.value(U, "seen")).length === 1))) throw new Error("no value came back");
+    const mods = (await h.statsOf(inst))?.mods ?? [];
+    // B imports no module; the runtime module is loaded with every instance (its deepFreeze freezes a fed value)
+    if (JSON.stringify([...mods].sort()) !== JSON.stringify([B, "@tomlarkworthy/soundscript-runtime"].sort())) throw new Error(`the instance loaded ${mods.join(", ")}`);
+    // the last listener ends: the instance ends
+    w.delete();
+    const ln = U._scope.get("ln");
+    soundscript.release(ln._value);
+    ln.delete();
+    if (!(await X.frames(() => h.disposedNow(inst)))) throw new Error("the instance did not end with its last listener");
+    // a new listener: a new start of the same instance value
+    if (await ss_language.apply(texts[5], [], { module: { module: U } }) === undefined) throw new Error("ln not stored again");
+    X.watch(U, "ln");
+    if (!(await X.frames(async () => (await X.value(U, "seen")).length === 2 && (await h.statsOf(inst)) !== null))) throw new Error(`no new start: seen ${JSON.stringify(await X.value(U, "seen"))}`);
+    // an edit of the cell that calls instantiate: a new instance, and the old one ends
+    await X.edit(U, "inst", spec_s12_listen(B, "twice", "number", "hereEngine", false)[2]);
+    if (!(await X.frames(async () => (await X.value(U, "inst")) !== inst && h.disposedNow(inst)))) throw new Error("the edit did not end the old instance");
+    const inst2 = await X.value(U, "inst");
+    if (!(await X.frames(async () => (await X.value(U, "seen")).length === 3 && (await h.statsOf(inst2)) !== null))) throw new Error(`the new instance gave nothing: seen ${JSON.stringify(await X.value(U, "seen"))}`);
+    return `no start before a listener; the instance loads ${mods.join(", ")}; it ends with its last listener, starts again with a new one, and an edit of inst ends it and starts a new instance (seen ${JSON.stringify(await X.value(U, "seen"))})`;
+  } finally { X.dispose(); }
+}
+// %%
+test_spec_S12_11 = {
+  await spec_shown;
+  const X = spec_engines(), B = "@tomlarkworthy/spec-s12-11";
+  try {
+    await X.named(B, spec_s12_run);
+    const run = async (engine) => {
+      const U = await X.use(`${B}-${engine}`, spec_s12_listen(B, "plus", "number", engine));
+      X.watch(U, "ln");
+      const setN = await X.value(U, "setN"), seen = () => X.value(U, "seen");
+      for (const [v, k] of [[null, 1], [1, 2], [2, 3]]) { if (v !== null) setN(v); if (!(await X.frames(async () => (await seen()).length >= k))) throw new Error(`${engine}: seen ${JSON.stringify(await seen())}`); }
+      return seen();
+    };
+    const [a, b] = [await run("hereEngine"), await run("workerEngine")];
+    spec_is(b, a);
+    return `hereEngine and workerEngine give ${JSON.stringify(a)} for n written 1, 2`;
+  } finally { X.dispose(); }
+}
+// %%
+test_spec_S12_12 = {
+  await spec_shown;
+  const X = spec_engines(), B = "@tomlarkworthy/spec-s12-12";
+  try {
+    const size = (await ss_runtimeModule.value("poolSizeOf"))(), hc = navigator.hardwareConcurrency;
+    if (size !== Math.max(1, Math.min(8, (hc ?? 2) - 1))) throw new Error(`pool size ${size} for ${hc} cores`);
+    await X.named(B, ["const n = () => 0;", "const where = (n: number, poolIndex: number, poolSize: number): readonly number[] => [poolIndex, poolSize, n];"],
+      (m) => { m.import("poolIndex", ss_runtimeModule); m.import("poolSize", ss_runtimeModule); });
+    const got = {};
+    for (const engine of ["hereEngine", "workerEngine", "poolEngine"]) {
+      const U = await X.use(`${B}-${engine}`, spec_s12_listen(B, "where", "(readonly number[])", engine));
+      X.watch(U, "ln");
+      const want = engine === "poolEngine" ? size : 1;
+      if (!(await X.frames(async () => (await X.value(U, "seen")).length >= want))) throw new Error(`${engine}: seen ${JSON.stringify(await X.value(U, "seen"))}`);
+      got[engine] = [...(await X.value(U, "seen"))].map((x) => [...x]).sort((p, q) => p[0] - q[0]);
+    }
+    spec_is([got.hereEngine, got.workerEngine], [[[0, 1, 0]], [[0, 1, 0]]]);
+    // each copy gets the injected n, and the member gives each copy's value
+    spec_is(got.poolEngine, Array.from({ length: size }, (_, k) => [k, size, 0]));
+    return `poolSizeOf is ${size} for ${hc} cores; hereEngine and workerEngine give poolIndex 0 and poolSize 1; poolEngine's member gave ${JSON.stringify(got.poolEngine)}`;
+  } finally { X.dispose(); }
+}
+// %%
+test_spec_S12_13 = {
+  await spec_shown;
+  const X = spec_engines(), B = "@tomlarkworthy/spec-s12-13";
+  try {
+    const T = await X.named(B, spec_s12_run);
+    const U = await X.use(`${B}-user`, spec_s12_listen(B, "plus", "number"));
+    X.watch(U, "ln");
+    if (!(await X.frames(async () => (await X.value(U, "seen")).length === 1))) throw new Error("no value came back");
+    // an edit that keeps the record: the instance gets it, and the cell that instantiates is not checked again
+    const k0 = { ...ss_language.countsOf(T).readers };
+    await X.edit(T, "base", "const base = () => 20;");
+    const k1 = { ...ss_language.countsOf(T).readers };
+    if (k1.checked !== k0.checked) throw new Error(`a same-type edit: readers ${JSON.stringify(k0)} -> ${JSON.stringify(k1)}`);
+    if (!(await X.frames(async () => (await X.value(U, "seen")).at(-1) === 20))) throw new Error(`the instance did not get the edit: seen ${JSON.stringify(await X.value(U, "seen"))}`);
+    // an edit that changes the record: the listener is checked again in the edit's own step
+    await X.edit(T, "plus", "const plus = (n: number, base: number): string => String(n + base);");
+    const k2 = { ...ss_language.countsOf(T).readers };
+    if (k2.checked !== k1.checked + 1 || X.verdict(U, "ln") !== "rejected type") throw new Error(`a type edit: ln ${X.verdict(U, "ln")}, readers ${JSON.stringify(k2)}`);
+    return `an edit of base reaches the instance (seen ${JSON.stringify(await X.value(U, "seen"))}) and checks nothing again; plus retyped to string makes ln ${X.verdict(U, "ln")} in the same step`;
+  } finally { X.dispose(); }
+}
+// %%
 md`## Not specified
 
 This section lists behaviour that the code has today and that this page does not promise. Each item is not decided or not finished. Do not rely on any of them.`
@@ -3574,7 +3926,15 @@ md`- A type declared two times. The first is used. The second is a module-level 
 // %%
 md`- A top-level \`declare const\` is \`[module-level]\` today (S1.4). It is not decided if an ambient declaration is correct in a module of cells.`
 // %%
-md`- Engines: \`hereEngine\`, \`workerEngine\`, \`poolEngine\`, \`Variable\`, \`Engine\` and \`Instance\`. No statement gives them yet. The checker has seven rules for them: \`[engine-move]\`, \`[engine-module]\`, \`[engine-inject]\`, \`[engine-member]\`, \`[engine-generator]\`, \`[engine-state]\` and \`[compile-boundary]\` (an input that cannot be sent to a worker, such as a function).`
+md`- An engine cell that is made again: an edit of \`workerEngine\`, or of one of its inputs in the runtime module, makes the engine and its instances again, and their state is lost.`
+// %%
+md`- Values of an injected cell that change quickly. Today each value is sent (S12.9). It is not decided if the notebook can send fewer.`
+// %%
+md`- An injected cell that replaces a state cell of the module. Today it replaces the state cell and its handle. It is not decided if the checker should refuse it.`
+// %%
+md`- A generator cell as a member of an instance. Today it is \`[engine-generator]\` (S12.5).`
+// %%
+md`- An instance whose listener is in a pane that the user closed. The cells of a closed pane stay observed, so the instance and its Workers continue.`
 // %%
 md`- A dependency cycle that goes through a cell in another language. The checker gets only the names of those cells, not their inputs, so it cannot see such a cycle.`
 // %%
@@ -3643,7 +4003,7 @@ spec_coverageOf = (status, redraw) => {
 // %%
 viewof spec_module = thisModule()
 // %%
-import { soundscript, ss_instances, ss_language, ss_check, ss_outside, ss_moduleName } from "@tomlarkworthy/soundscript"
+import { soundscript, ss_instances, ss_language, ss_check, ss_outside, ss_moduleName, ss_runtimeModule } from "@tomlarkworthy/soundscript"
 // %%
 import { thisModule, runtime, realize, onCodeChange, observe } from "@tomlarkworthy/runtime-sdk"
 // %%

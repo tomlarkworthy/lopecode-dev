@@ -18,6 +18,9 @@ export type LintSession = {
   store: (s: string) => void;
   onAnswer: (f: (x: { seq: number; a: string; fresh: string } | null) => void) => void;
   close: () => void;
+  // item A: told when the instance is being made again (pending), is made (ok) or failed; a lane whose instance is not
+  // there gives its requests to lane 0, as its answers would not come
+  onInstance?: (f: (s: "pending" | "ok" | "failed") => void) => void;
 };
 export type LintClientOpts = {
   start: () => Promise<LintSession>;
@@ -43,7 +46,7 @@ const enc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v
 const dec = (_k: string, v: any) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
 type Req = { q: any; owner: unknown; resolve: (r: any) => void; seq?: number; at?: number; epoch?: number };
 export const lintClient = (o: LintClientOpts) => {
-  const stats = { startSpans: [] as [number, number, number][], starts: 0, failed: null as string | null, superseded: 0, queued: 0, replies: 0, defines: 0, lastDefs: 0, lastHits: null as any, ms: [] as number[], rtt: [] as number[], pageMs: 0, stores: 0, storedEntries: 0, freshEntries: 0, nulled: 0, errors: 0 };
+  const stats = { startSpans: [] as [number, number, number][], starts: 0, handedOver: 0, failed: null as string | null, superseded: 0, queued: 0, replies: 0, defines: 0, lastDefs: 0, lastHits: null as any, ms: [] as number[], rtt: [] as number[], pageMs: 0, stores: 0, storedEntries: 0, freshEntries: 0, nulled: 0, errors: 0 };
   const control = { off: false, breakInit: false };
   let dead = false, seq = 0, epoch = 0, expected = o.stamp(), told = 0;
   // an answer carries the epoch it was asked under (r.epoch, as the port's); onEpoch's listeners are told when the
@@ -52,10 +55,10 @@ export const lintClient = (o: LintClientOpts) => {
   const withEpoch = (r: any, e: number | undefined) => { if (r && typeof r === "object") r.epoch = e; return r; };
   // a lane: a session, its request in the instance and its queue. Lane 0 takes every request but the whole checks,
   // lane 1 (o.startWhole) those. The epoch, the record and the stamp are the client's, so an edit reaches both
-  type Lane = { n: number; start: (() => Promise<LintSession>) | null; S: Promise<LintSession | null> | null; live: LintSession | null; busy: Req | null; queue: Req[]; gen: number; failed: boolean; stale: boolean };
-  const lane = (n: number, start: (() => Promise<LintSession>) | null): Lane => ({ n, start, S: null, live: null, busy: null, queue: [], gen: 0, failed: false, stale: false });
+  type Lane = { n: number; start: (() => Promise<LintSession>) | null; S: Promise<LintSession | null> | null; live: LintSession | null; busy: Req | null; queue: Req[]; gen: number; failed: boolean; stale: boolean; down: boolean };
+  const lane = (n: number, start: (() => Promise<LintSession>) | null): Lane => ({ n, start, S: null, live: null, busy: null, queue: [], gen: 0, failed: false, stale: false, down: false });
   const lanes = [lane(0, o.start), lane(1, o.startWhole ?? null)];
-  const laneOf = (q: any) => (q?.whole && lanes[1].start && !lanes[1].failed ? lanes[1] : lanes[0]);
+  const laneOf = (q: any) => (q?.whole && lanes[1].start && !lanes[1].failed && !lanes[1].down ? lanes[1] : lanes[0]);
   // the record of the current epoch: per module, its entries (stored, then the deltas)
   let record = new Map<string, Map<string, unknown>>();
   const inStep = () => o.stamp() === expected;
@@ -123,11 +126,28 @@ export const lintClient = (o: LintClientOpts) => {
       if (g !== L.gen) { try { s.close(); } catch {} return null; }
       s.onAnswer(answered(L));
       L.live = s;
+      L.down = false;
+      s.onInstance?.((st) => { if (g === L.gen) instanceOf(L, st); });
       o.forward?.(o.checker, [{ module: o.checker, name: "lintEpoch", inputs: [], definition: `() => ${epoch}` }]);
       storeNow();
       return s;
     })().catch((e) => { if (g === L.gen) fail(String((e as Error)?.message ?? e), L); return null; });
     return L.S;
+  };
+  // item A: lane 1's instance made again or failed: its request in flight and its queue go to lane 0 (the new
+  // instance may wait for a whole check, which would queue behind them); a failed one is started afresh at the next
+  // whole check. ok: the lane takes whole checks again, with the record stored before its next one
+  const instanceOf = (L: Lane, st: "pending" | "ok" | "failed") => {
+    if (L.n === 0) return;
+    if (st === "ok") { L.down = false; L.stale = true; return; }
+    L.down = true;
+    const xs = [...(L.busy ? [L.busy] : []), ...L.queue];
+    L.busy = null;
+    L.queue = [];
+    stats.handedOver += xs.length;
+    if (st === "failed") { L.gen++; shut(L); L.S = null; }
+    for (const x of xs) check(x.q, x.owner).then(x.resolve);
+    if (st === "failed") L.down = false;
   };
   // a request that cannot be sent (no session, a stored memo or a query that does not serialise) gives false
   const post = (L: Lane, x: Req) => {

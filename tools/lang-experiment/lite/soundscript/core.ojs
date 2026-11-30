@@ -494,7 +494,7 @@ ss_outside = {
   // instantiate recheck: the modules whose SoundScript cells instantiate a module read its record as an importer reads
   // a cell. index(): module name -> those modules, read on the compiled definitions (which keep the instantiate call),
   // once per definition function. A cell compiled as rejected keeps no call: it is not found. A watch's own module
-  // (ss_lintEngine, "~lint-watch-…") is not one: it is made against the record of its start. The lint page module
+  // (ss_lintEngine, "~lint-watch-…") or lane 1's session is not one: it is made against the record of its start. The lint page module
   // (@tomlarkworthy/soundscript-lint-page) is one: its record of the checker comes from a worker check (viaWorker)
   const namesOf = new WeakMap();
   // a definition not SoundScript is remembered as none, so a pass reads no text it has read before
@@ -517,13 +517,16 @@ ss_outside = {
     const step = (d) => { while (vs.length && d.timeRemaining() > 2) read(vs.pop()); if (vs.length) idle(step); else f(outside.index()); };
     if (vs.length) idle(step); else f(outside.index());
   };
-  outside.instantiatorsOf = (module, by = outside.index()) => new Set([...(by.get(ss_moduleName(module)) ?? [])].filter((m) => m !== module && !ss_moduleName(m).startsWith("~lint-")));
+  // an engine session's module (a watch, lane 1's whole checks) is made against the record of its start: not one (item A:
+  // lane 1's copy of the lint page, checked again here, was rejected and its instance and request were lost)
+  const sessionModule = (m) => { for (const x of ss_engineSessions.sessions.values()) if (x.m === m) return true; return false; };
+  outside.instantiatorsOf = (module, by = outside.index()) => new Set([...(by.get(ss_moduleName(module)) ?? [])].filter((m) => m !== module && !sessionModule(m)));
   // a cell of m that instantiates module is computed on the page (the lint page's lintOnEngine only once a lint session
   // observes it: an import edge alone leaves it uncomputed)
   outside.instantiatingVars = (m, module) => [...m._scope.values()].filter((v) => v._reachable && typeof v._definition === "function" && read(v).includes(ss_moduleName(module)));
   outside.instantiatesOnPage = (m, module) => outside.instantiatingVars(m, module).length > 0;
   outside.readersOf = (module, by) => new Set([...outside.consumersOf(module), ...outside.instantiatorsOf(module, by)]);
-  outside.consumersOf = (module) => new Set([...runtime._variables].filter((v) => sourceOf(v)?.from === module).map((v) => v._module));
+  outside.consumersOf = (module) => new Set([...runtime._variables].filter((v) => sourceOf(v)?.from === module && !sessionModule(v._module)).map((v) => v._module));
   // a variable, or a snapshot of one (onCodeChange's previous), that is a named import (module.value's own reader has no name)
   // the module an import record names, and the texts apply is about to store in a module
   outside.sourceNamed = (name) => sources.get(name) ?? null;
@@ -708,11 +711,11 @@ const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watch
   // cells defined again in a module of their own (no check, no compile), with the engine import given an engine of
   // its own (a second Worker), and ss_variable and ss_listen naming this module, so its handles and its listener are
   // its own (a listener is keyed by its cell and module name: the lint page's name would end the first session's)
-  let wholeEngine = null, wn = 0;
+  let wholeEngine = null;
   const startWhole = async () => {
     const lp = await ss_module.value(`module ${LP}`), variable = await lp.value("ss_variable"), listen = await lp.value("ss_listen");
     wholeEngine ??= await (await ss_runtimeModule.value("engineFor"))("worker", ss_engineServices);
-    const mname = `${LP}~whole-${++wn}`, m = runtime.module(), states = latest().outside.stateCellsNamed(LP);
+    const mname = `${LP}${ss_engineServices.sessionName("whole")}`, m = runtime.module(), states = latest().outside.stateCellsNamed(LP);
     // the variables the session reads and their inputs in the lint page, each as built: its definition and inputs (a
     // dynamic import's module cell gives the same runtime module), a static import as an import; the Runtime's own
     // (@variable, invalidation) are the new module's. The one ss_imp_ cell is the engine import (as watch's). Only
@@ -732,10 +735,15 @@ const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watch
     ss_engineServices.sessions.set(mname, { m, states });
     let f = () => {};
     const stop = observeIn(m, [["lintNow", (x) => f(x)], ["showLint", null], ["lintOnEngine", null]], states);
-    const close = () => { stop(); ss_engineServices.sessions.delete(mname); for (const v of [...runtime._variables]) if (v._module === m) v.delete(); };
+    // item A: the instance made again (a settle of the checker's record) or failed; the client gives this lane's requests to lane 0
+    let g = () => {};
+    m.variable({ pending: () => g("pending"), fulfilled: () => g("ok"), rejected: () => g("failed") }).define(null, ["lintOnEngine"], (x) => x);
+    // each variable on its own: the delete of one (the Generators builtin's) throws, and a loop that stopped there left
+    // the session's instance and listener alive after its close (item A)
+    const close = () => { g = () => {}; stop(); ss_engineServices.sessions.delete(mname); for (const v of [...runtime._variables]) if (v._module === m) try { v.delete(); } catch {} };
     try { await m.value("lintOnEngine"); } catch (e) { close(); throw e; }
     const ask = await m.value("askLint"), store = await m.value("storeLint");
-    return { ask, store, onAnswer: (g) => { f = g; }, close };
+    return { ask, store, onAnswer: (h) => { f = h; }, onInstance: (h) => { g = h; }, close };
   };
   const client = lintClient({ start, startWhole, memoRaw: (n) => ss_memoStore.raw(n), stamp: () => ss_memoStamp(), checker: CK, runtime: RTM,
     forward: (m, defs, keep) => ss_engineServices.forward(m, defs, keep), now: () => performance.now(), watch });

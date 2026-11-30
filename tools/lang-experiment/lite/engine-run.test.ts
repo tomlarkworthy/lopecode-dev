@@ -1102,6 +1102,44 @@ describe("the lint client over a test session", () => {
   };
   // microtask turns until cond holds (no timer)
   const turns = async (cond: () => boolean) => { for (let i = 0; i < 1000 && !cond(); i++) await Promise.resolve(); expect(cond()).toBe(true); };
+  // item A: lane 1's instance made again (the page checked its module again) or failed: its request in flight and its
+  // queue go to lane 0, whose answers come; before, the request waited for an answer the old instance never gave
+  test("item A: lane 1's instance made again or failed hands its requests to lane 0", async () => {
+    const mk = () => { const s: any = { asks: [] as any[], f: (_x: any) => {}, g: (_s: any) => {}, closed: 0 }; s.session = { ask: (a: any) => s.asks.push(a), store: () => {}, onAnswer: (h: any) => { s.f = h; }, onInstance: (h: any) => { s.g = h; }, close: () => { s.closed++; } }; return s; };
+    const A = mk(), B = mk();
+    const c = lintClient({ start: async () => A.session, startWhole: async () => B.session, memoRaw: () => null, stamp: () => 0, checker: CK, runtime: RTM });
+    const p = c.check({ whole: true, moduleName: "@me/a" }, null), q = c.check({ whole: true, moduleName: "@me/b" }, null);
+    await turns(() => B.asks.length === 1);
+    B.g("pending");
+    await turns(() => A.asks.length === 1);
+    A.f({ seq: A.asks[0].seq, a: JSON.stringify({ r: "P" }), fresh: "[]" });
+    expect(await p).toEqual("P");
+    await turns(() => A.asks.length === 2);
+    A.f({ seq: A.asks[1].seq, a: JSON.stringify({ r: "Q" }), fresh: "[]" });
+    expect(await q).toEqual("Q");
+    expect(c.stats.handedOver).toBe(2);
+    // while lane 1 has no instance, a whole check goes to lane 0; when it has one again, to lane 1
+    const r = c.check({ whole: true, moduleName: "@me/a" }, null);
+    await turns(() => A.asks.length === 3);
+    A.f({ seq: A.asks[2].seq, a: JSON.stringify({ r: "R" }), fresh: "[]" });
+    expect(await r).toEqual("R");
+    B.g("ok");
+    const t = c.check({ whole: true, moduleName: "@me/a" }, null);
+    await turns(() => B.asks.length === 2);
+    B.f({ seq: B.asks[1].seq, a: JSON.stringify({ r: "T" }), fresh: "[]" });
+    expect(await t).toEqual("T");
+    // failed: the session is closed and the next whole check starts lane 1 again
+    const u = c.check({ whole: true, moduleName: "@me/a" }, null);
+    await turns(() => B.asks.length === 3);
+    B.g("failed");
+    expect(B.closed).toBe(1);
+    await turns(() => A.asks.length === 4);
+    A.f({ seq: A.asks[3].seq, a: JSON.stringify({ r: "U" }), fresh: "[]" });
+    expect(await u).toEqual("U");
+    expect(c.stats.starts).toBe(2);
+    void c.check({ whole: true, moduleName: "@me/a" }, null);
+    await turns(() => c.stats.starts === 3);
+  });
   test("an answer that is not an object gives false and the next request is sent; a query that does not serialise gives false", async () => {
     const F = fake();
     F.go();
