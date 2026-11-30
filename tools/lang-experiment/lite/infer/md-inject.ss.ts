@@ -114,11 +114,12 @@ export const importName = () => (from: string, cell: string): string =>
     const c = ch.charCodeAt(0);
     return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 ? ch : `$${c.toString(16)}$`;
   }).join("");
-// what a consumer is given for the cell `cell` of the module `from`, from that module's latest check: its type when it
-// is ok, and the texts of the type declarations the type reaches by name (Fn.decl too), in the module's order
-export const importOf = (mdHash, tyTextOf) => (from: string, cell: string, status: string | null, t: Ty | null, decls: Map<string, MdDecl>): ImportedCell => {
-  if (status === null) return { from, cell, t: null, why: "absent", decls: [], key: mdHash(JSON.stringify([from, cell, "absent"])) };
-  if (status !== "ok" || t === null) return { from, cell, t: null, why: status, decls: [], key: mdHash(JSON.stringify([from, cell, status])) };
+// the texts of the type declarations the cell's type reaches by name (Fn.decl too), in the module's order, the type's
+// text (ty, null when not ok) and text(), the text its key is the hash of (made only when asked: lint.ts lintKeysOf
+// keeps a key by ty and texts)
+export const importKeyText = (tyTextOf) => (from: string, cell: string, status: string | null, t: Ty | null, decls: Map<string, MdDecl>): { texts: readonly [string, string][]; ty: string | null; text: () => string } => {
+  if (status === null) return { texts: [], ty: null, text: () => JSON.stringify([from, cell, "absent"]) };
+  if (status !== "ok" || t === null) return { texts: [], ty: null, text: () => JSON.stringify([from, cell, status]) };
   const names: Mut<Set<string>> = new Set(), seen: Mut<Set<string>> = new Set();
   const todo: Mut<Ty[]> = [t];
   for (let x = todo.pop(); x !== undefined; x = todo.pop()) {
@@ -136,7 +137,16 @@ export const importOf = (mdHash, tyTextOf) => (from: string, cell: string, statu
     reach.push(...d.refs);
   }
   const texts = [...decls.values()].filter((d) => seen.has(d.name)).toSorted((a, b) => a.start - b.start).map((d): [string, string] => [d.name, d.text]);
-  return { from, cell, t, why: null, decls: texts, key: mdHash(JSON.stringify([from, cell, tyTextOf(t), texts])) };
+  const ty = tyTextOf(t), kept: readonly [string, string][] = texts;
+  return { texts: kept, ty, text: () => JSON.stringify([from, cell, ty, kept]) };
+};
+// what a consumer is given for the cell `cell` of the module `from`, from that module's latest check: its type when it
+// is ok, and the declaration texts it reaches (importKeyText). key: the hash of that text when it was made elsewhere
+export const importOf = (mdHash, importKeyText) => (from: string, cell: string, status: string | null, t: Ty | null, decls: Map<string, MdDecl>, key: string | null = null): ImportedCell => {
+  const x = importKeyText(from, cell, status, t, decls), k = key ?? mdHash(x.text());
+  if (status === null) return { from, cell, t: null, why: "absent", decls: [], key: k };
+  if (status !== "ok" || t === null) return { from, cell, t: null, why: status, decls: [], key: k };
+  return { from, cell, t, why: null, decls: x.texts, key: k };
 };
 // engines: the capabilities that exist only on the page, which a module that moves may not take
 export const PAGE_CAPS = () => ["compile", "pool"];
@@ -163,8 +173,8 @@ export const tyHolds = () => (t: Ty, n: string): boolean => {
 // inputs, its JavaScript cells and its imports. A cell can move when it and every cell it reaches through its inputs
 // (into imported modules too) is a SoundScript cell or a vouched JavaScript cell that takes only those and
 // VOUCHED_BUILTINS, and none takes one of PAGE_CAPS or an Engine. move: the reasons of all cells; moveOf: per cell
-export const moduleRecordOf = (importOf, mdHash, PAGE_CAPS, VOUCHED_BUILTINS, DOM_BUILTINS, ENGINE_GIVEN, tyHolds) => (name: string, types: Map<string, { status: string; t: Ty | null; dom: boolean; gen?: boolean }>, decls: Map<string, MdDecl>, inputs: Map<string, readonly string[]>, shell: readonly ShellCell[], imports: readonly ModuleImport[]): ModuleRecord => {
-  const cells = [...types].map(([n, e]) => importOf(name, n, e.status, e.t, decls));
+export const moduleRecordOf = (importOf, mdHash, PAGE_CAPS, VOUCHED_BUILTINS, DOM_BUILTINS, ENGINE_GIVEN, tyHolds) => (name: string, types: Map<string, { status: string; t: Ty | null; dom: boolean; gen?: boolean }>, decls: Map<string, MdDecl>, inputs: Map<string, readonly string[]>, shell: readonly ShellCell[], imports: readonly ModuleImport[], keys: Map<string, string> | null = null): ModuleRecord => {
+  const cells = [...types].map(([n, e]) => importOf(name, n, e.status, e.t, decls, keys?.get(n) ?? null));
   const given: readonly string[] = name === ENGINE_GIVEN.module ? ENGINE_GIVEN.cells : [];
   const local = new Set([...types.keys(), ...shell.filter((j) => j.vouched || given.includes(j.name)).map((j) => j.name)]);
   const imported = new Map(imports.map((i): [string, ModuleImport] => [i.local, i]));

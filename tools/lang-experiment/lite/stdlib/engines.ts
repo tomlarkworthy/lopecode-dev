@@ -15,14 +15,15 @@ export const liveEngines = new Set<PageEngine>();
 export const editLog: EditStore = new Map();
 // with no services (a page without the tooling, or bun's load of the cells) an engine's instantiate throws
 const noEngine = Object.freeze({ instantiate: (module: string): never => { throw new Error(`no engine on this page to run ${module}: engineServices is not defined`); } });
-export const engineFor = (kind: EngineKind, s: EngineServices | null): Promise<PageEngine["engine"] | typeof noEngine> =>
-  s === null ? Promise.resolve(noEngine) : s.sources().then((src) => {
-    const e = engineOf(kind, src, s.hooks, editLog), close = e.close;
-    // a closed engine leaves liveEngines
-    e.close = () => { liveEngines.delete(e); close(); };
-    liveEngines.add(e);
-    return e.engine;
-  });
+// the engine reads the services' sources, and joins liveEngines, at its first start (engineOf): a page whose cells
+// only import an engine starts no Worker and decodes no module text
+export const engineFor = (kind: EngineKind, s: EngineServices | null): Promise<PageEngine["engine"] | typeof noEngine> => {
+  if (s === null) return Promise.resolve(noEngine);
+  const e = engineOf(kind, s.sources, s.hooks, editLog, () => liveEngines.add(e)), close = e.close;
+  // a closed engine leaves liveEngines
+  e.close = () => { liveEngines.delete(e); close(); };
+  return Promise.resolve(e.engine);
+};
 export const hereEngine = engineFor("here", engineServices);
 export const workerEngine = engineFor("worker", engineServices);
 // an edit of a module the page defines (core.ojs ss_language defineAll), in the same synchronous step: kept in the

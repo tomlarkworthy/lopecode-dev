@@ -62,8 +62,11 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
     if (!loaded.has(name)) loaded.set(name, load(urls.get(name)));
     return (await loaded.get(name)).default;
   };
-  // a module's text comes with its imports already read through the hook (the page rewrote them, engineOf)
-  const addModules = (list: [string, string][] = []) => { for (const [name, s] of list) if (!urls.has(name)) urls.set(name, blobUrl(s)); };
+  // a module's text comes with its imports already read through the hook (the page rewrote them, engineOf), or as
+  // it is with the names of the modules it imports (the page's Runtime gave them, PageHooks importsOf): then each
+  // module variable of it is defined here as this instance's module of that name, so its import(...) never runs
+  const importsOfText = new Map<string, readonly string[]>();
+  const addModules = (list: [string, string, (readonly string[] | null)?][] = []) => { for (const [name, s, imports] of list) if (!urls.has(name)) { urls.set(name, blobUrl(s)); if (imports) importsOfText.set(name, imports); } };
   // a module of the instance's Runtime by name: the same define gives the same module, the one its importers reach.
   // Its import of the page's capability module is this instance's own (as rt.ts loadFrom links modules)
   const modOf = async (inst: any, name: string) => {
@@ -72,6 +75,7 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
       const x = inst.runtime.module(await defineOf(name));
       inst.mods.set(name, x);
       try { x.redefine(`module ${capsName}`, [], () => inst.capsMod); } catch {}
+      for (const n of importsOfText.get(name) ?? []) if (n !== capsName) try { x.redefine(`module ${n}`, [], () => modOf(inst, n)); } catch {}
       if (name === flagsModule) x.redefine("measureFlags", [], () => flags);
     }
     return inst.mods.get(name);
@@ -242,8 +246,8 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
 // clone gives. This freeze is the transport's own, for the messages
 const freezeDeep = (v: any): any => { const holds = (x: any): boolean => { if (!x || typeof x !== "object") return false; if (ArrayBuffer.isView(x) || x instanceof ArrayBuffer) return true; if (Object.isFrozen(x)) return false; let h = false; for (const k of Reflect.ownKeys(x)) h = holds(x[k]) || h; if (!h) Object.freeze(x); return h; }; holds(v); return v; };
 let hooks = 0;
-export function transport(kind: EngineKind, onMessage: (m: Msg) => void) {
-  const key = `__ssEngine${++hooks}`;
+export const transportKey = () => `__ssEngine${++hooks}`;
+export function transport(kind: EngineKind, onMessage: (m: Msg) => void, key = transportKey()) {
   if (kind === "worker") {
     const url = URL.createObjectURL(new Blob([`(${engineMain})((m) => self.postMessage(m), (f) => { self.onmessage = (e) => f(e.data); }, ${JSON.stringify(key)})`], { type: "text/javascript" }));
     const w = new Worker(url);
@@ -285,18 +289,24 @@ export const keepEdits = (store: EditStore, defs: readonly EditDef[]) => {
 // state cells; parse: acorn's parse, for the import closure of a module.
 export type PageHooks = {
   member: (...a: any[]) => any; isVariable: (v: unknown) => boolean; moduleOf: (name: string) => any;
-  cellsOf: (module: string) => string[]; stateCellsOf: (module: string) => string[]; parse: (s: string) => any;
+  cellsOf: (module: string, callers?: readonly (string | null)[]) => string[]; stateCellsOf: (module: string) => string[]; parse: (s: string) => any;
+  // the modules a module imports, as the page's Runtime holds it (its module variables), or null: its text is then
+  // parsed (importsOf) and rewritten. A list sends the text as it is (the page parses nothing)
+  importsOf?: (module: string) => readonly string[] | null;
   changed?: () => void; // after each message from the engine and each feed skipped (a test's waits)
   // stage 8: the text of a module the sources do not have (a module the page made after load): the exporter's
   // serialisation of the live module (core.ojs: exportModuleJS), or null
   textOf?: (module: string) => Promise<string | null>;
 };
-// store: the edits kept for an instance that starts later (stdlib/engines.ts gives every engine the one editLog)
-export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks, store: EditStore = new Map()) {
+// store: the edits kept for an instance that starts later (stdlib/engines.ts gives every engine the one editLog).
+// The engine starts nothing until its first message (an instance's start): then it reads sources (a function is
+// called then), makes its Worker or channel, and calls onBoot; until it is ready every message waits (outbox)
+export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promise<EngineSources>), P: PageHooks, store: EditStore = new Map(), onBoot: () => void = () => {}) {
   let seq = 0, oseq = 0, ready = false;
   const subs = new Map<number, { value: (v: unknown) => void; error: (e: string) => void }>(), waiting = new Map<number, (m: Msg) => void>(), disposed = new Set<number>(), onDisposed = new Map<number, () => void>();
   const stats = { instances: 0, started: 0, disposed: 0, values: 0, feeds: 0, skipped: 0, errors: 0 };
-  const T = transport(kind, (m) => { got(m); P.changed?.(); });
+  const tkey = transportKey();
+  let T: ReturnType<typeof transport> | null = null, src: EngineSources | null = null, booted = false, closed = false;
   const got = (m: Msg) => {
     if (m.t === "ready") { ready = true; return; }
     if (m.t === "failed") { console.error("engine:", m.error); return; }
@@ -305,17 +315,20 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks,
     if (m.t === "disposed") { stats.disposed++; disposed.add(m.id); onDisposed.get(m.id)?.(); return; }
     if (m.t === "stats" || m.t === "probe") waiting.get(m.seq)?.(m.none ? null : m);
   };
-  T.post({ t: "init", runtime: sources.runtime, capsModule: sources.capsModule, names: sources.names, contents: sources.contents, flags: sources.flags, flagsModule: sources.flagsModule });
   // a module's text goes to the engine once, with the first start or edit whose import closure holds it
-  const texts = new Map(sources.modules), sent = new Set<string>(), prepared = new Map<string, { imports: string[]; text: string }>();
-  const prep = (n: string) => prepared.get(n) ?? prepared.set(n, importsOf(P.parse, texts.get(n)!, T.key)).get(n)!;
+  let texts = new Map<string, string>();
+  const sent = new Set<string>(), prepared = new Map<string, { imports: readonly string[]; text: string; listed: boolean }>();
+  const prep = (n: string) => {
+    if (!prepared.has(n)) { const l0 = P.importsOf?.(n) ?? null, l = l0 && l0.every((x) => x === src!.capsModule || texts.has(x)) ? l0 : null; prepared.set(n, l ? { imports: l, text: texts.get(n)!, listed: true } : { ...importsOf(P.parse, texts.get(n)!, tkey), listed: false }); }
+    return prepared.get(n)!;
+  };
   // a module's imports: those of its text and those its kept edits add
   const importsOfModule = (n: string) => [...prep(n).imports, ...[...(store.get(n)?.values() ?? [])].flatMap((d) => ("import" in d ? [d.import.from] : []))];
   const closureOf = (name: string) => {
     const out: string[] = [], todo = [name];
     while (todo.length) {
       const n = todo.pop()!;
-      if (n === sources.capsModule || out.includes(n)) continue;
+      if (n === src!.capsModule || out.includes(n)) continue;
       if (!texts.has(n)) throw new Error(`the page has no module ${n}`);
       out.push(n);
       todo.push(...importsOfModule(n));
@@ -334,7 +347,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks,
     const miss: string[] = [], seen = new Set<string>(), todo = [...names];
     while (todo.length) {
       const n = todo.pop()!;
-      if (n === sources.capsModule || seen.has(n)) continue;
+      if (n === src!.capsModule || seen.has(n)) continue;
       seen.add(n);
       if (!texts.has(n)) { if (!asked.has(n)) miss.push(n); continue; }
       todo.push(...importsOfModule(n));
@@ -342,7 +355,25 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks,
     return miss;
   };
   // a module textOf gave no text for is asked again by the next need (asked holds it only while this one asks)
+  const waitBoot: (() => void)[] = [];
+  const release = () => { asking--; flushing = true; try { while (!asking && held.length) held.shift()!(); } finally { flushing = false; } };
+  const boot = () => {
+    if (booted || closed) return;
+    booted = true;
+    asking++;
+    Promise.resolve().then(() => (typeof sources === "function" ? sources() : sources)).then((s) => {
+      if (closed) return;
+      src = s;
+      texts = new Map(s.modules);
+      T = transport(kind, (m) => { got(m); P.changed?.(); }, tkey);
+      T!.post({ t: "init", runtime: s.runtime, capsModule: s.capsModule, names: s.names, contents: s.contents, flags: s.flags, flagsModule: s.flagsModule });
+      onBoot();
+      for (const f of waitBoot.splice(0)) f();
+    }).catch((e) => { booted = false; console.error("engine: the sources could not be read:", e); }).finally(release);
+  };
   const need = (names: string[], tried: string[] = []) => {
+    boot();
+    if (!src) { waitBoot.push(() => need(names, tried)); return; }
     let miss: string[] = [];
     try { miss = P.textOf ? missingOf(names) : []; } catch (e) { console.error("engine:", e); }
     if (!miss.length) { for (const n of tried) if (!texts.has(n)) asked.delete(n); return; }
@@ -351,21 +382,23 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks,
     Promise.all(miss.map((n) => Promise.resolve().then(() => P.textOf!(n)).catch(() => null).then((t) => { if (typeof t === "string") texts.set(n, t); })))
       .then(() => need(names, [...tried, ...miss]))
       .catch((e) => console.error("engine:", e))
-      .finally(() => { asking--; flushing = true; try { while (!asking && held.length) held.shift()!(); } finally { flushing = false; } });
+      .finally(release);
   };
   let flushing = false;
   const outbox = (f: () => void) => {
+    boot();
     const g = () => { try { f(); } catch (e) { console.error("engine:", e); } };
     if (asking || flushing) held.push(g); else f();
   };
-  const unsent = (names: string[]) => { const out = names.filter((n) => !sent.has(n)).map((n): [string, string] => [n, prep(n).text]); for (const [n] of out) sent.add(n); return out; };
+  const unsent = (names: string[]) => { const out = names.filter((n) => !sent.has(n)).map((n): [string, string, readonly string[] | null] => { const p = prep(n); return [n, p.text, p.listed ? p.imports : null]; }); for (const [n] of out) sent.add(n); return out; };
   // instantiate is a description (Tom 2026-11-29): it has no effect; the instance starts at the first pull of one of
   // its members, which is when a listener attaches to it
   // each fed value reaches the instance in order (stage 9: no one-value edge; the lint client sends one request at a time)
   const instantiate = (module: string, inputs: Record<string, unknown> = {}) => {
     stats.instances++;
-    const cells = P.cellsOf(module), states = new Set(P.stateCellsOf(module));
     for (const [cell, h] of Object.entries(inputs)) if (!P.isVariable(h)) throw new Error(`instantiate ${module}: ${cell} is not a Variable`);
+    // callers: the modules of the handles given, which the page's cellsOf may refuse (core.ojs ss_language instantiating)
+    const cells = P.cellsOf(module, Object.values(inputs).map((h: any) => h.module ?? null)), states = new Set(P.stateCellsOf(module));
     // the instance now: it starts at the first observed member and ends when no member is observed; a member
     // observed again after that starts a new one (instantiate is a description), which has state of its own
     let id = ++seq, running = false, runs = 0, bridges: any[] = [];
@@ -384,7 +417,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks,
         // tries again; its error is the member's, as before stage 8
         try {
           const closure = closureOf(module);
-          T.post({ t: "start", id: sid, module, closure, modules: unsent(closure), defs: keptOf(closure), inject: Object.keys(inputs).map((cell) => ({ cell, state: states.has(cell) })) });
+          T!.post({ t: "start", id: sid, module, closure, modules: unsent(closure), defs: keptOf(closure), inject: Object.keys(inputs).map((cell) => ({ cell, state: states.has(cell) })) });
         } catch (e) { running = false; for (const b of bridges) b.delete(); bridges = []; throw e; }
       });
       // each input: a named page variable that observes the cell and feeds its values (public Module API only). Its
@@ -394,7 +427,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks,
       bridges = Object.entries(inputs).map(([cell, h]) => {
         const d = h as { module: string; name: string };
         let has = false, last: unknown;
-        const post = (m: Msg) => outbox(() => { try { T.post(m); } catch (e) { has = false; console.error(`instance ${module}#${at}: the value of ${d.name} cannot be sent to ${cell}:`, e); T.post({ t: "feed", id: at, cell, error: `the page value of ${d.name} cannot be sent: ${String(e)}` }); } });
+        const post = (m: Msg) => outbox(() => { try { T!.post(m); } catch (e) { has = false; console.error(`instance ${module}#${at}: the value of ${d.name} cannot be sent to ${cell}:`, e); T!.post({ t: "feed", id: at, cell, error: `the page value of ${d.name} cannot be sent: ${String(e)}` }); } });
         const give = (value: unknown) => {
           if (has && Object.is(value, last)) { stats.skipped++; P.changed?.(); return; }
           has = true; last = value; stats.feeds++;
@@ -411,11 +444,11 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks,
         const v = P.moduleOf(d.module).variable({
           fulfilled: isState ? (x: any) => { if (!x) return; if (x !== sh) { sh?.removeEventListener("input", tell); sh = x; sh!.addEventListener("input", tell); } tell(); } : give,
           rejected: fail,
-        }).define(`dynamic ${T.key} #${at} ${cell}`, [isState ? `viewof ${d.name}` : d.name], (x: unknown) => x);
+        }).define(`dynamic ${tkey} #${at} ${cell}`, [isState ? `viewof ${d.name}` : d.name], (x: unknown) => x);
         return { delete: () => { sh?.removeEventListener("input", tell); v.delete(); } };
       });
     };
-    const end = () => { if (!running) return; running = false; for (const b of bridges) b.delete(); bridges = []; const at = id; outbox(() => T.post({ t: "dispose", id: at })); };
+    const end = () => { if (!running) return; running = false; for (const b of bridges) b.delete(); bridges = []; const at = id; outbox(() => T!.post({ t: "dispose", id: at })); };
     const inst: Record<string, unknown> = {};
     for (const cell of cells) {
       // a member's values: observed in the instance while a listener is attached to it. An error of the instance's
@@ -433,13 +466,13 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks,
             error: (e) => console.error(`instance ${module}#${id}: ${cell} is in error:`, e),
           });
           const at = id, o = oid;
-          outbox(() => T.post({ t: "observe", id: at, cell, oid: o }));
+          outbox(() => T!.post({ t: "observe", id: at, cell, oid: o }));
         };
         const pause = () => {
           if (oid === null) return;
           subs.delete(oid); live.delete(oid);
           const at = id, o = oid;
-          outbox(() => T.post({ t: "unobserve", id: at, oid: o }));
+          outbox(() => T!.post({ t: "unobserve", id: at, oid: o }));
           oid = null;
           q.length = 0;
           if (live.size === 0) end();
@@ -462,7 +495,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks,
     engineIds.set(out, id);
     return out;
   };
-  const ask = (m: Msg) => new Promise<Msg>((res) => { const s = ++oseq; waiting.set(s, res); outbox(() => T.post({ ...m, seq: s })); });
+  const ask = (m: Msg) => new Promise<Msg>((res) => { const s = ++oseq; waiting.set(s, res); outbox(() => T!.post({ ...m, seq: s })); });
   // a test's read of an instance's log lines, observers and modules, after every message sent before it
   const statsOf = (inst: object) => ask({ t: "stats", id: engineIdOf(inst) });
   // a test's read of named cells of a running instance: each one's first value or error
@@ -478,7 +511,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks,
       for (const d of defs) inFlight.delete(d);
       const closure = defs.flatMap((d) => ("import" in d ? closureOf(d.import.from) : []));
       const newly = closure.filter((n) => !sent.has(n));
-      T.post({ t: "define", defs: [...defs, ...keptOf(newly).filter((d) => !defs.includes(d))], modules: unsent(closure) });
+      T!.post({ t: "define", defs: [...defs, ...keptOf(newly).filter((d) => !defs.includes(d))], modules: unsent(closure) });
     });
   };
   // stage 6: a page edit of module (forwardEdit). When an instance holds the module (its text was sent), the edit
@@ -489,7 +522,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks,
     return false;
   };
   const whenDisposed = (inst: object) => new Promise<void>((res) => { const id = engineIdOf(inst); if (disposed.has(id)) res(); else onDisposed.set(id, res); });
-  return { kind, engine: Object.freeze({ instantiate }), define, forward, statsOf, probe, whenDisposed, disposedNow: (inst: object) => disposed.has(engineIdOf(inst)), stats, ready: () => ready, close: T.close };
+  return { kind, engine: Object.freeze({ instantiate }), define, forward, statsOf, probe, whenDisposed, disposedNow: (inst: object) => disposed.has(engineIdOf(inst)), stats, ready: () => ready, booted: () => booted, close: () => { closed = true; T?.close(); } };
 }
 const engineIds = new WeakMap<object, number>();
 const engineIdOf = (inst: object) => engineIds.get(inst)!;

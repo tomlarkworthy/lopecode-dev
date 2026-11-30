@@ -14,8 +14,9 @@ export type RecordPage = {
   // the module's name, and its variables
   readonly nameOf: (module: object) => string;
   readonly varsOf: (module: object) => readonly PageVar[];
-  // the types and declarations of the module's SoundScript cells, from its latest check
-  readonly typesOf: (module: object) => { readonly types: Map<string, { status: string; t: Ty | null; dom: boolean; gen?: boolean }>; readonly decls: Map<string, MdDecl> };
+  // the types and declarations of the module's SoundScript cells, from its latest check; keys: each cell's import key,
+  // when the check that gave them made it (lint.ts lintKeysOf)
+  readonly typesOf: (module: object) => { readonly types: Map<string, { status: string; t: Ty | null; dom: boolean; gen?: boolean }>; readonly decls: Map<string, MdDecl>; readonly keys?: Map<string, string> | null };
   // what the record is kept by: the module's definitions (any values compared with Object.is, in order); a record is
   // made again when they differ, or when a record of a module it imports was made again
   readonly stampOf: (module: object) => readonly unknown[];
@@ -39,17 +40,35 @@ export const pageRecords = (P: RecordPage, keep?: WeakMap<object, { sig: string;
       const vars = P.varsOf(module).filter((v) => typeof v.name === "string" && !v.name.startsWith("module ") && !v.name.startsWith("dynamic "));
       const imports = vars.filter((v) => v.from !== null).map((v) => ({ local: v.name!, from: recordOf(v.from!.module), cell: v.from!.cell }));
       const own = vars.filter((v) => v.from === null);
-      const { types, decls } = P.typesOf(module);
+      const { types, decls, keys } = P.typesOf(module);
       const inputs = new Map(own.filter((v) => v.ss).map((v) => [v.name!, v.inputs.flatMap((i) => (capOf.has(i) ? [i, capOf.get(i)!] : [i]))]));
       const shell = own.filter((v) => !v.ss).map((v) => ({ name: v.name!, inputs: v.inputs, vouched: vouchedOf(v.definition) }));
       const sig = keep ? JSON.stringify([name, [...inputs], shell, imports.map((i) => [i.local, i.from.key, i.cell])]) : "", k = keep?.get(types);
-      const rec = k && k.sig === sig ? k.rec : moduleRecordOf(name, types, decls, inputs, shell, imports);
+      const rec = k && k.sig === sig ? k.rec : moduleRecordOf(name, types, decls, inputs, shell, imports, keys ?? null);
       if (keep && rec !== k?.rec) keep.set(types, { sig, rec });
       recs.set(module, { stamp: P.stampOf(module), deps: vars.filter((v) => v.from !== null).map((v, i) => [v.from!.module, imports[i].from]), rec });
       return rec;
     } finally { visiting.delete(module); }
   };
   return { recordOf };
+};
+// record-in-worker: an instantiate of a module whose record key is now key. deferred: each module whose instantiating
+// cell was not computed when that record changed, with the key it was compiled against (null: not known). A module
+// no longer live is dropped; one whose instantiating cell is now computed (onPage) leaves deferred, and is late when
+// its key is another. refuse: the late module the instantiate comes from (callers: the modules of its handles; the
+// first late one when it names none), whose compile was made against an older record and must not start an instance
+export const lateInstantiate = (deferred: Map<object, string | null>, A: { key: string | null; nameOf: (m: object) => string; live: (m: object) => boolean; onPage: (m: object) => boolean; callers: readonly (string | null)[] }) => {
+  const late: object[] = [];
+  let refuse: object | null = null;
+  for (const [m, was] of [...deferred]) {
+    if (!A.live(m)) { deferred.delete(m); continue; }
+    if (!A.onPage(m)) continue;
+    deferred.delete(m);
+    if (was !== null && was === A.key) continue;
+    late.push(m);
+    if (refuse === null && (A.callers.length === 0 || A.callers.includes(A.nameOf(m)))) refuse = m;
+  }
+  return { late, refuse };
 };
 // the modules a module's SoundScript cells instantiate: the string literal first argument of each call of a member
 // named instantiate, found on the tree (the checker reads only such a literal, engine-module)

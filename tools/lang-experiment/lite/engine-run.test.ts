@@ -8,7 +8,7 @@ import { blockContent } from "../../lib/notebook-blocks.ts";
 import { join } from "node:path";
 import * as acorn from "acorn";
 import { cells, load, cacheKey } from "./rt.ts";
-import { engineOf, type EngineKind, type EditDef } from "./engine-host.ts";
+import { engineOf, importsOf, type EngineKind, type EditDef } from "./engine-host.ts";
 import { importNotebookModule } from "../../notebook-import.ts";
 const C = await cells();
 // bun has no animation frames: a frame is the next microtask (only the page's pulls use it; no test waits on one)
@@ -150,7 +150,7 @@ const ACORN_TEXT = readFileSync(Bun.resolveSync("acorn", import.meta.dir).replac
 // inspector does), and an engine of the kind given
 // built (stage 6): the engines are the built runtime module's cells (REF.rtm), given these services; noObserve: the
 // listener cell showLint is not observed until observeAll
-type PageOpts = { textOf?: (module: string) => Promise<string | null>; texts?: Record<string, string>; extra?: [string, string][]; contents?: [string, any][]; built?: { flags: Readonly<Record<string, string>>; noObserve?: boolean; keepLog?: boolean } };
+type PageOpts = { importsOf?: (module: string) => readonly string[] | null; onCellsOf?: (module: string, callers: readonly (string | null)[]) => void; textOf?: (module: string) => Promise<string | null>; texts?: Record<string, string>; extra?: [string, string][]; contents?: [string, any][]; built?: { flags: Readonly<Record<string, string>>; noObserve?: boolean; keepLog?: boolean } };
 async function pageOf(kind: EngineKind, pageSrc: Mod, opts: PageOpts = {}) {
   await load(); // makes the runtime module's text for this key
   const L = await load();
@@ -162,13 +162,15 @@ async function pageOf(kind: EngineKind, pageSrc: Mod, opts: PageOpts = {}) {
   const waits: (() => boolean)[] = [];
   const tick = () => { for (const w of [...waits]) if (w()) waits.splice(waits.indexOf(w), 1); };
   const until = (f: () => boolean) => new Promise<void>((res) => { const w = () => { if (f()) { res(); return true; } return false; }; if (!w()) waits.push(w); });
+  const parsed = { n: 0 };
   const texts = new Map<string, string>([[RTM, RT_TEXT], ...[CHECKER, LINT, ED].map((m): [string, string] => [m.name, moduleText(m)]), ...Object.entries(opts.texts ?? {}), ...(opts.extra ?? [])]);
   const sources = { runtime: RUNTIME_TEXT, modules: [...texts], capsModule: CORE, names: { state: IN.state, ref: IN.ref }, contents: opts.contents };
   const hooks = {
     member, isVariable, moduleOf: (n: string) => { if (n !== pageSrc.name) throw new Error(n); return pm; },
-    cellsOf: (n: string) => mods.get(n)!.rec.cells.map((c: any) => c.cell),
+    cellsOf: (n: string, callers?: readonly (string | null)[]) => { opts.onCellsOf?.(n, callers ?? []); return mods.get(n)!.rec.cells.map((c: any) => c.cell); },
     stateCellsOf: (n: string) => [...mods.get(n)!.check.facts.values()].filter((f: any) => f.returnsRef).map((f: any) => f.name),
-    parse: (s: string) => acorn.parse(s, { ecmaVersion: "latest", sourceType: "module" }),
+    parse: (s: string) => { parsed.n++; return acorn.parse(s, { ecmaVersion: "latest", sourceType: "module" }); },
+    importsOf: opts.importsOf,
     changed: () => tick(),
     textOf: opts.textOf,
   };
@@ -180,7 +182,8 @@ async function pageOf(kind: EngineKind, pageSrc: Mod, opts: PageOpts = {}) {
     if (!b.keepLog) (await REF.rtm.value("editLog")).clear();
     REF.rtm.redefine("engineServices", [], () => ({ sources: async () => ({ ...sources, flags: b.flags, flagsModule: RTM }), hooks }));
     const live: Set<any> = await REF.rtm.value("liveEngines");
-    const of = (x: unknown) => ({ ...[...live].find((e) => e.engine === x), fromBuilt: true });
+    // an engine joins liveEngines at its first start (engineFor): each read finds it then; close before that is a no-op
+    const of = (x: unknown) => new Proxy({}, { get: (_t, k) => { if (k === "fromBuilt") return true; const e = [...live].find((y) => y.engine === x); return e ? e[k] : k === "close" ? () => {} : k === "engine" ? x : undefined; } });
     return { here: of(await REF.rtm.value("hereEngine")), worker: of(await REF.rtm.value("workerEngine")) };
   })() : { here: engineOf("here", sources, hooks), worker: engineOf("worker", sources, hooks) };
   const E = engines[kind];
@@ -217,7 +220,7 @@ async function pageOf(kind: EngineKind, pageSrc: Mod, opts: PageOpts = {}) {
   const del = (name: string) => { const v = vars.get(name); vars.delete(name); v.delete(); release(last(name)); };
   const dispose = () => { engines.here.close(); engines.worker.close(); L.dispose(); };
   const observeAll = () => pm.variable(obs("showLint")).define(null, ["showLint"], (x: unknown) => x);
-  return { E, engines, pm, rt, L, values, until, tick, last, edit, raw, del, dispose, observeAll };
+  return { E, engines, pm, rt, L, values, until, tick, last, edit, raw, del, dispose, observeAll, parsed };
 }
 
 const pages: { dispose: () => void }[] = [];
@@ -371,11 +374,46 @@ test("the compiled instantiating cell takes a handle to ask, not ask, and decomp
   expect(C.decompileVariable(v.definition)).toBe(LINT_CELL("worker"));
 });
 
+// record-in-worker: the page's cellsOf (core.ojs ss_language instantiating, by soundscript.lateInstantiate) refuses an
+// instantiate from a compile made against an older record, so no instance starts from it; defined again, it starts one
+for (const kind of ["here", "worker"] as EngineKind[]) test(`record-in-worker (${kind}): an instantiate from a compile made against an older record starts no instance`, async () => {
+  const page = PAGE[kind], token = {}, deferred = new Map<object, string | null>([[token, "k-old"]]), seen: (string | null)[][] = [];
+  const onCellsOf = (n: string, callers: readonly (string | null)[]) => {
+    seen.push([...callers]);
+    const { late, refuse } = C.lateInstantiate(deferred, { key: "k-new", nameOf: () => page.name, live: () => true, onPage: () => true, callers });
+    expect(late.length).toBe(refuse ? 1 : 0);
+    if (refuse) throw new Error(`lint is being checked again: ${n}'s record changed`);
+  };
+  const p = await open(kind, page, { onCellsOf });
+  await p.until(() => (p.values.get("lint") ?? []).some((x: any) => x?.error));
+  expect(String((p.values.get("lint") as any[]).find((x) => x?.error).error)).toContain("lint is being checked again: @me/lint's record changed");
+  expect(seen[0]).toEqual([page.name]);
+  expect(deferred.size).toBe(0);
+  expect(p.engines[kind].stats.started).toBe(0);
+  // the settle's redefinition (the same definition), which instantiates from the new compile
+  p.edit(LINT_CELL(kind));
+  await p.until(() => replies(p).length >= 1);
+  expect(p.engines[kind].stats.started).toBe(1);
+});
+test("record-in-worker: lateInstantiate drops a deferred module no longer live, keeps one not computed, and passes one whose key is the same", () => {
+  const gone = {}, waiting = {}, same = {}, moved = {};
+  const deferred = new Map<object, string | null>([[gone, "k1"], [waiting, "k1"], [same, "k2"], [moved, null]]);
+  const names = new Map<object, string>([[gone, "@a"], [waiting, "@b"], [same, "@c"], [moved, "@d"]]);
+  const r = C.lateInstantiate(deferred, { key: "k2", nameOf: (m: object) => names.get(m)!, live: (m: object) => m !== gone, onPage: (m: object) => m !== waiting, callers: ["@c"] });
+  expect([...deferred.keys()]).toEqual([waiting]);
+  // moved (null: compiled against a key not known) is late; the instantiate comes from @c, which is current: not refused
+  expect([r.late, r.refuse]).toEqual([[moved], null]);
+  deferred.set(moved, "k1");
+  expect(C.lateInstantiate(deferred, { key: "k2", nameOf: (m: object) => names.get(m)!, live: () => true, onPage: () => true, callers: ["@d"] }).refuse).toBe(moved);
+});
+
 test("a cell chooses the engine at run time: only the chosen one starts an instance", async () => {
   const p = await open("here", PAGE_CHOOSE);
   await p.until(() => replies(p).length >= 1);
   expect(replies(p)[0].count).toBe(3);
   expect([p.engines.worker.stats.started, p.engines.here.stats.started]).toEqual([1, 0]);
+  // the engine not chosen made no channel and read no sources (it starts at its first instance's start)
+  expect([p.engines.worker.booted(), p.engines.here.booted()]).toEqual([true, false]);
 });
 
 // the open points of stage 3 that were wrong behaviour, closed (2026-11-29), each on both engines
@@ -665,6 +703,7 @@ for (const [m, text] of Object.entries(BUILT_TEXTS)) {
     for (const k in n) { const v = n[k]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") walk(v); } };
   walk(acorn.parse(text, { ecmaVersion: "latest", sourceType: "module" }));
 }
+const importsOfText = (n: string) => importsOf((s: string) => acorn.parse(s, { ecmaVersion: "latest", sourceType: "module" }), (BUILT_TEXTS as any)[n]).imports;
 const REF_NAME = (m: any) => (m === REF.ck ? CK : m === REF.rtm ? RTM : CM);
 const REF_MOD = (n: string) => (n === CK ? REF.ck : n === RTM ? REF.rtm : n === CM ? REF.cm : null);
 const pageAdaptor = (over: (module: any, v: any) => any = (_m, v) => v) => {
@@ -738,6 +777,9 @@ test("stage 6: the record of the page's Runtime (pageRecords) equals the one fro
   expect(rec.cells.map((c: any) => c.cell).sort()).toEqual(CK_REC.cells.map((c: any) => c.cell).sort());
   // kept while the definitions hold
   expect(R.recordOf(REF.ck)).toBe(rec);
+  // record-in-worker: given each cell's import key as a worker's reply gives it (lintKeysOf), the same record
+  const keyed = { ...pageAdaptor(), typesOf: (m: any) => { const x = pageAdaptor().typesOf(m); return { ...x, keys: C.lintKeysOf(REF_NAME(m), x.types, x.decls) }; } };
+  expect(C.pageRecords(keyed).recordOf(REF.ck)).toEqual(rec);
   // the control: memoEnc (in lintAnswerOf's closure) given an unmarked definition
   const U = C.pageRecords(pageAdaptor((m, v) => (m === REF.ck && v.name === "memoEnc" ? { ...v, definition: String((_k: string, x: unknown) => x) } : v)));
   expect(reasons(U.recordOf(REF.ck)).sort()).toEqual(["lintAnswerOf is vouched for but takes memoEnc, which is not a SoundScript or vouched cell", "memoEnc is a JavaScript cell that is not vouched for"]);
@@ -845,6 +887,26 @@ for (const kind of ["here", "worker"] as EngineKind[]) describe(`engine ${kind},
     expect((await answerOf(p, s)).a.r.effect).toBe("FORWARDED");
   }, 120000);
 });
+
+// the import lists a page's Runtime holds (each module variable of a module), as core.ojs's hooks.importsOf reads them
+const refImports = (n: string): string[] | null => { const m = REF_MOD(n); return m ? [...m._scope.values()].filter((v: any) => v._type === 1 && String(v._name).startsWith("module ")).map((v: any) => v._name.slice(7)) : null; };
+test("lazy engines: hereEngine and workerEngine read no sources and join liveEngines only at a first start", async () => {
+  let calls = 0;
+  REF.rtm.redefine("engineServices", [], () => ({ sources: async () => { calls++; throw new Error("read"); }, hooks: {} }));
+  const live: Set<any> = await REF.rtm.value("liveEngines");
+  const before = live.size;
+  const [h, w] = [await REF.rtm.value("hereEngine"), await REF.rtm.value("workerEngine")];
+  expect(typeof h.instantiate).toBe("function");
+  expect(typeof w.instantiate).toBe("function");
+  expect([calls, live.size - before]).toEqual([0, 0]);
+});
+test("record of imports: a module's module variables are the imports its text has; an engine given them parses no text and answers the same", async () => {
+  for (const n of [CK, RTM, CM]) expect([...refImports(n)!].sort()).toEqual([...importsOfText(n)].sort());
+  const p = await openReal("worker", PAGE_REAL.worker, { texts: BUILT_TEXTS, contents: CONTENTS, built: { flags: Object.freeze({}) }, importsOf: refImports });
+  const got = await answerOf(p, ask(p, EDITS[1][1]));
+  expect(JSON.stringify(got.a.r)).toBe(JSON.stringify(await refOf(EDITS[1][1])));
+  expect(p.parsed.n).toBe(0);
+}, 120000);
 
 test("stage 7: an edit forwarded before the engine exists reaches the engine made later (editLog); the control without the log does not", async () => {
   (await REF.rtm.value("editLog")).clear();
@@ -1366,7 +1428,7 @@ test("engine-lint-2b: ss_memoStore refuses exports made under another stamp, and
   writeFileSync(path, text);
   const ex = { types: new Map([["lintAsk", { status: "ok", t: { k: "str" }, dom: false, gen: false }]]), decls: new Map() };
   const enc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v);
-  const top = { stamp: "m1", module: CK, entries: "[]", exports: { stamp: "saved", text: JSON.stringify(ex, enc) } };
+  const top = { stamp: "m1", module: CK, entries: "[]", exports: { stamp: "saved", text: JSON.stringify({ ...ex, face: "F1" }, enc), face: "F1" } };
   const url = `data:application/gzip;base64,${Buffer.from(Bun.gzipSync(JSON.stringify(top))).toString("base64")}`;
   let wide = "saved";
   const stamp = Object.assign(() => wide, { memo: () => "m1" });
@@ -1381,5 +1443,19 @@ test("engine-lint-2b: ss_memoStore refuses exports made under another stamp, and
   expect(store.exportsText(CK)?.stamp).toBe("rewritten");
   wide = "saved";
   expect(store.exportsOf(CK)).toBe(null);
+  // record-in-worker: the face of what is held, and the held exports by face, whatever the stamp: a reply {same}
+  // takes them and keeps them again under the stamp now; the face before is held too (a reply made against it)
+  const m2 = await importNotebookModule(path, { overrides: { getFileAttachmentsMap: () => new Map([["memo-soundscript-checker.json.gz", url]]), FileAttachment: null, DecompressionStream, Response, ss_memoStamp: stamp, ss_entryStamps: new WeakMap() } });
+  const s2 = await m2.value("ss_memoStore");
+  wide = "edited";
+  expect([s2.exportsOf(CK), s2.faceOf(CK), s2.held(CK, "F2")]).toEqual([null, "F1", null]);
+  const same = s2.held(CK, "F1");
+  expect(same.types.get("lintAsk").t).toEqual({ k: "str" });
+  s2.keepExports(CK, same);
+  expect([s2.exportsOf(CK), s2.exportsText(CK)?.face]).toEqual([same, "F1"]);
+  const next = { ...ex, keys: new Map([["lintAsk", "k2"]]), face: "F2" };
+  s2.keepExports(CK, next);
+  expect([s2.faceOf(CK), s2.held(CK, "F2"), s2.held(CK, "F1")]).toEqual(["F2", next, same]);
   m.dispose();
+  m2.dispose();
 });

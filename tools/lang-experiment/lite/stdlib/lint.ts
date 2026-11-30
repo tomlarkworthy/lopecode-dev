@@ -6,6 +6,7 @@
 // inputsRuntime, moduleName}. memoFor(which, texts): the memo of the check "after" (as edited) or "before" (as stored).
 import { checkCells, contextFromCheck, isDuplicateKey, compileCell, cellStates } from "./runtime.ts";
 import { inputsIn, keyOfVariable } from "../toolchain/ss-toolchain.ts";
+import { importKeyText, mdHash } from "../infer-ss.ts";
 import { lintStoredRec, lintEpoch, type LintAsk, type LintAnswer, type LintStoredRec } from "./lint-face-ss.ts";
 
 export type LintQ = {
@@ -103,8 +104,46 @@ export const lintWhole = (memoFor: MemoFor, q: any): any => {
   return { types: after.cells.map((c: any) => [c.name, c.value ?? null]), plan: q.keys ? lintPlan(ctx, q.before, q.keys, q.skip) : null, ...lintExportsPart(after, q) };
 };
 // q.exports (core.ojs ss_language, for the checker module): the check's exports (each cell's status and type, and the
-// type declarations), so the page makes the module's record from this check and does not check the module itself
-export const lintExportsPart = (after: any, q: any): any => (q.exports ? { exports: { types: after.exports.types, decls: after.exports.decls } } : {});
+// type declarations), so the page makes the module's record from this check and does not check the module itself.
+// keys: each cell's import key (importOf's, the hash the record's cost is in), made here so the page does not make
+// it; face: the key of what the record is made from. q.exports is true, or the face of the exports the page holds:
+// when it is this check's face, the reply is {face, same: true} and the exports do not cross
+export const lintExportsPart = (after: any, q: any): any => {
+  if (!q.exports) return {};
+  const { types, decls } = after.exports, keys = lintKeysOf(q.moduleName ?? "", types, decls), face = lintFaceOf(q.moduleName ?? "", types, decls, keys);
+  return { exports: q.exports === face ? { face, same: true } : { types, decls, keys, face } };
+};
+// the last key of each cell, by module and cell, kept by fp: its status, the hash of its type's text and a sum, in
+// order, of the digests of the declarations it reaches (each kept while its text is the same). So an edit hashes only
+// the types and declarations it changed, and what is kept is two short texts a cell and each declaration's text.
+// A cell or declaration the check no longer has is dropped
+export const lintKeysLast: Map<string, { cells: Map<string, { fp: string; key: string }>; decls: Map<string, { text: string; a: number; b: number }> }> = new Map();
+export const lintKeysOf = (from: string, types: Map<string, any>, decls: Map<string, any>): Map<string, string> => {
+  const out = new Map<string, string>(), last = lintKeysLast.get(from) ?? { cells: new Map(), decls: new Map() };
+  const D = new Map<string, { text: string; a: number; b: number }>(), C = new Map<string, { fp: string; key: string }>();
+  const dOf = (n: string, text: string) => {
+    const was = D.get(n) ?? last.decls.get(n);
+    if (was && was.text === text) { D.set(n, was); return was; }
+    const [a, b] = mdHash(`${n} ${text}`).split(".").map((p) => parseInt(p, 36)), d = { text, a, b };
+    D.set(n, d);
+    return d;
+  };
+  for (const [n, e] of types) {
+    const x = importKeyText(from, n, e.status, e.t, decls), hit = last.cells.get(n);
+    let a = 7, b = 11;
+    for (const [dn, t] of x.texts) { const d = dOf(dn, t); a = (a * 131 + d.a) % 2147483647; b = (b * 137 + d.b) % 2147483629; }
+    const fp = `${e.status} ${x.ty === null ? "" : mdHash(x.ty)} ${a}.${b}.${x.texts.length}`;
+    const key = hit && hit.fp === fp ? hit.key : mdHash(x.text());
+    C.set(n, { fp, key });
+    out.set(n, key);
+  }
+  lintKeysLast.set(from, { cells: C, decls: D });
+  return out;
+};
+// what the record takes of the exports besides the keys: each cell's status, DOM and generator marks, and the type of
+// a cell that is not ok (the record's Engine reasons read it)
+export const lintFaceOf = (from: string, types: Map<string, any>, decls: Map<string, any>, keys: Map<string, string>): string =>
+  mdHash(JSON.stringify([from, ...[...types].map(([n, e]) => [n, e.status, keys.get(n) ?? null, !!e.dom, e.gen === true, e.status === "ok" || !e.t ? null : importKeyText(from, n, "ok", e.t, decls).text()])]));
 // what apply reads of lintCore's result r besides the lint's part: the definitions, the states before and after (as
 // [name, state] pairs) and the plan of the other cells; only when the edit does not take a name of another language
 export const lintApplyPart = (r: any, q: LintQ & { keys: string[] }): any => ({

@@ -331,7 +331,7 @@ try {
   const fits = memo !== null && (MEMO_GIVEN !== null || madeFor === memoBlocks);
   memoStale = !noMemo && !fits && !MEMO_GIVEN;
   // exports (engine-lint-2): the checker's check exports, which the page makes its record from (core.ojs ss_memoStore)
-  const top = fits ? JSON.parse(memo.toString("utf8")) as { stamp: string; modules: Record<string, string>; exports?: Record<string, { stamp: string; text: string }> } : null;
+  const top = fits ? JSON.parse(memo.toString("utf8")) as { stamp: string; modules: Record<string, string>; exports?: Record<string, { stamp: string; text: string; face?: string | null }> } : null;
   const memoFiles = top ? Object.entries(top.modules).map(([module, entries]) => ({ name: memoFileName(module), mime: "application/gzip", base64: true,
     data: Buffer.from(Bun.gzipSync(JSON.stringify({ stamp: top.stamp, module, entries, ...(top.exports?.[module] ? { exports: top.exports[module] } : {}) }), { level: 9 })).toString("base64") })) : [];
   core = buildModule(CORE, "core.ojs", memoFiles);
