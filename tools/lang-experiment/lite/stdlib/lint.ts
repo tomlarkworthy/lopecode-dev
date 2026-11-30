@@ -81,7 +81,7 @@ export const lintCore = (memoFor: MemoFor, q: LintQ) => {
   try { statesBefore = cellStates(checkCells(q.before, true, q.outside, memoFor("before", q.before)).result); } catch {}
   const state = statesAfter.get(key) ?? { state: "rejected", why: [], blockedBy: [] };
   if (state.state === "blocked") problems.push({ line: 1, rule: "blocked", msg: `blocked by ${state.blockedBy.join(", ")}: it does not run until ${state.blockedBy.length > 1 ? "they are" : "that is"} ok` });
-  return { early: false, problems, effect: lintEffect(statesBefore, statesAfter), statesBefore, statesAfter, defs, defNames: defs.map((d) => d.name), key, texts, ctx, hint, state: state.state,
+  return { early: false, problems, effect: lintEffect(statesBefore, statesAfter), statesBefore, statesAfter, defs, defNames: defs.map((d) => d.name), key, texts, ctx, hint, after, state: state.state,
     status: mine?.status ?? (parseMsg !== undefined ? "rejected" : null), type: mine?.value ?? null };
 };
 
@@ -100,13 +100,16 @@ export const lintWhole = (memoFor: MemoFor, q: any): any => {
   const after = same ? L.after : checkCells(q.before, true, q.outside, memoFor("before", q.before)).result;
   if (!same) { L.k = k; L.after = after; }
   const ctx = { ...contextFromCheck(after), inputs: inputsIn(q.inputsRuntime), module: q.moduleName };
-  return { types: after.cells.map((c: any) => [c.name, c.value ?? null]), plan: q.keys ? lintPlan(ctx, q.before, q.keys, q.skip) : null };
+  return { types: after.cells.map((c: any) => [c.name, c.value ?? null]), plan: q.keys ? lintPlan(ctx, q.before, q.keys, q.skip) : null, ...lintExportsPart(after, q) };
 };
+// q.exports (core.ojs ss_language, for the checker module): the check's exports (each cell's status and type, and the
+// type declarations), so the page makes the module's record from this check and does not check the module itself
+export const lintExportsPart = (after: any, q: any): any => (q.exports ? { exports: { types: after.exports.types, decls: after.exports.decls } } : {});
 // what apply reads of lintCore's result r besides the lint's part: the definitions, the states before and after (as
 // [name, state] pairs) and the plan of the other cells; only when the edit does not take a name of another language
 export const lintApplyPart = (r: any, q: LintQ & { keys: string[] }): any => ({
   defs: r.defs, statesBefore: [...r.statesBefore].map(([n, x]: [string, any]) => [n, x.state]), statesAfter: [...r.statesAfter].map(([n, x]: [string, any]) => [n, x.state]),
-  plan: lintPlan(r.ctx, q.before, q.keys, [r.key, q.hint]),
+  plan: lintPlan(r.ctx, q.before, q.keys, [r.key, q.hint]), ...lintExportsPart(r.after, q),
 });
 
 // --- the lint worker's cells: in the worker's copy of the checker, the page redefines lintRequest for each request
@@ -153,14 +156,14 @@ export const lintRun = (x: { seq: number; q: LintQ }) => {
 };
 export const lintReply = lintRequest === null ? null : lintRun(lintRequest);
 // stage 5: the same check as an instance's input and output, plain text across the engine: lintAsk {seq, q} with q as
-// JSON text, lintAnswer {seq, a, fresh}: a, the reply without its time, and fresh, the entries the check made that
+// JSON text, lintAnswer {seq, a, fresh}: a, the reply with its check time (ms), and fresh, the entries the check made that
 // the memo did not have (the page adds them to its store), both JSON text with Maps and Sets tagged
 // stage 7: a request whose check throws is answered with {error} (the port's worker posts its error), so the page's
 // request does not wait for an answer an error in the instance would never give
 export const lintAnswerOf = (x: LintAsk): LintAnswer => {
   try {
     const q = JSON.parse(x.q, memoDec), r = lintRun({ seq: x.seq, q });
-    return { seq: x.seq, a: JSON.stringify({ hits: r.hits, r: r.r }, memoEnc), fresh: JSON.stringify([[q.moduleName ?? "", [...r.fresh]]], memoEnc) };
+    return { seq: x.seq, a: JSON.stringify({ hits: r.hits, r: r.r, ms: r.ms }, memoEnc), fresh: JSON.stringify([[q.moduleName ?? "", [...r.fresh]]], memoEnc) };
   } catch (e) {
     return { seq: x.seq, a: JSON.stringify({ error: String((e as Error)?.stack ?? e) }), fresh: "[]" };
   }

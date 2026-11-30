@@ -214,20 +214,29 @@ ss_memoStore = {
   // module, ss_memoFile(name) = {stamp, module, entries: JSON}, so the first check after a load reads them. The files
   // are read and unzipped at load (a check reads its memo synchronously); a module's JSON is parsed on its first
   // check. While ss_memoStamp is not a file's stamp (another checker or runtime), it gives null for that module.
+  // engine-lint-2: exports, per module, the exports of its check (each cell's status and type, the declarations) that
+  // ss_outside makes the checker's record from without checking it: a file's exports {stamp, text}, made by
+  // memo-store.ts or a save, then the newest a lint worker check gave (keepExports). exportsOf gives them only while
+  // ss_memoStamp() (every definition of the checker and runtime modules) is the stamp they were made under
   const files = getFileAttachmentsMap(FileAttachment);
-  const tops = new Map();
+  const tops = new Map(), exps = new Map();
   await Promise.all([...files.keys()].filter((n) => n.startsWith("memo-") && n.endsWith(".json.gz")).map(async (n) => {
     try {
       // read through the map: the compiler takes FileAttachment only with a literal name
       const f = files.get(n), stream = (await fetch(typeof f === "string" ? f : f.url)).body.pipeThrough(new DecompressionStream("gzip"));
       const top = JSON.parse(await new Response(stream).text());
       if (typeof top?.module === "string" && typeof top.entries === "string") tops.set(top.module, top);
+      if (typeof top?.module === "string" && typeof top.exports?.text === "string") exps.set(top.module, { stamp: top.exports.stamp, text: top.exports.text, v: null });
     } catch {}
   }));
   const dec = (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
   const parsed = new Map();
   // raw(name): the module's entries as the file holds them (JSON), for the lint worker; null as above
   const raw = (name) => { const top = tops.get(name); return top === undefined || top.stamp !== ss_memoStamp.memo() ? null : top.entries; };
+  const enc = (_k, v) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
+  const exportsOf = (name) => { const e = exps.get(name); return !e || e.stamp !== ss_memoStamp() ? null : (e.v ??= JSON.parse(e.text, dec)); };
+  const keepExports = (name, v) => { exps.set(name, { stamp: ss_memoStamp(), text: null, v }); };
+  const exportsText = (name) => { const e = exps.get(name); return !e || e.stamp !== ss_memoStamp() ? null : { stamp: e.stamp, text: (e.text ??= JSON.stringify(e.v, enc)) }; };
   return Object.assign((name) => {
     const top = tops.get(name);
     if (top === undefined || top.stamp !== ss_memoStamp.memo()) return null;
@@ -237,7 +246,7 @@ ss_memoStore = {
       parsed.set(name, m);
     }
     return parsed.get(name);
-  }, { raw });
+  }, { raw, exportsOf, keepExports, exportsText });
 }
 // %%
 ss_memoFile = (name) => `memo-${name.replace(/^@tomlarkworthy\//, "").replace(/[^\w.-]/g, "_")}.json.gz`   // build.ts memoFileName
@@ -263,7 +272,8 @@ ss_memoSave = {
       if (entry) got.push([c.key, entry.t ? { ...entry, t: null } : entry]);
     }
     if (!got.length) return null;
-    const text = JSON.stringify({ stamp, module: name, entries: JSON.stringify(got, enc) });
+    const exports = ss_memoStore.exportsText(name);
+    const text = JSON.stringify({ stamp, module: name, entries: JSON.stringify(got, enc), ...(exports ? { exports } : {}) });
     const gz = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"))).blob();
     const file = ss_memoFile(name), url = URL.createObjectURL(new Blob([gz], { type: "application/gzip" }));
     files.set(file, { url, mimeType: "application/gzip" });
@@ -379,7 +389,19 @@ ss_outside = {
   const checks = new WeakMap();
   // round: the checks made in one call of outside, each module's once
   let round = new Map();
+  // engine-lint-2: the checker module's types (its record, and an import of one of its cells) come from the exports of
+  // a check the lint worker or engine made (ss_language: an apply's own check, or a check of the whole module; while
+  // an apply checks its readers, afterExports), else the stored ones (ss_memoStore.exportsOf: of the load, then the
+  // newest a worker check gave), never from a check of the checker on this thread (6.8 s with no memo). With none,
+  // the entry is {name, unknown: true}, a cell in another language to the checker; ss_language does not settle a
+  // module that has one (waiting) until a worker check gives them. stats.checkerOnPage counts the checks of the
+  // checker on this thread, with every other caller's (ss_engineSessions.onPage: by reason, since load; a browser check
+  // asserts 0, or only "no worker" when the worker cannot be used)
+  const viaWorker = (m) => m === ss_checkerModule;
+  const afterExports = new Map(), waiting = new Set(), stats = ss_engineSessions.onPage, NO_EXPORTS = Symbol("no exports");
+  const exportsFor = (m) => (after.has(m) ? afterExports.get(m) ?? null : ss_memoStore.exportsOf(ss_moduleName(m)));
   const checkOf = (from) => {
+    if (viaWorker(from)) ss_engineSessions.countOnPage("ss_outside");
     if (!partial && round.has(from)) return round.get(from);
     const defs = [];
     for (const v of from._scope.values()) if (ss_isSs(v)) defs.push(v._definition);
@@ -404,6 +426,14 @@ ss_outside = {
     const name = ss_moduleName(src.from);
     sources.set(name, src.from);
     if (src.absent) return soundscript.importOf(name, src.cell, null, null, new Map());
+    if (viaWorker(src.from)) {
+      const x = exportsFor(src.from);
+      if (!x) return NO_EXPORTS;
+      if (!made.has(x)) made.set(x, new Map());
+      const mine = made.get(x);
+      if (!mine.has(src.cell)) { const e = x.types.get(src.cell) ?? null; mine.set(src.cell, soundscript.importOf(name, src.cell, e?.status ?? null, e?.t ?? null, x.decls)); }
+      return mine.get(src.cell);
+    }
     if (stack.includes(src.from)) {
       const cycle = () => { lastCycle = [...stack.slice(stack.lastIndexOf(src.from)), src.from].map(ss_moduleName).join(" -> "); return soundscript.importOf(name, src.cell, `cycle ${lastCycle}`, null, new Map()); };
       if (partial) return cycle();
@@ -411,6 +441,7 @@ ss_outside = {
       // cycle, so a cell that does not itself read through the cycle still gives its type (no memo: its entries are kept)
       partial = true;
       let r;
+      if (viaWorker(src.from)) ss_engineSessions.countOnPage("ss_outside cycle");
       try { r = soundscript.checkCells(ss_moduleCells(src.from).map((c) => c.text), true, outside(src.from), null).result; } finally { partial = false; }
       const c = r.cells.find((x) => x.name === src.cell), e = r.exports?.types.get(src.cell) ?? null;
       return c && !c.errors.some((x) => x.rule === "import-cycle") ? soundscript.importOf(name, src.cell, e?.status ?? null, e?.t ?? null, r.exports?.decls ?? new Map()) : cycle();
@@ -442,25 +473,31 @@ ss_outside = {
     }),
     // after: during an apply the record is made again for the texts it stores (their types; the inputs, shell and
     // edges are still the stored variables', until the lifecycle's settle after the edit)
-    stampOf: (m) => [after.get(m) ?? null, ...[...m._scope.values()].filter((v) => !String(v._name).startsWith("dynamic ")).map((v) => v._definition)],
-    typesOf: (m) => { const r = [...m._scope.values()].some(ss_isSs) ? checkOf(m) : null; return { types: r?.exports?.types ?? new Map(), decls: r?.exports?.decls ?? new Map() }; },
-  });
+    stampOf: (m) => [after.get(m) ?? null, viaWorker(m) ? exportsFor(m) : null, ...[...m._scope.values()].filter((v) => !String(v._name).startsWith("dynamic ")).map((v) => v._definition)],
+    typesOf: (m) => {
+      if (viaWorker(m)) { const x = exportsFor(m); if (!x) throw NO_EXPORTS; return x; }
+      const r = [...m._scope.values()].some(ss_isSs) ? checkOf(m) : null;
+      return { types: r?.exports?.types ?? new Map(), decls: r?.exports?.decls ?? new Map() };
+    },
+  }, ss_engineSessions.records);
   const moduleNamed = (name) => { for (const [n, m] of runtime.mains ?? []) if (n === name) return m; return ss_module._scope.get(`module ${name}`)?._value ?? null; };
   const outside = (module, extra = []) => {
     if (!stack.length) { lastCycle = null; round = new Map(); }
     stack.push(module);
     try {
-      const base = ss_outsideNames(module).map((o) => { const imp = o.view ? null : importOf(module._scope.get(o.name)); return imp ? { ...o, imp } : o; });
+      const base = ss_outsideNames(module).map((o) => { const imp = o.view ? null : importOf(module._scope.get(o.name)); return imp === NO_EXPORTS ? { ...o, unknown: true } : imp ? { ...o, imp } : o; });
       const named = soundscript.instantiatedModules([...(after.get(module) ?? ss_moduleCells(module).map((c) => c.text)), ...extra]);
-      return [...base, ...named.flatMap((n) => { const m = moduleNamed(n); return m && m !== module ? [{ name: n, mod: records.recordOf(m) }] : []; })];
+      const recOf = (m) => { try { return records.recordOf(m); } catch (e) { if (e === NO_EXPORTS) return null; throw e; } };
+      return [...base, ...named.flatMap((n) => { const m = moduleNamed(n); if (!m || m === module) return []; const mod = recOf(m); return [mod ? { name: n, mod } : { name: n, unknown: true }]; })];
     }
     finally { stack.pop(); }
   };
   // the modules with a plain import of a cell of module, which a change of module checks again
   // instantiate recheck: the modules whose SoundScript cells instantiate a module read its record as an importer reads
   // a cell. index(): module name -> those modules, read on the compiled definitions (which keep the instantiate call),
-  // once per definition function. A cell compiled as rejected keeps no call: it is not found. An engine session's own
-  // module (ss_lintEngine, "~lint-…") is not one: it is made against the record of its start
+  // once per definition function. A cell compiled as rejected keeps no call: it is not found. A watch's own module
+  // (ss_lintEngine, "~lint-watch-…") is not one: it is made against the record of its start. The lint page module
+  // (@tomlarkworthy/soundscript-lint-page) is one: its record of the checker comes from a worker check (viaWorker)
   const namesOf = new WeakMap();
   // a definition not SoundScript is remembered as none, so a pass reads no text it has read before
   const read = (v) => { let ns = namesOf.get(v._definition); if (ns === undefined) namesOf.set(v._definition, (ns = ss_isSs(v) ? soundscript.instantiatedModules([String(v._definition)]) : [])); return ns; };
@@ -483,6 +520,9 @@ ss_outside = {
     if (vs.length) idle(step); else f(outside.index());
   };
   outside.instantiatorsOf = (module, by = outside.index()) => new Set([...(by.get(ss_moduleName(module)) ?? [])].filter((m) => m !== module && !ss_moduleName(m).startsWith("~lint-")));
+  // a cell of m that instantiates module is computed on the page (the lint page's lintOnEngine only once a lint session
+  // observes it: an import edge alone leaves it uncomputed)
+  outside.instantiatesOnPage = (m, module) => [...m._scope.values()].some((v) => v._reachable && typeof v._definition === "function" && read(v).includes(ss_moduleName(module)));
   outside.readersOf = (module, by) => new Set([...outside.consumersOf(module), ...outside.instantiatorsOf(module, by)]);
   outside.consumersOf = (module) => new Set([...runtime._variables].filter((v) => sourceOf(v)?.from === module).map((v) => v._module));
   // a variable, or a snapshot of one (onCodeChange's previous), that is a named import (module.value's own reader has no name)
@@ -491,19 +531,50 @@ ss_outside = {
   outside.after = after;
   // stage 6: for the engines (ss_engineServices): a module by name, its record, and its state cells
   outside.moduleNamed = moduleNamed;
-  outside.recordNamed = (n) => { const m = moduleNamed(n); return m ? records.recordOf(m) : null; };
-  outside.stateCellsNamed = (n) => { const m = moduleNamed(n); const f = m ? checkOf(m)?.facts : null; return f ? [...f.values()].filter((x) => x.returnsRef).map((x) => x.name) : []; };
+  outside.recordNamed = (n) => { const m = moduleNamed(n); if (!m) return null; try { return records.recordOf(m); } catch (e) { if (e === NO_EXPORTS) return null; throw e; } };
+  // an instance's members (engine-host cellsOf): the record's cells; with no record yet, the names of the module's
+  // SoundScript cells, read off its variables (no check)
+  outside.cellsNamed = (n) => {
+    const m = moduleNamed(n);
+    if (!m) return [];
+    const rec = outside.recordNamed(n);
+    return rec ? rec.cells.map((c) => c.cell) : [...new Set([...m._scope.values()].filter(ss_isSs).map((v) => ss_keyOf(v._name)))];
+  };
+  // a module's state cells, read off its compiled variables (no check): a state cell x compiles to viewof x, which
+  // takes the runtime's state cell (engine-run "a state cell compiles to viewof <name> taking state")
+  outside.stateCellsNamed = (n) => {
+    const m = moduleNamed(n), st = soundscript.INPUTS.state;
+    return m ? [...m._scope.values()].filter((v) => ss_isSs(v) && String(v._name).startsWith("viewof ") && v._inputs.some((i) => i._name === st)).map((v) => v._name.slice(7)) : [];
+  };
+  // engine-lint-2 (see exportsFor)
+  outside.viaWorker = viaWorker;
+  outside.afterExports = afterExports;
+  outside.waiting = waiting;
+  outside.stats = stats;
+  outside.lacksRecord = (module) => outside(module).some((o) => o.unknown);
+  ss_engineSessions.latest.put(soundscript, outside);
   outside.isImport = (v) => !!v && v._definition === identity() && typeof v._name === "string";
   return outside;
 }
 // %%
 ss_engineSessions = {
-  // the sessions of ss_lintEngine, by module name, and their names, unique for the page. A cell with no inputs, so it
-  // outlives ss_engineServices and ss_lintEngine, which are made again (a module made after load): a session an old
-  // client starts still has its module, and a name is never taken twice
+  // the sessions of ss_lintEngine's watch, by module name, and their names, unique for the page. A cell with no
+  // inputs, so it outlives every cell a module made after load or a checker edit makes again: a session an old
+  // client starts still has its module, and a name is never taken twice.
+  // latest (engine-lint-2): the newest soundscript and ss_outside, which ss_outside writes each time it is made. The
+  // engine path reads them through it at call time and takes neither as an input, so a checker edit makes no new
+  // engine client, engine or instance (the edit is forwarded to the instance). It is the page's only such value;
+  // ss_engineServices lists every read of it. ready: settles when ss_outside first writes it (an engine's sources wait for it)
   const sessions = new Map();
-  let n = 0;
-  return { sessions, sessionName: (what) => `~${what}-${++n}` };
+  let n = 0, set = null;
+  const ready = new Promise((r) => { set = r; });
+  const latest = { soundscript: null, outside: null, ready, put: (ss, out) => { latest.soundscript = ss; latest.outside = out; set(); } };
+  // engine-lint-2b: every check of the whole checker module on this thread since load, by reason (ss_outside, ss_check,
+  // ss_context and ss_language's lint and apply on this thread count it); kept here, so a checker edit does not reset it
+  const onPage = { checkerOnPage: 0, why: {} };
+  const countOnPage = (why) => { onPage.checkerOnPage++; onPage.why[why] = (onPage.why[why] ?? 0) + 1; };
+  // records: ss_outside's record memo (soundscript.pageRecords keep), by the types of a check, so a checker edit keeps it
+  return { sessions, sessionName: (what) => `~${what}-${++n}`, latest, onPage, countOnPage, records: new WeakMap() };
 }
 // %%
 ss_engineServices = {
@@ -511,25 +582,34 @@ ss_engineServices = {
   // as engineServices, which hereEngine and workerEngine take: the texts an engine sends (the Observable Runtime,
   // each module the page has, the checker's parser attachment) and the hooks it reads the page with (stage 9: the
   // page parses a module's imports, so an instance loads no parser at its start).
+  // engine-lint-2: defined once. It takes no cell that a checker or runtime edit makes again; the newest soundscript
+  // and ss_outside are read at call time through ss_engineSessions.latest. Every read through latest:
+  //   soundscript: INPUTS and measureFlags (sources); member, isVariable and parseJs (hooks); in ss_lintEngine's
+  //     watch, splitCells, checkCells, engineImport, contextFromCheck, inputsIn, compileCell, RUNTIME_CELLS and INPUTS
+  //   ss_outside: moduleNamed, cellsNamed and stateCellsNamed (hooks); in ss_lintEngine, stateCellsNamed (start)
+  //     and recordNamed (watch)
   // Not run by a bun test (no window.lopecode there); the browser checks run it
   const RT = "@observablehq/runtime@6.0.0", CK = "@tomlarkworthy/soundscript-checker";
   const bytes = (id) => { const c = window.lopecode.contentSync(id); return c.status === 200 ? c : null; };
   const text = (c) => new TextDecoder().decode(c.bytes);
-  // delta-3: the page cells of a session (ss_lintEngine's pageCells), by module name: no notebook module has the name
   const { sessions, sessionName } = ss_engineSessions;
+  const latest = () => { const l = ss_engineSessions.latest; if (!l.soundscript || !l.outside) throw new Error("engine services: ss_outside is not made yet"); return l; };
+  const ss = () => latest().soundscript, out = () => latest().outside;
   const services = Object.freeze({
     sources: async () => {
+      // an engine computed before ss_outside is made waits for it here (ss_outside is not an input of this cell)
+      await ss_engineSessions.latest.ready;
       const names = new Set([...(runtime.mains ?? []).keys()]);
       for (const v of runtime._variables) if (typeof v._name === "string" && v._name.startsWith("module ")) names.add(v._name.slice(7));
       const modules = [...names].flatMap((n) => { const c = bytes(n); return c ? [[n, text(c)]] : []; });
       const parser = `${CK}/acorn-typescript.js.gz`, pc = bytes(parser);
       return { runtime: text(await window.lopecode.dvfBytes(RT)), modules, capsModule: ss_moduleName(ss_module),
-        contents: pc ? [[parser, { status: 200, mime: "application/gzip", bytes: pc.bytes }]] : [], names: { state: soundscript.INPUTS.state, ref: soundscript.INPUTS.ref },
-        flags: soundscript.measureFlags, flagsModule: "@tomlarkworthy/soundscript-runtime" };
+        contents: pc ? [[parser, { status: 200, mime: "application/gzip", bytes: pc.bytes }]] : [], names: { state: ss().INPUTS.state, ref: ss().INPUTS.ref },
+        flags: ss().measureFlags, flagsModule: "@tomlarkworthy/soundscript-runtime" };
     },
-    hooks: { member: soundscript.member, isVariable: soundscript.isVariable, moduleOf: (n) => sessions.get(n)?.m ?? ss_outside.moduleNamed(n),
-      cellsOf: (n) => (ss_outside.recordNamed(n)?.cells ?? []).map((c) => c.cell), stateCellsOf: (n) => sessions.get(n)?.states ?? ss_outside.stateCellsNamed(n),
-      parse: soundscript.parseJs,
+    hooks: { member: (...a) => ss().member(...a), isVariable: (v) => ss().isVariable(v), moduleOf: (n) => sessions.get(n)?.m ?? out().moduleNamed(n),
+      cellsOf: (n) => out().cellsNamed(n), stateCellsOf: (n) => sessions.get(n)?.states ?? out().stateCellsNamed(n),
+      parse: (s) => ss().parseJs(s),
       // stage 8: a module made after load has no saved text; the exporter's serialisation of the live module is one
       textOf: async (n) => { const c = bytes(n); if (c) return text(c); try { return (await exportModuleJS(n)).source; } catch { return null; } } },
   });
@@ -544,65 +624,84 @@ ss_engineServices = {
   const imp = km.import("forwardEdit", ss_runtimeModule);
   const keep = km.variable({ fulfilled: (f) => { fwd = f; for (const [m, d, k] of held.splice(0)) f(m, d, k); } }).define(null, ["forwardEdit"], (f) => f);
   invalidation.then(() => { keep.delete(); imp.delete(); });
-  return { ...services, sessions, sessionName, forward: (module, defs, keep = true) => { if (fwd) return fwd(module, defs, keep); held.push([module, defs, keep]); return 0; } };
+  return { ...services, sessions, sessionName, latest, forward: (module, defs, keep = true) => { if (fwd) return fwd(module, defs, keep); held.push([module, defs, keep]); return 0; } };
 }
 // %%
 ss_lintEngine = {
-  // stage 7: every lint request on an engine instance of the checker (soundscript.lintClient, the interface of
-  // ss_lintPort), chosen by ss_language's switch LINT_ON_ENGINE. A session is the checker's LINT_PAGE_SOURCE, checked
-  // with the checker's record and compiled into a module of its own; its askLint and storeLint are the page's writes,
-  // lintNow its answers. Not run by a bun test (no page Runtime there); engine-run runs lintClient over the same cells
-  const CK = "@tomlarkworthy/soundscript-checker", RTM = "@tomlarkworthy/soundscript-runtime", ENGINE = "workerEngine";
-  const RUNTIME = new Map(soundscript.RUNTIME_CELLS.map((n) => [soundscript.INPUTS[n], n]));
-  // SoundScript page cells checked against outside and compiled into a module of their own, each name of observe
-  // observed (f gets its values); the first of instance is awaited, so an instantiate that fails fails here
-  const pageCells = async (source, outside, observe, instance, what) => {
-    const texts = soundscript.splitCells(source, true);
-    const check = soundscript.checkCells(texts, true, [{ name: ENGINE, imp: soundscript.engineImport(ENGINE) }, ...outside]).result;
-    const bad = check.cells.filter((c) => c.status !== "ok");
-    if (bad.length) throw new Error(`the ${what} cells do not check: ${bad.map((c) => `${c.name} ${c.status}`).join(", ")}`);
-    const name = ss_engineServices.sessionName(what), states = [...check.facts.values()].filter((x) => x.returnsRef).map((x) => x.name);
-    const ctx = { ...soundscript.contextFromCheck(check), inputs: soundscript.inputsIn(false), module: name };
-    const vars = texts.flatMap((t) => soundscript.compileCell(t, true, ctx, null));
-    const m = runtime.module(), imps = [];
-    for (const i of new Set(vars.flatMap((v) => v.inputs))) {
-      if (RUNTIME.has(i)) imps.push(m.import(RUNTIME.get(i), i, ss_runtimeModule));
-      else if (i.startsWith("ss_imp_")) imps.push(m.import(ENGINE, i, ss_runtimeModule));
+  // stage 7: every lint request on an engine instance of the checker (the checker's lintClient, the interface of
+  // ss_lintPort), chosen by ss_language's switch LINT_ON_ENGINE. Not run by a bun test (no page Runtime there);
+  // engine-run runs lintClient over the same cells.
+  // engine-lint-2: a session observes the cells of @tomlarkworthy/soundscript-lint-page (the checker's
+  // LINT_PAGE_SOURCE, which build.ts checks and stores compiled, so a load only defines them) from a module of its
+  // own; their askLint and storeLint are the page's writes, lintNow its answers.
+  // This cell reads only cells that a checker or runtime edit does not make again: runtime, ss_module,
+  // ss_runtimeModule, ss_checkerModule, realize, ss_engineServices, ss_memoStore, ss_memoStamp and invalidation
+  // (soundscript and ss_outside through ss_engineServices.latest, ss_engineSessions', as ss_engineServices lists;
+  // engine-run "no engine cell of the core is downstream of the checker"). The
+  // client is the checker's lintClient cell read once (a value, not an input). So one client, its session and its
+  // instance outlive such an edit: the edit reaches the instance through forwardEdit (ss_language's defineAll), with
+  // the epoch, and the client keeps its rechecking mark. Still made again: by an edit of a runtime cell the instance
+  // comes from (workerEngine and its inputs) or one the page cells take, which redefines lintOnEngine
+  const CK = "@tomlarkworthy/soundscript-checker", RTM = "@tomlarkworthy/soundscript-runtime", LP = "@tomlarkworthy/soundscript-lint-page", ENGINE = "workerEngine";
+  const latest = ss_engineServices.latest;
+  const lintClient = await ss_checkerModule.value("lintClient");
+  // a state cell's values are read at each commit (its handle's input event, S11.7), not after a page compute
+  const tellOf = (f) => { let h = null; const tell = () => { try { f(h.value); } catch (e) { console.error("engine:", e); } }; return (x) => { if (!x) return; if (x !== h) { h?.removeEventListener("input", tell); h = x; h.addEventListener("input", tell); } tell(); }; };
+  // the cells of module from observed in a module of its own (not saved), each name of observe; f gets its values
+  const observeIn = (from, observe, states) => {
+    const km = runtime.module(), made = [];
+    for (const [n, f] of observe) {
+      const st = !!f && states.includes(n), name = st ? `viewof ${n}` : n;
+      made.push(km.import(name, from), km.variable(st ? { fulfilled: tellOf(f) } : f ? { fulfilled: f } : {}).define(null, [name], (x) => x));
     }
-    const fns = await realize(vars.map((v) => v.definition), runtime);
-    const made = vars.map((v, k) => m.variable().define(v.name, v.inputs, fns[k]));
-    ss_engineServices.sessions.set(name, { m, states });
-    // a state cell's values are read at each commit (its handle's input event, S11.7), not after a page compute
-    const tellOf = (f) => { let h = null; const tell = () => { try { f(h.value); } catch (e) { console.error("engine:", e); } }; return (x) => { if (!x) return; if (x !== h) { h?.removeEventListener("input", tell); h = x; h.addEventListener("input", tell); } tell(); }; };
-    for (const [n, f] of observe) made.push(f && states.includes(n) ? m.variable({ fulfilled: tellOf(f) }).define(null, [`viewof ${n}`], (x) => x) : m.variable(f ? { fulfilled: f } : {}).define(null, [n], (x) => x));
-    const close = () => { ss_engineServices.sessions.delete(name); for (const v of [...made, ...imps]) v.delete(); };
-    try { await m.value(instance); } catch (e) { close(); throw e; }
-    return { m, close };
+    return () => { for (const v of made) v.delete(); };
   };
   const start = async () => {
     let f = () => {};
-    const { m, close } = await pageCells(soundscript.LINT_PAGE_SOURCE(ENGINE), [{ name: CK, mod: ss_outside.recordNamed(CK) }], [["lintNow", (x) => f(x)], ["showLint", null]], "lintOnEngine", "lint-engine");
-    const ask = await m.value("askLint"), store = await m.value("storeLint");
+    const lp = await ss_module.value(`module ${LP}`);
+    const close = observeIn(lp, [["lintNow", (x) => f(x)], ["showLint", null], ["lintOnEngine", null]], latest().outside.stateCellsNamed(LP));
+    // the first of the instance is awaited, so an instantiate that fails fails here
+    try { await lp.value("lintOnEngine"); } catch (e) { close(); throw e; }
+    const ask = await lp.value("askLint"), store = await lp.value("storeLint");
     return { ask, store, onAnswer: (g) => { f = g; }, close };
   };
   // stage 8 (the port's watch): an instance of module on the same engine, its cell name observed by a page cell
-  // listener (on), each value added to a state cell whose values f gets
+  // listener (on), each value added to a state cell whose values f gets. Its cells are made from the module's record
+  // at the watch's start, checked and compiled here, in a module of their own named ~lint-watch-<n>
+  const RUNTIME = () => new Map(latest().soundscript.RUNTIME_CELLS.map((n) => [latest().soundscript.INPUTS[n], n]));
   const watch = async (module, name, f, type) => {
-    const rec = ss_outside.recordNamed(module);
+    const ss = latest().soundscript, rec = latest().outside.recordNamed(module);
     if (!rec) throw new Error(`watch: no module ${module} on the page`);
     const T = `(${type})`;
     const source = `const watched = (${ENGINE}) => ${ENGINE}.instantiate(${JSON.stringify(module)});
 const watchSeen = (): StateCell<readonly ${T}[]> => state<readonly ${T}[]>([]);
 const watchAdd = (watchSeen: State<readonly ${T}[]>) => action((v: ${T}) => watchSeen.update((l) => [...l, v]));
 const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watchAdd);`;
+    const texts = ss.splitCells(source, true);
+    const check = ss.checkCells(texts, true, [{ name: ENGINE, imp: ss.engineImport(ENGINE) }, { name: module, mod: rec }]).result;
+    const bad = check.cells.filter((c) => c.status !== "ok");
+    if (bad.length) throw new Error(`the watch cells do not check: ${bad.map((c) => `${c.name} ${c.status}`).join(", ")}`);
+    const mname = ss_engineServices.sessionName("lint-watch"), states = [...check.facts.values()].filter((x) => x.returnsRef).map((x) => x.name);
+    const ctx = { ...ss.contextFromCheck(check), inputs: ss.inputsIn(false), module: mname };
+    const vars = texts.flatMap((t) => ss.compileCell(t, true, ctx, null));
+    const m = runtime.module(), imps = [], R = RUNTIME();
+    for (const i of new Set(vars.flatMap((v) => v.inputs))) {
+      if (R.has(i)) imps.push(m.import(R.get(i), i, ss_runtimeModule));
+      else if (i.startsWith("ss_imp_")) imps.push(m.import(ENGINE, i, ss_runtimeModule));
+    }
+    const fns = await realize(vars.map((v) => v.definition), runtime);
+    const made = vars.map((v, k) => m.variable().define(v.name, v.inputs, fns[k]));
+    ss_engineServices.sessions.set(mname, { m, states });
     let n = 0;
-    const { close } = await pageCells(source, [{ name: module, mod: rec }], [["watchSeen", (l) => { for (; n < l.length; n++) f(l[n]); }], ["watchOn", null]], "watched", "lint-watch");
+    const stop = observeIn(m, [["watchSeen", (l) => { for (; n < l.length; n++) f(l[n]); }], ["watchOn", null]], states);
+    const close = () => { stop(); ss_engineServices.sessions.delete(mname); for (const v of [...made, ...imps]) v.delete(); };
+    try { await m.value("watched"); } catch (e) { close(); throw e; }
     return close;
   };
-  const client = soundscript.lintClient({ start, memoRaw: (n) => ss_memoStore.raw(n), stamp: () => ss_memoStamp(), checker: CK, runtime: RTM,
+  const client = lintClient({ start, memoRaw: (n) => ss_memoStore.raw(n), stamp: () => ss_memoStamp(), checker: CK, runtime: RTM,
     forward: (m, defs, keep) => ss_engineServices.forward(m, defs, keep), now: () => performance.now(), watch });
-  // made again (a checker edit remakes soundscript): this client stops, so a holder of the old ss_language checks on
-  // this thread and does not wait on a session of the old cell
+  // made again (rarely now: an edit of one of its inputs): this client stops, so a holder of the old ss_language
+  // checks on this thread and does not wait on a session of the old cell
   invalidation.then(() => { client.restart(); client.control.off = true; });
   return client;
 }
@@ -633,12 +732,14 @@ ss_lintPort = {
   // changed another way (a deleted variable, undo), the stamp differs from the one the edits give, and the check
   // stays on this thread (check gives false). Started by warm() at idle after load, or by the first check.
   const RT = "@observablehq/runtime@6.0.0", CK = "@tomlarkworthy/soundscript-checker", RTM = "@tomlarkworthy/soundscript-runtime";
-  const stats = { starts: 0, failed: null, superseded: 0, resent: 0, queued: 0, replies: 0, bootMs: null, readyMs: null, bytes: 0, defines: 0, lastHits: null, ms: [] };
+  // ms: the check time each reply gives (the worker's); rtt: from the post to the reply on the page; pageMs: the page's own time posting and taking replies
+  const stats = { starts: 0, failed: null, superseded: 0, resent: 0, queued: 0, replies: 0, bootMs: null, readyMs: null, bytes: 0, defines: 0, lastHits: null, ms: [], rtt: [], pageMs: 0 };
   const control = { off: false, breakInit: false };
   const log = [], watchers = new Map();
-  // coldFrom: after an edit that drops the worker's memo, a module's first request answered checks it cold; until then
-  // rechecking(module). answered: the modules answered since (rechecking() with no module: none yet)
-  let W = null, seq = 0, expected = ss_memoStamp(), coldFrom = Infinity, answered = new Set();
+  // epoch: the edits that dropped the worker's memo; each reply carries the one it was computed under (r.epoch), and
+  // onEpoch's listeners are told when it moves (an editor marks diagnostics of an older one; false: forget me)
+  let W = null, seq = 0, expected = ss_memoStamp(), epoch = 0;
+  const listeners = new Set(), withEpoch = (r, e) => { if (r && typeof r === "object") r.epoch = e; return r; };
   const fail = (w, why) => {
     if (w.failed) return;
     w.failed = why;
@@ -654,7 +755,7 @@ ss_lintPort = {
     stats.starts++;
     stats.failed = null;
     const t0 = performance.now();
-    const w = (W = { worker: null, failed: null, waiting: new Map(), modules: new Set(), sent: null, busy: false, queue: [] });
+    const w = (W = { worker: null, failed: null, waiting: new Map(), modules: new Set(), sent: null, busy: false, queue: [], epoch });
     try {
       const url = URL.createObjectURL(new Blob([`(${ss_lintPortMain})()`], { type: "text/javascript" }));
       w.worker = new Worker(url);
@@ -669,20 +770,20 @@ ss_lintPort = {
         // one request is computed at a time (a newer one sent while it computes would throw its work away); the next
         // queued one goes when it replies. A reply whose editor has a newer request queued gives null
         const x = w.waiting.get(m.seq);
-        if (x && m.seq >= coldFrom) answered.add(x.q.moduleName);
         if (!x) return;
         w.waiting.delete(m.seq);
         w.busy = false;
         stats.replies++;
         stats.lastHits = m.hits ?? null;
         stats.ms.push(m.ms);
-        if (x.owner !== null && w.queue.some((y) => y.owner === x.owner)) { stats.superseded++; x.resolve(null); } else x.resolve(m.error ? false : m.r);
+        stats.rtt.push(performance.now() - x.at);
+        if (x.owner !== null && w.queue.some((y) => y.owner === x.owner)) { stats.superseded++; x.resolve(null); } else x.resolve(m.error ? false : withEpoch(m.r, m.epoch));
         if (w.queue.length) post(w, w.queue.shift());
       };
       window.lopecode.dvfBytes(RT).then((rt) => {
         const parser = `${CK}/acorn-typescript.js.gz`;
         const init = { t: "init", runtime: new TextDecoder().decode(rt.bytes), modules: [[CK, text(CK)], [RTM, text(RTM)]], contents: [[parser, window.lopecode.contentSync(parser)]],
-          ck: CK, rtm: RTM, defines: log, broken: control.breakInit };
+          ck: CK, rtm: RTM, defines: log, broken: control.breakInit, epoch: w.epoch };
         stats.bytes = init.runtime.length + init.modules.reduce((n, [, s]) => n + s.length, 0);
         w.worker.postMessage(init);
       }).catch((e) => fail(w, `the sources: ${e.message ?? e}`));
@@ -701,6 +802,7 @@ ss_lintPort = {
     w.queue.push(x);
   };
   const post = (w, x) => {
+    const p0 = performance.now();
     w.busy = true;
     // the stored texts go only when they are not the ones sent last
     const same = !!w.sent && w.sent.module === x.q.moduleName && w.sent.before.length === x.q.before.length && w.sent.before.every((t, i) => t === x.q.before[i]);
@@ -708,6 +810,8 @@ ss_lintPort = {
     const n = ++seq;
     w.waiting.set(n, x);
     w.worker.postMessage({ t: "check", seq: n, q: same ? { ...x.q, before: null } : x.q });
+    x.at = p0;
+    stats.pageMs += performance.now() - p0;
   };
   // owner: the editor's variables array; a newer request of the same owner replaces an older one
   const check = (q, owner = null) => {
@@ -728,7 +832,7 @@ ss_lintPort = {
     stats.defines++;
     stats.lastDefs = defs.length;
     expected = ss_memoStamp();
-    if (drop && W && !W.failed) { coldFrom = seq + 1; answered = new Set(); }
+    if (drop) { epoch++; for (const f of [...listeners]) if (f() === false) listeners.delete(f); }
     if (W && !W.failed) { W.worker.postMessage({ t: "define", defs, drop }); W.modules.clear(); W.sent = null; }
   };
   // at idle after load: start the worker, which computes the checker there (lintReply of no request)
@@ -737,8 +841,7 @@ ss_lintPort = {
   const watch = (module, name, f) => { watchers.set(name, f); start()?.worker.postMessage({ t: "watch", module, name }); };
   // no request computing or waiting (a worker not started has none)
   const idle = () => !W || (!W.busy && !W.queue.length);
-  const rechecking = (module) => coldFrom !== Infinity && (module === undefined ? answered.size === 0 : !answered.has(module));
-  return { check, define, warm, watch, idle, rechecking, stats, control, usable: () => !control.off && inStep() && !(W && W.failed), restart: () => { if (W) fail(W, "restarted"); W = null; } };
+  return { check, define, warm, watch, idle, epoch: () => epoch, onEpoch: (f) => { listeners.add(f); }, stats, control, usable: () => !control.off && inStep() && !(W && W.failed), restart: () => { if (W) fail(W, "restarted"); W = null; } };
 }
 // %%
 ss_lintPortMain = function lintPortMain() {
@@ -802,15 +905,17 @@ ss_lintPortMain = function lintPortMain() {
     mods.set(m.ck, mods.get("ck"));
     if (m.broken) throw new Error("a broken start (test)");
     memos = await mods.get("ck").value("lintMemos");
+    epoch = m.epoch ?? 0;
     for (const defs of m.defines) defineAll(defs);
     mods.get("ck").variable({
-      fulfilled: (x) => { if (x) posted = x.seq; if (x) self.postMessage({ t: "result", seq: x.seq, ms: x.ms, hits: x.hits, r: x.r }); else self.postMessage({ t: "computed" }); },
+      fulfilled: (x) => { if (x) posted = x.seq; if (x) self.postMessage({ t: "result", seq: x.seq, ms: x.ms, hits: x.hits, r: x.r, epoch }); else self.postMessage({ t: "computed" }); },
       rejected: (e) => self.postMessage({ t: "result", seq: last, error: String(e?.stack ?? e) }),
     }).define(["lintReply"], (x) => x);
     ready = true;
     self.postMessage({ t: "ready" });
   };
-  let booting = null, held = [];
+  // the drop edits defined here (the page's epoch when it made this worker, then each define that drops the memo)
+  let booting = null, held = [], epoch = 0;
   self.onmessage = (e) => {
     const m = e.data;
     // what comes during the boot is applied after it in the order it came: a module's stored entries before the
@@ -821,7 +926,7 @@ ss_lintPortMain = function lintPortMain() {
       else held.push(m);
       return;
     }
-    if (m.t === "define") defineAll(m.defs, m.drop !== false);
+    if (m.t === "define") { if (m.drop !== false) epoch++; defineAll(m.defs, m.drop !== false); }
     else if (m.t === "watch") mods.get(m.module).variable({ fulfilled: (value) => self.postMessage({ t: "watched", name: m.name, value }) }).define([m.name], (x) => x);
     else if (m.t === "memo") {
       if (typeof m.entries !== "string") return;
@@ -832,16 +937,19 @@ ss_lintPortMain = function lintPortMain() {
   };
 }
 // %%
-ss_check = (module, wrapMemo = (m) => m) => {
+ss_check = (module, wrapMemo = (m) => m, why = "ss_check") => {
   // one check of the module; a cell that does not parse is checked as a stand-in (soundscript.checkCells).
-  // wrapMemo: given the memo, gives the one the check uses (the inspector counts its hits so)
+  // wrapMemo: given the memo, gives the one the check uses (the inspector counts its hits so); why: the reason a check
+  // of the checker module is counted under (ss_engineSessions.onPage)
+  if (module === ss_checkerModule) ss_engineSessions.countOnPage(why);
   const cells = ss_moduleCells(module);
   const texts = cells.map((c) => c.text);
   const { result } = soundscript.checkCells(texts, true, ss_outside(module), wrapMemo(ss_memo(module, texts)));
   return { cells, source: cells.map((c) => c.text).join("\n\n"), result, states: soundscript.cellStates(result) };
 }
 // %%
-ss_context = (texts, module) => {
+ss_context = (texts, module, why = "ss_context") => {
+  if (module && module === ss_checkerModule) ss_engineSessions.countOnPage(why);
   // the compile context of a module's cells, from one (remembered) check of the whole module: which
   // cells are generators, which are taken as Events, which the checker accepts (only those run; any
   // other cell compiles to a definition that raises the checker's messages); the runtime module takes its own cells
@@ -927,8 +1035,10 @@ ss_lifecycle = {
       redefined.clear();
       const again = (ms) => Promise.all(ms.filter((c) => !now.has(c)).map((c) => ss_language.settle(c)));
       for (const m of now) ss_language.settle(m).then(() => again([...ss_outside.consumersOf(m)])).catch((e) => console.error(e));
-      // the instantiators once the index is read (settle is serial, so after the settles above)
-      if (recs.size) ss_outside.indexSoon((by) => { for (const m of recs) again([...ss_outside.instantiatorsOf(m, by)]).catch((e) => console.error(e)); });
+      // the instantiators once the index is read (settle is serial, so after the settles above); of the checker, only
+      // those whose instantiating cell is computed on the page (as apply's readers step)
+      const onPage = (c, m) => !ss_outside.viaWorker(m) || ss_outside.instantiatesOnPage(c, m);
+      if (recs.size) ss_outside.indexSoon((by) => { for (const m of recs) again([...ss_outside.instantiatorsOf(m, by)].filter((c) => onPage(c, m))).catch((e) => console.error(e)); });
     });
   };
   const off = onCodeChange(({ variable, previous }) => {
@@ -1046,9 +1156,11 @@ ss_language = {
   // {ok (the edited cell checks), store (Shift-Enter stores it), problems: [{line, rule, msg}] with lines
   // relative to source, effect, defs, texts, state}. Every edit is stored except one that names no cell;
   // one that takes the name of another cell is stored as "<name> (2)" and rejected.
-  const checkWith = (source, variables = [], cell) => {
+  // lintCore on this thread; a check of the checker module is counted with its reason (ss_engineSessions.onPage)
+  const lintHere = (P, variables, why) => { if (P.module === ss_checkerModule) ss_engineSessions.countOnPage(why); return soundscript.lintCore(memoOn(P, variables), P.q); };
+  const checkWith = (source, variables = [], cell, why = "check") => {
     const P = prep(source, variables, cell);
-    return { P, r: finish(P, soundscript.lintCore(memoOn(P, variables), P.q), variables) };
+    return { P, r: finish(P, lintHere(P, variables, why), variables) };
   };
   const check = (source, variables = [], cell) => checkWith(source, variables, cell).r;
   // the same in the lint worker (ss_lintPort): null when a newer request replaced it; on this thread when the worker
@@ -1061,8 +1173,10 @@ ss_language = {
   if (typeof globalThis.requestIdleCallback === "function") globalThis.requestIdleCallback(() => lintPort.warm());
   const checkAsync = (source, variables = [], cell) => {
     const P = prep(source, variables, cell);
-    if (!lintPort.usable()) return Promise.resolve(finish(P, soundscript.lintCore(memoOn(P, variables), P.q), variables));
-    return lintPort.check(P.q, variables).then((C) => (C === null ? null : finish(P, C === false ? soundscript.lintCore(memoOn(P, variables), P.q) : C, variables)));
+    // r.epoch: the checker epoch the result was computed under (this thread's: the present one)
+    const at = (r, e = lintPort.epoch()) => Object.assign(r, { epoch: e });
+    if (!lintPort.usable()) return Promise.resolve(at(finish(P, lintHere(P, variables, "lint, no worker"), variables)));
+    return lintPort.check(P.q, variables).then((C) => (C === null ? null : C === false ? at(finish(P, lintHere(P, variables, "lint, the worker's answer not used"), variables)) : at(finish(P, C, variables), C.epoch)));
   };
 
   // the annotation the current value of a cell in another language suggests; the value is read, never computed
@@ -1122,8 +1236,10 @@ ss_language = {
   const lint = (source, variables = [], cell) => {
     const t0 = performance.now();
     const ready = (d, where) => { globalThis.__ssLintDone?.({ where, ms: performance.now() - t0, at: performance.now() }); return d; };
-    if (!lintPort.usable()) return ready(diagsOf(source, variables, cell, check(source, variables, cell)), "main");
-    return checkAsync(source, variables, cell).then((r) => (r === null ? new Promise(() => {}) : ready(diagsOf(source, variables, cell, r), !lintPort.usable() ? "main" : LINT_ON_ENGINE ? "engine" : "worker")));
+    // the diagnostics carry the epoch of their check (epoch), which the editor's rechecking mark compares with epoch()
+    const tagged = (d, e) => Object.assign(d, { epoch: e });
+    if (!lintPort.usable()) return ready(tagged(diagsOf(source, variables, cell, check(source, variables, cell)), lintPort.epoch()), "main");
+    return checkAsync(source, variables, cell).then((r) => (r === null ? new Promise(() => {}) : ready(tagged(diagsOf(source, variables, cell, r), r.epoch), !lintPort.usable() ? "main" : LINT_ON_ENGINE ? "engine" : "worker")));
   };
 
   // Replaces the variables in old with defs; new variables go after anchor.
@@ -1184,16 +1300,16 @@ ss_language = {
     }
     // the new epoch once, for the edit the lint client is then told of (define, below), in a message of the checker
     // module (an engine holds the checker's lintEpoch only if it holds the checker), after the edit's own messages
+    // drop: the memo stamp moved (not a comment-only edit, nor one of a cell checkCells does not reach); only then a
+    // new epoch, and the lint worker's or instance's memo goes
     if (module === ss_checkerModule || module === ss_runtimeModule) {
-      const epochDefs = lintPort.editDefs?.("@tomlarkworthy/soundscript-checker") ?? [];
+      const memo = ss_memoStamp.memo(), drop = memo === null || memo !== memoAt;
+      const epochDefs = lintPort.editDefs?.("@tomlarkworthy/soundscript-checker", drop) ?? [];
       if (epochDefs.length) ss_engineServices.forward("@tomlarkworthy/soundscript-checker", epochDefs);
-    }
-    // an edit of the checker or the runtime goes to the lint worker's copy too, all its definitions in one message
-    if (module === ss_checkerModule || module === ss_runtimeModule) {
+      // an edit of the checker or the runtime goes to the lint worker's copy too, all its definitions in one message
       const name = module === ss_checkerModule ? "@tomlarkworthy/soundscript-checker" : "@tomlarkworthy/soundscript-runtime";
-      const memo = ss_memoStamp.memo();
       // sent: the engines have these definitions already (above); the port sends its own
-      lintPort.define(batches.flatMap((b) => b.defs.map((d) => ({ module: name, name: d.name, inputs: d.inputs, definition: d.definition }))), true, memo === null || memo !== memoAt, true);
+      lintPort.define(batches.flatMap((b) => b.defs.map((d) => ({ module: name, name: d.name, inputs: d.inputs, definition: d.definition }))), true, drop, true);
       memoAt = memo;
     }
     return out;
@@ -1248,22 +1364,43 @@ ss_language = {
   const tuning = { workerFrom: 300 };
   const big = (module) => !!module && ss_moduleCells(module).length >= tuning.workerFrom;
   // where applies and recompiles were checked and compiled
-  const counts = { apply: { worker: 0, main: 0 }, recompile: { worker: 0, main: 0, skipped: 0 }, readers: { checked: 0, skipped: 0 }, types: 0, warm: 0 };
+  const counts = { apply: { worker: 0, main: 0 }, recompile: { worker: 0, main: 0, skipped: 0 }, readers: { checked: 0, skipped: 0, notLoaded: 0 }, types: 0, warm: 0 };
   // the same counts by the module applied or compiled (countsOf), so a test reads its own module's and not another's
   const byModule = new WeakMap();
-  const countsOf = (module) => { if (!byModule.has(module)) byModule.set(module, { apply: { worker: 0, main: 0 }, recompile: { worker: 0, main: 0, skipped: 0 }, readers: { checked: 0, skipped: 0 } }); return byModule.get(module); };
+  const countsOf = (module) => { if (!byModule.has(module)) byModule.set(module, { apply: { worker: 0, main: 0 }, recompile: { worker: 0, main: 0, skipped: 0 }, readers: { checked: 0, skipped: 0, notLoaded: 0 } }); return byModule.get(module); };
   const count = (module, part, k) => { counts[part][k]++; if (module) countsOf(module)[part][k]++; };
-  const workerTakes = (module) => big(module) && ![...ss_outside.readersOf(module)].some((m) => m !== module);
+  // the checker, whose only readers are instantiators, is still checked in the worker: the reply gives the check's
+  // exports (q.exports, ss_outside.viaWorker), which the instantiators' records are made from (engine-lint-2)
+  // any other module with instantiators stays on this thread: its readers are checked with the texts it stores
+  const workerTakes = (module) => big(module) && ![...(ss_outside.viaWorker(module) ? ss_outside.consumersOf(module) : ss_outside.readersOf(module))].some((m) => m !== module);
+  // a worker check's exports become the module's record (ss_memoStore.keepExports, at the definitions now), and each
+  // module that waited for that record is settled
+  const exportsLanded = (module, exports) => {
+    if (!exports || !ss_outside.viaWorker(module)) return;
+    ss_memoStore.keepExports(ss_moduleName(module), exports);
+    const w = [...ss_outside.waiting];
+    ss_outside.waiting.clear();
+    for (const m of w) settle(m);
+  };
+  const withExports = (module, q) => (ss_outside.viaWorker(module) ? { ...q, exports: true } : q);
+  // engine-lint-2b: with no usable worker, a module waiting for the checker's record does not wait for ever: the
+  // record is made from one check of the checker on this thread (counted "no worker"), and the waiting modules settle
+  const recordHere = () => {
+    if (lintPort.usable()) return false;
+    const r = ss_check(ss_checkerModule, undefined, "no worker").result;
+    exportsLanded(ss_checkerModule, { types: r.exports.types, decls: r.exports.decls });
+    return true;
+  };
   const applyInWorker = async (source, variables, cell) => {
     const P = prep(source, variables, cell), keys = () => ss_moduleCells(P.module).map((c) => c.key);
     // an apply with readers in other modules (cross-module types) takes this thread: it checks and compiles them with
     // the texts it stores, which the worker's reply does not give
     if (P.q.takesOther || !workerTakes(P.module)) return null;
-    const C = await inWorker({ ...P.q, keys: keys() }, () => ({ ...prep(source, variables, cell).q, keys: keys() }));
+    const C = await inWorker(withExports(P.module, { ...P.q, keys: keys() }), () => withExports(P.module, { ...prep(source, variables, cell).q, keys: keys() }));
     if (!C || (!C.early && !C.plan)) return null;
     const states = (xs) => new Map(xs.map(([n, state]) => [n, { state }]));
     const r = finish(P, C.early ? C : { ...C, statesBefore: states(C.statesBefore), statesAfter: states(C.statesAfter) }, variables);
-    return { P, r, plan: C.plan ?? null };
+    return { P, r, plan: C.plan ?? null, exports: C.exports ?? null };
   };
   // Stores the edit whatever its verdict (not stored, returning undefined: no cell name; another cell's
   // name is stored as "<name> (2)"). A cell the checker does not accept compiles to a definition that raises its messages.
@@ -1271,7 +1408,7 @@ ss_language = {
   // stops being, accepted; a generator that became, or stopped being, taken as Events.
   const applyNow = async (source, variables = [], cell) => {
     const W = await applyInWorker(source, variables, cell);
-    const { P, r } = W ?? checkWith(source, variables, cell), stamp = ss_memoStamp();
+    const { P, r } = W ?? checkWith(source, variables, cell, "apply on this thread"), stamp = ss_memoStamp();
     count(P.module, "apply", W ? "worker" : "main");
     if (!r.store) return undefined;
     const module = moduleOf(variables, cell);
@@ -1281,7 +1418,7 @@ ss_language = {
     const order = [...runtime._variables];
     const anchor = [...old].sort((a, b) => order.indexOf(a) - order.indexOf(b)).at(-1) ?? cell?.variables?.at(-1);
     // every other cell whose compiled form the edit changes is compiled before anything is defined (in the worker, W)
-    const ctx = W ? null : ss_context(r.texts, module);
+    const ctx = W ? null : ss_context(r.texts, module, "apply on this thread");
     const plan = [];
     for (const [i, c] of ss_moduleCells(module).entries()) {
       if (c.key === r.key || c.key === oldKey) continue;
@@ -1292,12 +1429,19 @@ ss_language = {
     // and each reader of module in another module, checked with the texts this edit stores (cross-module types): a
     // plain reader takes the value with no boundary, so it must not run once on a value of the type it was not checked for
     // a reader whose import records (type key, status) the edit leaves as they were compiles as before: skipped
-    const readers = [], recs = (m) => JSON.stringify(ss_outside(m).flatMap((o) => (o.imp ? [[o.name, o.imp.key ?? null, o.imp.why ?? null]] : o.mod ? [[o.name, o.mod.key]] : [])));
-    const others = [...ss_outside.readersOf(module)].filter((m) => m !== module), was = new Map(others.map((m) => [m, recs(m)]));
+    // the checker's readers take its record from this apply's own check (the worker's exports, or this thread's check)
+    const exports = !ss_outside.viaWorker(module) ? null : W ? W.exports : r.after ? { types: r.after.exports.types, decls: r.after.exports.decls } : null;
+    const readers = [], recs = (m) => JSON.stringify(ss_outside(m).flatMap((o) => (o.imp ? [[o.name, o.imp.key ?? null, o.imp.why ?? null]] : o.mod ? [[o.name, o.mod.key]] : o.unknown ? [[o.name, "unknown"]] : [])));
+    // a module whose cell that instantiates the checker is not computed on the page (the lint page module on the port
+    // build) is not checked again, and the checker's record is not made for it (readers.notLoaded)
+    const loaded = (m) => !ss_outside.viaWorker(module) || ss_outside.instantiatesOnPage(m, module) || (count(module, "readers", "notLoaded"), false);
+    const others = [...ss_outside.readersOf(module)].filter((m) => m !== module && loaded(m)), was = new Map(others.map((m) => [m, recs(m)]));
     ss_outside.after.set(module, r.texts);
+    if (exports) ss_outside.afterExports.set(module, exports);
     try {
       for (const m of others) {
         if (recs(m) === was.get(m)) { count(module, "readers", "skipped"); continue; }
+        if (ss_outside.lacksRecord(m) && !(recordHere() && !ss_outside.lacksRecord(m))) { ss_outside.waiting.add(m); count(module, "readers", "skipped"); continue; }
         count(module, "readers", "checked");
         const cells = ss_moduleCells(m), rctx = ss_context(cells.map((c) => c.text), m), batches = [];
         for (const c of cells) {
@@ -1306,7 +1450,7 @@ ss_language = {
         }
         if (batches.length) readers.push({ module: m, batches });
       }
-    } finally { ss_outside.after.delete(module); }
+    } finally { ss_outside.after.delete(module); ss_outside.afterExports.delete(module); }
     // then all of it is defined; if any step throws, every variable touched gets its old definition back
     const touchedVars = new Set([...old, ...plan.flatMap((p) => p.fam), ...readers.flatMap((x) => x.batches.flatMap((b) => [...b.old]))]);
     const saved = [...touchedVars].map((v) => ({ v, name: v._name, inputs: v._inputs.map((i) => i._name), definition: v._definition }));
@@ -1329,6 +1473,7 @@ ss_language = {
       throw e;
     }
     for (const v of new Set(tx.doomed)) { ss_deleted(v); v.delete(); }
+    exportsLanded(module, exports);
     variables[OVERLAY]?.clear();
     // a reused Kit head no longer has shadows; theirs were deleted with the rest of old
     for (const v of next) v._shadow?.clear?.();
@@ -1351,9 +1496,9 @@ ss_language = {
   // the plan of a recompile in the worker (as inWorker): [defs or null per cell of ss_moduleCells(module)] or null
   const recompileInWorker = (module, skip) => {
     if (!big(module)) return Promise.resolve(null);
-    const q = () => { const cells = ss_moduleCells(module); return { whole: true, before: cells.map((c) => c.text), keys: cells.map((c) => c.key), skip: [skip ?? null],
-      outside: ss_outside(module), inputsRuntime: module === ss_runtimeModule, moduleName: ss_moduleName(module) }; };
-    return inWorker(q(), q).then((C) => C?.plan ?? null);
+    const q = () => { const cells = ss_moduleCells(module); return withExports(module, { whole: true, before: cells.map((c) => c.text), keys: cells.map((c) => c.key), skip: [skip ?? null],
+      outside: ss_outside(module), inputsRuntime: module === ss_runtimeModule, moduleName: ss_moduleName(module) }); };
+    return inWorker(q(), q).then((C) => { if (C?.plan) exportsLanded(module, C.exports); return C?.plan ?? null; });
   };
   // per module, its definitions, cells in other languages and checker stamp when an apply or a recompile left it at
   // the fixpoint of a recompile; a settle of the module as it was then compiles nothing
@@ -1363,11 +1508,13 @@ ss_language = {
     return !!f && f.stamp === ss_memoStamp() && f.outside === JSON.stringify(ss_outside(module)) && f.defs.length === defs.length && f.defs.every((d, i) => d === defs[i]);
   };
   const recompileNow = async (module, skip, settling = false) => {
+    // a module that instantiates the checker before any worker check gave the checker's record waits (exportsLanded)
+    if (ss_outside.lacksRecord(module) && !(recordHere() && !ss_outside.lacksRecord(module))) { ss_outside.waiting.add(module); count(module, "recompile", "skipped"); return 0; }
     if (settling && !skip && atFixpoint(module)) { count(module, "recompile", "skipped"); return 0; }
     const W = await recompileInWorker(module, skip);
     count(module, "recompile", W ? "worker" : "main");
     const cells = ss_moduleCells(module), stamp = ss_memoStamp(), outside = JSON.stringify(ss_outside(module));
-    const ctx = W ? null : ss_context(cells.map((c) => c.text), module);
+    const ctx = W ? null : ss_context(cells.map((c) => c.text), module, "recompile on this thread");
     const batches = [];
     for (const [i, c] of cells.entries()) {
       if (c.key === skip) continue;
@@ -1419,10 +1566,11 @@ ss_language = {
   const typesInWorker = async (module) => {
     if (!big(module)) return false;
     const defs = defsOf(module);
-    const q = () => { const cells = ss_moduleCells(module); return { whole: true, before: cells.map((c) => c.text), outside: ss_outside(module), inputsRuntime: module === ss_runtimeModule, moduleName: ss_moduleName(module) }; };
+    const q = () => { const cells = ss_moduleCells(module); return withExports(module, { whole: true, before: cells.map((c) => c.text), outside: ss_outside(module), inputsRuntime: module === ss_runtimeModule, moduleName: ss_moduleName(module) }); };
     const C = await inWorker(q(), q);
     const now = defsOf(module);
     if (!C?.types || now.length !== defs.length || !now.every((d, i) => d === defs[i])) return false;
+    exportsLanded(module, C.exports);
     typeStats.set(ss_moduleName(module), { worker: true });
     typeCache.set(module, { defs, types: new Map(C.types) });
     counts.types++;
@@ -1434,6 +1582,7 @@ ss_language = {
   const later = (f) => (typeof globalThis.requestIdleCallback === "function" ? globalThis.requestIdleCallback(f) : globalThis.setTimeout(f, 0));
   // force (a test): also when the checker's types are known
   const warmUp = (force = false) => {
+    if (!lintPort.usable() && ss_outside.waiting.size) recordHere();
     if (!lintPort.usable() || (!force && cachedTypes(ss_checkerModule, defsOf(ss_checkerModule)))) return Promise.resolve(false);
     if (!lintPort.idle()) return new Promise((res) => later(() => res(warmUp(force))));
     return typesInWorker(ss_checkerModule).then((ok) => { counts.warm += ok ? 1 : 0; return ok; });
@@ -1447,7 +1596,7 @@ ss_language = {
     let types = new Map();
     const stat = { found: 0, asked: 0, kept: 0 };
     const count = (m) => m && { find: (n) => { stat.asked++; const e = m.find(n); if (e) stat.found++; return e; }, keep: (es) => { stat.kept = [...es].length; return m.keep(es); } };
-    try { types = new Map(ss_check(module, count).result.cells.map((c) => [c.name, c.value])); } catch {}
+    try { types = new Map(ss_check(module, count, "types").result.cells.map((c) => [c.name, c.value])); } catch {}
     typeStats.set(ss_moduleName(module), stat);
     typeCache.set(module, { defs, types });
     return types;
@@ -1630,7 +1779,9 @@ ss_language = {
     workerTakes,
     countsOf,
     // the lint worker checks again after an edit of the checker or the runtime: an editor marks its diagnostics so
-    rechecking: (variables, cell) => { const m = variables === undefined ? undefined : moduleOf(variables, cell); return lintPort.rechecking(m ? ss_moduleName(m) : undefined); },
+    // the checker epoch now (lintPort's), and a listener told when it moves; an editor marks diagnostics of an older one
+    epoch: () => lintPort.epoch(),
+    onEpoch: (f) => lintPort.onEpoch(f),
     typesInWorker,
     warmUp,
     lintPort,
@@ -2162,3 +2313,5 @@ import { soundscript, acorn as ss_acorn } from "@tomlarkworthy/soundscript-check
 import { getFileAttachmentsMap } from "@tomlarkworthy/fileattachments"
 // %%
 import { exportModuleJS, exporterRoundTrip } from "@tomlarkworthy/exporter-3"
+// %%
+import { workerEngine as ss_lintPageEngine } from "@tomlarkworthy/soundscript-lint-page"   // the lint page cells (ss_lintEngine): the core names their module; this import is only its edge

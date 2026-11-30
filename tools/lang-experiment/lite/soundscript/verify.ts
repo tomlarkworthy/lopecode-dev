@@ -835,8 +835,10 @@ async function memoPerModule(page: Page) {
 // result and diagnostics are this thread's; a newer request before the first reply wins; a worker that cannot start
 // leaves the check here; a fresh worker's first check of the checker takes every stored entry; the definitions of
 // one edit are defined there in one step (S8.3), against a control that sends them in two
-// a lint while the worker checks again after an edit of the checker: the editor keeps its last diagnostics and marks
-// them "rechecking" until the reply; control: a lint with no checker edit before it is not marked
+// the rechecking mark is a property of what an editor shows: it is set while the diagnostics shown were computed under
+// an older checker epoch than the present one, and goes when an answer under the present one comes for that editor.
+// Two editors after a checker edit: one lints at once (early), one only when its rebuild lints (late); the rule holds
+// for both at every frame and mark change, whatever the order of the answers. Control: no checker edit, no mark
 async function recheckMark(page: Page) {
   // a committed cell the checker rejects: a checker edit rebuilds the editor's state with the same text
   // and an unsaved draft in another editor, which that rebuild keeps
@@ -853,44 +855,83 @@ async function recheckMark(page: Page) {
     const fr = () => new Promise((res) => requestAnimationFrame(res));
     // the frame caps only turn a hang into a failure
     const until = async (f: () => boolean) => { for (let i = 0; i < 3000 && !f(); i++) await fr(); return f(); };
-    const ranges = () => h.querySelectorAll(".cm-lintRange").length, marked = () => view.dom.getAttribute("data-e5-lint") === "rechecking";
+    const ranges = () => h.querySelectorAll(".cm-lintRange").length, markOf = (v: any) => v.dom.getAttribute("data-e5-lint") === "rechecking", marked = () => markOf(view);
+    // the rule: marked exactly while the shown diagnostics' epoch is older than the present one
+    const rule = (v: any) => markOf(v) === (v.__e5Epoch !== undefined && H.lang.epoch() > v.__e5Epoch);
     const diag = await until(() => ranges() > 0);
     // control: a lint with no checker edit is not marked
     view.dispatch({ changes: { from: view.state.doc.length, insert: " " } });
-    const control = { settled: await until(() => !H.lang.rechecking() && ranges() > 0), marked: marked() };
+    const control = { settled: await until(() => view.__e5Epoch === H.lang.epoch() && ranges() > 0), marked: marked() };
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
     await until(() => ranges() > 0);
     const L = H.varOf(H.checker, "lineIn"), ls = await H.lang.decompile([L]), w0 = H.stamp(), m0 = H.stamp.memo();
+    const ep0 = H.lang.epoch();
     await H.lang.apply(ls + "\n// a comment", [L]);
-    const commentCold = H.lang.rechecking(), comment = { wide: H.stamp() !== w0, memo: H.stamp.memo() !== m0 };
+    const commentCold = H.lang.epoch() !== ep0, comment = { wide: H.stamp() !== w0, memo: H.stamp.memo() !== m0 };
     await H.lang.apply(ls, [H.varOf(H.checker, "lineIn")]);
     const K = H.varOf(H.checker, "checkKey"), ks = await H.lang.decompile([K]);
     if (!ks.includes('(tsx ? "x" : "s")')) return { err: "checkKey has no key prefix to edit" };
     const draft = text2 + "\n// an unsaved draft";
     v2.dispatch({ changes: { from: 0, to: v2.state.doc.length, insert: draft } });
     const st2 = v2.state;
-    // the mark can last less than a frame (a small module's lint once the worker has the edit): a MutationObserver sees it
-    let first: { kept: number; same: boolean } | null = null;
-    const mo = new MutationObserver(() => { if (!first && marked()) first = { kept: ranges(), same: EV.findFromDOM(h.querySelector(".cm-editor")) === view && view.state.doc.toString() === text }; });
-    mo.observe(view.dom, { attributes: true, attributeFilter: ["data-e5-lint"] });
+    // the mark can last less than a frame: a MutationObserver sees each change, a frame loop each frame; broken counts
+    // the observations where the rule does not hold, per editor; cleared: the late editor's mark when the early one's went
+    let first: { kept: number; same: boolean } | null = null, watching = true, lateAtEarly: boolean | null = null;
+    const broken = [0, 0], seenMark = [false, false], looks = [0, 0];
+    const look = () => [view, v2].forEach((v, i) => { looks[i]++; if (!rule(v)) broken[i]++; if (markOf(v)) seenMark[i] = true; });
+    const mo = new MutationObserver(() => {
+      look();
+      if (!first && marked()) first = { kept: ranges(), same: EV.findFromDOM(h.querySelector(".cm-editor")) === view && view.state.doc.toString() === text };
+      if (lateAtEarly === null && first && !marked()) lateAtEarly = markOf(v2);
+    });
+    for (const v of [view, v2]) mo.observe(v.dom, { attributes: true, attributeFilter: ["data-e5-lint"] });
+    // engine-lint-2, on the engine build: the client, the lint page's instance and the engine's started count before
+    // and after the edit (no restart), and the checks of the whole checker on this thread (ss_outside's count)
+    const core = (window as any).__ojs_runtime.mains.get("@tomlarkworthy/soundscript");
+    // the count before this edit: rows before this one check the checker on this thread on purpose (stored memo)
+    const pc0 = JSON.parse(JSON.stringify((await core.value("ss_outside")).stats));
+    const engineSide = async () => {
+      const c = (await core.value("ss_language")).lintPort;
+      if (c?.kind !== "engine") return null;
+      const lp = await core.value("module @tomlarkworthy/soundscript-lint-page"), rtm = await core.value("module @tomlarkworthy/soundscript-runtime");
+      const host: any = [...(await rtm.value("liveEngines"))].find((e: any) => e.kind === "worker");
+      return { c, inst: lp._scope.get("lintOnEngine")?._value ?? null, started: host?.stats.started ?? null, starts: c.stats.starts, onPage: (await core.value("ss_outside")).stats.checkerOnPage };
+    };
+    const e0 = await engineSide();
+    const ep1 = H.lang.epoch();
     await H.lang.apply(ks.replace('(tsx ? "x" : "s")', '(tsx ? "x2" : "s")'), [K]);
-    const cold = H.lang.rechecking(), usable = H.lang.lintPort?.usable?.() ?? null;
-    // the rebuild's lint: the recheck is per module, so another module's reply before it does not end the mark
+    const cold = H.lang.epoch() === ep1 + 1, usable = H.lang.lintPort?.usable?.() ?? null;
+    (async () => { while (watching) { look(); await fr(); } })();
+    // the early editor lints at once; the late one (v2) only when its rebuild lints
+    view.dispatch({ changes: { from: view.state.doc.length, insert: " " } });
     const seen = await until(() => !!first);
     // a rebuild makes a new document (a transaction with no change keeps the old one)
     const kept2 = { rebuilt: await until(() => v2.state.doc !== st2.doc), draft: v2.state.doc.toString() === draft };
     v2.dispatch({ changes: { from: 0, to: v2.state.doc.length, insert: text2 } });
     const kept = first?.kept ?? 0, same = first?.same ?? false;
-    const cleared = await until(() => !marked());
+    const cleared = await until(() => !marked() && !markOf(v2));
+    watching = false;
     mo.disconnect();
+    look();
+    const atPresent = [view, v2].map((v) => v.__e5Epoch === H.lang.epoch());
+    const e1 = await engineSide();
+    // the checks of the whole checker on this thread through the checkKey edit, by reason (ss_engineSessions.onPage),
+    // on either build; since load as well
+    const onPage = (await core.value("ss_outside")).stats;
+    const pageChecks = { n: onPage.checkerOnPage - pc0.checkerOnPage, why: JSON.stringify(Object.fromEntries(Object.entries(onPage.why).map(([k, n]: any) => [k, n - (pc0.why[k] ?? 0)]).filter(([, n]) => n))), load: JSON.stringify(onPage.why) };
+    const stable = e0 && e1 ? { client: e0.c === e1.c, instance: e0.inst !== null && e0.inst === e1.inst, started: [e0.started, e1.started], starts: [e0.starts, e1.starts], onPage: [e0.onPage, e1.onPage] } : null;
     await H.lang.apply(ks, [H.varOf(H.checker, "checkKey")]);
-    await until(() => !H.lang.rechecking() && !marked());
-    return { usable, kept2, diag, control, commentCold, comment, cold, seen, kept, same, cleared, after: ranges() };
+    await until(() => view.__e5Epoch === H.lang.epoch() && !marked());
+    return { usable, kept2, diag, control, commentCold, comment, cold, seen, kept, same, cleared, after: ranges(), stable, pageChecks, broken, seenMark, looks, lateAtEarly, atPresent };
   }, [MEMO_HELPERS, tag, tag2] as [string, string, string]);
+  if (r.pageChecks) report(r.pageChecks.n === 0, `engine-lint-2b: checks of the whole checker on this thread through a checkKey edit: ${r.pageChecks.n} ${r.pageChecks.why} (0); since load ${r.pageChecks.load}`);
+  const st = r.stable;
+  if (st) report(st.client && st.instance && st.started[0] === st.started[1] && st.starts[0] === st.starts[1] && st.onPage[0] === 0 && st.onPage[1] === 0,
+    `engine-lint-2: an edit of checkKey keeps the lint client (${st.client}) and the lint page's instance (${st.instance}); the engine's started count ${st.started.join(" -> ")}, the client's starts ${st.starts.join(" -> ")}; checks of the whole checker on this thread ${st.onPage.join(", ")} (0, 0)`);
   report(!r.err && r.kept2?.rebuilt && r.kept2.draft, `editor draft: a checker edit rebuilds another editor's state (${r.kept2?.rebuilt}) and keeps its unsaved draft (${r.kept2?.draft})`);
   report(!r.err && !r.commentCold && r.comment.wide && !r.comment.memo, `memo stamp: a comment added to the checker's lineIn changes its definition (the wide stamp: ${r.comment?.wide}) and keeps the memo stamp (changed: ${r.comment?.memo}) and the worker's memo (no recheck: ${!r.commentCold})${r.err ? "; " + r.err : ""}`);
-  report(r.diag && !r.control.marked && r.cold && r.usable && r.seen && r.kept > 0 && r.same && r.cleared && r.after > 0,
-    `rechecking mark: after an edit of checkKey the worker checks cold (${r.cold}); a lint then marks the editor "rechecking" (${r.seen}) and keeps the last diagnostics (${r.kept} ranges, same text: ${r.same}); the reply clears the mark (${r.cleared}) and gives ${r.after} ranges; control, no checker edit: not marked (${!r.control.marked}); the port usable after the edit: ${r.usable}`);
+  report(r.diag && !r.control.marked && r.cold && r.usable && r.seen && r.kept > 0 && r.same && r.cleared && r.after > 0 && r.broken?.every((n: number) => n === 0) && r.seenMark?.every(Boolean) && r.atPresent?.every(Boolean),
+    `rechecking mark: an edit of checkKey moves the checker epoch by 1 (${r.cold}); both editors are marked (${r.seenMark}), the early one keeping its last diagnostics (${r.kept} ranges, same text: ${r.same}); the mark is set exactly while the shown diagnostics are of an older epoch at every one of ${r.looks} frames and mark changes (broken: ${r.broken}); each mark goes with an answer under the present epoch (${r.cleared}, ${r.atPresent}), the late one still marked when the early one's went: ${r.lateAtEarly}; ${r.after} ranges after; control, no checker edit: not marked (${!r.control.marked}); the port usable after the edit: ${r.usable}`);
 }
 // stage 7 (browser check 5): on = "engine" runs the same rows against ss_language's chosen port when it is the engine
 // (LINT_ON_ENGINE true in the build): its stats (replies, superseded, queued, defines, lastDefs, lastHits, failed) are

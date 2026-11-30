@@ -20,7 +20,9 @@ export type RecordPage = {
   // made again when they differ, or when a record of a module it imports was made again
   readonly stampOf: (module: object) => readonly unknown[];
 };
-export const pageRecords = (P: RecordPage) => {
+// keep: a memo that outlives this adaptor (a checker edit makes the page's again): by the types a check gave (one
+// object per check), the record and what else it was made from (sig), so the same check gives it with no new work
+export const pageRecords = (P: RecordPage, keep?: WeakMap<object, { sig: string; rec: ModuleRecord }>) => {
   const IN = inputsIn(false);
   const capOf = new Map(["compile", "pool"].map((c) => [IN[c] ?? c, c]));
   const recs = new WeakMap<object, { stamp: readonly unknown[]; deps: [object, ModuleRecord][]; rec: ModuleRecord }>(), visiting = new Set<object>();
@@ -40,7 +42,9 @@ export const pageRecords = (P: RecordPage) => {
       const { types, decls } = P.typesOf(module);
       const inputs = new Map(own.filter((v) => v.ss).map((v) => [v.name!, v.inputs.flatMap((i) => (capOf.has(i) ? [i, capOf.get(i)!] : [i]))]));
       const shell = own.filter((v) => !v.ss).map((v) => ({ name: v.name!, inputs: v.inputs, vouched: vouchedOf(v.definition) }));
-      const rec = moduleRecordOf(name, types, decls, inputs, shell, imports);
+      const sig = keep ? JSON.stringify([name, [...inputs], shell, imports.map((i) => [i.local, i.from.key, i.cell])]) : "", k = keep?.get(types);
+      const rec = k && k.sig === sig ? k.rec : moduleRecordOf(name, types, decls, inputs, shell, imports);
+      if (keep && rec !== k?.rec) keep.set(types, { sig, rec });
       recs.set(module, { stamp: P.stampOf(module), deps: vars.filter((v) => v.from !== null).map((v, i) => [v.from!.module, imports[i].from]), rec });
       return rec;
     } finally { visiting.delete(module); }

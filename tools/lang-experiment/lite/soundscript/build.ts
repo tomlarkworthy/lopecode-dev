@@ -5,6 +5,9 @@
 //    reaches, as cells (ts-cells.ts). The checker module's one attachment is the parser, acorn-typescript.js.gz.
 //  - @tomlarkworthy/soundscript-workers: the worker pool add-on (ts-cells.ts), with the tutorial only: its
 //    Mandelbrot section imports ss_pool from it. A build without it starts no worker.
+//  - @tomlarkworthy/soundscript-lint-page: the checker's LINT_PAGE_SOURCE, the page cells of the lint on an engine
+//    (core.ojs ss_lintEngine), checked against workerEngine and the checker's record from its built text, compiled
+//    and stored, so a load only defines them. The core imports it.
 //  - @tomlarkworthy/raw-cells (raw-cells.ojs): a second cell language, define(label, inputs, function).
 //    It does not import the core and the core does not name it. Left out of MAINS with --no-raw (a test
 //    artefact; needs --out), so its cells are those of a language that is not loaded.
@@ -22,7 +25,7 @@
 // The default output is guarded: built.sha256 records the hash of the file this script last wrote,
 // and a soundscript.html whose content differs (saved from the browser) is never overwritten.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compiler, splitSeed } from "../../../spec-notebook.ts";
@@ -34,8 +37,10 @@ import { importNotebookModule } from "../../../notebook-import.ts";
 import * as acorn from "acorn";
 import { generate, entryKeys, kitOf, RUNTIME, CHECKER, WORKERS, PARSER_FILE, PARSER_ENTRY } from "./ts-cells.ts";
 import { cells } from "../rt.ts";
+import { recordsOf, checkerLintFace } from "../engine-records.ts";
 // stage 1: the page is compiled by the page's own (compiled, boundary-crossing) checker
-const { compileCell, contextOf, contextFromCheck, splitCells, declaredName, INPUTS, RUNTIME_CELLS, checkSources } = await cells(1);
+const C1 = await cells(1);
+const { compileCell, contextOf, contextFromCheck, splitCells, declaredName, INPUTS, RUNTIME_CELLS, checkSources } = C1;
 
 process.on("unhandledRejection", () => {});
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -43,6 +48,7 @@ const ROOT = join(HERE, "../../../..");
 const CORE = "@tomlarkworthy/soundscript";
 const TUTORIAL = "@tomlarkworthy/soundscript-tutorial";
 const RAW_CELLS = "@tomlarkworthy/raw-cells";
+const LINT_PAGE = "@tomlarkworthy/soundscript-lint-page";
 const SPEC = "@tomlarkworthy/soundscript-spec";
 // sections whose cell names collide with other sections are modules of their own
 const SECTIONS = [
@@ -148,7 +154,22 @@ const { compile, dispose } = await compiler();
 // set once raw-cells is built: its own raw_compile, run on a headless runtime (tools/notebook-import.ts)
 let rawCompile: ((source: string) => { name: string | null; inputs: string[]; definition: string; error?: string }) | null = null;
 
-function buildModule(name: string, ojs: string, files: File[], given?: string[]) {
+// an input the compiler names for a plain import of a cell: ss_imp_ and "<from> <cell>", each character other than a
+// letter, a digit or _ written $<hex>$ (md-inject.ss.ts importName)
+const importOfInput = (i: string): { from: string; cell: string } => {
+  const t = i.slice("ss_imp_".length);
+  let out = "";
+  for (let k = 0; k < t.length; k++) {
+    if (t[k] !== "$") { out += t[k]; continue; }
+    const e = t.indexOf("$", k + 1);
+    out += String.fromCharCode(parseInt(t.slice(k + 1, e), 16));
+    k = e;
+  }
+  const sp = out.indexOf(" ");
+  return { from: out.slice(0, sp), cell: out.slice(sp + 1) };
+};
+// extraOutside: entries the module's check takes besides its cells in other languages (an import's type, a record)
+function buildModule(name: string, ojs: string, files: File[], given?: string[], extraOutside: { name: string }[] = []) {
   const consts: string[] = [], defs: string[] = [], imports: string[] = [], ssNames: string[] = [];
   const addVar = (pid: string, v: Variable) => {
     consts.push(`const ${pid} = ${v.definition};`);
@@ -184,17 +205,18 @@ function buildModule(name: string, ojs: string, files: File[], given?: string[])
       outsideNames.set(base, view || !!outsideNames.get(base));
     }
   });
-  const outside = [...outsideNames].sort(([a], [b]) => (a < b ? -1 : 1)).map(([n, view]) => (view ? { name: n, view } : { name: n }));
+  const extra = new Map(extraOutside.map((o) => [o.name, o]));
+  const outside = [...[...outsideNames].filter(([n]) => !extra.has(n)).map(([n, view]) => (view ? { name: n, view } : { name: n })), ...extra.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
   const ctx = { ...(allTexts.length ? contextFromCheck(checkSources({ cells: allSource, tsx: true, outside }), allSource, true) : contextOf(allTexts, true, null)), module: name };
   // the runtime cells the module's compiled cells take, and rejected, the mark of a module that hosts SoundScript
-  const takes = new Set<string>(allTexts.length ? [INPUTS.rejected] : []);
+  const takes = new Set<string>(allTexts.length ? [INPUTS.rejected] : []), plain = new Set<string>();
   blocks.forEach((src, i) => {
     const ssm = cellsOfBlock(src), raw = /^\/\/raw: (\S+)$/.exec(src);
     if (ssm) {
       const { texts, tsx, skip } = ssm;
       const per = texts.map((t) => compileCell(t, tsx, ctx));
       const vs = per.flat();
-      for (const v of vs) for (const n of v.inputs) if (RUNTIME_INPUTS.has(n)) takes.add(n);
+      for (const v of vs) for (const n of v.inputs) if (RUNTIME_INPUTS.has(n)) takes.add(n); else if (n.startsWith("ss_imp_")) plain.add(n);
       for (const s of skip) if (vs.some((v) => v.name === s)) throw new Error(`${ojs}: ${s} was not left out`);
       for (const cell of per) {
         for (const v of cell) {
@@ -235,6 +257,13 @@ function buildModule(name: string, ojs: string, files: File[], given?: string[])
     const line = `  main.define(${q(s._name)}, ${q(s._inputs ?? [])}, ${s._definition});`;
     if (!imports.includes(line)) imports.push(line);
   }
+  for (const i of [...plain].sort()) {
+    const { from, cell } = importOfInput(i);
+    for (const s of compile(`import { ${cell} as ${i} } from "${from}"`)) {
+      const line = `  main.define(${q(s._name)}, ${q(s._inputs ?? [])}, ${s._definition});`;
+      if (!imports.includes(line)) imports.push(line);
+    }
+  }
   const prologue = `  const fileAttachments = new Map(${q(files.map((f) => f.name))}.map((name) => {
     const module_name = ${q(name)};
     const {status, mime, bytes} = window.lopecode.contentSync(module_name + "/" + encodeURIComponent(name));
@@ -260,7 +289,23 @@ function buildModule(name: string, ojs: string, files: File[], given?: string[])
   return { html, consts: consts.length, ssNames };
 }
 
-let memoBlocks = "", memoStale = false;
+let memoBlocks = "", memoStale = false, lintPage: ReturnType<typeof buildModule>;
+// the checker's record as an instance's importer sees it, from the built checker text (engine-records.ts, as
+// engine-run.test.ts makes it): its lint-face cells typed; the page makes the same lint page cells from its own record
+// (engine-run "the built lint page ...")
+function buildLintPage() {
+  const dir = join(HERE, ".scratch/lint-page");
+  mkdirSync(dir, { recursive: true });
+  const CM = "@tomlarkworthy/codemirror-6-v2";
+  for (const [m, text] of [[CHECKER, blockContent(checkerMod.html, CHECKER)], [RUNTIME, blockContent(runtimeMod.html, RUNTIME)], [CM, blockContent(readFileSync(BASE, "utf8"), CM)]] as const) {
+    if (text === null) throw new Error(`the lint page: no module ${m}`);
+    writeFileSync(join(dir, `${m.split("/")[1]}.js`), text);
+  }
+  const rec = recordsOf(C1, dir, { [CHECKER]: checkerLintFace(C1) }).recordOf(CHECKER);
+  writeFileSync(join(dir, "lint-page.tsx"), C1.LINT_PAGE_SOURCE("workerEngine"));
+  return buildModule(LINT_PAGE, "(lint page)", [], ["//ss: ./.scratch/lint-page/lint-page.tsx", `import { workerEngine } from "${RUNTIME}"`],
+    [{ name: "workerEngine", imp: C1.engineImport("workerEngine") }, { name: CHECKER, mod: rec }] as any);
+}
 let core, tutorial, rawCells, spec, sections: ReturnType<typeof buildModule>[] = [], runtimeMod, checkerMod, workersMod, generated;
 // the keys of ss: what entry.ts exports
 const ssKeys = entryKeys();
@@ -279,14 +324,16 @@ try {
   runtimeMod = buildModule(RUNTIME, "(generated runtime)", [], generated.runtime);
   checkerMod = buildModule(CHECKER, "(generated checker)", [{ name: PARSER_FILE, mime: "application/gzip", base64: true, data: Buffer.from(gz).toString("base64") }], generated.checker);
   memoBlocks = sha(`${blockContent(checkerMod.html, CHECKER)}\u0000${blockContent(runtimeMod.html, RUNTIME)}`);
+  lintPage = buildLintPage();
   const noMemo = process.argv.includes("--no-memo");
   const memo = !noMemo && existsSync(MEMO_FILE) ? readFileSync(MEMO_FILE) : null;
   const madeFor = memo && !MEMO_GIVEN ? (JSON.parse(memo.toString("utf8")).blocks ?? null) : null;
   const fits = memo !== null && (MEMO_GIVEN !== null || madeFor === memoBlocks);
   memoStale = !noMemo && !fits && !MEMO_GIVEN;
-  const top = fits ? JSON.parse(memo.toString("utf8")) as { stamp: string; modules: Record<string, string> } : null;
+  // exports (engine-lint-2): the checker's check exports, which the page makes its record from (core.ojs ss_memoStore)
+  const top = fits ? JSON.parse(memo.toString("utf8")) as { stamp: string; modules: Record<string, string>; exports?: Record<string, { stamp: string; text: string }> } : null;
   const memoFiles = top ? Object.entries(top.modules).map(([module, entries]) => ({ name: memoFileName(module), mime: "application/gzip", base64: true,
-    data: Buffer.from(Bun.gzipSync(JSON.stringify({ stamp: top.stamp, module, entries }), { level: 9 })).toString("base64") })) : [];
+    data: Buffer.from(Bun.gzipSync(JSON.stringify({ stamp: top.stamp, module, entries, ...(top.exports?.[module] ? { exports: top.exports[module] } : {}) }), { level: 9 })).toString("base64") })) : [];
   core = buildModule(CORE, "core.ojs", memoFiles);
   console.log(noMemo ? "stored memo: none (--no-memo)" : fits ? `stored memo: ${MEMO_FILE} (${memo.length} bytes${MEMO_GIVEN ? ", as given" : ", made for this checker"}) attached as ${memoFiles.length} files, ${memoFiles.map((f) => f.name).join(", ")}` : `stored memo: ${memo ? "made for another checker" : "none"}; it is made from this build's page after the build`);
   if (withTutorial) {
@@ -325,7 +372,7 @@ const forks = FORKS.map(({ id, file }) => {
 
 const host = findSpan(html, HOST);
 if (!host) throw new Error(`no ${HOST} block in ${BASE}`);
-html = html.slice(0, host.start) + rawCells.html + "\n" + runtimeMod.html + "\n" + checkerMod.html + (workersMod ? "\n" + workersMod.html : "") + "\n" + core.html + (tutorial ? "\n" + tutorial.html : "") + sections.map((x) => "\n" + x.html).join("") + (spec ? "\n" + spec.html : "") + html.slice(host.end);
+html = html.slice(0, host.start) + rawCells.html + "\n" + runtimeMod.html + "\n" + checkerMod.html + (workersMod ? "\n" + workersMod.html : "") + "\n" + core.html + "\n" + lintPage.html + (tutorial ? "\n" + tutorial.html : "") + sections.map((x) => "\n" + x.html).join("") + (spec ? "\n" + spec.html : "") + html.slice(host.end);
 
 const conf = JSON.parse(blockContent(html, "bootconf.json")!);
 conf.mains = MAINS;
@@ -389,7 +436,7 @@ console.log(JSON.stringify({
 if (memoStale) {
   const { pageStore } = await import("./memo-store.ts");
   const st = await pageStore(OUT);
-  const text = JSON.stringify({ stamp: st.stamp, blocks: memoBlocks, modules: st.modules });
+  const text = JSON.stringify({ stamp: st.stamp, blocks: memoBlocks, modules: st.modules, exports: st.exports });
   writeFileSync(MEMO_FILE, text);
   console.log(`stored memo: made ${MEMO_FILE} from ${OUT} (stamp ${st.stamp}, ${text.length} bytes; ${st.counts.join(", ")}); building again with it`);
   const p = Bun.spawnSync(["bun", ...process.argv.slice(1).filter((a) => a !== "--force"), "--force"], { stdout: "inherit", stderr: "inherit" });

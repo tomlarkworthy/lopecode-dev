@@ -62,3 +62,10 @@ export function recordsOf(C: any, dir: string, faces: Record<string, string | { 
   };
   return { recordOf, parsedOf, recs };
 }
+// the face of the checker's lint cells: lint-face.ss.ts, each cell without its leading export (its first token),
+// with lint.ts its shell, as the build checks that section (engine-run.test.ts and build.ts's lint page)
+export function checkerLintFace(C: any): { cells: string; shell: string } {
+  const dir = join(import.meta.dir, "stdlib");
+  const unexport = (t: string) => { const it = acorn.tokenizer(t, { ecmaVersion: "latest" }); return it.getToken().type === acorn.tokTypes._export ? t.slice(it.getToken().start) : t; };
+  return { cells: C.splitCells(readFileSync(join(dir, "lint-face.ss.ts"), "utf8"), true).map(unexport).join("\n\n"), shell: readFileSync(join(dir, "lint.ts"), "utf8") };
+}

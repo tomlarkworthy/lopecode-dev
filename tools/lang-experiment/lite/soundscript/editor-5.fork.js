@@ -1487,12 +1487,12 @@ const _125gzhe = function _editor_manager(editedCell,globalThis,codemirror,liter
     try {
       // a language may answer with a Promise (SoundScript's lint worker); its failure is shown as a throw is
       const r = lang.lint(view.state.doc.toString(), editedCell.variables, editedCell) ?? [];
-      // the language's checker is checking again after an edit of it: the last diagnostics stay, marked, until this reply
-      if (typeof r?.then === "function") {
-        // a lint a newer one replaced never settles; the newest one clears the mark
-        const mine = (view.__e5Recheck = (view.__e5Recheck ?? 0) + 1);
-        if (lang.rechecking?.(editedCell.variables, editedCell)) view.dom.setAttribute("data-e5-lint", "rechecking");
-        r.finally(() => { if (view.__e5Recheck === mine) view.dom.removeAttribute("data-e5-lint"); });
+      // the rechecking mark: the diagnostics shown were computed under an older checker epoch than the language's
+      // present one (a checker edit); set when the epoch moves, gone when an answer under the present one comes
+      if (lang.epoch) {
+        view.__e5Mark = () => { if (view.__e5Epoch !== undefined && lang.epoch() > view.__e5Epoch) view.dom.setAttribute("data-e5-lint", "rechecking"); else view.dom.removeAttribute("data-e5-lint"); };
+        if (!view.__e5EpochWatch) { const ref = new WeakRef(view); view.__e5EpochWatch = true; lang.onEpoch?.(() => { const v = ref.deref(); if (!v) return false; v.__e5Mark?.(); }); }
+        Promise.resolve(r).then((d) => { if (typeof d?.epoch === "number") view.__e5Epoch = d.epoch; view.__e5Mark(); }, () => {});
       }
       return typeof r?.then === "function" ? r.then((d) => d ?? [], (e) => [{ from: 0, to: Math.min(1, view.state.doc.length), severity: 'error', message: String(e?.message ?? e) }]) : r;
     } catch (e) {

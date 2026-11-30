@@ -1,10 +1,11 @@
 // incr2: the stored memo of a built notebook, made from its page. build.ts calls pageStore when memo-store.json was
 // made for another checker. It opens the page, checks every named module that holds SoundScript cells (ss_check) and
 // reads each cell's entry off its compiled definition: {stamp: ss_memoStamp.memo(), modules: {name: JSON with Maps and
-// Sets tagged}, counts}.
+// Sets tagged}, counts, exports}. exports (engine-lint-2): the checker's check exports {stamp: ss_memoStamp(), text}, kept
+// on the page first (ss_memoStore.keepExports), so the modules that instantiate the checker are checked against its record.
 import { chromium } from "../../../../node_modules/playwright/index.mjs";
 
-export async function pageStore(html: string): Promise<{ stamp: string; modules: Record<string, string>; counts: string[] }> {
+export async function pageStore(html: string): Promise<{ stamp: string; modules: Record<string, string>; counts: string[]; exports: Record<string, { stamp: string; text: string }> }> {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
@@ -15,20 +16,24 @@ export async function pageStore(html: string): Promise<{ stamp: string; modules:
       await until(() => W.__ojs_runtime?.mains?.get("@tomlarkworthy/soundscript-spec"));
       const rt = W.__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
       const cellsOf = await core.value("ss_moduleCells"), nameOf = await core.value("ss_moduleName"), check = await core.value("ss_check"), stampOf = await core.value("ss_memoStamp");
+      const store = await core.value("ss_memoStore"), CK = "@tomlarkworthy/soundscript-checker";
       const ENTRY = Symbol.for("soundscript.incr.entry");
       const enc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
-      const modules: Record<string, string> = {}, counts: string[] = [];
-      for (const m of new Set([...rt._variables].map((v: any) => v._module))) {
+      const modules: Record<string, string> = {}, counts: string[] = [], exports: Record<string, { stamp: string; text: string }> = {};
+      // the checker first: its exports are the record its instantiators are checked against
+      const all = [...new Set([...rt._variables].map((v: any) => v._module))].sort((a: any, b: any) => (nameOf(b) === CK ? 1 : 0) - (nameOf(a) === CK ? 1 : 0));
+      for (const m of all) {
         const cells = cellsOf(m);
         // a module with no name of its own (ss_instance's test copies) is named anew on each load: nothing to store
         if (!cells.length || nameOf(m).startsWith("~")) continue;
-        check(m);
+        const r = check(m).result;
+        if (nameOf(m) === CK) { store.keepExports(CK, { types: r.exports.types, decls: r.exports.decls }); exports[CK] = store.exportsText(CK); }
         // the text facts are not stored (core.ojs ss_memoSave does the same)
         const got = cells.flatMap((c: any) => { const e = c.definition?.[ENTRY]; return e?.name === c.key ? [[c.key, e.entry.t ? { ...e.entry, t: null } : e.entry]] : []; });
         modules[nameOf(m)] = JSON.stringify(got, enc);
         counts.push(`${nameOf(m).replace("@tomlarkworthy/", "")} ${got.length}/${cells.length}`);
       }
-      return { stamp: stampOf.memo(), modules, counts };
+      return { stamp: stampOf.memo(), modules, counts, exports };
     });
   } finally { await browser.close(); }
 }

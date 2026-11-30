@@ -7,9 +7,11 @@
 // - The memo: the stored entries of a module (memoRaw, ss_memoStore.raw) go in with the module's first request; the
 //   entries each answer made (fresh) come back as a delta and are added to the page's record, so a record stored
 //   again (a new module) holds them and the instance's memo loses nothing.
-// - An edit of the checker or the runtime (editDefs, in the edit's own message; then define) moves to a new epoch:
-//   the record of the new epoch is empty, a request in the instance gets null, and the queued ones go under the new
-//   epoch. The port drops its memo only when the memo stamp changed; this drops it on each such edit.
+// - An edit of the checker or the runtime that moves the memo stamp (drop; editDefs, in the edit's own message; then
+//   define) moves to a new epoch: the record of the new epoch is empty, a request in the instance gets null, and the
+//   queued ones go under the new epoch. Any other such edit keeps all three, as the port keeps its memo.
+// - stats: ms, the check time each answer gives (the instance's lintRun); rtt, from the post to the answer on the
+//   page; pageMs, the page's own time in post and in taking an answer.
 // - The checker changed another way (stamp differs from the one the edits give): check gives false, as the port's.
 export type LintSession = {
   ask: (a: { seq: number; epoch: number; q: string }) => void;
@@ -35,14 +37,16 @@ export type LintClientOpts = {
 };
 const enc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
 const dec = (_k: string, v: any) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
-type Req = { q: any; owner: unknown; resolve: (r: any) => void; seq?: number; at?: number };
+type Req = { q: any; owner: unknown; resolve: (r: any) => void; seq?: number; at?: number; epoch?: number };
 export const lintClient = (o: LintClientOpts) => {
-  const stats = { starts: 0, failed: null as string | null, superseded: 0, queued: 0, replies: 0, defines: 0, lastDefs: 0, lastHits: null as any, ms: [] as number[], stores: 0, storedEntries: 0, freshEntries: 0, nulled: 0, errors: 0 };
+  const stats = { starts: 0, failed: null as string | null, superseded: 0, queued: 0, replies: 0, defines: 0, lastDefs: 0, lastHits: null as any, ms: [] as number[], rtt: [] as number[], pageMs: 0, stores: 0, storedEntries: 0, freshEntries: 0, nulled: 0, errors: 0 };
   const control = { off: false, breakInit: false };
   let S: Promise<LintSession | null> | null = null, live: LintSession | null = null, dead = false, seq = 0, epoch = 0, expected = o.stamp();
-  // coldFrom (the port's rechecking): after a checker edit, until a module's first request posted after it is answered,
-  // the instance checks that module with an empty memo; an editor of it marks its diagnostics meanwhile
-  let busy: Req | null = null, gen = 0, coldFrom = Infinity, warmed = new Set<string>();
+  // an answer carries the epoch it was asked under (r.epoch, as the port's); onEpoch's listeners are told when the
+  // epoch moves (an editor marks diagnostics of an older one; a listener that returns false is forgotten)
+  let busy: Req | null = null, gen = 0, told = 0;
+  const listeners = new Set<() => unknown>();
+  const withEpoch = (r: any, e: number | undefined) => { if (r && typeof r === "object") r.epoch = e; return r; };
   const queue: Req[] = [];
   // the record of the current epoch: per module, its entries (stored, then the deltas)
   let record = new Map<string, Map<string, unknown>>();
@@ -63,24 +67,26 @@ export const lintClient = (o: LintClientOpts) => {
   };
   const answered = (x: { seq: number; a: string; fresh: string } | null) => {
     if (!x || !busy || x.seq !== busy.seq) return;
-    if (x.seq >= coldFrom) warmed.add(busy.q.moduleName ?? "");
     const b = busy;
     busy = null;
     stats.replies++;
-    if (o.now && b.at !== undefined) stats.ms.push(o.now() - b.at);
+    if (o.now && b.at !== undefined) stats.rtt.push(o.now() - b.at);
+    const p0 = o.now?.();
     let A: any;
     try {
       A = JSON.parse(x.a, dec);
+      if (typeof A?.ms === "number") stats.ms.push(A.ms);
       for (const [m, es] of JSON.parse(x.fresh, dec) as [string, [string, unknown][]][]) {
         const mm = record.get(m) ?? record.set(m, new Map()).get(m)!;
         for (const [k, e] of es) { mm.set(k, e); stats.freshEntries++; }
       }
     } catch (e) { A = { error: String(e) }; }
+    if (p0 !== undefined) stats.pageMs += o.now!() - p0;
     if (!A || typeof A !== "object") A = { error: `an answer of ${x.a}` };
     if (A.error) { stats.errors++; b.resolve(false); }
     else {
       stats.lastHits = A.hits ?? null;
-      if (b.owner !== null && queue.some((y) => y.owner === b.owner)) { stats.superseded++; b.resolve(null); } else b.resolve(A.r);
+      if (b.owner !== null && queue.some((y) => y.owner === b.owner)) { stats.superseded++; b.resolve(null); } else b.resolve(withEpoch(A.r, b.epoch));
     }
     next();
   };
@@ -106,6 +112,7 @@ export const lintClient = (o: LintClientOpts) => {
   // a request that cannot be sent (no session, a stored memo or a query that does not serialise) gives false
   const post = (x: Req) => {
     let q: string;
+    const p0 = o.now?.();
     try {
       if (!live) throw new Error("no session");
       const m = x.q.moduleName ?? "";
@@ -124,8 +131,10 @@ export const lintClient = (o: LintClientOpts) => {
     }
     busy = x;
     x.seq = ++seq;
-    if (o.now) x.at = o.now();
+    x.at = p0;
+    x.epoch = epoch;
     live!.ask({ seq: x.seq, epoch, q });
+    if (p0 !== undefined) stats.pageMs += o.now!() - p0;
   };
   const next = () => { if (!busy && queue.length && live) post(queue.shift()!); };
   // a started session takes the request in this step (the port posts it at once too)
@@ -143,13 +152,15 @@ export const lintClient = (o: LintClientOpts) => {
       queue.push(x);
     });
   // the definitions an edit of module adds to its own message to the engines: a new epoch for the checker's lint
-  const editDefs = (module: string) => (module === o.checker || module === o.runtime ? [{ module: o.checker, name: "lintEpoch", inputs: [], definition: `() => ${++epoch}` }] : []);
+  // drop false (the memo stamp did not move: a comment, or a cell checkCells does not reach): no new epoch
+  const editDefs = (module: string, drop = true) => (drop && (module === o.checker || module === o.runtime) ? [{ module: o.checker, name: "lintEpoch", inputs: [], definition: `() => ${++epoch}` }] : []);
   // after an edit of the checker or the runtime was sent (the definitions themselves went with editDefs): the new
   // epoch's empty record; a request in the instance is answered no more (null), the queued ones go under the epoch
   // defs not yet sent to the engine (sent false, as the port's define is called) go now, one message per module, so
   // the definitions of one module are defined there in one step (S8.3); core.ojs defineAll has sent its own (sent
   // true). keep false: not kept for an engine made later, as the port does not keep them
-  const define = (defs: unknown[], keep = true, _drop = true, sent = false) => {
+  // drop false: the record, the epoch and the request in the instance stay, as the port keeps its memo
+  const define = (defs: unknown[], keep = true, drop = true, sent = false) => {
     if (!sent && o.forward) {
       const by = new Map<string, any[]>();
       for (const d of defs as { module: string }[]) (by.get(d.module) ?? by.set(d.module, []).get(d.module)!).push(d);
@@ -157,8 +168,9 @@ export const lintClient = (o: LintClientOpts) => {
     }
     stats.defines++;
     stats.lastDefs = defs.length;
-    if (live) { coldFrom = seq + 1; warmed = new Set(); }
     expected = o.stamp();
+    if (!drop) return;
+    if (epoch !== told) { told = epoch; for (const f of [...listeners]) if (f() === false) listeners.delete(f); }
     record = new Map();
     if (busy) { stats.nulled++; const b = busy; busy = null; b.resolve(null); }
     storeNow();
@@ -173,6 +185,6 @@ export const lintClient = (o: LintClientOpts) => {
     if (!o.watch) throw new Error("this lint client has no engine to watch a cell on");
     return o.watch(module, name, f, type);
   };
-  const rechecking = (module?: string) => coldFrom !== Infinity && (module === undefined ? warmed.size === 0 : !warmed.has(module));
-  return { kind: "engine" as const, check, define, editDefs, warm, idle, watch, rechecking, stats, control, usable: () => !control.off && inStep() && !dead, restart, entriesOf };
+  const onEpoch = (f: () => unknown) => { listeners.add(f); };
+  return { kind: "engine" as const, check, define, editDefs, warm, idle, watch, epoch: () => epoch, onEpoch, stats, control, usable: () => !control.off && inStep() && !dead, restart, entriesOf };
 };

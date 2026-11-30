@@ -19,3 +19,20 @@ test("a whole request of the same texts takes the last check", () => {
   expect(f3).toBeGreaterThan(f2);
   expect(three.types.length).toBe(2);
 });
+test("engine-lint-2: q.exports gives the check's exports, whose Maps cross as the lint client's JSON does", () => {
+  const texts = ["const a = () => 1;", "type P = { x: number };", "const b = (a: number): P => ({ x: a });"];
+  const memoFor = () => ({ find: () => null, keep: () => {} });
+  const q = { before: texts, outside: null, inputsRuntime: false, moduleName: "@test/lint-exports", keys: null };
+  expect(C.lintWhole(memoFor, q).exports).toBe(undefined);
+  const w = C.lintWhole(memoFor, { ...q, exports: true });
+  const enc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
+  const dec = (_k: string, v: any) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
+  const back = JSON.parse(JSON.stringify(w.exports, enc), dec);
+  expect([...back.types.keys()]).toEqual(["a", "b"]);
+  expect(back.types.get("b").t).toEqual(w.exports.types.get("b").t);
+  expect([...back.decls.keys()]).toEqual([...w.exports.decls.keys()]);
+  expect(back.decls.size).toBeGreaterThan(0);
+  // the record a reader makes from them is the one it makes from the check itself
+  const rec = (x: any) => C.moduleRecordOf("@test/lint-exports", x.types, x.decls, new Map(), [], []);
+  expect(rec(back).key).toBe(rec(C.checkCells(texts, true, null).result.exports).key);
+});

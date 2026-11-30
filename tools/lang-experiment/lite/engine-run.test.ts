@@ -575,8 +575,8 @@ for (const kind of ["here", "worker"] as EngineKind[]) describe(`engine ${kind},
 // lintCore of the same built text on a Runtime of this thread, with no memo. Stage 6: the checker's record is made
 // with only /** pure */ cells vouched for and no globalThis builtin; the page cells are the checker's
 // LINT_PAGE_SOURCE; the engines can be the built runtime module's own cells (hereEngine, workerEngine)
-import { recordsOf } from "./engine-records.ts";
-const CK = "@tomlarkworthy/soundscript-checker", CM = "@tomlarkworthy/codemirror-6-v2";
+import { recordsOf, checkerLintFace } from "./engine-records.ts";
+const CK = "@tomlarkworthy/soundscript-checker", CM = "@tomlarkworthy/codemirror-6-v2", LP = "@tomlarkworthy/soundscript-lint-page";
 // delta-4: the built modules are $SS_BUILT (a directory of <name>.js), else those of a notebook built from this tree
 // (build.ts --no-tutorial, about 30 s), made again when a source of the build is newer or parser-entry.ts (which
 // only the build writes, PARSER below) is missing; $SS_BUILT still needs that file from a build of this tree
@@ -594,7 +594,7 @@ const BUILT = process.env.SS_BUILT ?? (() => {
     utimesSync(html, t0, t0); // an edit made during the build is newer than it
   }
   const text = readFileSync(html, "utf8");
-  for (const m of [CK, RTM, CM]) {
+  for (const m of [CK, RTM, CM, CORE, LP]) {
     const c = blockContent(text, m);
     if (c === null) throw new Error(`${html} has no module ${m}`);
     writeFileSync(join(OUT, `${m.split("/")[1]}.js`), c);
@@ -609,7 +609,7 @@ const PARSER = await (async () => {
 })();
 const CONTENTS: [string, any][] = [[`${CK}/acorn-typescript.js.gz`, { status: 200, mime: "application/gzip", bytes: PARSER }]];
 // the types of the checker's lint-face cells, from that section's own check (as the build checks it, lint.ts its shell)
-const FACE = { cells: C.splitCells(readFileSync(join(import.meta.dir, "stdlib/lint-face.ss.ts"), "utf8"), true).map((t: string) => t.replace(/^export /, "")).join("\n\n"), shell: readFileSync(join(import.meta.dir, "stdlib/lint.ts"), "utf8") };
+const FACE = checkerLintFace(C);
 const FACE_CHECK = C.checkSources({ cells: FACE.cells, tsx: true, shell: FACE.shell });
 const CK_REC = recordsOf(C, BUILT, { [CK]: FACE }).recordOf(CK);
 mods.set(CK, { name: CK, src: "", imports: [], outside: [], rec: CK_REC, vars: [], check: { facts: new Map() } } as any);
@@ -896,7 +896,9 @@ for (const kind of ["here", "worker"] as EngineKind[]) describe(`engine ${kind},
     for (const [what, q] of EDITS) rows.push({ what, same: JSON.stringify(part(await c.check(q, {}))) === JSON.stringify(await refOf(q)) });
     for (const [what, q] of [["apply's check and plan (keys)", KEYS], ["the types of the tutorial (whole)", WHOLE], ["a recompile's plan (whole, keys)", WHOLE_KEYS]] as [string, any][]) {
       const got = await c.check(q, {});
-      rows.push({ what, same: jsonOf(got) === jsonOf(await runRef(q)), got: got ? Object.keys(got).sort().join(",") : got });
+      // the client adds the epoch the answer was asked under (r.epoch), which this thread's check does not have
+      const { epoch, ...rest } = got ?? {};
+      rows.push({ what, same: epoch === 0 && jsonOf(got ? rest : got) === jsonOf(await runRef(q)), got: got ? Object.keys(got).sort().join(",") : got });
     }
     console.log(kind, "client rows", JSON.stringify(rows));
     expect(rows.every((r) => r.same)).toBe(true);
@@ -1021,33 +1023,46 @@ describe("the lint client over a test session", () => {
     expect(await b).toBe("B");
     expect(await F.c.check({ moduleName: "@me/a", big: 1n }, null)).toBe(false);
     expect(F.c.idle()).toBe(true);
-    expect(F.c.stats.ms).toEqual([0, 0]);
+    expect(F.c.stats.rtt).toEqual([0, 0]);
   });
-  test("rechecking: true after a checker edit until the first request posted after it is answered (the port's)", async () => {
+  test("engine-lint-2: a checker edit that keeps the memo stamp (drop false) keeps the epoch, the record and the request in the instance; the answer's check time is stats.ms", async () => {
     const F = fake();
     F.go();
     const a = F.c.check({ moduleName: "@me/a" }, null);
     await turns(() => F.asks.length === 1);
-    expect(F.c.rechecking()).toBe(false);
+    expect(F.c.editDefs(CK, false)).toEqual([]);
+    F.c.define([], true, false, true);
+    expect(F.c.epoch()).toBe(0);
+    F.answer({ seq: F.asks[0].seq, a: JSON.stringify({ r: { v: "A" }, ms: 3 }), fresh: JSON.stringify([["@me/a", [["k", 1]]]]) });
+    expect(await a).toEqual({ v: "A", epoch: 0 });
+    expect(F.c.entriesOf("@me/a")).toBe(JSON.stringify([["k", 1]]));
+    expect([F.c.stats.ms, F.c.stats.rtt, F.c.stats.nulled]).toEqual([[3], [0], 0]);
+    // drop true: a new epoch (its definition), an empty record
+    expect(F.c.editDefs(CK, true).map((d: any) => d.definition)).toEqual(["() => 1"]);
     F.c.define([], true, true, true);
-    expect(F.c.rechecking()).toBe(true);
+    expect([F.c.epoch(), F.c.entriesOf("@me/a")]).toEqual([1, "[]"]);
+  });
+  test("the rechecking mark's epochs: an answer carries the epoch it was asked under; a checker edit moves the epoch and tells the listeners once (the port's)", async () => {
+    const F = fake();
+    F.go();
+    const told: number[] = [];
+    F.c.onEpoch(() => { told.push(F.c.epoch()); });
+    F.c.onEpoch(() => false);
+    const a = F.c.check({ moduleName: "@me/a" }, null);
+    await turns(() => F.asks.length === 1);
+    // a request queued before the edit is asked under the new epoch; the one in the instance gives null
+    const q = F.c.check({ moduleName: "@me/b" }, null);
+    F.c.editDefs(CK, true);
+    F.c.define([], true, true, true);
+    expect([F.c.epoch(), told]).toEqual([1, [1]]);
     expect(await a).toBe(null);
-    const b = F.c.check({ moduleName: "@me/a" }, null);
     await turns(() => F.asks.length === 2);
-    // the old request's answer does not end it
-    F.answer({ seq: F.asks[0].seq, a: JSON.stringify({ r: "OLD" }), fresh: "[]" });
-    expect(F.c.rechecking()).toBe(true);
-    F.answer({ seq: F.asks[1].seq, a: JSON.stringify({ r: "NEW" }), fresh: "[]" });
-    expect(await b).toBe("NEW");
-    expect(F.c.rechecking()).toBe(false);
-    // per module: an answer for @me/a does not end the recheck of @me/b
-    expect(F.c.rechecking("@me/a")).toBe(false);
-    expect(F.c.rechecking("@me/b")).toBe(true);
-    const c = F.c.check({ moduleName: "@me/b" }, null);
-    await turns(() => F.asks.length === 3);
-    F.answer({ seq: F.asks[2].seq, a: JSON.stringify({ r: "B" }), fresh: "[]" });
-    expect(await c).toBe("B");
-    expect(F.c.rechecking("@me/b")).toBe(false);
+    F.answer({ seq: F.asks[1].seq, a: JSON.stringify({ r: { v: "B" } }), fresh: "[]" });
+    expect(await q).toEqual({ v: "B", epoch: 1 });
+    // a drop with no new epoch (a module that is not the checker or the runtime) tells no one; the false listener is gone
+    F.c.editDefs("@me/a", true);
+    F.c.define([], true, true, true);
+    expect(told).toEqual([1]);
   });
   test("the start forwards the client's lintEpoch; a restart while the start waits closes that session", async () => {
     const F = fake();
@@ -1268,4 +1283,103 @@ test("stage 9: in the built checker every JavaScript cell of facts.ts starts /**
   expect(complete.length).toBeGreaterThan(0);
   expect(facts.every(([, p]) => p)).toBe(true);
   expect(complete.some(([, p]) => p)).toBe(false);
+});
+
+// engine-lint-2: the lint page cells are a module the build compiles (@tomlarkworthy/soundscript-lint-page); a load
+// only defines them. Its definitions are the page's own compile of LINT_PAGE_SOURCE (ss_language's recompile: each
+// cell under the module's check, its key the hint), against the record of the built text and the one the page makes
+// (pageRecords over the reference Runtime): a settle of the module after load or after a checker edit defines nothing
+const defsIn = (text: string) => {
+  const consts = new Map<string, string>(), defs: { name: string; inputs: string[]; definition: string }[] = [], pids: string[] = [];
+  const walk = (n: any) => {
+    if (!n || typeof n.type !== "string") return;
+    if (n.type === "VariableDeclarator" && n.id.type === "Identifier" && n.init) consts.set(n.id.name, text.slice(n.init.start, n.init.end));
+    if (n.type === "CallExpression" && n.callee.type === "Identifier" && n.callee.name === "$def") { pids.push(n.arguments[0].value); defs.push({ name: n.arguments[1].value, inputs: n.arguments[2].elements.map((e: any) => e.value), definition: "" }); }
+    for (const k in n) { const v = n[k]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") walk(v); }
+  };
+  walk(acorn.parse(text, { ecmaVersion: "latest", sourceType: "module" }));
+  return defs.map((d, i) => ({ ...d, definition: consts.get(pids[i])! }));
+};
+const pageCompile = (rec: any) => {
+  const texts: string[] = C.splitCells(C.LINT_PAGE_SOURCE("workerEngine"), true);
+  const check = C.checkCells(texts, true, [{ name: "workerEngine", imp: C.engineImport("workerEngine") }, { name: CK, mod: rec }]).result;
+  const ctx = { ...C.contextFromCheck(check), inputs: IN, module: LP };
+  return { check, vars: texts.flatMap((t) => C.compileCell(t, true, ctx, C.declaredName(t))).map((v: any) => ({ name: v.name, inputs: v.inputs, definition: v.definition })) };
+};
+test("engine-lint-2: the built lint page is the page's compile of LINT_PAGE_SOURCE, under the record of the built text and the page's", () => {
+  const built = defsIn(builtText(LP));
+  const pageRec = C.pageRecords(pageAdaptor()).recordOf(REF.ck);
+  for (const rec of [CK_REC, pageRec]) {
+    const { check, vars } = pageCompile(rec);
+    expect(check.cells.map((c: any) => c.status)).toEqual(check.cells.map(() => "ok"));
+    expect(vars).toEqual(built);
+  }
+  expect(pageRec.key).not.toBe(CK_REC.key);
+});
+test("engine-lint-2: a state cell compiles to viewof <name> taking state (ss_outside.stateCellsNamed reads it off the variables)", () => {
+  const { check } = pageCompile(CK_REC);
+  const facts = [...check.facts.values()].filter((x: any) => x.returnsRef).map((x: any) => x.name).sort();
+  const off = (defs: { name: string; inputs: string[] }[]) => defs.filter((d) => d.name.startsWith("viewof ") && d.inputs.includes(IN.state)).map((d) => d.name.slice(7)).sort();
+  expect(facts).toEqual(["lintAsks", "lintNow", "lintStoredNow"]);
+  expect(off(defsIn(builtText(LP)))).toEqual(facts);
+  // the other modules the engine tests make, each checked here
+  for (const m of mods.values()) if (m.check?.facts?.size) expect(off(m.vars)).toEqual([...m.check.facts.values()].filter((x: any) => x.returnsRef).map((x: any) => x.name).sort());
+});
+// what a checker edit makes again in the core module: the variables downstream of its import of the checker's
+// soundscript (which every checker cell reaches; its other import, ss_acorn, changes only with the parser), read off
+// the built text. ss_lintEngine and the cells it holds are not among them, as
+// ss_lintPort is not; the browser check: after an edit of checkKey, the same client, instance id and started count
+test("engine-lint-2: no engine cell of the core is downstream of the checker; ss_lintEngine's inputs", () => {
+  const text = builtText(CORE), deps = new Map<string, string[]>(), fromCk: string[] = [];
+  const walk = (n: any) => {
+    if (!n || typeof n.type !== "string") return;
+    if (n.type === "CallExpression" && n.callee.type === "Identifier" && n.callee.name === "$def") deps.set(n.arguments[1].value, n.arguments[2].elements.map((e: any) => e.value));
+    if (n.type === "CallExpression" && n.callee.type === "MemberExpression" && n.callee.property.name === "define" && n.arguments[1]?.type === "ArrayExpression") {
+      const ins = n.arguments[1].elements.map((e: any) => e.value);
+      if (ins[0] === `module ${CK}`) fromCk.push(n.arguments[0].value);
+    }
+    for (const k in n) { const v = n[k]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") walk(v); }
+  };
+  walk(acorn.parse(text, { ecmaVersion: "latest", sourceType: "module" }));
+  const down = new Set<string>(["soundscript"]);
+  for (let grew = true; grew;) { grew = false; for (const [n, ins] of deps) if (!down.has(n) && ins.some((i) => down.has(i))) { down.add(n); grew = true; } }
+  expect(fromCk.sort()).toEqual(["soundscript", "ss_acorn"]);
+  for (const n of ["ss_language", "ss_outside", "ss_lifecycle"]) expect(down.has(n)).toBe(true);
+  for (const n of ["ss_lintEngine", "ss_engineServices", "ss_engineSessions", "ss_lintPort", "ss_memoStore", "ss_memoStamp"]) expect(down.has(n)).toBe(false);
+  expect(deps.get("ss_lintEngine")!.sort()).toEqual(["invalidation", "realize", "runtime", "ss_checkerModule", "ss_engineServices", "ss_memoStamp", "ss_memoStore", "ss_module", "ss_runtimeModule"]);
+  console.log(`engine-lint-2: a checker edit makes again ${down.size - 1} core cells (${[...down].filter((n) => n !== "soundscript").sort().join(", ")}); ss_lintEngine reads ${deps.get("ss_lintEngine")!.join(", ")}`);
+});
+// engine-lint-2b: the stored exports of the checker (ss_memoStore) are given only under the stamp of the definitions
+// they were made for. After a save that rewrites the checker's text, the page's ss_memoStamp() is another: exportsOf
+// gives null (the record then comes from a worker check). The real cell, from the built core, on a headless Runtime
+test("engine-lint-2b: ss_memoStore refuses exports made under another stamp, and saves only those of the stamp now", async () => {
+  let text = builtText(CORE);
+  // the headless Runtime has no fileAttachments: the FileAttachment builtin statement goes (found on the tree)
+  const at: any[] = [];
+  const walk = (n: any) => { if (!n || typeof n.type !== "string") return;
+    if (n.type === "ExpressionStatement" && n.expression.type === "CallExpression" && n.expression.callee.property?.name === "builtin" && n.expression.arguments[0]?.value === "FileAttachment") at.push(n);
+    for (const k in n) { const v = n[k]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") walk(v); } };
+  walk(acorn.parse(text, { ecmaVersion: "latest", sourceType: "module" }));
+  expect(at.length).toBe(1);
+  text = text.slice(0, at[0].start) + text.slice(at[0].end);
+  const path = join(OUT, "core-memo.mjs");
+  writeFileSync(path, text);
+  const ex = { types: new Map([["lintAsk", { status: "ok", t: { k: "str" }, dom: false, gen: false }]]), decls: new Map() };
+  const enc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v);
+  const top = { stamp: "m1", module: CK, entries: "[]", exports: { stamp: "saved", text: JSON.stringify(ex, enc) } };
+  const url = `data:application/gzip;base64,${Buffer.from(Bun.gzipSync(JSON.stringify(top))).toString("base64")}`;
+  let wide = "saved";
+  const stamp = Object.assign(() => wide, { memo: () => "m1" });
+  const m = await importNotebookModule(path, { overrides: { getFileAttachmentsMap: () => new Map([["memo-soundscript-checker.json.gz", url]]), FileAttachment: null, DecompressionStream, Response, ss_memoStamp: stamp, ss_entryStamps: new WeakMap() } });
+  const store = await m.value("ss_memoStore");
+  expect(store.exportsOf(CK)?.types.get("lintAsk").t).toEqual({ k: "str" });
+  // the checker's text rewritten (a save, an edit): refused, and not saved again
+  wide = "rewritten";
+  expect([store.exportsOf(CK), store.exportsText(CK)]).toEqual([null, null]);
+  // a worker check's exports at the new stamp are kept and saved under it; the old stamp gets them no more
+  store.keepExports(CK, ex);
+  expect(store.exportsText(CK)?.stamp).toBe("rewritten");
+  wide = "saved";
+  expect(store.exportsOf(CK)).toBe(null);
+  m.dispose();
 });
