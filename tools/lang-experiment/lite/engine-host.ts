@@ -409,7 +409,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks,
         let sh: (EventTarget & { value: unknown }) | null = null;
         const tell = () => { try { give(sh!.value); } catch (e) { fail(e); } };
         const v = P.moduleOf(d.module).variable({
-          fulfilled: isState ? (x: any) => { if (x !== sh) { sh?.removeEventListener("input", tell); sh = x; sh!.addEventListener("input", tell); } tell(); } : give,
+          fulfilled: isState ? (x: any) => { if (!x) return; if (x !== sh) { sh?.removeEventListener("input", tell); sh = x; sh!.addEventListener("input", tell); } tell(); } : give,
           rejected: fail,
         }).define(`dynamic ${T.key} #${at} ${cell}`, [isState ? `viewof ${d.name}` : d.name], (x: unknown) => x);
         return { delete: () => { sh?.removeEventListener("input", tell); v.delete(); } };

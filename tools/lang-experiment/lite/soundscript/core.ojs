@@ -383,7 +383,8 @@ ss_outside = {
     if (!partial && round.has(from)) return round.get(from);
     const defs = [];
     for (const v of from._scope.values()) if (ss_isSs(v)) defs.push(v._definition);
-    const os = outside(from), key = JSON.stringify(os.map((o) => [o.name, !!o.view, o.imp?.key ?? null]));
+    // an instantiated module is in the key by its record (mod.key): a vouch mark there changes this check (outside-key.test.ts)
+    const os = outside(from), key = JSON.stringify(os.map((o) => [o.name, !!o.view, o.imp?.key ?? null, o.mod?.key ?? null]));
     const hit = checks.get(from);
     if (!after.has(from) && hit && hit.key === key && hit.defs.length === defs.length && hit.defs.every((d, i) => d === defs[i])) { if (!partial) round.set(from, hit.r); return hit.r; }
     const texts = after.get(from) ?? ss_moduleCells(from).map((c) => c.text);
@@ -467,6 +468,15 @@ ss_outside = {
   return outside;
 }
 // %%
+ss_engineSessions = {
+  // the sessions of ss_lintEngine, by module name, and their names, unique for the page. A cell with no inputs, so it
+  // outlives ss_engineServices and ss_lintEngine, which are made again (a module made after load): a session an old
+  // client starts still has its module, and a name is never taken twice
+  const sessions = new Map();
+  let n = 0;
+  return { sessions, sessionName: (what) => `~${what}-${++n}` };
+}
+// %%
 ss_engineServices = {
   // stage 6 (engines): the page's services for the engines of the runtime module (stdlib/engines.ts), defined there
   // as engineServices, which hereEngine and workerEngine take: the texts an engine sends (the Observable Runtime,
@@ -477,7 +487,7 @@ ss_engineServices = {
   const bytes = (id) => { const c = window.lopecode.contentSync(id); return c.status === 200 ? c : null; };
   const text = (c) => new TextDecoder().decode(c.bytes);
   // delta-3: the page cells of a session (ss_lintEngine's pageCells), by module name: no notebook module has the name
-  const sessions = new Map();
+  const { sessions, sessionName } = ss_engineSessions;
   const services = Object.freeze({
     sources: async () => {
       const names = new Set([...(runtime.mains ?? []).keys()]);
@@ -505,7 +515,7 @@ ss_engineServices = {
   const imp = km.import("forwardEdit", ss_runtimeModule);
   const keep = km.variable({ fulfilled: (f) => { fwd = f; for (const [m, d, k] of held.splice(0)) f(m, d, k); } }).define(null, ["forwardEdit"], (f) => f);
   invalidation.then(() => { keep.delete(); imp.delete(); });
-  return { ...services, sessions, forward: (module, defs, keep = true) => { if (fwd) return fwd(module, defs, keep); held.push([module, defs, keep]); return 0; } };
+  return { ...services, sessions, sessionName, forward: (module, defs, keep = true) => { if (fwd) return fwd(module, defs, keep); held.push([module, defs, keep]); return 0; } };
 }
 // %%
 ss_lintEngine = {
@@ -517,13 +527,12 @@ ss_lintEngine = {
   const RUNTIME = new Map(soundscript.RUNTIME_CELLS.map((n) => [soundscript.INPUTS[n], n]));
   // SoundScript page cells checked against outside and compiled into a module of their own, each name of observe
   // observed (f gets its values); the first of instance is awaited, so an instantiate that fails fails here
-  let sessionN = 0;
   const pageCells = async (source, outside, observe, instance, what) => {
     const texts = soundscript.splitCells(source, true);
     const check = soundscript.checkCells(texts, true, [{ name: ENGINE, imp: soundscript.engineImport(ENGINE) }, ...outside]).result;
     const bad = check.cells.filter((c) => c.status !== "ok");
     if (bad.length) throw new Error(`the ${what} cells do not check: ${bad.map((c) => `${c.name} ${c.status}`).join(", ")}`);
-    const name = `~${what}-${++sessionN}`, states = [...check.facts.values()].filter((x) => x.returnsRef).map((x) => x.name);
+    const name = ss_engineServices.sessionName(what), states = [...check.facts.values()].filter((x) => x.returnsRef).map((x) => x.name);
     const ctx = { ...soundscript.contextFromCheck(check), inputs: soundscript.inputsIn(false), module: name };
     const vars = texts.flatMap((t) => soundscript.compileCell(t, true, ctx, null));
     const m = runtime.module(), imps = [];
@@ -535,7 +544,7 @@ ss_lintEngine = {
     const made = vars.map((v, k) => m.variable().define(v.name, v.inputs, fns[k]));
     ss_engineServices.sessions.set(name, { m, states });
     // a state cell's values are read at each commit (its handle's input event, S11.7), not after a page compute
-    const tellOf = (f) => { let h = null; const tell = () => { try { f(h.value); } catch (e) { console.error("engine:", e); } }; return (x) => { if (x !== h) { h?.removeEventListener("input", tell); h = x; h.addEventListener("input", tell); } tell(); }; };
+    const tellOf = (f) => { let h = null; const tell = () => { try { f(h.value); } catch (e) { console.error("engine:", e); } }; return (x) => { if (!x) return; if (x !== h) { h?.removeEventListener("input", tell); h = x; h.addEventListener("input", tell); } tell(); }; };
     for (const [n, f] of observe) made.push(f && states.includes(n) ? m.variable({ fulfilled: tellOf(f) }).define(null, [`viewof ${n}`], (x) => x) : m.variable(f ? { fulfilled: f } : {}).define(null, [n], (x) => x));
     const close = () => { ss_engineServices.sessions.delete(name); for (const v of [...made, ...imps]) v.delete(); };
     try { await m.value(instance); } catch (e) { close(); throw e; }
@@ -563,7 +572,9 @@ const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watch
   };
   const client = soundscript.lintClient({ start, memoRaw: (n) => ss_memoStore.raw(n), stamp: () => ss_memoStamp(), checker: CK, runtime: RTM,
     forward: (m, defs, keep) => ss_engineServices.forward(m, defs, keep), now: () => performance.now(), watch });
-  invalidation.then(() => client.restart());
+  // made again (a checker edit remakes soundscript): this client stops, so a holder of the old ss_language checks on
+  // this thread and does not wait on a session of the old cell
+  invalidation.then(() => { client.restart(); client.control.off = true; });
   return client;
 }
 // %%
