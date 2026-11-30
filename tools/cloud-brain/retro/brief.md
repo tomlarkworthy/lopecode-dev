@@ -24,10 +24,16 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
   record there (`events.json`) older than 2 days; the last reports' `/data/retro-scratch` was the old machine's.
 - Your authority, the mode your prompt names:
   - **`token`**: `tools/cloud-brain/.emitted/cb4-tokens.json` holds the token `retro`, renewed by run.sh at each start.
-    It names the reads of this brief (`issue.sync`, `logs.*`, `metric.query`, `usage.account`, `quota.get`, `fly.status`,
-    `browser.all`, `container.all`, `delegation.list`) and `knowledge.put`, `knowledge.list`, `static.put`, `static.list`.
+    It answered 200 on 2026-11-30 for `issue.sync`, `issue.queue`, `logs.deploys`, `usage.account`, `fly.status`, `lease.get`,
+    `loop.status`, `knowledge.list` and `static.list`. It names, not called that day, `metric.query`, the rest of `logs.*`,
+    `static.get`, `knowledge.put` and `static.put`; `loop.work` did not answer in 8 s (use `loop.status`). Five reads of this
+    brief are refused: `quota.get` and `delegation.list` (403; a request that named them was refused with 400), and
+    `browser.all`, `container.all` and `config.get` (401, the owner's own session only, whatever the token names). So
+    `idle-tokens.py` does not run, and `quota.get`'s spend of the day and the browsers and containers left running are not
+    read: write "not read" beside each in the report, and ask for no broader token. `pull-sync.py`'s `config.get` fails too:
+    `budgetUsd None` means not read. Of the health check only `lease.get` is yours (`--as retro`); `redistil` is the owner's.
     Call with `BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl <path> --as retro`; `RETRO_AS=retro` is set, so
-    `pull-sync.py` and `idle-tokens.py` read with it. It is not the owner: the owner's acts are his, and you list each one
+    `pull-sync.py` reads with it. It is not the owner: the owner's acts are his, and you list each one
     you would make in the report's section for him, with its command. They are `brain.ts apply`, `rollback`, `redistil
     --apply`, a policy install, approving a held deploy (`infra.approveRequest`), `brain.ts token` and `token revoke`,
     `git.token` with `scope=write` (so no push to `cloud-brain-dev`), and a read whose rule is `caller.session`.
@@ -77,10 +83,10 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
      and max ms.
    - **Security** (line 1): `S=<dir> python3 tools/cloud-brain/retro/idle-tokens.py` lists each delegation alive with
      no end, its calls in the 7 days the logs keep, and the files that name it. In the mode `owner`, revoke one that is
-     `idle` and that no file names (`brain.ts token revoke`); list the rest for the owner, and in the mode `token` all of them. Who can call what that is new this week
-     (`delegation.list`); any secret where it should not be (a commit, a log, a page).
+     `idle` and that no file names (`brain.ts token revoke`); list the rest for the owner. In the mode `token` neither this list nor
+     `delegation.list` is read; do the secret check. Who can call what that is new this week (`delegation.list`); any secret where it should not be (a commit, a log, a page).
    - **Cost** (line 5): model runs (`cost` events), Cloudflare (`usage.account`, `quota.get`), Fly machines and their
-     hours (`fly.*`), browsers and containers left running (`browser.all`, `container.all`). Cost against what it
+     hours (`fly.*`), browsers and containers left running (`browser.all`, `container.all`; in the mode `token` these two and `quota.get` are not read). Cost against what it
      bought.
      Split model spend by class, each with its 24 h and 7 d USD, its share of the total and the day before:
      product, the loop's own machinery and tracker, and the owner's four. The owner, 2026-11-22: the loop's work on
@@ -90,7 +96,7 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
    - **People** (line 4): feedback issues and member reports, answered or not; what the owner asked for this week and
      whether it happened; how long he waits, and on what. An ask of his that is only a read with his session
      (`logs.query`, or a method whose rule is `caller.session`; `measure.py` lists them) is yours when your token makes it
-     (`logs.*` in the mode `token`, every one in the mode `owner`): make the read, comment the figures, hand the issue back.
+     (in the mode `token` only a `logs.*` read that answers, every one in the mode `owner`): make the read, comment the figures, hand the issue back.
    - **Documentation** (line 3): docs that a change this week made false; whether the Brain's knowledge search
      answers with current docs (`knowledge-docs.ts`).
    - **The factory** (lines 2, 5, 6): share of `done` a user would see against work on the factory itself; deploys

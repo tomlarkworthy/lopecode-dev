@@ -1,7 +1,7 @@
 # idle-tokens.py   the delegations of cb4 that are alive with no end, with their calls over the 7 days the logs keep and
 # the files of the tree that name them. Run from the repository root: S=<scratch dir> python3 tools/cloud-brain/retro/idle-tokens.py
 # Reads delegation.list and logs.query (10 ids and one day a query; the core adds 3 nodes to the 16 Cloudflare takes, 7 days) with the owner's session, or
-# with the kept token RETRO_AS names (run.sh's token mode: retro); writes $S/idle-tokens.json; changes nothing.
+# with the kept token RETRO_AS names (run.sh's token mode: retro, to which the kernel refuses delegation.list, so it fails there); writes $S/idle-tokens.json; changes nothing.
 # A call is counted by the `delegation` key of the core's line. A call the kernel answers itself (infra.*, token.*) may
 # carry none, so a delegation whose scope names such a method is marked `kernel` and is not known to be idle.
 import json, os, subprocess, time

@@ -15,7 +15,7 @@
 # - owner: cb4.json (or CB4_STATE_FILE), the owner's state, copied into .emitted/cb4.json; an owner session is minted.
 # - token: brain-token, a token of the owner's that the run renews in place at its start (`request-token.ts --upgrade`, the
 #   set it holds, 168 h; under his standing rule the kernel answers `upgraded` at once). It is kept as `retro` in
-#   .emitted/cb4-tokens.json, for `brain.ts curl --as retro`, and RETRO_AS=retro tells pull-sync.py and idle-tokens.py.
+#   .emitted/cb4-tokens.json, for `brain.ts curl --as retro`, and RETRO_AS=retro tells pull-sync.py (idle-tokens.py needs the owner: delegation.list is 403 to it).
 #   An ask that waits for the owner is commented on the run's issue with its url and code, and the run goes on. A token the
 #   kernel does not know (exit 6) stops the run, and the drain gives the issue to the owner.
 # Writes: $RETRO_DATA/retro-logs/<date>.jsonl (the stream), the agent's own commits. Never prints a secret.
