@@ -1126,6 +1126,10 @@ async function memoNarrow() {
     const edit = async (key: string, f: (t: string) => string) => { const v = H.varOf(H.checker, key), t = await H.lang.decompile([v]); await H.lang.apply(f(t), [v]); await H.fresh(); return t; };
     run();
     const s0 = stamps();
+    // a read of an unobserved checker cell (module.value) adds a reader variable while it waits: not a definition
+    const uv = [...rt._variables].find((x: any) => x._module === H.checker && x._name && typeof x._observer === "symbol"), reading = H.checker.value(uv._name);
+    const during = { ...stamps(), cell: uv._name };
+    await reading.catch(() => {});
     const F = await edit("type Flags", (t) => t.replace("{ ", "{ extra?: boolean; "));
     const outside = { ...run(), ...stamps() };
     await edit("type Flags", () => F);
@@ -1143,10 +1147,11 @@ async function memoNarrow() {
     await H.runtimeM.value("protoOf");
     const js = { ...run(["const zz_memo_probe = () => 1;"]), ...stamps(), comment };
     H.runtimeM.redefine("protoOf", ins, orig);
-    return { s0, outside, s1, inside, js };
+    return { s0, during, outside, s1, inside, js };
   }, MEMO_HELPERS);
   await A.page.close();
-  const { s0, outside: o, inside: i, js: j } = r;
+  const { s0, during: d, outside: o, inside: i, js: j } = r;
+  report(d.wide === s0.wide && d.memo === s0.memo, `memo stamp: a value() read of the checker's unobserved ${d.cell} keeps both stamps while it waits (${s0.wide} -> ${d.wide})`);
   report(o.memo === s0.memo && o.wide !== s0.wide && o.ran === 1 && o.found > 0 && o.found >= o.cells - 2 && o.equal, `memo stamp: an edit of type Flags (outside checkCells' inputs) keeps it (${s0.memo} -> ${o.memo}; the wide stamp changed: ${o.wide !== s0.wide}); the next check ran (${o.ran}), found ${o.found} of ${o.cells} entries in ${o.ms} ms and equals a cold check: ${o.equal}`);
   report(i.memo !== r.s1.memo && i.ran === 1 && i.found === 0 && i.equal, `memo stamp, control: an edit of checkKey (inside) changes it (${r.s1.memo} -> ${i.memo}); the next check found ${i.found} of ${i.cells} entries (${i.ms} ms) and equals a cold check: ${i.equal}`);
   report(j.comment.memo === s0.memo && j.comment.wide !== s0.wide, `memo stamp: a comment added to protoOf keeps it (${s0.memo} -> ${j.comment.memo}; the wide stamp changed: ${j.comment.wide !== s0.wide})`);
