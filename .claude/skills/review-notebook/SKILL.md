@@ -475,3 +475,7 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   all taken, 2 already fixed in the draft before the report came. 109k subagent tokens, 11m32s. What the author had not
   seen: the 7 d call count was said to have dropped an 11-21 spike that is the 11-22 bucket and still in the window, and
   the `arxiv` zeros were put down to a holiday on the wrong day.
+- 2026-11-30 `plan/retros/2026-11-30.md`, with cloud-brain-dev `9b7ab00` and `suite.sh`, authored by the spawning session: FIX, 7
+  findings, all confirmed and taken. 133k subagent tokens, 6m53s. What the author had not seen: the 15 h before a hand-back
+  was mostly a wait for the next drain pass (due 06:35, ran 19:34), not for the deployer's hash to move; and the count of
+  self-approvals left out two refused at the day's cap (13, not 11), a figure already posted on the tracker.
