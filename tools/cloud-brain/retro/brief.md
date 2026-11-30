@@ -25,12 +25,14 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
 - Your authority, the mode your prompt names:
   - **`token`**: `tools/cloud-brain/.emitted/cb4-tokens.json` holds the token `retro`, renewed by run.sh at each start.
     It answered 200 on 2026-11-30 for `issue.sync`, `issue.queue`, `logs.deploys`, `usage.account`, `fly.status`, `lease.get`,
-    `loop.status`, `knowledge.list` and `static.list`. It names, not called that day, `metric.query`, the rest of `logs.*`,
-    `static.get`, `knowledge.put` and `static.put`; `loop.work` did not answer in 8 s (use `loop.status`). Five reads of this
-    brief are refused: `quota.get` and `delegation.list` (403; a request that named them was refused with 400), and
-    `browser.all`, `container.all` and `config.get` (401, the owner's own session only, whatever the token names). So
-    `idle-tokens.py` does not run, and `quota.get`'s spend of the day and the browsers and containers left running are not
-    read: write "not read" beside each in the report, and ask for no broader token. `pull-sync.py`'s `config.get` fails too:
+    `loop.status`, `knowledge.list`, `static.list` and `static.get`; `loop.work` did not answer in 8 s (use `loop.status`).
+    Refused: `quota.get` and `delegation.list` (403; a request that named them was refused with 400); `browser.all`,
+    `container.all` and `config.get` (401, the owner's own session only, whatever the token names); `metric.query` (401
+    by its rule: `core.calls` is not a token's); `getSource` (not named); `logs.query` (403 with no `worker=brain-x-NAME`,
+    and with one every filter is 400 and a grouped count answered `aggregates: []`, run 2026-11-30 20:29). So
+    `idle-tokens.py` does not run, and the calls by method and status, the 5xx of the logs, `quota.get`'s spend of the day
+    and the browsers and containers left running are not read: write "not read" beside each in the report, and ask for no
+    broader token. Hidden issues' events come with no `by`; `measure.py` drops them. `pull-sync.py`'s `config.get` fails too:
     `budgetUsd None` means not read. Of the health check only `lease.get` is yours (`--as retro`); `redistil` is the owner's.
     Call with `BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl <path> --as retro`; `RETRO_AS=retro` is set, so
     `pull-sync.py` reads with it. It is not the owner: the owner's acts are his, and you list each one
