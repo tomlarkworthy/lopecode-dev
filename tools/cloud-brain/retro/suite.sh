@@ -4,7 +4,14 @@
 # Run as root in the submodule, 7 tests failed every day from 11-10 to 11-28 (the movers and drain2 refuse root; one
 # found ../tools/cloud-brain/brain.ts); as retro in the root-owned submodule, others fail on EACCES (retro 2026-11-29).
 # Usage: tools/cloud-brain/retro/suite.sh [bun test args]   from lopecode-dev; bun's output on stdout, its exit code.
-C=$(cd "$(dirname "$0")/../../.." && pwd); D=/data/retro/cbd-suite
+# On the loop machine the retro is that user already, in its box (RETRO_DATA=/data/retro): no user to make and nothing to chown.
+C=$(cd "$(dirname "$0")/../../.." && pwd); D="${RETRO_DATA:-/data/retro}/cbd-suite"
+if [ "$(id -u)" != 0 ]; then
+  rm -rf "$D" && git clone -q "$C/cloud-brain-dev" "$D" || exit 2
+  cp -a "$C/cloud-brain-dev/deploy/." "$D/deploy/" && ln -sfn "$C/tools/node_modules" "$D/node_modules" || exit 2
+  echo "suite.sh: cloud-brain-dev $(git -C "$C/cloud-brain-dev" rev-parse --short HEAD) as $(id -un) in $D"
+  cd "$D" && exec env -u BRAIN -u BRAIN_URL TMPDIR=/tmp timeout 900 bun test "${@:-tests/}"
+fi
 # the machine's root filesystem is new at each boot, so /etc/passwd lost the user made the day before (retro 2026-11-30)
 id retro >/dev/null 2>&1 || useradd -M -d /data/retro -u 1002 -U retro || exit 2
 mkdir -p /data/retro && chown retro: /data/retro || exit 2
