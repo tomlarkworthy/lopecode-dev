@@ -749,7 +749,8 @@ const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watch
     forward: (m, defs, keep) => ss_engineServices.forward(m, defs, keep), now: () => performance.now(), watch });
   // made again (rarely now: an edit of one of its inputs): this client stops, so a holder of the old ss_language
   // checks on this thread and does not wait on a session of the old cell
-  invalidation.then(() => { client.restart(); client.control.off = true; });
+  // the whole checks' engine is this cell's own: its Worker ends with the cell (it leaked one per remake)
+  invalidation.then(async () => { client.restart(); client.control.off = true; if (wholeEngine) for (const e of await ss_runtimeModule.value("liveEngines")) if (e.engine === wholeEngine) e.close(); });
   return client;
 }
 // %%

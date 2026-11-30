@@ -1137,15 +1137,17 @@ async function memoNarrow() {
   const r = await A.page.evaluate(async (src) => {
     await (0, eval)(src);
     const H = (window as any).__MH, rt = (window as any).__ojs_runtime;
-    const memoOf = await rt.mains.get("@tomlarkworthy/soundscript").value("ss_memo");
+    const memoOf = await rt.mains.get("@tomlarkworthy/soundscript").value("ss_memo"), entryStamps = await rt.mains.get("@tomlarkworthy/soundscript").value("ss_entryStamps");
     // extra: a cell added to the texts, so the check is not the last one remembered (checksRun_cells' 2 sources)
     const run = (extra: string[] = []) => {
-      let found = 0, cells = 0;
+      // stale: an entry found that was made under another stamp than the one now (none may be used)
+      let found = 0, cells = 0, stale = 0;
+      const now = H.stamp.memo();
       const texts = [...H.cellsOf(H.checker).map((c: any) => c.text), ...extra], outside = H.outsideOf(H.checker), m = memoOf(H.checker, texts);
       const n0 = H.ss.checksRun(), a = performance.now();
-      const res = H.ss.checkCells(texts, true, outside, { find: (k: string) => { const e = m.find(k); if (e) found++; return e; }, keep: (es: Map<string, any>) => { cells = es.size; m.keep(es); } }).result;
+      const res = H.ss.checkCells(texts, true, outside, { find: (k: string) => { const e = m.find(k); if (e) { found++; if (entryStamps.get(e) !== now) stale++; } return e; }, keep: (es: Map<string, any>) => { cells = es.size; m.keep(es); } }).result;
       const ms = Math.round(performance.now() - a), ran = H.ss.checksRun() - n0;
-      return { ms, ran, found, cells, equal: H.same(res, H.ss.checkSources({ cells: texts.join("\n\n"), tsx: true, outside })) };
+      return { ms, ran, found, stale, cells, equal: H.same(res, H.ss.checkSources({ cells: texts.join("\n\n"), tsx: true, outside })) };
     };
     const stamps = () => ({ wide: H.stamp(), memo: H.stamp.memo() });
     const edit = async (key: string, f: (t: string) => string) => { const v = H.varOf(H.checker, key), t = await H.lang.decompile([v]); await H.lang.apply(f(t), [v]); await H.fresh(); return t; };
@@ -1170,7 +1172,7 @@ async function memoNarrow() {
     const comment = stamps();
     H.runtimeM.redefine("protoOf", ins, (0, eval)(`(${String(orig).replace("{", "{ void 0;")})`));
     await H.runtimeM.value("protoOf");
-    const js = { ...run(["const zz_memo_probe = () => 1;"]), ...stamps(), comment };
+    const js = { ...run(["const zz_memo_probe = () => 1;"]), ...stamps(), comment, engine: H.lang.lintPort?.kind === "engine" };
     H.runtimeM.redefine("protoOf", ins, orig);
     return { s0, during, outside, s1, inside, js };
   }, MEMO_HELPERS);
@@ -1180,7 +1182,7 @@ async function memoNarrow() {
   report(o.memo === s0.memo && o.wide !== s0.wide && o.ran === 1 && o.found > 0 && o.found >= o.cells - 2 && o.equal, `memo stamp: an edit of type Flags (outside checkCells' inputs) keeps it (${s0.memo} -> ${o.memo}; the wide stamp changed: ${o.wide !== s0.wide}); the next check ran (${o.ran}), found ${o.found} of ${o.cells} entries in ${o.ms} ms and equals a cold check: ${o.equal}`);
   report(i.memo !== r.s1.memo && i.ran === 1 && i.found === 0 && i.equal, `memo stamp, control: an edit of checkKey (inside) changes it (${r.s1.memo} -> ${i.memo}); the next check found ${i.found} of ${i.cells} entries (${i.ms} ms) and equals a cold check: ${i.equal}`);
   report(j.comment.memo === s0.memo && j.comment.wide !== s0.wide, `memo stamp: a comment added to protoOf keeps it (${s0.memo} -> ${j.comment.memo}; the wide stamp changed: ${j.comment.wide !== s0.wide})`);
-  report(j.memo !== s0.memo && j.ran === 1 && j.found === 0 && j.equal, `memo stamp, control: a statement added to the runtime's JavaScript cell protoOf (outside) changes it (${s0.memo} -> ${j.memo}); the next check found ${j.found} of ${j.cells} entries (${j.ms} ms) and equals a cold check: ${j.equal}`);
+  report(j.memo !== s0.memo && j.ran === 1 && j.stale === 0 && (j.found === 0 || j.engine) && j.equal, `memo stamp, control: a statement added to the runtime's JavaScript cell protoOf (outside) changes it (${s0.memo} -> ${j.memo}); the next check found ${j.found} of ${j.cells} entries, ${j.stale} made under an older stamp (0; on the engine a page check of the checker after the edit may have made the others under this stamp; ${j.ms} ms) and equals a cold check: ${j.equal}`);
 }
 // cross-module types: a plain reader that an apply makes in the tutorial lints the same in the lint worker as on this
 // thread, and the worker's request carries the import records. A module with no name that takes runtime cells holds no

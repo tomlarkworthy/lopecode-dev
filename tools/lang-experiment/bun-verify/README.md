@@ -37,7 +37,8 @@ is one of the 16 for `script-innerhtml-is-text`).
 | `script-innerhtml-is-text` | happy-dom parses `script.innerHTML = s` as HTML. `StateCell<number>` loses `<number>`, and the checker answers `StateCell takes one type argument`. | 16 |
 | `frames` | happy-dom's `requestAnimationFrame` is one `setImmediate` per callback. Callbacks are batched per frame, and a frame waits up to 64 timer turns while a page timer of 4 ms or less is pending. | 1 (`test_breakout_memo`) |
 | `symbol-keys-on-form-proxies` | happy-dom's `<form>`/`<select>` proxy calls `Number(symbol)`, so `Object.hasOwn(form, sym)` throws. | 2 (S11_7, S11_8) |
-| `worker` | The realm has no `Worker`. Bun's Worker runs the pool's blob URL. Message data is made in bun's realm, not the page's. | 1 (`test_compile_pool_matches_main`) |
+| `worker` | The realm has no `Worker`. Bun's Worker runs an engine's blob URL. | the tests that use `workerEngine` or `poolEngine` |
+| `realm-messages` | The data of a message from a `MessageChannel` port or a `Worker` is made in bun's realm, not the page's. The freeze code tells a `Map` by its prototype, so a `Map` member reached an action as a native `Map` that `set` could change. The capability makes the data again with the page's constructors. A browser does not have this fault. | 1 (`test_spec_S12_8_map`) |
 | toggle (`--no-toggle`) | The 19 tests in the core and the tutorial wait on `tests_on = run_tests ? true : invalidation`. The toggle is set as a click sets it. | 19 |
 
 The first two versions of `frames` failed `test_spec_S8_5` (`gave [6,2,26], expected [7,2,26]`):

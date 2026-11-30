@@ -145,6 +145,24 @@ export const scriptInnerHtmlIsText: Capability = {
   },
 };
 
+// a value made in bun's realm, rebuilt with the realm's constructors (C names one)
+const intoRealm = (C: (n: string) => any, v: any, seen: Map<any, any>): any => {
+  const into = (x: any, s: Map<any, any>) => intoRealm(C, x, s);
+  if (v === null || typeof v !== "object") return v;
+  if (seen.has(v)) return seen.get(v);
+  const set = (c: any) => (seen.set(v, c), c);
+  const fields = (c: any) => { for (const k of Object.keys(v)) c[k] = into(v[k], seen); return c; };
+  if (Array.isArray(v)) return fields(set(new (C("Array"))(v.length)));
+  if (v instanceof Map) { const m = set(new (C("Map"))()); for (const [a, b] of v) m.set(into(a, seen), into(b, seen)); return m; }
+  if (v instanceof Set) { const s = set(new (C("Set"))()); for (const a of v) s.add(into(a, seen)); return s; }
+  if (v instanceof Date) return set(new (C("Date"))(v.getTime()));
+  if (v instanceof RegExp) return set(new (C("RegExp"))(v.source, v.flags));
+  if (v instanceof ArrayBuffer) { const b = set(new (C("ArrayBuffer"))(v.byteLength)); new (C("Uint8Array"))(b).set(new Uint8Array(v)); return b; }
+  if (ArrayBuffer.isView(v)) return set(new (C(v.constructor.name))(into(v.buffer, seen), v.byteOffset, v instanceof DataView ? v.byteLength : (v as unknown as { length: number }).length));
+  if (v instanceof Error) { const e = fields(set(new (C(typeof C(v.name) === "function" ? v.name : "Error"))(v.message))); if ("cause" in v) e.cause = into(v.cause, seen); return e; }
+  return fields(set(new (C("Object"))()));
+};
+
 // structuredClone in the notebook's realm (holes8). lope-runtime passes node's own, whose results are node-realm objects;
 // their prototypes are not the realm's, so freeze.ts deepFreeze, which tells kinds by prototype, left them unfrozen.
 // A browser's structuredClone gives objects of the page's realm; this rebuilds node's result with the realm's constructors.
@@ -152,25 +170,35 @@ export const realmClone: Capability = {
   name: "realm-structured-clone",
   install(g) {
     const host = g("structuredClone"), G = g("globalThis"), C = (n: string) => G[n];
-    const into = (v: any, seen: Map<any, any>): any => {
-      if (v === null || typeof v !== "object") return v;
-      if (seen.has(v)) return seen.get(v);
-      const set = (c: any) => (seen.set(v, c), c);
-      const fields = (c: any) => { for (const k of Object.keys(v)) c[k] = into(v[k], seen); return c; };
-      if (Array.isArray(v)) return fields(set(new (C("Array"))(v.length)));
-      if (v instanceof Map) { const m = set(new (C("Map"))()); for (const [a, b] of v) m.set(into(a, seen), into(b, seen)); return m; }
-      if (v instanceof Set) { const s = set(new (C("Set"))()); for (const a of v) s.add(into(a, seen)); return s; }
-      if (v instanceof Date) return set(new (C("Date"))(v.getTime()));
-      if (v instanceof RegExp) return set(new (C("RegExp"))(v.source, v.flags));
-      if (v instanceof ArrayBuffer) { const b = set(new (C("ArrayBuffer"))(v.byteLength)); new (C("Uint8Array"))(b).set(new Uint8Array(v)); return b; }
-      if (ArrayBuffer.isView(v)) return set(new (C(v.constructor.name))(into(v.buffer, seen), v.byteOffset, v instanceof DataView ? v.byteLength : (v as unknown as { length: number }).length));
-      if (v instanceof Error) { const e = fields(set(new (C(typeof G[v.name] === "function" ? v.name : "Error"))(v.message))); if ("cause" in v) e.cause = into(v.cause, seen); return e; }
-      return fields(set(new (C("Object"))()));
-    };
+    const into = (v: any, seen: Map<any, any>): any => intoRealm(C, v, seen);
     G.structuredClone = (v: unknown, o?: StructuredSerializeOptions) => into(host(v, o), new Map());
   },
 };
-export const ALL: Capability[] = [inlineModuleShim, scriptInnerHtmlIsText, frames, symbolKeysOnFormProxies, worker, realmClone];
+// A message's data in the notebook's realm. The realm's MessageChannel is node's (lope-runtime passes it) and its Worker is
+// bun's (the worker capability), so the data a message brings is made in bun's realm, and freeze.ts deepFreeze, which
+// tells kinds by prototype, does not take its Map for a Map. In a browser a message's data is the page's. Each
+// listener set through onmessage gets an event whose data is rebuilt as realmClone rebuilds a clone
+export const realmMessages: Capability = {
+  name: "realm-messages",
+  install(g) {
+    const G = g("globalThis"), C = (n: string) => G[n];
+    const event = (e: any) => ({ data: intoRealm(C, e.data, new Map()), ports: e.ports, target: e.target, currentTarget: e.currentTarget, type: e.type });
+    const port = (p: any) => {
+      let f: any = null, w: any = null;
+      Object.defineProperty(p, "onmessage", { configurable: true, get: () => f, set: (fn: any) => {
+        if (w) p.removeEventListener("message", w);
+        f = fn; w = fn ? (e: any) => fn(event(e)) : null;
+        if (w) { p.addEventListener("message", w); p.start?.(); }
+      } });
+      return p;
+    };
+    const MC = G.MessageChannel;
+    G.MessageChannel = class { port1: any; port2: any; constructor() { const c = new MC(); this.port1 = port(c.port1); this.port2 = port(c.port2); } };
+    const W = g("window").Worker;
+    if (W) g("window").Worker = class extends W { constructor(...a: any[]) { super(...(a as [any])); port(this); } };
+  },
+};
+export const ALL: Capability[] = [inlineModuleShim, scriptInnerHtmlIsText, frames, symbolKeysOnFormProxies, worker, realmClone, realmMessages];
 
 // Tests that need a capability this harness does not supply. A failure of one of these is reported SKIPPED
 // only when `present` (a probe of the page's realm, run after the tests) says the capability is absent.

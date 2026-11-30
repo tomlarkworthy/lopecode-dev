@@ -456,6 +456,59 @@ for (const kind of ["here", "worker"] as EngineKind[]) test(`${kind}: a Map memb
   console.log(kind, "map arrival", JSON.stringify(got));
   expect(got).toEqual({ ss: true, frozen: true, set: "threw", has: false, inner: true, push: "threw", value: [["a", [1]]] });
 });
+// a member's Map and Set, at the top, in a record, in an array, in a Map, and a Map that holds a typed array: the
+// action gets frozen SsMap/SsSet values (the type the rest of the language uses), on every engine. The page path is
+// the one a notebook has: the built runtime module's member and its yields, after the transport's own freeze
+const KINDS = checkModule("@me/kinds", `const topMap = (): Map<string, number> => new Map([["a", 1]]);
+const topSet = (): Set<number> => new Set([1]);
+const inRec = (): { readonly m: Map<string, number>; readonly s: Set<number> } => ({ m: new Map([["a", 1]]), s: new Set([1]) });
+const inArr = (): readonly Map<string, number>[] => [new Map([["a", 1]])];
+const mapInMap = (): Map<string, Map<string, number>> => new Map([["a", new Map([["b", 1]])]]);
+const typedInMap = (): Map<string, Float32Array> => new Map([["a", new Float32Array([1])]]);`);
+const KIND_MEMBERS: [string, string][] = [["topMap", "Map<string, number>"], ["topSet", "Set<number>"], ["inRec", "{ readonly m: Map<string, number>; readonly s: Set<number> }"],
+  ["inArr", "(readonly Map<string, number>[])"], ["mapInMap", "Map<string, Map<string, number>>"], ["typedInMap", "Map<string, Float32Array>"]];
+const POOL_IMP = { name: "poolEngine", imp: C.importOf(RTM, "poolEngine", "ok", ENGINE_T, new Map()) };
+const PAGE_KINDS = { ...both((k) => k), pool: "pool" } as Record<string, string>;
+for (const k of Object.keys(PAGE_KINDS)) PAGE_KINDS[k] = k;
+const kindsPage = (k: string) => checkModule(`@me/kinds-${k}`, `const lint = (${k}Engine) => ${k}Engine.instantiate("@me/kinds");${KIND_MEMBERS.map(([m, T]) => listOf(`got_${m}`, `add_${m}`, T, m)).join("")}`, [], [...ENGINES, POOL_IMP, { name: "@me/kinds", mod: KINDS.rec }]);
+// every Map and Set a value holds is frozen, not native (the runtime's SsMap or SsSet), and its set/add throws; every
+// array and record is frozen
+const sealedOf = (v: any, path = "v"): string[] => {
+  if (v === null || typeof v !== "object") return [];
+  if (ArrayBuffer.isView(v)) return [];
+  const bad: string[] = [];
+  const tries = (f: () => void) => { try { f(); return true; } catch { return false; } };
+  if (!Object.isFrozen(v)) bad.push(`${path} not frozen`);
+  if (v instanceof Map) {
+    if (Object.getPrototypeOf(v) === Map.prototype) bad.push(`${path} is a native Map`);
+    if (tries(() => v.set("__w", 1)) || v.has("__w")) bad.push(`${path}.set wrote`);
+    for (const [a, b] of v) bad.push(...sealedOf(b, `${path}.get(${JSON.stringify(a)})`));
+  } else if (v instanceof Set) {
+    if (Object.getPrototypeOf(v) === Set.prototype) bad.push(`${path} is a native Set`);
+    if (tries(() => v.add("__w")) || v.has("__w")) bad.push(`${path}.add wrote`);
+  } else for (const key of Object.keys(v)) bad.push(...sealedOf(v[key], `${path}.${key}`));
+  return bad;
+};
+for (const kind of ["here", "worker", "pool"]) test(`${kind}: a member's Map and Set, at the top and nested, arrive as frozen SsMap and SsSet`, async () => {
+  const page = kindsPage(kind);
+  const p = await open(kind === "pool" ? "worker" : (kind as EngineKind), page, { texts: { "@me/kinds": moduleText(KINDS) }, ...(kind === "pool" ? { pool: 2, extra: [["@me/kinds", moduleText(KINDS)]] as [string, string][] } : {}) });
+  for (const [m] of KIND_MEMBERS) await p.until(() => (p.last<any[]>(`got_${m}`) ?? []).length >= 1);
+  const got = Object.fromEntries(KIND_MEMBERS.map(([m]) => [m, sealedOf(p.last<any[]>(`got_${m}`)[0])]));
+  expect(got).toEqual(Object.fromEntries(KIND_MEMBERS.map(([m]) => [m, []])));
+  expect([...p.last<any[]>("got_typedInMap")[0].get("a")]).toEqual([1]);
+  expect([...p.last<any[]>("got_mapInMap")[0].get("a")]).toEqual([["b", 1]]);
+}, 60000);
+// a vouched JavaScript cell may take FileAttachment (S12.7). The text of a module with no attachments (the exporter's
+// text of a module made after load) defines no FileAttachment of its own: the instance's Runtime gives one, as the
+// page does, and a name with no attachment throws when it is called
+const FA = checkModule("@me/fa", "const viaKit = (kit: string) => kit;", [], [{ name: "kit", view: false }]);
+const FA_TEXT = moduleText(FA).replace("  return main;", `  main.variable(observer("kit")).define("kit", ["FileAttachment"], (FileAttachment) => /** pure */ { try { FileAttachment("none.txt"); return "called"; } catch (e) { return typeof FileAttachment + ": " + e.message; } });\n  return main;`);
+const PAGE_FA = both((k) => checkModule(`@me/fa-${k}`, `const lint = (${k}Engine) => ${k}Engine.instantiate("@me/fa");${listOf("kits", "addKit", "string", "viaKit")}`, [], [...ENGINES, { name: "@me/fa", mod: FA.rec }]));
+for (const kind of ["here", "worker"] as EngineKind[]) test(`${kind}: a vouched cell takes FileAttachment in a module whose text defines none`, async () => {
+  const p = await open(kind, PAGE_FA[kind], { texts: { "@me/fa": FA_TEXT } });
+  await p.until(() => (p.last<any[]>("kits") ?? []).length >= 1);
+  expect(p.last<any[]>("kits")[0]).toBe("function: no attachment none.txt");
+}, 60000);
 for (const kind of ["here", "worker"] as EngineKind[]) describe(`engine ${kind}, open points`, () => {
   test("9: an edit that deletes a cell and adds an import gives the instance a fresh instance of the new source has", async () => {
     const p = await open(kind, PAGE_ED[kind]);

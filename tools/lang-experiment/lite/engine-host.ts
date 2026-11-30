@@ -153,7 +153,10 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
     addModules(m.modules);
     const inst: any = { id: m.id, module: m.module, inject: new Map(m.inject.map((x: Msg) => [x.cell, x])), logs: [], observers: new Map(), mods: new Map(), runtime: null, disposed: false };
     instances.set(m.id, inst);
-    inst.runtime = new R.Runtime({ Generators: () => Generators });
+    // FileAttachment for every module, as the page has it: a module's text defines its own only when it has attachments
+    // (the exporter's text of a module made after load), and a vouched cell may take it (S12.7). A name with no
+    // attachment throws when it is called
+    inst.runtime = new R.Runtime({ Generators: () => Generators, FileAttachment: () => inst.runtime.fileAttachments(() => undefined) });
     // in a Worker the Runtime would compute at the next animation frame (Chrome gives workers requestAnimationFrame):
     // a fed input waits up to a frame there. A task, not a frame: nothing a Worker computes is drawn
     if (typeof document === "undefined") inst.runtime._computeSoon = function () { return new Promise((r) => setTimeout(r, 0)).then(() => (this._disposed ? undefined : this._computeNow())); };
@@ -252,8 +255,13 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
 // the transports: a Worker, or a MessageChannel on this thread (the same structured clone and a task per message).
 // A member's value is frozen again where SoundScript reads it: a member is an events handle, whose yields go through
 // the runtime's yielded (browser/cells.ts), which makes a frozen SsMap/SsSet of the native Map/Set that structured
-// clone gives. This freeze is the transport's own, for the messages
-const freezeDeep = (v: any): any => { const holds = (x: any): boolean => { if (!x || typeof x !== "object") return false; if (ArrayBuffer.isView(x) || x instanceof ArrayBuffer) return true; if (Object.isFrozen(x)) return false; let h = false; for (const k of Reflect.ownKeys(x)) h = holds(x[k]) || h; if (!h) Object.freeze(x); return h; }; holds(v); return v; };
+// clone gives. This freeze is the transport's own, for the messages. It leaves unfrozen a typed array, an ArrayBuffer, a
+// Map, a Set and each array or record that holds one: deepFreeze replaces those by copies, and it cannot replace one
+// in a frozen holder (it throws). Kinds are told by their tag, not their prototype: a message's data may come from
+// another realm
+const tagOf = (x: object): string => Object.prototype.toString.call(x);
+const KEEP_TAGS = new Set(["[object Map]", "[object Set]", "[object ArrayBuffer]"]);
+const freezeDeep = (v: any): any => { const holds = (x: any): boolean => { if (!x || typeof x !== "object") return false; if (ArrayBuffer.isView(x) || KEEP_TAGS.has(tagOf(x))) return true; if (Object.isFrozen(x)) return false; let h = false; for (const k of Reflect.ownKeys(x)) h = holds(x[k]) || h; if (!h) Object.freeze(x); return h; }; holds(v); return v; };
 let hooks = 0;
 export const transportKey = () => `__ssEngine${++hooks}`;
 let instanceKeys = 0;
