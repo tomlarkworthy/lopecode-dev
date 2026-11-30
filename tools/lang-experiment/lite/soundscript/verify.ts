@@ -1187,6 +1187,79 @@ async function memoNarrow() {
 // cross-module types: a plain reader that an apply makes in the tutorial lints the same in the lint worker as on this
 // thread, and the worker's request carries the import records. A module with no name that takes runtime cells holds no
 // import cell (runtime-sdk isImportCell), so module-map has nothing it cannot place.
+// engine-sync: edits of the checker made outside apply (a cell added, changed, an unread one added and deleted), then
+// an apply edit of another checker cell: the worker or engine lints and checks as this thread does after each, and stays
+// in use. A deleted cell that a cell still reads cannot be shown here: its reader then takes the global of that name, and
+// a vouched checker cell that takes a global is [engine-move], so the lint page leaves the engine (spec S12.6)
+async function outsideSync() {
+  const A = await open(file);
+  const r = await A.page.evaluate(async (src) => {
+    await (0, eval)(src);
+    const H = (window as any).__MH, rt = (window as any).__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
+    const fr = () => new Promise((res) => requestAnimationFrame(res));
+    const until = async (f: () => boolean, n = 3000) => { for (let i = 0; i < n && !f(); i++) await fr(); return f(); };
+    const pick = (x: any) => JSON.stringify(x && { problems: x.problems, effect: x.effect, key: x.key, ok: x.ok });
+    const varOf = (n: string) => [...rt._variables].find((v: any) => v._module === H.checker && v._name === n);
+    const wv = H.varOf(rt.mains.get("@tomlarkworthy/soundscript-tutorial"), "width");
+    // the deletions sent to the engines (every module's difference goes there, on both builds)
+    const es = await core.value("ss_engineServices"), f0 = es.forward;
+    let deletes = 0;
+    es.forward = (m: string, defs: any[], keep: any) => { deletes += defs.filter((d: any) => d.delete && d.name === "zz_sync_unread").length; return f0(m, defs, keep); };
+    let where: any = null;
+    (window as any).__ssLintDone = (x: any) => { where = x.where; };
+    let k = 0;
+    // a lint and an apply's check, in the worker and on this thread, of a text no memo holds
+    const both = async () => {
+      await H.fresh();
+      const LW = H.lang.lintPort, ready = await until(() => LW.usable() && LW.idle());
+      const text = `const width = () => zz_sync_${k++};`;
+      where = null;
+      // an answer that never comes is a fail of the row, not a hang: 600 frames
+      const within = (p: any) => Promise.race([Promise.resolve(p), (async () => { for (let i = 0; i < 600; i++) await fr(); return "no answer"; })()]);
+      const dw = JSON.stringify(await within(H.lang.lint(text, [wv]))), at = where, w = await within(H.lang.checkAsync(text, [wv]));
+      LW.control.off = true;
+      const dm = JSON.stringify(await H.lang.lint(text, [wv]));
+      LW.control.off = false;
+      const m = H.lang.check(text, [wv]);
+      return { ready, at, lint: dw === dm, check: pick(w) === pick(m), tag: (/TAG:(\w+)/.exec(dm) ?? [])[1] ?? null, deletes };
+    };
+    const P = varOf("lintProblems"), orig = P._definition, ins = P._inputs.map((i: any) => i._name);
+    const vouched = (body: string) => (0, eval)(`(function () {\n  /** pure */\n  return ${body};\n})`);
+    // lintProblems marks every message with the value of the checker cell encodeURI (vouched, as lintProblems is: an
+    // unvouched input would make the checker one no engine runs)
+    const mark = `const mark = (x) => typeof x === "string" ? x.replace("free name", "TAG:" + (typeof tag === "string" ? tag : typeof tag) + " free name") : Array.isArray(x) ? x.map(mark) : x && typeof x === "object" && Object.getPrototypeOf(x) === Object.prototype ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, mark(y)])) : x;`;
+    const wrapped = `(function (...a) { const tag = a.pop(); ${mark} const f = (${String(orig)}).apply(this, a); return typeof f === "function" ? (...b) => mark(f(...b)) : f; })`;
+    const rows: any = { before: await both() };
+    try {
+      H.checker.define("encodeURI", [], vouched(`"ADDED"`));
+      H.checker.redefine("lintProblems", [...ins, "encodeURI"], (0, eval)(wrapped));
+      rows.added = await both();
+      H.checker.redefine("encodeURI", [], vouched("42"));
+      rows.changed = await both();
+      H.checker.define("zz_sync_unread", [], vouched("1"));
+      await both();
+      varOf("zz_sync_unread").delete();
+      rows.deleted = await both();
+      await H.fresh();
+      const K = H.varOf(H.checker, "checkKey"), ks = await H.lang.decompile([K]);
+      await H.lang.apply(ks.replace('(tsx ? "x" : "s")', '(tsx ? "x2" : "s")'), [K]);
+      rows.applied = await both();
+      await H.fresh();
+      await H.lang.apply(ks, [H.varOf(H.checker, "checkKey")]);
+    } finally {
+      H.checker.redefine("lintProblems", ins, orig);
+      varOf("encodeURI")?.delete();
+      varOf("zz_sync_unread")?.delete();
+      es.forward = f0;
+    }
+    rows.restored = await both();
+    return rows;
+  }, MEMO_HELPERS);
+  await A.page.close();
+  const want: Record<string, string | null> = { before: null, added: "ADDED", changed: "number", deleted: "number", applied: "number", restored: null };
+  for (const [step, x] of Object.entries(r) as [string, any][])
+    report(x.ready && x.at !== "main" && x.lint && x.check && x.tag === want[step] && (step !== "deleted" || x.deletes === 1), `engine-sync, ${step}: edits of the checker outside apply (lintProblems marks with the cell encodeURI, added then changed; zz_sync_unread added and deleted, ${x.deletes} deletion sent (1)), then an apply edit of checkKey: lint in ${x.at} (not main; usable ${x.ready}) equals this thread's ${x.lint}, the apply's check equals ${x.check}, mark ${x.tag} (${want[step]})`);
+}
 async function crossLint() {
   const A = await open(file);
   const r = await A.page.evaluate(async (src) => {
@@ -3119,6 +3192,7 @@ enter("stored memo");
 await memoSaved();
 await memoNarrow();
 await crossLint();
+await outsideSync();
 if (QUICK) throw new QuickDone();
 enter("reopened export");
 

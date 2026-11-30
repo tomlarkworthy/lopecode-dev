@@ -31,6 +31,8 @@ export type LintClientOpts = {
   // sends definitions to the engine (the runtime module's forwardEdit): at start, the client's own lintEpoch, so an
   // instance that took an older epoch from the engine's edit log (an earlier client's) has this client's
   forward?: (module: string, defs: { module: string; name: string; inputs: string[]; definition: string }[], keep?: boolean) => unknown;
+  // engine-sync: sends the page's difference from what the engines hold (core.ojs ss_sent), when the stamp moved
+  resync?: () => void;
   // a clock for stats.ms (the page's performance.now)
   now?: () => number;
   // stage 8: the port's watch on the engine: f gets each value of a cell of module, observed in an instance of
@@ -228,5 +230,5 @@ export const lintClient = (o: LintClientOpts) => {
     return o.watch(module, name, f, type);
   };
   const onEpoch = (f: () => unknown) => { listeners.add(f); };
-  return { kind: "engine" as const, check, define, editDefs, warm, idle, watch, epoch: () => epoch, onEpoch, stats, control, usable: () => !control.off && inStep() && !dead, restart, entriesOf };
+  return { kind: "engine" as const, check, define, editDefs, warm, idle, watch, epoch: () => epoch, onEpoch, stats, control, usable: () => { if (!control.off && !inStep() && !dead) o.resync?.(); return !control.off && inStep() && !dead; }, restart, entriesOf };
 };

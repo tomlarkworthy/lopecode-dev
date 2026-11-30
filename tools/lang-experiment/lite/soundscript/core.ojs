@@ -636,6 +636,74 @@ ss_engineServices = {
   return { ...services, sessions, sessionName, latest, forward: (module, defs, keep = true) => { if (fwd) return fwd(module, defs, keep); held.push([module, defs, keep]); return 0; } };
 }
 // %%
+ss_sent = {
+  // engine-sync: what the lint worker and the engines hold of each page module: the definition each named variable
+  // had when it was last sent (the saved text at load, then each send). take() gives the page's difference from it
+  // (changed, added, deleted variables) and records it as sent. ss_language's defineAll sends take() with each edit,
+  // and a lint client takes the stamp only after such a send, so an edit made by any route (outside apply too)
+  // reaches them before they are used again. onCodeChange only makes that send at once (sync). Not sent: imports,
+  // module variables, an instance's dynamic variables, and the runtime's engineServices, which the page defines for
+  // itself (ss_engineServices)
+  const CK = "@tomlarkworthy/soundscript-checker", RTM = "@tomlarkworthy/soundscript-runtime";
+  const identity = ss_module._scope.get("soundscript")?._definition;
+  // the lint page's module on this page is not the engines' copy: they define theirs from LINT_PAGE_SOURCE
+  const LP = "@tomlarkworthy/soundscript-lint-page";
+  const own = (v, n) => n !== LP && typeof v._name === "string" && !v._name.startsWith("module ") && !v._name.startsWith("dynamic ") && !v._name.startsWith("@") && !(n === RTM && v._name === "engineServices");
+  // an import is sent as the import defineAll sends (its module's name and the remote name); an import from a module
+  // with no name, or a builtin, is not sent
+  let by = new Map();
+  const importOf = (v) => (v._definition === identity && v._inputs.length === 1 ? { from: by.get(v._inputs[0]._module) ?? null, remote: v._inputs[0]._name } : null);
+  const inputsOf = (v) => { const i = importOf(v); return i ? `import ${i.from} ${i.remote}` : v._inputs.map((x) => x._name).join(","); };
+  const named = () => {
+    const by = new Map();
+    for (const [n, m] of runtime.mains ?? []) by.set(m, n);
+    for (const v of runtime._variables) if (typeof v._name === "string" && v._name.startsWith("module ") && v._value && typeof v._value === "object" && !by.has(v._value)) by.set(v._value, v._name.slice(7));
+    return by;
+  };
+  // base: name -> variable name -> {def, inputs, text}; a module first seen is taken as sent as it is then
+  const base = new Map(), stats = { takes: 0, sent: 0, ms: 0, lastMs: 0 };
+  const take = () => {
+    const t0 = performance.now(), now = new Map();
+    by = named();
+    for (const v of runtime._variables) { const n = by.get(v._module); if (n !== undefined && own(v, n)) (now.get(n) ?? now.set(n, new Map()).get(n)).set(v._name, v); }
+    const out = new Map();
+    for (const [n, vs] of now) {
+      const b = base.get(n);
+      const rec = (v) => ({ def: v._definition, inputs: inputsOf(v), text: null });
+      if (!b) { base.set(n, new Map([...vs].map(([k, v]) => [k, rec(v)]))); continue; }
+      const defs = [];
+      for (const [k, v] of vs) {
+        const was = b.get(k), inputs = inputsOf(v);
+        if (was && was.def === v._definition && was.inputs === inputs) continue;
+        const imp = importOf(v);
+        if (imp) { b.set(k, { def: v._definition, inputs, text: "" }); if (imp.from !== null) defs.push({ module: n, import: { local: k, from: imp.from, remote: imp.remote } }); continue; }
+        const text = String(v._definition);
+        if (was && was.inputs === inputs && (was.text ??= String(was.def)) === text) { b.set(k, { def: v._definition, inputs, text }); continue; }
+        b.set(k, { def: v._definition, inputs, text });
+        defs.push({ module: n, name: k, inputs: v._inputs.map((i) => i._name), definition: text });
+      }
+      for (const k of [...b.keys()]) if (!vs.has(k)) { b.delete(k); defs.push({ module: n, name: k, delete: true }); }
+      if (defs.length) out.set(n, defs);
+    }
+    stats.takes++; stats.lastMs = performance.now() - t0; stats.ms += stats.lastMs;
+    return out;
+  };
+  // the lint client in use (ss_language sets it): resync(defs) sends the checker's and runtime's part with a new epoch
+  const lint = { client: null };
+  const send = (d, client = lint.client) => {
+    const part = [...(d.get(CK) ?? []), ...(d.get(RTM) ?? [])].filter((x) => !x.import);
+    if (part.length && client?.editDefs) { const e = client.editDefs(CK, true); if (e.length) ss_engineServices.forward(CK, e); }
+    for (const [n, defs] of d) { stats.sent += defs.length; ss_engineServices.forward(n, defs); }
+    if (part.length) client?.define(part, true, true, true);
+  };
+  take();
+  let queued = false;
+  const sync = () => { queued = false; const d = take(); if (d.size) send(d); };
+  const off = onCodeChange(() => { if (!queued) { queued = true; queueMicrotask(sync); } });
+  invalidation.then(off);
+  return { take, send, sync, lint, stats, CK, RTM };
+}
+// %%
 ss_lintEngine = {
   // stage 7: every lint request on an engine instance of the checker (the checker's lintClient, the interface of
   // ss_lintPort), chosen by ss_language's switch LINT_ON_ENGINE. Not run by a bun test (no page Runtime there);
@@ -746,7 +814,7 @@ const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watch
     return { ask, store, onAnswer: (h) => { f = h; }, onInstance: (h) => { g = h; }, close };
   };
   const client = lintClient({ start, startWhole, memoRaw: (n) => ss_memoStore.raw(n), stamp: () => ss_memoStamp(), checker: CK, runtime: RTM,
-    forward: (m, defs, keep) => ss_engineServices.forward(m, defs, keep), now: () => performance.now(), watch });
+    forward: (m, defs, keep) => ss_engineServices.forward(m, defs, keep), resync: () => { if (ss_sent.lint.client === client) ss_sent.sync(); }, now: () => performance.now(), watch });
   // made again (rarely now: an edit of one of its inputs): this client stops, so a holder of the old ss_language
   // checks on this thread and does not wait on a session of the old cell
   // the whole checks' engine is this cell's own: its Worker ends with the cell (it leaked one per remake)
@@ -889,7 +957,7 @@ ss_lintPort = {
   const watch = (module, name, f) => { watchers.set(name, f); start()?.worker.postMessage({ t: "watch", module, name }); };
   // no request computing or waiting (a worker not started has none)
   const idle = () => !W || (!W.busy && !W.queue.length);
-  return { check, define, warm, watch, idle, epoch: () => epoch, onEpoch: (f) => { listeners.add(f); }, stats, control, usable: () => !control.off && inStep() && !(W && W.failed), restart: () => { if (W) fail(W, "restarted"); W = null; } };
+  return { check, define, warm, watch, idle, epoch: () => epoch, onEpoch: (f) => { listeners.add(f); }, stats, control, usable: () => { if (!control.off && !inStep() && ss_sent.lint.client?.define === define) ss_sent.sync(); return !control.off && inStep() && !(W && W.failed); }, restart: () => { if (W) fail(W, "restarted"); W = null; } };
 }
 // %%
 ss_lintPortMain = function lintPortMain() {
@@ -904,7 +972,8 @@ ss_lintPortMain = function lintPortMain() {
   let runtime = null, mods = null, memos = null, last = 0, early = null, ready = false, posted = 0;
   const defineAll = (defs, drop = true) => {
     // every definition is made before any is defined, then all are defined in one step: the Runtime computes after
-    const made = defs.map((d) => ({ ...d, fn: (0, eval)(`(${d.definition})`) }));
+    const made = defs.filter((d) => !d.delete).map((d) => ({ ...d, fn: (0, eval)(`(${d.definition})`) }));
+    for (const d of defs) if (d.delete) mods.get(d.module)?._scope.get(d.name)?.delete();
     for (const d of made) { if (!mods.has(d.module)) mods.set(d.module, runtime.module()); const m = mods.get(d.module); try { m.redefine(d.name, d.inputs, d.fn); } catch { m.variable().define(d.name, d.inputs, d.fn); } }
     if (drop) for (const mm of memos.values()) mm.clear();
     // a request already answered is not checked again with the new definitions (with the memo dropped, a cold check
@@ -1218,6 +1287,7 @@ ss_language = {
   // port (ss_lintPort). false until the browser checks of the engine path are done; only the chosen one starts
   const LINT_ON_ENGINE = false;
   const lintPort = LINT_ON_ENGINE ? ss_lintEngine : ss_lintPort;
+  ss_sent.lint.client = lintPort;
   if (typeof globalThis.requestIdleCallback === "function") globalThis.requestIdleCallback(() => lintPort.warm());
   const checkAsync = (source, variables = [], cell) => {
     const P = prep(source, variables, cell);
@@ -1344,8 +1414,13 @@ ss_language = {
     // new epoch, so a request it answered already is not run again with them and the old epoch's memo (lintAnswer
     // gives null for an older epoch). Sent after them, the instance ran its last request once more in between, a
     // check nobody reads that mixes the two (the port nulls its answered request for this, lintPortMain defineAll)
-    const lintEdit = module === ss_checkerModule || module === ss_runtimeModule;
-    const memo = lintEdit ? ss_memoStamp.memo() : null, drop = memo === null || memo !== memoAt;
+    // engine-sync: every other difference of the page from what the engines and the lint worker hold goes in the
+    // same messages (ss_sent); the edit's own definitions are this call's
+    const extra = ss_sent.take(), mine = new Set([[module, batches], ...others.map((o) => [o.module, o.batches])].flatMap(([m, bs]) => [...bs.flatMap((b) => b.defs.map((d) => `${ss_moduleName(m)}\u0000${d.name}`)), ...gone.get(m).map((n) => `${ss_moduleName(m)}\u0000${n}`)]));
+    for (const [n, ds] of extra) { const keep = ds.filter((d) => !mine.has(`${n}\u0000${d.name ?? d.import.local}`)); if (keep.length) extra.set(n, keep); else extra.delete(n); }
+    const lintExtra = [...(extra.get(ss_sent.CK) ?? []), ...(extra.get(ss_sent.RTM) ?? [])].filter((x) => !x.import);
+    const lintEdit = module === ss_checkerModule || module === ss_runtimeModule || lintExtra.length > 0;
+    const memo = lintEdit ? ss_memoStamp.memo() : null, drop = memo === null || memo !== memoAt || lintExtra.length > 0;
     if (lintEdit) {
       const epochDefs = lintPort.editDefs?.("@tomlarkworthy/soundscript-checker", drop) ?? [];
       if (epochDefs.length) ss_engineServices.forward("@tomlarkworthy/soundscript-checker", epochDefs);
@@ -1354,17 +1429,20 @@ ss_language = {
       const name = ss_moduleName(m), defs = bs.flatMap((b) => b.defs);
       const imps = [...new Set(defs.flatMap((d) => d.inputs))].filter((i) => RUNTIME.has(i)).map((i) => ({ module: name, import: { local: i, from: "@tomlarkworthy/soundscript-runtime", remote: RUNTIME.get(i) } }));
       ss_engineServices.forward(name, [...imps, ...defs.map((d) => ({ module: name, name: d.name, inputs: d.inputs, definition: d.definition })),
-        ...gone.get(m).map((n) => ({ module: name, name: n, delete: true }))]);
+        ...gone.get(m).map((n) => ({ module: name, name: n, delete: true })), ...(extra.get(name) ?? [])]);
+      extra.delete(name);
     }
+    for (const [n, ds] of extra) ss_engineServices.forward(n, ds);
     // the new epoch (above) once, for the edit the lint client is then told of (define, below), in a message of the
     // checker module (an engine holds the checker's lintEpoch only if it holds the checker). drop: the memo stamp
     // moved (not a comment-only edit, nor one of a cell checkCells does not reach); only then a new epoch, and the
     // lint worker's or instance's memo goes
     if (lintEdit) {
       // an edit of the checker or the runtime goes to the lint worker's copy too, all its definitions in one message
-      const name = module === ss_checkerModule ? "@tomlarkworthy/soundscript-checker" : "@tomlarkworthy/soundscript-runtime";
+      const name = module === ss_checkerModule ? "@tomlarkworthy/soundscript-checker" : module === ss_runtimeModule ? "@tomlarkworthy/soundscript-runtime" : null;
       // sent: the engines have these definitions already (above); the port sends its own
-      lintPort.define(batches.flatMap((b) => b.defs.map((d) => ({ module: name, name: d.name, inputs: d.inputs, definition: d.definition }))), true, drop, true);
+      const own = name === null ? [] : [...batches.flatMap((b) => b.defs.map((d) => ({ module: name, name: d.name, inputs: d.inputs, definition: d.definition }))), ...gone.get(module).map((n) => ({ module: name, name: n, delete: true }))];
+      lintPort.define([...own, ...lintExtra], true, drop, true);
       memoAt = memo;
     }
     return out;

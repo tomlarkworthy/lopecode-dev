@@ -1555,8 +1555,8 @@ test("engine-lint-2: no engine cell of the core is downstream of the checker; ss
   for (let grew = true; grew;) { grew = false; for (const [n, ins] of deps) if (!down.has(n) && ins.some((i) => down.has(i))) { down.add(n); grew = true; } }
   expect(fromCk.sort()).toEqual(["soundscript", "ss_acorn"]);
   for (const n of ["ss_language", "ss_outside", "ss_lifecycle"]) expect(down.has(n)).toBe(true);
-  for (const n of ["ss_lintEngine", "ss_engineServices", "ss_engineSessions", "ss_lintPort", "ss_memoStore", "ss_memoStamp"]) expect(down.has(n)).toBe(false);
-  expect(deps.get("ss_lintEngine")!.sort()).toEqual(["invalidation", "realize", "runtime", "ss_checkerModule", "ss_engineServices", "ss_memoStamp", "ss_memoStore", "ss_module", "ss_runtimeModule"]);
+  for (const n of ["ss_lintEngine", "ss_engineServices", "ss_engineSessions", "ss_lintPort", "ss_memoStore", "ss_memoStamp", "ss_sent"]) expect(down.has(n)).toBe(false);
+  expect(deps.get("ss_lintEngine")!.sort()).toEqual(["invalidation", "realize", "runtime", "ss_checkerModule", "ss_engineServices", "ss_memoStamp", "ss_memoStore", "ss_module", "ss_runtimeModule", "ss_sent"]);
   console.log(`engine-lint-2: a checker edit makes again ${down.size - 1} core cells (${[...down].filter((n) => n !== "soundscript").sort().join(", ")}); ss_lintEngine reads ${deps.get("ss_lintEngine")!.join(", ")}`);
 });
 // engine-lint-2b: the stored exports of the checker (ss_memoStore) are given only under the stamp of the definitions
