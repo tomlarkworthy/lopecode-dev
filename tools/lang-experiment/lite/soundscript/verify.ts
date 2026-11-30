@@ -1288,13 +1288,24 @@ async function unmovable() {
     const P0 = H.lang.lintPort, spans = () => P0.stats.startSpans?.length ?? 0;
     let n0 = 0;
     try {
+      // window: what the engines are sent from here on, and their replies until the verdict
+      const es = await core.value("ss_engineServices"), f0 = es.forward;
+      out.sentUnvouched = 0;
+      es.forward = (m: string, defs: any[], keep: any) => { out.sentUnvouched += defs.filter((d: any) => d.name === "zz_unvouched" || d.name === "lintProblems").length; return f0(m, defs, keep); };
+      out.restoreForward = () => { es.forward = f0; };
+      const st0 = { r: P0.stats.replies, e: P0.stats.errors };
       ck.define("zz_unvouched", [], () => 1);
       ck.redefine("lintProblems", [...ins, "zz_unvouched"], (0, eval)(`(function (...a) { a.pop(); return (${String(orig)}).apply(this, a); })`));
       // the page rejects the lint page's listener once it has checked the lint page again
       let n = 0;
       // the port build has no engine lint session: nothing rejects the listener
-      for (; engine && n < 3000 && !rejected(); n++) await fr();
+      // a lint every 10 frames while the page decides: each on this thread
+      out.during = [];
+      let at = -1;
+      for (; engine && n < 3000 && (at < 0 || n < 100); n++) { if (at < 0 && rejected()) at = n; if (n % 10 === 0) out.during.push((await lint()).at); await fr(); }
+      if (at >= 0) n = at;
       out.rejected = rejected();
+      out.engineReplies = P0.stats.replies - st0.r + (P0.stats.errors - st0.e);
       out.frames = n;
       out.waiting = (await core.value("ss_outside")).waiting.size;
       out.lint = await lint();
@@ -1304,6 +1315,7 @@ async function unmovable() {
       out.lint2 = await lint();
       out.faults = H.lang.lintPort.stats.faults ?? null;
     } finally {
+      out.restoreForward?.();
       n0 = spans();
       ck.redefine("lintProblems", ins, orig);
       varOf("zz_unvouched")?.delete();
@@ -1321,8 +1333,53 @@ async function unmovable() {
     return out;
   }, MEMO_HELPERS);
   await A.page.close();
+  // window: between the outside edit and the verdict no engine is sent the edit or asked; each lint is on this thread
+  if (r.engine) report(r.sentUnvouched === 0 && r.engineReplies === 0 && r.during.length > 0 && r.during.every((w: string) => w === "main"), `window: an outside edit that makes the checker unmovable: definitions of it sent to an engine ${r.sentUnvouched}, engine replies and errors in the first 100 frames ${r.engineReplies}, ${r.during.length} lints meanwhile, where ${[...new Set(r.during)].join("/")} (all main)`);
   const ok = r.before.done && r.lint.done && r.lint2.done && r.apply && r.after.done && r.after.at !== "main" && r.unrejected && r.usable && r.started && (!r.engine || (r.rejected && r.lint.at === "main" && r.lint2.at === "main"));
   report(ok, `hang: a checker no engine may run (lintProblems, vouched, takes an unvouched cell): the lint page's listener rejected ${r.rejected} (after ${r.frames} frames; ${r.waiting} modules waiting for a record); lint ${r.lint.done ? "done" : "no answer"} in ${r.lint.at}, apply ${r.apply ? "done" : "no answer"}, lint again in ${r.lint2.at} (${r.engine ? "main on the engine build" : "any on the port"}; ${r.faults} faults); restored: listener not rejected ${r.unrejected}, a session started ${r.started}, lint in ${r.after.at} (not main), usable ${r.usable}`);
+}
+// window, apply: an apply of a checker cell that reads an unvouched cell (compiled rejected, so lintAnswer reaches the
+// runtime's release: [engine-move]). The engines never get its definition: the lint page is checked under the
+// apply's record (with its own definitions and the imports it adds) in the apply's step, and rejected there
+async function applyWindow() {
+  if (process.env.SS_VERIFY_LINT_ENGINE !== "1") return;
+  const A = await open(file);
+  const r = await A.page.evaluate(async (src) => {
+    await (0, eval)(src);
+    const H = (window as any).__MH, rt = (window as any).__ojs_runtime;
+    const fr = () => new Promise((res) => requestAnimationFrame(res));
+    const until = async (f: () => boolean, n = 3000) => { for (let i = 0; i < n && !f(); i++) await fr(); return f(); };
+    const core = rt.mains.get("@tomlarkworthy/soundscript"), ck = await core.value("ss_checkerModule"), es = await core.value("ss_engineServices");
+    const rejected = () => [...rt._variables].some((v: any) => v._name === "showLint" && v._inputs.some((i: any) => i._name === "ss_rejected"));
+    const num = () => [...rt._variables].find((v: any) => v._module === ck && v._name === "NUM");
+    const out0: any = {};
+    await H.fresh();
+    await until(() => H.lang.lintPort.usable() && H.lang.lintPort.idle());
+    const sent: string[] = [], f0 = es.forward;
+    let landed = false;
+    es.forward = (m: string, defs: any[], keep: any) => { for (const d of defs) { if (d.name === "NUM") sent.push(m); if (d.name === "zz_apply_unvouched") landed = true; } return f0(m, defs, keep); };
+    // an unread unvouched cell: its verdict is ok, so the engines get it; the apply comes after
+    ck.define("zz_apply_unvouched", [], () => 1);
+    out0.landed = await until(() => landed && H.lang.lintPort.usable() && H.lang.lintPort.idle());
+    // the checker edit made ss_language again
+    await H.fresh();
+    const N0 = num(), origDef = N0._definition, origIns = N0._inputs.map((i: any) => i._name);
+    const out: any = out0;
+    try {
+      out.err = await H.lang.apply(`const NUM = (): Ty => { const z = zz_apply_unvouched; return { k: "num" }; };`, [num()]).then(() => null, (e: any) => String(e?.message ?? e).slice(0, 200));
+      out.rejectedAtStep = rejected();
+      out.sentBad = sent.length;
+    } finally {
+      es.forward = f0;
+      // restored outside apply: the page's own SoundScript reads the checker, so it is in error while NUM is rejected
+      num().define("NUM", origIns, origDef);
+      [...rt._variables].find((v: any) => v._module === ck && v._name === "zz_apply_unvouched")?.delete();
+    }
+    out.unrejected = await until(() => !rejected());
+    return out;
+  }, MEMO_HELPERS);
+  await A.page.close();
+  report(!r.err && r.rejectedAtStep && r.sentBad === 0 && r.unrejected, `window, apply (error ${r.err}): an apply makes the checker's NUM read an unvouched cell: the lint page's listener rejected in the apply's step ${r.rejectedAtStep}; definitions of NUM sent to an engine ${r.sentBad}; restored: listener not rejected ${r.unrejected}`);
 }
 async function crossLint() {
   const A = await open(file);
@@ -3110,7 +3167,7 @@ if (process.argv.includes("--focus-repro")) {
   await browser.close();
   process.exit(0);
 }
-if (process.argv.includes("--hang-only")) { await unmovable(); await browser.close(); process.exit(fails ? 1 : 0); }
+if (process.argv.includes("--hang-only")) { await unmovable(); await applyWindow(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--broken-repro")) {
   // brokenState's check on a reopened export, n times, without open()'s wait for the spec tests: the check must
   // wait for what it reads. Needs .scratch/export-broken.html from a run that reached brokenState.
@@ -3259,6 +3316,7 @@ await memoNarrow();
 await crossLint();
 await outsideSync();
 await unmovable();
+await applyWindow();
 if (QUICK) throw new QuickDone();
 enter("reopened export");
 

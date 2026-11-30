@@ -3942,6 +3942,102 @@ test_spec_S12_cleanup = {
   return `the ${spec_s12_made.size} modules the S12 tests made have no variable left, and none is named`;
 }
 // %%
+spec_s12_order = async (X, U, module, probe = []) => {
+  // the invariant: an engine gets a definition of module only once each cell of U that observes an instance of it is
+  // compiled as its check now says (rejected when the check rejects it). Each forward of module that an engine takes
+  // (its instance holds the module) records the verdict of U's ln and the kind of ln's compiled definition then, and
+  // reads the instance after that definition: probe's cells, and its observer count (stats). stop() gives the records
+  // whose verdict is rejected while ln is still compiled to run. Each live engine's forward is wrapped once, and calls
+  // every watcher of the tests that run at the same time (a wrapper restored by one test would drop another's)
+  const live = await X.rtm.value("liveEngines"), log = [], W = Symbol.for("spec_s12_order");
+  for (const e of live) {
+    if (e[W]) continue;
+    const f = e.forward, watchers = (e[W] = new Set());
+    e.forward = (m, defs, keep) => { const after = [...watchers].map((w) => w(m, defs)); const held = f(m, defs, keep); for (const a of after) a?.(held); return held; };
+  }
+  const watch = (e) => (m, defs) => {
+    if (m !== module) return null;
+    const at = { engine: e.kind, defs: defs.map((d) => d.name ?? (d.import ? `import ${d.import.local}` : "?")).join(","), verdict: X.verdict(U, "ln"), compiled: X.ss.compiledKind(String(U._scope.get("ln")?._definition))?.callee ?? null };
+    return (held) => {
+      if (!held) return;
+      log.push(at);
+      // a probe and a stats read are answered after every message sent before them (engine-host ask)
+      const inst = U._scope.get("inst")?._value;
+      if (probe.length && inst && typeof inst === "object") {
+        const gone = e.whenDisposed(inst).then(() => "disposed");
+        at.ran = Promise.race([e.probe(inst, probe, module), gone]);
+        at.observers = Promise.race([e.statsOf(inst).then((s) => s?.observers ?? null), gone]);
+      }
+    };
+  };
+  const mine = [...live].map((e) => [e[W], watch(e)]);
+  for (const [s, w] of mine) s?.add(w);
+  return { log, stop: () => { for (const [s, w] of mine) s?.delete(w); return log.filter((r) => r.verdict.startsWith("rejected") && r.compiled !== "rejected"); } };
+}
+// %%
+spec_s12_window = async (engine, outside, movable = false) => {
+  // ~spec-s12-w: out reads the vouched JavaScript cell raw; the unvouched cell bad is read by no cell. An edit makes
+  // out unable to move: through apply, out reads bad (outside false); outside apply, raw loses its mark (outside true).
+  // The listener ln is then [engine-move]; no engine may get the new out before ln is compiled as rejected, and add
+  // must not get its value (100 times bad, or 10 times the unvouched raw). movable: the control, an edit that keeps
+  // out movable (out is 20 times raw; raw is 3, vouched), whose value add gets
+  const X = await spec_engines(), B = `~spec-s12-w-${engine}-${outside ? "outside" : "apply"}${movable ? "-movable" : ""}`;
+  const how = `${engine}, ${outside ? "outside apply" : "through apply"}${movable ? ", movable" : ""}`;
+  try {
+    const T = await X.named(B, ["const out = (raw: number): number => raw * 10;"], (m) => {
+      m.define("raw", [], () => /** pure */ 1);
+      m.define("bad", [], () => 2);
+    });
+    const U = await X.use(`${B}-user`, spec_s12_listen(B, "out", "number", engine, false));
+    if (X.verdict(U, "ln") !== "ok") throw new Error(`ln before the edit: ${X.verdict(U, "ln")}`);
+    X.watch(U, "ln");
+    if (!(await X.frames(async () => (await X.value(U, "seen")).length === 1))) throw new Error(`no first value: ${JSON.stringify(await X.value(U, "seen"))}`);
+    const order = await spec_s12_order(X, U, B, ["out"]), want = movable ? (outside ? 30 : 20) : null;
+    const readers0 = JSON.stringify(X.lang.countsOf(T).readers);
+    let early;
+    try {
+      if (outside) T._scope.get("raw").define("raw", [], movable ? () => /** pure */ 3 : () => 3);
+      else await X.edit(T, "out", movable ? "const out = (raw: number): number => raw * 20;" : "const out = (bad: number): number => bad * 100;");
+      const settled = movable ? async () => (await X.value(U, "seen")).includes(want) : async () => X.ss.compiledKind(String(U._scope.get("ln")?._definition))?.callee === "rejected";
+      if (!(await X.frames(settled))) throw new Error(`${how}: ${movable ? `add did not get ${want}: ${JSON.stringify(await X.value(U, "seen"))}` : `ln was not rejected: ${X.verdict(U, "ln")}`}`);
+    } finally { early = order.stop(); }
+    // every value the instance sent before these answers has reached the page
+    const ran = await Promise.all(order.log.map((r) => r.ran ?? null)), observers = await Promise.all(order.log.map((r) => r.observers ?? null));
+    const seen = await X.value(U, "seen"), banned = seen.filter((v) => v === 200 || v === 30 && !movable);
+    const facts = `add got ${JSON.stringify(seen)}; the instance computed ${JSON.stringify(ran)} with ${JSON.stringify(observers)} observers; readers of ${B}: ${readers0} -> ${JSON.stringify(X.lang.countsOf(T).readers)}`;
+    if (!order.log.length) throw new Error(`${how}: no engine got the edit; ${facts}`);
+    if (early.length || banned.length) throw new Error(`${how}: ${facts}; ${early.length} of ${order.log.length} forwards [${[...new Set(early.map((r) => r.defs))].join(" | ")}] reached [${[...new Set(early.map((r) => r.engine))]}] while ln was ${early[0]?.verdict} and still compiled ${early[0]?.compiled}`);
+    return `${how}: ${order.log.length} forwards, each while ln was ${[...new Set(order.log.map((r) => `${r.verdict} and compiled ${r.compiled}`))].join(", ")}; ${facts}`;
+  } finally { X.dispose(); }
+}
+// %%
+test_spec_S12_window_apply_here = {
+  // after test_spec_S12_cleanup, which counts the S12 modules left on the page
+  await test_spec_S12_cleanup;
+  return spec_s12_window("hereEngine", false);
+}
+// %%
+test_spec_S12_window_outside_here = {
+  await test_spec_S12_cleanup;
+  return spec_s12_window("hereEngine", true);
+}
+// %%
+test_spec_S12_window_apply_worker = {
+  await test_spec_S12_cleanup;
+  return spec_s12_window("workerEngine", false);
+}
+// %%
+test_spec_S12_window_outside_worker = {
+  await test_spec_S12_cleanup;
+  return spec_s12_window("workerEngine", true);
+}
+// %%
+test_spec_S12_window_movable = {
+  // the control: an edit that keeps out movable reaches the instance, and add gets its value
+  await test_spec_S12_cleanup;
+  return [await spec_s12_window("workerEngine", false, true), await spec_s12_window("workerEngine", true, true)].join("\n");
+}
+// %%
 md`## Not specified
 
 This section lists behaviour that the code has today and that this page does not promise. Each item is not decided or not finished. Do not rely on any of them.`
@@ -3985,6 +4081,8 @@ md`- An injected cell that replaces a state cell of the module. Today it replace
 md`- A generator cell as a member of an instance. Today it is \`[engine-generator]\` (S12.5).`
 // %%
 md`- An instance whose listener is in a pane that the user closed. The cells of a closed pane stay observed, so the instance and its Workers continue.`
+// %%
+md`- The order of an edit and the check of the cells that instantiate its module. S12.13 sends the edit to each instance in one step and checks the instantiating cells again, but it does not put one before the other. Today an edit that makes a module \`[engine-move]\` can reach an instance before the instantiating cell is rejected, and the instance then computes with it. Found 2026-11-30.`
 // %%
 md`- A dependency cycle that goes through a cell in another language. The checker gets only the names of those cells, not their inputs, so it cannot see such a cycle.`
 // %%

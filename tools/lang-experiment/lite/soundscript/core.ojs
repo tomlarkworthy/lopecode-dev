@@ -396,7 +396,8 @@ ss_outside = {
   // checker on this thread, with every other caller's (ss_engineSessions.onPage: by reason, since load; a browser check
   // asserts 0, or only "no worker" when the worker cannot be used)
   const viaWorker = (m) => m === ss_checkerModule;
-  const afterExports = new Map(), waiting = new Set(), stats = ss_engineSessions.onPage, NO_EXPORTS = Symbol("no exports");
+  // afterDefs: during an apply, the definitions it will make (their inputs are the record's edges; window, A.1)
+  const afterDefs = new Map(), afterExports = new Map(), waiting = new Set(), stats = ss_engineSessions.onPage, NO_EXPORTS = Symbol("no exports");
   const exportsFor = (m) => (after.has(m) ? afterExports.get(m) ?? null : ss_memoStore.exportsOf(ss_moduleName(m)));
   const checkOf = (from) => {
     if (viaWorker(from)) ss_engineSessions.countOnPage("ss_outside");
@@ -459,19 +460,29 @@ ss_outside = {
   };
   // stage 6 (engines): the record of each module the module's cells instantiate (soundscript.pageRecords), made from
   // the module's variables and its latest check; extra: texts not stored yet (a draft) that may name another module
+  // an apply's definitions in place of the stored variables of the same names (the edges the edit makes)
+  const withAfter = (m, vs) => {
+    const over = afterDefs.get(m);
+    if (!over) return vs;
+    const by = new Map(over.map((d) => [d.name, { name: d.name, inputs: d.inputs, definition: d.definition, ss: true, from: null }]));
+    // and the imports of runtime cells the edit will add (defineAll's importInputs): a rejected cell reads release
+    const rt = new Map(soundscript.RUNTIME_CELLS.map((n) => [soundscript.INPUTS[n], n])), have = new Set([...vs.map((v) => v.name), ...by.keys()]);
+    for (const d of over) for (const i of d.inputs) if (!have.has(i) && rt.has(i)) { have.add(i); by.set(i, { name: i, inputs: [], definition: "", ss: false, from: { module: ss_runtimeModule, cell: rt.get(i) } }); }
+    return [...vs.map((v) => by.get(v.name) ?? v), ...[...by.values()].filter((d) => !vs.some((v) => v.name === d.name))];
+  };
   const records = soundscript.pageRecords({
     nameOf: ss_moduleName,
     // a variable made by a reference to a name the module does not define (the Runtime's implicit type 2) is not a cell
-    varsOf: (m) => [...m._scope.values()].filter((v) => v._type === 1).map((v) => {
+    varsOf: (m) => withAfter(m, [...m._scope.values()].filter((v) => v._type === 1).map((v) => {
       // an import: resolved (the Runtime's identity of one variable of another module), or one that has not run yet
       // (inputs "module <name>" and @variable, the cell named in its definition)
       const imp = v._definition === identity() && v._inputs.length === 1 ? v._inputs[0] : null;
       const stub = !imp && v._inputs.length === 2 && v._inputs[1]._name === "@variable" && String(v._inputs[0]._name).startsWith("module ") ? { module: moduleNamed(v._inputs[0]._name.slice(7)), cell: soundscript.importedCellOf(String(v._definition)) } : null;
       return { name: v._name, inputs: stub ? [] : v._inputs.map((i) => i._name), definition: String(v._definition), ss: ss_isSs(v), from: imp && imp._module !== m ? { module: imp._module, cell: imp._name } : stub?.module && stub.cell ? stub : null };
-    }),
+    })),
     // after: during an apply the record is made again for the texts it stores (their types; the inputs, shell and
     // edges are still the stored variables', until the lifecycle's settle after the edit)
-    stampOf: (m) => [after.get(m) ?? null, viaWorker(m) ? exportsFor(m) : null, ...[...m._scope.values()].filter((v) => !String(v._name).startsWith("dynamic ")).map((v) => v._definition)],
+    stampOf: (m) => [after.get(m) ?? null, afterDefs.get(m) ?? null, viaWorker(m) ? exportsFor(m) : null, ...[...m._scope.values()].filter((v) => !String(v._name).startsWith("dynamic ")).map((v) => v._definition)],
     typesOf: (m) => {
       if (viaWorker(m)) { const x = exportsFor(m); if (!x) throw NO_EXPORTS; return x; }
       const r = [...m._scope.values()].some(ss_isSs) ? checkOf(m) : null;
@@ -551,6 +562,7 @@ ss_outside = {
   // engine-lint-2 (see exportsFor)
   outside.viaWorker = viaWorker;
   outside.afterExports = afterExports;
+  outside.afterDefs = afterDefs;
   outside.waiting = waiting;
   outside.stats = stats;
   outside.lacksRecord = (module) => outside(module).some((o) => o.unknown);
@@ -666,14 +678,21 @@ ss_sent = {
     return by;
   };
   // base: name -> variable name -> {def, inputs, text}; a module first seen is taken as sent as it is then
-  const base = new Map(), stats = { takes: 0, sent: 0, ms: 0, lastMs: 0 };
-  const take = () => {
+  const base = new Map(), modOf = new Map(), stats = { takes: 0, sent: 0, ms: 0, lastMs: 0 };
+  const CORE = new Set([CK, RTM]), NONE = new Set();
+  // hold: module names whose difference is given but not recorded as sent (verdict: not yet forwarded)
+  const take = (hold = NONE) => {
+    const isHeld = typeof hold === "function" ? hold : (n) => hold.has(n);
     const t0 = performance.now(), now = new Map();
     by = named();
-    for (const v of runtime._variables) { const n = by.get(v._module); if (n !== undefined && own(v, n)) (now.get(n) ?? now.set(n, new Map()).get(n)).set(v._name, v); }
+    for (const v of runtime._variables) { const n = by.get(v._module); if (n !== undefined && own(v, n)) { modOf.set(n, v._module); (now.get(n) ?? now.set(n, new Map()).get(n)).set(v._name, v); } }
     const out = new Map();
+    out.held = new Set();
     for (const [n, vs] of now) {
-      const b = base.get(n);
+      const b0 = base.get(n);
+      // held: decided at the first difference, then written to a copy of the base
+      let b = b0, decided = false;
+      const put = () => { if (!decided) { decided = true; if (isHeld(n)) { out.held.add(n); b = new Map(b0); } } return b; };
       const rec = (v) => ({ def: v._definition, inputs: inputsOf(v), text: null });
       if (!b) { base.set(n, new Map([...vs].map(([k, v]) => [k, rec(v)]))); continue; }
       const defs = [];
@@ -681,13 +700,13 @@ ss_sent = {
         const was = b.get(k), inputs = inputsOf(v);
         if (was && was.def === v._definition && was.inputs === inputs) continue;
         const imp = importOf(v);
-        if (imp) { b.set(k, { def: v._definition, inputs, text: "" }); if (imp.from !== null) defs.push({ module: n, import: { local: k, from: imp.from, remote: imp.remote } }); continue; }
+        if (imp) { put().set(k, { def: v._definition, inputs, text: "" }); if (imp.from !== null) defs.push({ module: n, import: { local: k, from: imp.from, remote: imp.remote } }); continue; }
         const text = String(v._definition);
-        if (was && was.inputs === inputs && (was.text ??= String(was.def)) === text) { b.set(k, { def: v._definition, inputs, text }); continue; }
-        b.set(k, { def: v._definition, inputs, text });
+        if (was && was.inputs === inputs && (was.text ??= String(was.def)) === text) { put().set(k, { def: v._definition, inputs, text }); continue; }
+        put().set(k, { def: v._definition, inputs, text });
         defs.push({ module: n, name: k, inputs: v._inputs.map((i) => i._name), definition: text });
       }
-      for (const k of [...b.keys()]) if (!vs.has(k)) { b.delete(k); defs.push({ module: n, name: k, delete: true }); }
+      for (const k of [...b.keys()]) if (!vs.has(k)) { put().delete(k); defs.push({ module: n, name: k, delete: true }); }
       if (defs.length) out.set(n, defs);
     }
     stats.takes++; stats.lastMs = performance.now() - t0; stats.ms += stats.lastMs;
@@ -703,15 +722,70 @@ ss_sent = {
   };
   take();
   let queued = false, lpChanged = false;
-  // hang: the lint page checked again may repair the client's failed start (retry)
-  const sync = () => { queued = false; const d = take(); if (d.size) send(d); if (lpChanged) { lpChanged = false; lint.client?.retry?.(); } };
+  // window (engine build): an edit of the checker or the runtime made outside an apply goes to no engine before the
+  // page has the verdict on the lint page's cells under the record with it (lint.verdict, ss_language). Until then
+  // it is held (not recorded as sent) and the client is not in step, so lints and applies take this thread. One
+  // verdict at a time; a newer change runs it again. Not ok ([engine-move]): nothing is forwarded (1a's fault path)
+  // the verdict is of a memo stamp; a change made while it ran (the stamp moved) is checked again, not forwarded
+  // general (S12 window): an edit of a module that a cell on the page instantiates (ss_outside.instantiatorsOf) goes to
+  // no engine before those cells are checked under the record that holds it (gate.verdict: ss_language settles them,
+  // so a cell the edit makes [engine-move] is compiled rejected first). gate.holds(name): it has such cells
+  const gate = { holds: null, verdict: null }, vers = new Map(), checking = new Set();
+  // the edit is sent in the step that defines the last of its instantiators checked (defineAll asks releases), not
+  // after it: an instance whose listener that step rejects may be disposed before a later step (workerEngine)
+  const releasing = new Map();
+  const releases = (n, module) => { const r = releasing.get(n); return !!r && r.v === (vers.get(n) ?? 0) && r.left.size === 1 && r.left.has(module); };
+  const holdOf = () => { const core = lint.client?.kind === "engine"; return (n, m = modOf.get(n)) => (CORE.has(n) ? core : !!m && !!gate.holds?.(m)); };
+  // send what is not held; what is held stays not recorded as sent
+  const sendFree = (d) => { const rest = new Map([...d].filter(([n]) => !d.held.has(n))); if (rest.size) send(rest); };
+  const verifyModule = (n) => {
+    if (checking.has(n)) return;
+    checking.add(n);
+    const v0 = vers.get(n) ?? 0;
+    (async () => {
+      const t0 = performance.now(), rel = { left: new Set(), v: v0 };
+      releasing.set(n, rel);
+      try { const m = modOf.get(n); if (m) await gate.verdict?.(m, rel.left); } catch (e) { console.error(e); } finally { releasing.delete(n); }
+      stats.verdicts = (stats.verdicts ?? 0) + 1; stats.verdictMs = (stats.verdictMs ?? 0) + performance.now() - t0;
+      checking.delete(n);
+      // a change made while its instantiators were checked is checked again
+      if ((vers.get(n) ?? 0) !== v0) { queueMicrotask(sync); return; }
+      const h = holdOf();
+      sendFree(take((x) => x !== n && h(x)));
+    })();
+  };
+  let verifying = null;
+  const verify = () => {
+    if (verifying) return;
+    verifying = (async () => {
+      let v = null;
+      try { v = await lint.verdict?.(); } catch (e) { console.error(e); }
+      verifying = null;
+      if (!v) return;
+      if (v.stamp !== lint.stamp?.()) { queueMicrotask(sync); return; }
+      if (v.ok) { const h = holdOf(); sendFree(take((x) => !CORE.has(x) && h(x))); }
+    })();
+  };
+  const sync = () => {
+    queued = false;
+    const d = take(holdOf());
+    sendFree(d);
+    if (d.held.has(CK) || d.held.has(RTM)) verify();
+    for (const n of d.held) if (!CORE.has(n)) verifyModule(n);
+    // nothing of the checker or the runtime differs from what the engines hold: the client takes the stamp
+    if (!d.size && lint.client?.kind === "engine") lint.client?.align?.();
+    // hang: the lint page checked again may repair the client's failed start (retry)
+    if (lpChanged) { lpChanged = false; lint.client?.retry?.(); }
+  };
   const off = onCodeChange(({ variable, previous }) => {
     const m = (variable ?? previous)?._module;
     if (m && !lpChanged && by?.get(m) === LP) lpChanged = true;
+    const n = m && by?.get(m);
+    if (n) vers.set(n, (vers.get(n) ?? 0) + 1);
     if (!queued) { queued = true; queueMicrotask(sync); }
   });
   invalidation.then(off);
-  return { take, send, sync, lint, stats, CK, RTM };
+  return { take, send, sync, lint, stats, CK, RTM, CORE, gate, holdOf, releases };
 }
 // %%
 ss_lintEngine = {
@@ -1319,13 +1393,43 @@ ss_language = {
   const LINT_ON_ENGINE = false;
   const lintPort = LINT_ON_ENGINE ? ss_lintEngine : ss_lintPort;
   ss_sent.lint.client = lintPort;
+  // window: the verdict ss_sent waits for before an outside edit of the checker or the runtime goes to an engine: the
+  // checker's record made on this thread (no engine may run the new code yet), then the lint page checked under it;
+  // ok when none of its cells is rejected. Kept per memo stamp, so a held edit is not checked twice
+  let verdictAt = null;
+  const verdictStats = [];
+  // the verdict itself: no cell of the lint page is compiled as rejected (a rejected cell reads ss_rejected)
+  const lintPageOk = () => { const lp = ss_outside.moduleNamed("@tomlarkworthy/soundscript-lint-page"); return !lp || ![...lp._scope.values()].some((v) => v._inputs.some((i) => i._name === soundscript.INPUTS.rejected)); };
+  ss_sent.lint.verdict = async () => {
+    const stamp = ss_memoStamp();
+    if (verdictAt?.stamp === stamp) return verdictAt;
+    const t0 = performance.now(), r = ss_check(ss_checkerModule, undefined, "verdict").result;
+    exportsLanded(ss_checkerModule, { types: r.exports.types, decls: r.exports.decls });
+    const lp = ss_outside.moduleNamed("@tomlarkworthy/soundscript-lint-page"), t1 = performance.now();
+    if (lp) { ss_engineSessions.deferred.delete(lp); ss_outside.waiting.delete(lp); await settle(lp); }
+    const ok = lintPageOk();
+    verdictStats.push({ checkMs: t1 - t0, ms: performance.now() - t0, ok });
+    verdictAt = { stamp, ok };
+    return verdictAt;
+  };
+  ss_sent.lint.stamp = () => ss_memoStamp();
+  ss_sent.lint.notOk = (stamp) => { verdictAt = { stamp, ok: false }; };
+  // the general gate: the cells on the page that instantiate a module (as the lifecycle's instantiate recheck)
+  const instantiatorsHere = (m) => [...ss_outside.instantiatorsOf(m)].filter((c) => !ss_outside.viaWorker(m) || ss_outside.instantiatesOnPage(c, m) || selfFed(c));
+  ss_sent.gate.holds = (m) => instantiatorsHere(m).length > 0;
+  ss_sent.gate.verdict = async (m, left) => {
+    const cs = instantiatorsHere(m);
+    for (const c of cs) left.add(c);
+    await Promise.all(cs.map((c) => settle(c).then(() => left.delete(c))));
+  };
   if (typeof globalThis.requestIdleCallback === "function") globalThis.requestIdleCallback(() => lintPort.warm());
   const checkAsync = (source, variables = [], cell) => {
     const P = prep(source, variables, cell);
     // r.epoch: the checker epoch the result was computed under (this thread's: the present one)
-    const at = (r, e = lintPort.epoch()) => Object.assign(r, { epoch: e });
+    // r.here: checked on this thread (lint's where, taken when the answer comes)
+    const at = (r, e = lintPort.epoch(), here = true) => Object.assign(r, { epoch: e, here });
     if (!lintPort.usable()) return Promise.resolve(at(finish(P, lintHere(P, variables, "lint, no worker"), variables)));
-    return lintPort.check(P.q, variables).then((C) => (C === null ? null : C === false ? at(finish(P, lintHere(P, variables, "lint, the worker's answer not used"), variables)) : at(finish(P, C, variables), C.epoch)));
+    return lintPort.check(P.q, variables).then((C) => (C === null ? null : C === false ? at(finish(P, lintHere(P, variables, "lint, the worker's answer not used"), variables)) : at(finish(P, C, variables), C.epoch, false)));
   };
 
   // the annotation the current value of a cell in another language suggests; the value is read, never computed
@@ -1388,7 +1492,7 @@ ss_language = {
     // the diagnostics carry the epoch of their check (epoch), which the editor's rechecking mark compares with epoch()
     const tagged = (d, e) => Object.assign(d, { epoch: e });
     if (!lintPort.usable()) return ready(tagged(diagsOf(source, variables, cell, check(source, variables, cell)), lintPort.epoch()), "main");
-    return checkAsync(source, variables, cell).then((r) => (r === null ? new Promise(() => {}) : ready(tagged(diagsOf(source, variables, cell, r), r.epoch), !lintPort.usable() ? "main" : LINT_ON_ENGINE ? "engine" : "worker")));
+    return checkAsync(source, variables, cell).then((r) => (r === null ? new Promise(() => {}) : ready(tagged(diagsOf(source, variables, cell, r), r.epoch), r.here ? "main" : LINT_ON_ENGINE ? "engine" : "worker")));
   };
 
   // Replaces the variables in old with defs; new variables go after anchor.
@@ -1447,16 +1551,32 @@ ss_language = {
     // check nobody reads that mixes the two (the port nulls its answered request for this, lintPortMain defineAll)
     // engine-sync: every other difference of the page from what the engines and the lint worker hold goes in the
     // same messages (ss_sent); the edit's own definitions are this call's
-    const extra = ss_sent.take(), mine = new Set([[module, batches], ...others.map((o) => [o.module, o.batches])].flatMap(([m, bs]) => [...bs.flatMap((b) => b.defs.map((d) => `${ss_moduleName(m)}\u0000${d.name}`)), ...gone.get(m).map((n) => `${ss_moduleName(m)}\u0000${n}`)]));
+    // window: on the engine build an engine gets a definition of the checker or the runtime only in the step where
+    // the lint page is checked under the record that holds it. An apply has done that (its reader check, under a
+    // record made with its own definitions, afterDefs): its edit is sent when the lint page is not rejected. A
+    // difference made outside an apply is never sent here (it waits for ss_sent's verdict); while one is held the
+    // client is not told of the edit, so it stays out of step. A recompile sends only its own definitions
+    const engine = lintPort.kind === "engine", coreHere = module === ss_checkerModule || module === ss_runtimeModule;
+    // a recompile (no apply checked its instantiators) of a module with instantiators is held as an outside edit
+    const hold0 = ss_sent.holdOf(), hold = (n) => hold0(n) && !ss_sent.releases(n, module), holdsHere = tx === null && !coreHere && batches.some((b) => b.defs.length) && hold(ss_moduleName(module), module);
+    const extra = ss_sent.take(hold);
+    const mine = new Set([...(holdsHere ? [] : [[module, batches]]), ...others.map((o) => [o.module, o.batches])].flatMap(([m, bs]) => [...bs.flatMap((b) => b.defs.map((d) => `${ss_moduleName(m)}\u0000${d.name}`)), ...gone.get(m).map((n) => `${ss_moduleName(m)}\u0000${n}`)]));
+    const notMine = (n) => (extra.get(n) ?? []).some((d) => !mine.has(`${n}\u0000${d.name ?? d.import.local}`));
+    const heldDiff = [...extra.held].some(notMine), heldCore = [...extra.held].some((n) => ss_sent.CORE.has(n) && notMine(n));
+    for (const n of extra.held) extra.delete(n);
+    const lintOut = engine && coreHere && tx !== null && !lintPageOk(), heldHere = holdsHere || lintOut;
+    // not ok: the verdict of this stamp is known (ss_sent asks for no check); held but all of it sent here: recorded as sent
+    if (lintOut) ss_sent.lint.notOk(ss_memoStamp());
+    else if (!heldDiff && extra.held.size) ss_sent.take();
     for (const [n, ds] of extra) { const keep = ds.filter((d) => !mine.has(`${n}\u0000${d.name ?? d.import.local}`)); if (keep.length) extra.set(n, keep); else extra.delete(n); }
     const lintExtra = [...(extra.get(ss_sent.CK) ?? []), ...(extra.get(ss_sent.RTM) ?? [])].filter((x) => !x.import);
-    const lintEdit = module === ss_checkerModule || module === ss_runtimeModule || lintExtra.length > 0;
+    const lintEdit = !heldHere && !heldCore && (module === ss_checkerModule || module === ss_runtimeModule || lintExtra.length > 0);
     const memo = lintEdit ? ss_memoStamp.memo() : null, drop = memo === null || memo !== memoAt || lintExtra.length > 0;
     if (lintEdit) {
       const epochDefs = lintPort.editDefs?.("@tomlarkworthy/soundscript-checker", drop) ?? [];
       if (epochDefs.length) ss_engineServices.forward("@tomlarkworthy/soundscript-checker", epochDefs);
     }
-    for (const [m, bs] of [[module, batches], ...others.map((o) => [o.module, o.batches])]) {
+    for (const [m, bs] of [...(heldHere ? [] : [[module, batches]]), ...others.map((o) => [o.module, o.batches])]) {
       const name = ss_moduleName(m), defs = bs.flatMap((b) => b.defs);
       const imps = [...new Set(defs.flatMap((d) => d.inputs))].filter((i) => RUNTIME.has(i)).map((i) => ({ module: name, import: { local: i, from: "@tomlarkworthy/soundscript-runtime", remote: RUNTIME.get(i) } }));
       ss_engineServices.forward(name, [...imps, ...defs.map((d) => ({ module: name, name: d.name, inputs: d.inputs, definition: d.definition })),
@@ -1476,6 +1596,7 @@ ss_language = {
       lintPort.define([...own, ...lintExtra], true, drop, true);
       memoAt = memo;
     }
+    if (heldDiff || heldHere) queueMicrotask(() => ss_sent.sync());
     return out;
   };
   const define = async (module, defs, old, anchor, tx = null) => (await defineAll(module, [{ defs, old, anchor }], tx))[0];
@@ -1632,6 +1753,7 @@ ss_language = {
     const loaded = (m) => !ss_outside.viaWorker(module) || ss_outside.instantiatesOnPage(m, module) || selfFed(m) || (count(module, "readers", "notLoaded"), deferred.has(m) || deferred.set(m, keyBefore()), false);
     const others = [...ss_outside.readersOf(module)].filter((m) => m !== module && loaded(m)), was = new Map(others.map((m) => [m, recs(m)]));
     ss_outside.after.set(module, r.texts);
+    ss_outside.afterDefs.set(module, [...r.defs, ...plan.flatMap((p) => p.defs)]);
     if (exports) ss_outside.afterExports.set(module, exports);
     try {
       for (const m of others) {
@@ -1645,7 +1767,7 @@ ss_language = {
         }
         if (batches.length) readers.push({ module: m, batches });
       }
-    } finally { ss_outside.after.delete(module); ss_outside.afterExports.delete(module); }
+    } finally { ss_outside.after.delete(module); ss_outside.afterExports.delete(module); ss_outside.afterDefs.delete(module); }
     // then all of it is defined; if any step throws, every variable touched gets its old definition back
     const touchedVars = new Set([...old, ...plan.flatMap((p) => p.fam), ...readers.flatMap((x) => x.batches.flatMap((b) => [...b.old]))]);
     const saved = [...touchedVars].map((v) => ({ v, name: v._name, inputs: v._inputs.map((i) => i._name), definition: v._definition }));
@@ -1958,6 +2080,7 @@ ss_language = {
   };
   return {
     selfFed,
+    verdictStats,
     id: "ss",
     label: "SoundScript",
     claimsSource,

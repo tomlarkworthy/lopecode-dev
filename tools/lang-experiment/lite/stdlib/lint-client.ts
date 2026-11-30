@@ -247,6 +247,8 @@ export const lintClient = (o: LintClientOpts) => {
   };
   const onEpoch = (f: () => unknown) => { listeners.add(f); };
   // onDown (ss_language sets it): told when lane 0 fails, so what waited for a worker check is done on this thread
-  const api: any = { kind: "engine" as const, check, define, retry, editDefs, warm, idle, watch, epoch: () => epoch, onEpoch, stats, control, usable: () => { if (!control.off && !inStep() && !dead) o.resync?.(); return !control.off && !faulted && inStep() && !dead; }, restart, entriesOf, onDown: null as null | (() => void) };
+  const api: any = { kind: "engine" as const, check, define, retry, editDefs, warm, idle, watch, epoch: () => epoch, onEpoch, stats, control, usable: () => { if (!control.off && !inStep() && !dead) o.resync?.(); return !control.off && !faulted && inStep() && !dead; }, restart, entriesOf, onDown: null as null | (() => void),
+    // window: nothing of the checker or the runtime differs from what the engines hold (ss_sent): take the stamp
+    align: () => { expected = o.stamp(); } };
   return api as typeof api & { kind: "engine" };
 };
