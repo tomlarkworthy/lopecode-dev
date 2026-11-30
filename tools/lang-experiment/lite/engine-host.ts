@@ -102,6 +102,9 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
       if (d.delete) { try { m.redefine(name, [], () => {}).delete(); } catch {} continue; }
       if (d.import) {
         const from = d.import.from === capsName ? inst.capsMod : inst.mods.get(d.import.from);
+        // the same import again (an edit's imports of runtime cells) is kept: defined again, every reader computes again
+        const v = m._scope.get(name);
+        if (v && v._inputs.length === 1 && v._inputs[0]._module === from && v._inputs[0]._name === d.import.remote) continue;
         try { m.redefine(name, [], () => {}).import(d.import.remote, name, from); } catch { m.import(d.import.remote, name, from); }
         continue;
       }
