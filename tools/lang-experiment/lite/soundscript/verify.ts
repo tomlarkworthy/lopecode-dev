@@ -869,14 +869,9 @@ async function recheckMark(page: Page) {
     let first: { kept: number; same: boolean } | null = null;
     const mo = new MutationObserver(() => { if (!first && marked()) first = { kept: ranges(), same: EV.findFromDOM(h.querySelector(".cm-editor")) === view && view.state.doc.toString() === text }; });
     mo.observe(view.dom, { attributes: true, attributeFilter: ["data-e5-lint"] });
-    const forceLinting = [...(window as any).__ojs_runtime._variables].find((v: any) => v._name === "codemirror" && v._value?.forceLinting)._value.forceLinting;
     await H.lang.apply(ks.replace('(tsx ? "x" : "s")', '(tsx ? "x2" : "s")'), [K]);
     const cold = H.lang.rechecking(), usable = H.lang.lintPort?.usable?.() ?? null;
-    // the lint starts in this task: with other editors open, another module's reply can end the recheck before the
-    // lint the rebuild starts. A change and its undo leave the text and let forceLinting run the lint at once.
-    view.dispatch({ changes: { from: view.state.doc.length, insert: " " } });
-    view.dispatch({ changes: { from: view.state.doc.length - 1, to: view.state.doc.length } });
-    forceLinting(view);
+    // the rebuild's lint: the recheck is per module, so another module's reply before it does not end the mark
     const seen = await until(() => !!first);
     // a rebuild makes a new document (a transaction with no change keeps the old one)
     const kept2 = { rebuilt: await until(() => v2.state.doc !== st2.doc), draft: v2.state.doc.toString() === draft };

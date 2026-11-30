@@ -1491,7 +1491,7 @@ const _125gzhe = function _editor_manager(editedCell,globalThis,codemirror,liter
       if (typeof r?.then === "function") {
         // a lint a newer one replaced never settles; the newest one clears the mark
         const mine = (view.__e5Recheck = (view.__e5Recheck ?? 0) + 1);
-        if (lang.rechecking?.()) view.dom.setAttribute("data-e5-lint", "rechecking");
+        if (lang.rechecking?.(editedCell.variables, editedCell)) view.dom.setAttribute("data-e5-lint", "rechecking");
         r.finally(() => { if (view.__e5Recheck === mine) view.dom.removeAttribute("data-e5-lint"); });
       }
       return typeof r?.then === "function" ? r.then((d) => d ?? [], (e) => [{ from: 0, to: Math.min(1, view.state.doc.length), severity: 'error', message: String(e?.message ?? e) }]) : r;

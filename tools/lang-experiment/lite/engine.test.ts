@@ -6,7 +6,6 @@ import { test, expect } from "bun:test";
 import { cells, cellsWith } from "./rt.ts";
 const C = await cells();
 // stage 4's rule: instantiate rejects a module with any reason not to move (stage 5 judges each observed cell)
-const W = await cellsWith({ ENGINE_MOVE_WHOLE: () => true });
 
 const checked = (cells: string) => C.checkSources({ cells, tsx: true });
 // a module's record: its check, its JavaScript cells {name, inputs, vouched}, its imports {local, from: record, cell}
@@ -113,8 +112,7 @@ test("[engine-move]: a module that cannot move, and an observed output a DOM cel
   // a JavaScript cell that is not vouched for, in the module or in its import closure
   const js = lintRec(LINT_SRC, { shell: [{ name: "acorn", inputs: [], vouched: false }] });
   expect(js.move.join()).toContain("acorn");
-  expect(rulesOf(page(js, "lintReply", W), "lint")).toEqual(["engine-move"]);
-  // stage 5: lintReply does not reach acorn, so neither call is rejected; an observed cell that reaches it is
+  // lintReply does not reach acorn, so neither call is rejected; an observed cell that reaches it is
   expect([rulesOf(page(js), "lint"), rulesOf(page(js), "show")]).toEqual([[], []]);
   const reaches = lintRec(LINT_SRC.replace("const lintReply = (lintRequest: Req,", "const lintReply = (lintRequest: Req, acorn: number,"), { shell: [{ name: "acorn", inputs: [], vouched: false }] });
   expect(reaches.moveOf).toEqual([["acorn", ["acorn is a JavaScript cell that is not vouched for"]], ["lintReply", ["acorn is a JavaScript cell that is not vouched for"]]]);
@@ -151,7 +149,7 @@ test("[engine-move]: a module that cannot move, and an observed output a DOM cel
   const lazy = lintRec(LINT_SRC + "\nconst view = () => <p>a</p>;");
   expect(rulesOf(page(lazy), "show")).toEqual([]);
 });
-test("[engine-boundary]: an injected input and an observed output have a copyable type", () => {
+test("[compile-boundary]: an injected input and an observed output of an instance have a copyable type", () => {
   const src = `type Req = { readonly text: string };
 type Reply = { readonly f: (n: number) => number };
 const lintRequest = (): Req => ({ text: "" });
@@ -159,9 +157,9 @@ const lintReply = (lintRequest: Req): Reply => ({ f: (n: number) => n });
 const fnIn = (): ((n: number) => number) => (n: number) => n;`;
   const L = recordOf("@me/lint", checked(src));
   const head = `const lint = (workerEngine) => workerEngine.instantiate("@me/lint");\nconst add = () => action((x: Reply) => {});\n`;
-  expect(rulesOf(consumer(head + "const s = (lint, add: Action<[Reply]>) => on(lint.lintReply, add);", [L]), "s")).toEqual(["engine-boundary"]);
+  expect(rulesOf(consumer(head + "const s = (lint, add: Action<[Reply]>) => on(lint.lintReply, add);", [L]), "s")).toEqual(["compile-boundary"]);
   const inj = consumer(`const g = () => (n: number) => n;\nconst lint = (workerEngine, g: Variable<(n: number) => number>) => workerEngine.instantiate("@me/lint", { fnIn: g });`, [L]);
-  expect(rulesOf(inj, "lint")).toEqual(["engine-boundary"]);
+  expect(rulesOf(inj, "lint")).toEqual(["compile-boundary"]);
 });
 test("an Instance goes into no memo, no worker call and no state cell", () => {
   const L = lintRec();
@@ -225,8 +223,7 @@ test("[engine-move]: a module that takes an Engine does not move", () => {
   // a vouched JavaScript cell that takes an Engine blocks the move too
   const js = recordOf("@me/lint", r, [{ name: "spawn", inputs: ["workerEngine"], vouched: true }], [{ local: "workerEngine", from: RT_REC, cell: "workerEngine" }]);
   expect(js.move.join()).toContain("spawn takes workerEngine, an Engine");
-  expect(rulesOf(consumerWith(W, `const lint = (workerEngine) => workerEngine.instantiate("@me/lint");`, [rec]), "lint")).toEqual(["engine-move"]);
-  // stage 5: takes is not observed, so instantiate is ok; observing it is [engine-move]
+  // takes is not observed, so instantiate is ok; observing it is [engine-move]
   const obs = (m: string) => consumer(`const lint = (workerEngine) => workerEngine.instantiate("@me/lint");\nconst add = () => action((n: number) => {});\nconst show = (lint, add: Action<[number]>) => on(lint.${m}, add);`, [rec]);
   expect([rulesOf(obs("takes"), "lint"), rulesOf(obs("takes"), "show")]).toEqual([[], ["engine-move"]]);
 });
@@ -266,11 +263,11 @@ test("stage 9: a handle to an imported cell is [inject-variable]; the engine cel
   expect(rulesOf(r, "k")).toEqual(["inject-variable"]);
   for (const n of ["hereEngine", "workerEngine", "engine"]) expect(Object.keys(C.tcCAPABILITIES)).not.toContain(n);
 });
-test("stage 9: the third argument of instantiate is { latest: [names of injected cells] }; anything else is [engine-inject]", () => {
+test("stage 9: instantiate takes two arguments; a third is [engine-inject]", () => {
   const L = lintRec();
-  const call = (third: string) => rulesOf(consumer(`const ask = (): Req => ({ text: "" });\nconst lint = (workerEngine, ask: Variable<Req>) => workerEngine.instantiate("@me/lint", { lintRequest: ask }, ${third});`, [L]), "lint");
-  expect(call(`{ latest: ["lintRequest"] }`)).toEqual([]);
-  for (const bad of [`{ latest: ["nothing"] }`, `{ latest: "lintRequest" }`, `{ other: [] }`, `["lintRequest"]`]) expect([bad, call(bad)]).toEqual([bad, ["engine-inject"]]);
+  const call = (args: string) => rulesOf(consumer(`const ask = (): Req => ({ text: "" });\nconst lint = (workerEngine, ask: Variable<Req>) => workerEngine.instantiate("@me/lint", ${args});`, [L]), "lint");
+  expect(call(`{ lintRequest: ask }`)).toEqual([]);
+  for (const bad of [`{ lintRequest: ask }, { latest: ["lintRequest"] }`, `{ lintRequest: ask }, {}`]) expect([bad, call(bad)]).toEqual([bad, ["engine-inject"]]);
 });
 test("stage 9: pool, html, svg and DOM block a move; a DOM cell's reason names the observed cell", () => {
   expect(lintRec(LINT_SRC + "\nconst c = (pool) => 1;").moveOf).toEqual([["c", ["c takes pool, which exists only on the page"]]]);

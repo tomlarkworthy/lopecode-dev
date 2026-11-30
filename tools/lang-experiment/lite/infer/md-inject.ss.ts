@@ -140,10 +140,6 @@ export const importOf = (mdHash, tyTextOf) => (from: string, cell: string, statu
 };
 // engines: the capabilities that exist only on the page, which a module that moves may not take
 export const PAGE_CAPS = () => ["compile", "pool"];
-// stage 5 (2026-11-29, a prototype of two rule changes). ENGINE_MOVE_WHOLE true: as stage 4, instantiate rejects a
-// module that has any reason not to move. false: on(instance.cell, ...) rejects a cell whose upstream closure has one,
-// since only an observed cell and what it reaches through its inputs compute in an instance
-export const ENGINE_MOVE_WHOLE = () => false;
 // the builtins a vouched JavaScript cell may take: every engine has them (FileAttachment through the engine's
 // attachments). [] restores stage 4. The DOM builtins always block; globalThis is not here (its reads are flags)
 export const VOUCHED_BUILTINS = () => ["structuredClone", "Response", "DecompressionStream", "Event", "EventTarget", "FileAttachment"];

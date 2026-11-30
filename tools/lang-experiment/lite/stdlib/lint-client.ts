@@ -40,9 +40,9 @@ export const lintClient = (o: LintClientOpts) => {
   const stats = { starts: 0, failed: null as string | null, superseded: 0, queued: 0, replies: 0, defines: 0, lastDefs: 0, lastHits: null as any, ms: [] as number[], stores: 0, storedEntries: 0, freshEntries: 0, nulled: 0, errors: 0 };
   const control = { off: false, breakInit: false };
   let S: Promise<LintSession | null> | null = null, live: LintSession | null = null, dead = false, seq = 0, epoch = 0, expected = o.stamp();
-  // coldFrom (the port's rechecking): after a checker edit, until the first request posted after it is answered, the
-  // instance checks with an empty memo; an editor marks its diagnostics meanwhile
-  let busy: Req | null = null, gen = 0, coldFrom = Infinity;
+  // coldFrom (the port's rechecking): after a checker edit, until a module's first request posted after it is answered,
+  // the instance checks that module with an empty memo; an editor of it marks its diagnostics meanwhile
+  let busy: Req | null = null, gen = 0, coldFrom = Infinity, warmed = new Set<string>();
   const queue: Req[] = [];
   // the record of the current epoch: per module, its entries (stored, then the deltas)
   let record = new Map<string, Map<string, unknown>>();
@@ -62,8 +62,8 @@ export const lintClient = (o: LintClientOpts) => {
     live.store(JSON.stringify({ epoch, modules: [...record].map(([m, es]) => [m, JSON.stringify([...es], enc)]) }));
   };
   const answered = (x: { seq: number; a: string; fresh: string } | null) => {
-    if (x && x.seq >= coldFrom) coldFrom = Infinity;
     if (!x || !busy || x.seq !== busy.seq) return;
+    if (x.seq >= coldFrom) warmed.add(busy.q.moduleName ?? "");
     const b = busy;
     busy = null;
     stats.replies++;
@@ -157,7 +157,7 @@ export const lintClient = (o: LintClientOpts) => {
     }
     stats.defines++;
     stats.lastDefs = defs.length;
-    if (live) coldFrom = seq + 1;
+    if (live) { coldFrom = seq + 1; warmed = new Set(); }
     expected = o.stamp();
     record = new Map();
     if (busy) { stats.nulled++; const b = busy; busy = null; b.resolve(null); }
@@ -173,6 +173,6 @@ export const lintClient = (o: LintClientOpts) => {
     if (!o.watch) throw new Error("this lint client has no engine to watch a cell on");
     return o.watch(module, name, f, type);
   };
-  const rechecking = () => coldFrom !== Infinity;
+  const rechecking = (module?: string) => coldFrom !== Infinity && (module === undefined ? warmed.size === 0 : !warmed.has(module));
   return { kind: "engine" as const, check, define, editDefs, warm, idle, watch, rechecking, stats, control, usable: () => !control.off && inStep() && !dead, restart, entriesOf };
 };

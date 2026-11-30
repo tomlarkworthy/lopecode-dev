@@ -168,12 +168,13 @@ export const lintAnswerOf = (x: LintAsk): LintAnswer => {
 // lintAsk, lintStored, lintStoredRec and lintAnswer are SoundScript cells of lint-face.ss.ts
 // stage 6: the page's cells of the lint check on an engine, in SoundScript (core.ojs ss_lintEngine defines them in a
 // module of their own when ss_language's switch is on). askLint and storeLint are the page's writes; lintNow is the
-// newest answer, one at a time. The types LintAsk and LintAnswer are the checker module's, from its record. latest false: each request is answered in order (a control)
-export const LINT_PAGE_SOURCE = (engine: string, latest = true): string => `const lintAsks = (): StateCell<LintAsk | null> => state<LintAsk | null>(null);
+// newest answer. The types LintAsk and LintAnswer are the checker module's, from its record. Each request is answered
+// in order; the lint client (lint-client.ts) sends the next one after the answer, so no request waits on the edge
+export const LINT_PAGE_SOURCE = (engine: string): string => `const lintAsks = (): StateCell<LintAsk | null> => state<LintAsk | null>(null);
 const lintStoredNow = (): StateCell<string> => state<string>("");
 const askLint = (lintAsks: State<LintAsk | null>) => action((a: LintAsk) => lintAsks.set(a));
 const storeLint = (lintStoredNow: State<string>) => action((s: string) => lintStoredNow.set(s));
-const lintOnEngine = (${engine}, lintAsks: Variable<LintAsk | null>, lintStoredNow: Variable<string>) => ${engine}.instantiate("@tomlarkworthy/soundscript-checker", { lintAsk: lintAsks, lintStored: lintStoredNow }${latest ? ', { latest: ["lintAsk"] }' : ""});
+const lintOnEngine = (${engine}, lintAsks: Variable<LintAsk | null>, lintStoredNow: Variable<string>) => ${engine}.instantiate("@tomlarkworthy/soundscript-checker", { lintAsk: lintAsks, lintStored: lintStoredNow });
 const lintNow = (): StateCell<LintAnswer | null> => state<LintAnswer | null>(null);
 const takeLint = (lintNow: State<LintAnswer | null>) => action((x: LintAnswer | null) => lintNow.set(x));
 const showLint = (lintOnEngine, takeLint: Action<[LintAnswer | null]>) => on(lintOnEngine.lintAnswer, takeLint);`;

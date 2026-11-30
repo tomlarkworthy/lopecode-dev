@@ -3,7 +3,8 @@
 // instance runs @me/lint and @me/checker from their exporter-format text in an engine (engine-host.ts), "here" (a
 // second Runtime on this thread) or "worker" (a bun Worker). Every wait is on a value arriving; no timers.
 import { test, expect, describe, afterEach, spyOn } from "bun:test";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync, statSync, utimesSync } from "node:fs";
+import { blockContent } from "../../lib/notebook-blocks.ts";
 import { join } from "node:path";
 import * as acorn from "acorn";
 import { cells, load, cacheKey } from "./rt.ts";
@@ -162,7 +163,7 @@ async function pageOf(kind: EngineKind, pageSrc: Mod, opts: PageOpts = {}) {
   const tick = () => { for (const w of [...waits]) if (w()) waits.splice(waits.indexOf(w), 1); };
   const until = (f: () => boolean) => new Promise<void>((res) => { const w = () => { if (f()) { res(); return true; } return false; }; if (!w()) waits.push(w); });
   const texts = new Map<string, string>([[RTM, RT_TEXT], ...[CHECKER, LINT, ED].map((m): [string, string] => [m.name, moduleText(m)]), ...Object.entries(opts.texts ?? {}), ...(opts.extra ?? [])]);
-  const sources = { runtime: RUNTIME_TEXT, acorn: ACORN_TEXT, modules: [...texts], capsModule: CORE, names: { state: IN.state, ref: IN.ref }, contents: opts.contents };
+  const sources = { runtime: RUNTIME_TEXT, modules: [...texts], capsModule: CORE, names: { state: IN.state, ref: IN.ref }, contents: opts.contents };
   const hooks = {
     member, isVariable, moduleOf: (n: string) => { if (n !== pageSrc.name) throw new Error(n); return pm; },
     cellsOf: (n: string) => mods.get(n)!.rec.cells.map((c: any) => c.cell),
@@ -570,18 +571,40 @@ for (const kind of ["here", "worker"] as EngineKind[]) describe(`engine ${kind},
   });
 });
 
-// ---- stages 5 and 6: the real lint on an engine. The instance is the built checker module (.eng/ss6.html, extracted
-// to .eng/s5/built by lope-reader), observed at lintAnswer, its request and stored entries injected; the reference is
+// ---- stages 5 and 6: the real lint on an engine. The instance is the built checker module (BUILT, below), observed at lintAnswer, its request and stored entries injected; the reference is
 // lintCore of the same built text on a Runtime of this thread, with no memo. Stage 6: the checker's record is made
 // with only /** pure */ cells vouched for and no globalThis builtin; the page cells are the checker's
 // LINT_PAGE_SOURCE; the engines can be the built runtime module's own cells (hereEngine, workerEngine)
 import { recordsOf } from "./engine-records.ts";
-const BUILT = join(import.meta.dir, "../.eng/s5/built");
 const CK = "@tomlarkworthy/soundscript-checker", CM = "@tomlarkworthy/codemirror-6-v2";
+// delta-4: the built modules are $SS_BUILT (a directory of <name>.js), else those of a notebook built from this tree
+// (build.ts --no-tutorial, about 30 s), made again when a source of the build is newer or parser-entry.ts (which
+// only the build writes, PARSER below) is missing; $SS_BUILT still needs that file from a build of this tree
+const OUT = join(import.meta.dir, "soundscript/.scratch/engine-run"), ENTRY = join(import.meta.dir, "soundscript/.scratch/parser-entry.ts");
+const BUILT = process.env.SS_BUILT ?? (() => {
+  const T = join(import.meta.dir, "../../..");
+  const html = join(OUT, "ss.html"), srcs = [join(import.meta.dir, "../prelude.runtime.ts"), ...["lopecode/notebooks/quick_start.html", "tools/lib/notebook-blocks.ts", "tools/spec-notebook.ts", "tools/notebook-import.ts", "tools/lope-preflight.ts"].map((f) => join(T, f))];
+  const walk = (d: string): void => { for (const e of readdirSync(d, { withFileTypes: true })) if (e.name[0] !== "." && e.name !== "node_modules") e.isDirectory() ? walk(join(d, e.name)) : e.isFile() && /\.(ts|tsx|ojs|js)$/.test(e.name) && srcs.push(join(d, e.name)); };
+  walk(import.meta.dir);
+  if (!existsSync(html) || !existsSync(ENTRY) || srcs.some((f) => existsSync(f) && statSync(f).mtimeMs > statSync(html).mtimeMs)) {
+    mkdirSync(OUT, { recursive: true });
+    const t0 = new Date();
+    const b = Bun.spawnSync(["bun", join(import.meta.dir, "soundscript/build.ts"), "--no-memo", "--force", "--no-tutorial", "--out", html], { cwd: import.meta.dir, stdout: "pipe", stderr: "pipe" });
+    if (b.exitCode !== 0) throw new Error(`build.ts failed: ${(b.stdout.toString() + b.stderr.toString()).slice(-4000)}`);
+    utimesSync(html, t0, t0); // an edit made during the build is newer than it
+  }
+  const text = readFileSync(html, "utf8");
+  for (const m of [CK, RTM, CM]) {
+    const c = blockContent(text, m);
+    if (c === null) throw new Error(`${html} has no module ${m}`);
+    writeFileSync(join(OUT, `${m.split("/")[1]}.js`), c);
+  }
+  return OUT;
+})();
 const builtText = (m: string) => readFileSync(join(BUILT, `${m.split("/")[1]}.js`), "utf8");
 const BUILT_TEXTS = { [CK]: builtText(CK), [RTM]: builtText(RTM), [CM]: builtText(CM) };
 const PARSER = await (async () => {
-  const r = await Bun.build({ entrypoints: [join(import.meta.dir, "soundscript/.scratch/parser-entry.ts")], format: "esm", target: "browser", minify: true });
+  const r = await Bun.build({ entrypoints: [ENTRY], format: "esm", target: "browser", minify: true });
   return Bun.gzipSync(new TextEncoder().encode(await r.outputs[0].text()), { level: 9 });
 })();
 const CONTENTS: [string, any][] = [[`${CK}/acorn-typescript.js.gz`, { status: 200, mime: "application/gzip", bytes: PARSER }]];
@@ -590,9 +613,8 @@ const FACE = { cells: C.splitCells(readFileSync(join(import.meta.dir, "stdlib/li
 const FACE_CHECK = C.checkSources({ cells: FACE.cells, tsx: true, shell: FACE.shell });
 const CK_REC = recordsOf(C, BUILT, { [CK]: FACE }).recordOf(CK);
 mods.set(CK, { name: CK, src: "", imports: [], outside: [], rec: CK_REC, vars: [], check: { facts: new Map() } } as any);
-const LINT_PAGE = (k: EngineKind, latest = true, rec = CK_REC) => checkModule(`@me/real-${k}-${latest}-${rec === CK_REC ? "text" : "page"}`, C.LINT_PAGE_SOURCE(`${k}Engine`, latest), [], [...ENGINES, { name: CK, mod: rec }]);
+const LINT_PAGE = (k: EngineKind, rec = CK_REC) => checkModule(`@me/real-${k}-${rec === CK_REC ? "text" : "page"}`, C.LINT_PAGE_SOURCE(`${k}Engine`), [], [...ENGINES, { name: CK, mod: rec }]);
 const PAGE_REAL = both((k) => LINT_PAGE(k));
-const PAGE_REAL_FIFO = both((k) => LINT_PAGE(k, false));
 
 // the reference: the built modules on a Runtime here, each import(...) of a module path read from BUILT_TEXTS
 const memoEnc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
@@ -601,7 +623,7 @@ const REF = await (async () => {
   const { Runtime } = await import("@observablehq/runtime");
   const g = globalThis as any, contents = new Map(CONTENTS);
   if (!g.window?.lopecode) g.window = { ...(g.window ?? {}), lopecode: { contentSync: (id: string) => contents.get(id) ?? { status: 404 } } };
-  const dir = join(import.meta.dir, "../.eng/s5/ref");
+  const dir = join(OUT, "ref");
   mkdirSync(dir, { recursive: true });
   const files = new Map<string, string>();
   for (const [name, text0] of Object.entries(BUILT_TEXTS)) {
@@ -799,23 +821,6 @@ for (const kind of ["here", "worker"] as EngineKind[]) describe(`engine ${kind},
     expect(answers(p).slice(n).map((x) => x.seq)).toEqual([s2]);
   }, 120000);
 
-  const HEAVY = { whole: true, before: ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts"].flatMap((f) => C.splitCells(readFileSync(join(import.meta.dir, f), "utf8"), true)), outside: [], inputsRuntime: false, moduleName: "@me/heavy" };
-  const fedWhile = async (page: Mod) => {
-    const p = await openReal(kind, page, { texts: BUILT_TEXTS, contents: CONTENTS });
-    await answerOf(p, ask(p, EDITS[3][1]));
-    const seqs: number[] = [];
-    for (const q of [HEAVY, EDITS[0][1], EDITS[1][1]]) { const f0 = p.E.stats.offered; seqs.push(ask(p, q)); await p.until(() => p.E.stats.offered > f0); }
-    await answerOf(p, seqs.at(-1)!);
-    return { seqs, got: answers(p).map((x) => x.seq).filter((s) => seqs.includes(s)), dropped: p.E.stats.dropped };
-  };
-  test("latest: requests fed while the instance computes; the last is answered and each other one answered or dropped", async () => {
-    const L = await fedWhile(PAGE_REAL[kind]), F = await fedWhile(PAGE_REAL_FIFO[kind]);
-    console.log(kind, "latest", JSON.stringify(L), "fifo", JSON.stringify(F));
-    expect(L.got.at(-1)).toBe(L.seqs.at(-1));
-    expect(L.got.length + L.dropped).toBe(L.seqs.length);
-    expect([F.got, F.dropped]).toEqual([F.seqs, 0]);
-  }, 120000);
-
   // the engines of the built runtime module: its cells hereEngine and workerEngine, given services as core.ojs's
   // ss_engineServices gives them (no Generators text: the instance side's own input), the record pageRecords makes
   test("the built runtime module's engine cell: the flags record the page sends, a forwarded edit, the same answers", async () => {
@@ -865,13 +870,14 @@ test("forwardEdit: an engine that holds no instance of the module keeps the edit
 // session is the FIFO page cells (LINT_PAGE_SOURCE(engine, false)), as core.ojs ss_lintEngine makes them
 import { lintClient } from "./stdlib/lint-client.ts";
 const sessionOf = (p: any) => {
-  let f = (_x: any) => {}, seen = 0;
-  // each new value of lintNow, as core.ojs's observer of lintNow gives it (a waiter that never resolves)
-  void p.until(() => { const xs = (p.values.get("lintNow") ?? []) as any[]; while (seen < xs.length) f(xs[seen++]); return false; });
+  let f = (_x: any) => {};
+  // delta-3: each committed value of lintNow, read at the commit from its handle (viewof lintNow), as core.ojs does
+  const h = p.last("viewof lintNow");
+  h.addEventListener("input", () => f(h.value));
   return { ask: (a: any) => p.last("askLint")(a), store: (s: string) => p.last("storeLint")(s), onAnswer: (g: any) => { f = g; }, close: () => {} };
 };
 const clientOn = async (kind: EngineKind, o: { memoRaw?: (m: string) => string | null; stamp?: () => unknown; breakInit?: boolean } = {}) => {
-  const p = await openReal(kind, PAGE_REAL_FIFO[kind], { texts: BUILT_TEXTS, contents: CONTENTS }, true);
+  const p = await openReal(kind, PAGE_REAL[kind], { texts: BUILT_TEXTS, contents: CONTENTS }, true);
   const c = lintClient({ start: async () => sessionOf(p), memoRaw: o.memoRaw ?? (() => null), stamp: o.stamp ?? (() => 0), checker: CK, runtime: RTM });
   if (o.breakInit) c.control.breakInit = true;
   return { p, c };
@@ -1034,6 +1040,14 @@ describe("the lint client over a test session", () => {
     F.answer({ seq: F.asks[1].seq, a: JSON.stringify({ r: "NEW" }), fresh: "[]" });
     expect(await b).toBe("NEW");
     expect(F.c.rechecking()).toBe(false);
+    // per module: an answer for @me/a does not end the recheck of @me/b
+    expect(F.c.rechecking("@me/a")).toBe(false);
+    expect(F.c.rechecking("@me/b")).toBe(true);
+    const c = F.c.check({ moduleName: "@me/b" }, null);
+    await turns(() => F.asks.length === 3);
+    F.answer({ seq: F.asks[2].seq, a: JSON.stringify({ r: "B" }), fresh: "[]" });
+    expect(await c).toBe("B");
+    expect(F.c.rechecking("@me/b")).toBe(false);
   });
   test("the start forwards the client's lintEpoch; a restart while the start waits closes that session", async () => {
     const F = fake();
@@ -1146,6 +1160,90 @@ for (const kind of ["here", "worker"] as EngineKind[]) test(`${kind}: stage 9: a
   const m: any = p.last<any[]>("sets")[0];
   const tries = (f: () => void) => { try { f(); return "wrote"; } catch { return "threw"; } };
   expect({ ss: m instanceof C.SsSet && Object.getPrototypeOf(m) !== Set.prototype, frozen: Object.isFrozen(m), add: tries(() => m.add(3)), has: m.has(3), value: [...m] }).toEqual({ ss: true, frozen: true, add: "threw", has: false, value: [1, 2] });
+});
+
+// delta-2: a typed array crosses the transport both ways, bare and in a record, as a copy; the sender keeps its own
+const BYTES = checkModule("@me/bytes", `type Rec = { readonly b: Uint8Array; readonly n: number };
+const inB = (): Uint8Array => new Uint8Array(4);
+const inR = (): Rec => ({ b: new Uint8Array(4), n: 0 });
+const outB = (inB: Uint8Array): Uint8Array => inB.map((x) => x + 1);
+const outR = (inR: Rec): Rec => ({ b: inR.b.map((x) => x * 2), n: inR.n + 1 });
+const big = (): Uint8Array => new Uint8Array(1048576).fill(7);`);
+// each answer is kept as numbers, read before the update ([mut-capture]: a kept function cannot capture a typed array)
+const keepOf = (seen: string, add: string, T: string, ev: string, as: string) => `
+const ${seen} = (): StateCell<readonly (readonly number[])[]> => state<readonly (readonly number[])[]>([]);
+const ${add} = (${seen}: State<readonly (readonly number[])[]>) => action((v: ${T}) => { const n: readonly number[] = ${as}; ${seen}.update((l) => [...l, n]); });
+const show${add} = (lint, ${add}: Action<[${T}]>) => on(lint.${ev}, ${add});`;
+const PAGE_BYTES = both((k) => checkModule(`@me/bytes-${k}`, `const pb = (): Uint8Array => new Uint8Array([1, 2, 3, 4]);
+const pr = (): { readonly b: Uint8Array; readonly n: number } => ({ b: new Uint8Array([5, 6]), n: 1 });
+const lint = (${k}Engine, pb: Variable<Uint8Array>, pr: Variable<{ readonly b: Uint8Array; readonly n: number }>) => ${k}Engine.instantiate("@me/bytes", { inB: pb, inR: pr });${keepOf("bs", "addB", "Uint8Array", "outB", "[...v]")}${keepOf("rs", "addR", "{ readonly b: Uint8Array; readonly n: number }", "outR", "[v.n, ...v.b]")}${keepOf("gs", "addG", "Uint8Array", "big", "[v.length, v.at(0) ?? -1, v.at(-1) ?? -1]")}`, [], [...ENGINES, { name: "@me/bytes", mod: BYTES.rec }]));
+for (const kind of ["here", "worker"] as EngineKind[]) test(`${kind}: delta-2: a typed array crosses both ways, bare and in a record, as a copy the sender keeps`, async () => {
+  // the copies of a 1 MiB array made by slice (S4.6's publish copy) on this thread: here, both sides; worker, the page's
+  const slice = Uint8Array.prototype.slice;
+  let copies = 0;
+  Uint8Array.prototype.slice = function (this: Uint8Array, ...a: any[]) { if (this.length === 1048576) copies++; return slice.apply(this, a as any); } as any;
+  try {
+    const p = await open(kind, PAGE_BYTES[kind], { texts: { "@me/bytes": moduleText(BYTES) } });
+    await p.until(() => ["bs", "rs", "gs"].every((n) => (p.last<any[]>(n) ?? []).length >= 1));
+    const b = p.last<any[]>("bs")[0], r = p.last<any[]>("rs")[0], g = p.last<any[]>("gs")[0];
+    expect({ b, r, g }).toEqual({ b: [2, 3, 4, 5], r: [2, 10, 12], g: [1048576, 7, 7] });
+    // the senders keep theirs: the page's inputs and the instance's cells are whole after crossing
+    expect([[...p.last<Uint8Array>("pb")], [...p.last<any>("pr").b]]).toEqual([[1, 2, 3, 4], [5, 6]]);
+    const got = await p.E.probe(p.last("lint"), ["inB", "outB", "big"]);
+    expect([[...got.inB.value], [...got.outB.value], got.big.value.length]).toEqual([[1, 2, 3, 4], [2, 3, 4, 5], 1048576]);
+    console.log(kind, "1 MiB answer: slice copies on this thread", copies);
+  } finally { Uint8Array.prototype.slice = slice; }
+});
+
+// delta-3: an input that is a state cell is sent when its write commits, before any page compute
+const PAGE_COMMIT = both((k) => checkModule(`@me/commit-${k}`, `const seed = (): string => "a";
+const ask = (seed: string): StateCell<Req> => state<Req>({ text: seed });
+const setAsk = (ask: State<Req>) => action((t: string) => ask.set({ text: t }));
+const setTwice = (ask: State<Req>) => action((t: string) => { ask.set({ text: t + "1" }); ask.set({ text: t + "22" }); });
+const setThrow = (ask: State<Req>) => action((t: string) => { ask.set({ text: t }); throw new Error("no"); });
+const reads = (ask: Req): string => ask.text;
+${LINT_CELL(k)}
+const seen = (): StateCell<readonly Reply[]> => state<readonly Reply[]>([]);
+const add = (seen: State<readonly Reply[]>) => action((r: Reply) => seen.update((l) => [...l, r]));
+const showLint = (lint, add: Action<[Reply]>) => on(lint.lintReply, add);`, [], pageOut));
+for (const kind of ["here", "worker"] as EngineKind[]) test(`${kind}: delta-3: an input that is a state cell is sent when its write commits`, async () => {
+  const p = await open(kind, PAGE_COMMIT[kind]);
+  await p.until(() => replies(p).length >= 1);
+  const reads = () => (p.values.get("reads") ?? []).length;
+  // the feed is posted before any page compute: the state's value cell (ask, the cell the observer path reads, which
+  // computes before its readers) and the page cell that reads it still have their old values at the post
+  const at = async (f: () => void) => {
+    const f0 = p.E.stats.feeds, r0 = reads(), a0 = p.last<any>("ask");
+    let seen: any = null;
+    f();
+    await p.until(() => { if (p.E.stats.feeds > f0 && seen === null) seen = [reads() - r0, p.last<any>("ask") === a0]; return seen !== null; });
+    return seen;
+  };
+  expect(await at(() => p.last<any>("setAsk")("abcd"))).toEqual([0, true]);
+  await p.until(() => replies(p).at(-1)?.count === 4);
+  // several writes in one call: one feed, the last value
+  const f1 = p.E.stats.feeds;
+  expect(await at(() => p.last<any>("setTwice")("x"))).toEqual([0, true]);
+  await p.until(() => replies(p).at(-1)?.count === 3);
+  expect(p.E.stats.feeds - f1).toBe(1);
+  // a call that throws keeps none of its writes (S6.10): nothing is sent; the next commit sends only its own value
+  const f2 = p.E.stats.feeds, err = spyOn(console, "error").mockImplementation(() => {});
+  try { try { p.last<any>("setThrow")("abcdefgh"); } catch {} } finally { err.mockRestore(); }
+  expect(await at(() => p.last<any>("setAsk")("ab"))).toEqual([0, true]);
+  await p.until(() => replies(p).at(-1)?.count === 2);
+  expect(p.E.stats.feeds - f2).toBe(1);
+  expect(replies(p).map((r) => r.count)).not.toContain(8);
+  // the same value again is not sent (Object.is on the committed value)
+  const s0 = p.E.stats.skipped;
+  p.last<any>("viewof ask").dispatchEvent(new Event("input"));
+  expect(p.E.stats.skipped).toBe(s0 + 1);
+  // what the instance sees equals what the page cell that reads the state sees
+  await p.until(() => p.last("reads") === "ab");
+  expect((await p.E.probe(p.last("lint"), ["lintRequest"])).lintRequest.value).toEqual({ text: "ab" });
+  // a state cell made again from a new input keeps its handle and holds its new initial value: that value is sent
+  p.edit(`const seed = (): string => "abcdefg";`);
+  await p.until(() => replies(p).at(-1)?.count === 7);
+  expect(p.last("reads")).toBe("abcdefg");
 });
 
 // stage 9 (S12.9b): the generator marks every cell made from a file of VOUCHED_FILES, and no cell of another file

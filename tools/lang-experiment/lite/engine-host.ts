@@ -14,7 +14,6 @@
 export type EngineKind = "here" | "worker";
 export type EngineSources = {
   runtime: string; // the Observable Runtime, one ESM text
-  acorn: string; // acorn, one ESM text (the import rewrite)
   modules: [string, string][]; // [module name, exporter-format text]: each module the page has
   capsModule: string; // the page-only module whose capability cells an instance gets from the host instead
   contents?: [string, { status: number; mime?: string; bytes?: Uint8Array }][]; // attachments by id, where the page's window.lopecode is not
@@ -38,13 +37,13 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
   const g = globalThis as any;
   let flags: Readonly<Record<string, string>> = Object.freeze({}), flagsModule = "";
   let R: any = null, capsName = "", Generators: any = null, names: { state: string; ref: string } = { state: "", ref: "" };
-  let rewrite = (s: string) => s;
   const urls = new Map<string, string>(), loaded = new Map<string, Promise<any>>();
-  // the definitions every define gave, for an instance that starts later: the last one of each name of each module
-  // (stage 8), all defined in one step at its start
-  const log = new Map<string, Msg>();
   const instances = new Map<number, any>();
-  const freezeDeep = (v: any): any => { if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Reflect.ownKeys(v)) freezeDeep(v[k]); } return v; };
+  // delta-2: a typed array or an ArrayBuffer, and each container that reaches one, is left as the structured clone
+  // made it, a copy of the sender's: SoundScript's publish freeze (deepFreeze) copies the array and freezes the copy
+  // (S4.6), which it cannot do inside a frozen container. Nothing is transferred: each sent value is a cell's value,
+  // which the sender keeps
+  const freezeDeep = (v: any): any => { const holds = (x: any): boolean => { if (!x || typeof x !== "object") return false; if (ArrayBuffer.isView(x) || x instanceof ArrayBuffer) return true; if (Object.isFrozen(x)) return false; let h = false; for (const k of Reflect.ownKeys(x)) h = holds(x[k]) || h; if (!h) Object.freeze(x); return h; }; holds(v); return v; };
   // a value that cannot be cloned is the cell's error at the page
   const sendValue = (id: number, oid: number, value: unknown) => {
     try { send({ t: "value", id, oid, value }); } catch (e) { send({ t: "error", id, oid, error: `its value cannot be sent to the page: ${String(e)}` }); }
@@ -63,7 +62,8 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
     if (!loaded.has(name)) loaded.set(name, load(urls.get(name)));
     return (await loaded.get(name)).default;
   };
-  const addModules = (list: [string, string][] = []) => { for (const [name, s] of list) if (!urls.has(name)) urls.set(name, blobUrl(rewrite(s))); };
+  // a module's text comes with its imports already read through the hook (the page rewrote them, engineOf)
+  const addModules = (list: [string, string][] = []) => { for (const [name, s] of list) if (!urls.has(name)) urls.set(name, blobUrl(s)); };
   // a module of the instance's Runtime by name: the same define gives the same module, the one its importers reach.
   // Its import of the page's capability module is this instance's own (as rt.ts loadFrom links modules)
   const modOf = async (inst: any, name: string) => {
@@ -106,9 +106,6 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
   };
   const boot = async (m: Msg) => {
     R = await load(blobUrl(m.runtime));
-    // acorn: its module, or (stage 6, the page's parser attachment) a module that exports it as acorn
-    const acornNs = await load(blobUrl(m.acorn));
-    const acorn = acornNs.parse ? acornNs : acornNs.acorn;
     // stage 6: the stdlib's Generators.input as a function of its own: a view's value, then
     // its value at each of its input events
     Generators = { input: inputOf };
@@ -119,15 +116,6 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
     // a module's attachments are read through window.lopecode.contentSync, as on the page; in a worker, from those sent
     const contents = new Map(m.contents ?? []);
     if (contents.size && !g.window?.lopecode) g.window = { ...(g.window ?? {}), lopecode: { contentSync: (id: string) => contents.get(id) ?? { status: 404 } } };
-    // each import of a literal "/@user/name.js…" path, found on the AST, reads that module's text here
-    rewrite = (s: string) => {
-      const at: any[] = [];
-      const walk = (n: any) => { if (!n || typeof n.type !== "string") return; if (n.type === "ImportExpression" && n.source.type === "Literal" && typeof n.source.value === "string" && n.source.value.startsWith("/@")) at.push(n);
-        for (const k in n) { const v = n[k]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") walk(v); } };
-      walk(acorn.parse(s, { ecmaVersion: "latest", sourceType: "module" }));
-      for (const n of at.sort((a, b) => b.start - a.start)) s = s.slice(0, n.start) + `globalThis[${JSON.stringify(hookKey)}](${JSON.stringify(n.source.value)})` + s.slice(n.end);
-      return s;
-    };
     // the import hook gives the define function; the module's own runtime.module(...) makes it in that Runtime
     g[hookKey] = async (spec: string) => {
       const name = spec.slice(1).replace(/\.js(\?.*)?$/, "");
@@ -137,7 +125,6 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
   };
   // an injected cell's mailbox: a generator, so a later redefinition is not held by a pending promise (Runtime 6).
   // It yields every fed value in order. A fed error puts the cell in error; the next value takes it out
-  // A latest cell's mailbox says when it waits for a value (want): the page holds the newest value until then
   const inputOf = (el: any) => {
     const q: unknown[] = [];
     let wake: ((v: unknown) => void) | null = null;
@@ -147,7 +134,7 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
     if (el.value !== undefined) put(el.value);
     return { next: () => ({ done: false, value: q.length ? Promise.resolve(q.shift()) : new Promise((r) => { wake = r; }) }), return: () => { el.removeEventListener("input", on); return { done: true, value: undefined }; }, throw: (e: unknown) => { throw e; }, [Symbol.iterator]() { return this; } };
   };
-  const mailbox = (box: any) => function* () { for (;;) yield box.q.length ? box.q.shift() : new Promise((r) => { box.wake = r; box.want?.(); }); };
+  const mailbox = (box: any) => function* () { for (;;) yield box.q.length ? box.q.shift() : new Promise((r) => { box.wake = r; }); };
   const arm = (inst: any, c: string, def: () => unknown) => {
     const x = inst.inject.get(c), mod = inst.mods.get(inst.module);
     mod.redefine(x.state ? `fed ${c}` : c, [], def);
@@ -172,7 +159,7 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
     const mod = inst.mods.get(m.module);
     inst.boxes = new Map();
     for (const [c, x] of inst.inject) {
-      const box = { q: [] as unknown[], wake: null as ((v: unknown) => void) | null, err: false, want: x.latest ? () => send({ t: "want", id: inst.id, cell: c }) : null };
+      const box = { q: [] as unknown[], wake: null as ((v: unknown) => void) | null, err: false };
       inst.boxes.set(c, box);
       // over a state cell: the fed value is the state cell's input, so each new value makes it again (S6.2) and a
       // write in the instance holds until the next one
@@ -181,8 +168,8 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
         mod.redefine(`viewof ${c}`, [names.state, names.ref, `fed ${c}`], function (state: any, ref: any, fed: unknown) { return ref(this, c, [fed], (v: unknown) => state(v)); });
       } else arm(inst, c, mailbox(box));
     }
-    const logged = [...log.values()];
-    if (logged.length) { await prepare(inst, logged); defineIn(inst, logged); }
+    // the page's kept edits of the closure's modules (stage 9: the page keeps them, the instance side keeps none)
+    if (m.defs?.length) { await prepare(inst, m.defs); defineIn(inst, m.defs); }
   };
   const feed = (inst: any, m: Msg) => {
     const box = inst.boxes.get(m.cell);
@@ -238,7 +225,6 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
         if (m.t === "start") { await start(m); return; }
         if (m.t === "define") {
           addModules(m.modules);
-          for (const d of m.defs) { const k = `${d.module}\u0000${d.import ? d.import.local : d.name}`; log.delete(k); log.set(k, d); }
           const live = [...instances.values()];
           for (const inst of live) await prepare(inst, m.defs);
           for (const inst of live) defineIn(inst, m.defs);
@@ -254,7 +240,7 @@ export function engineMain(send: (m: Msg) => void, receive: (f: (m: Msg) => void
 // A member's value is frozen again where SoundScript reads it: a member is an events handle, whose yields go through
 // the runtime's yielded (browser/cells.ts), which makes a frozen SsMap/SsSet of the native Map/Set that structured
 // clone gives. This freeze is the transport's own, for the messages
-const freezeDeep = (v: any): any => { if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Reflect.ownKeys(v)) freezeDeep(v[k]); } return v; };
+const freezeDeep = (v: any): any => { const holds = (x: any): boolean => { if (!x || typeof x !== "object") return false; if (ArrayBuffer.isView(x) || x instanceof ArrayBuffer) return true; if (Object.isFrozen(x)) return false; let h = false; for (const k of Reflect.ownKeys(x)) h = holds(x[k]) || h; if (!h) Object.freeze(x); return h; }; holds(v); return v; };
 let hooks = 0;
 export function transport(kind: EngineKind, onMessage: (m: Msg) => void) {
   const key = `__ssEngine${++hooks}`;
@@ -270,17 +256,29 @@ export function transport(kind: EngineKind, onMessage: (m: Msg) => void) {
   return { key, post: (m: Msg) => ch.port1.postMessage(m), close: () => { ch.port1.close(); ch.port2.close(); delete (globalThis as any)[key]; } };
 }
 
-// the modules a module's text imports: each literal "/@user/name.js…" import, found on the AST
-export function importsOf(parse: (s: string) => any, text: string): string[] {
-  const out: string[] = [];
+// the modules a module's text imports, each literal "/@user/name.js…" import found on the AST, and (stage 9) the text
+// with each of those imports read through the engine's hook, so the instance needs no parser
+export function importsOf(parse: (s: string) => any, text: string, hookKey?: string): { imports: string[]; text: string } {
+  const at: any[] = [];
   const walk = (n: any) => {
     if (!n || typeof n.type !== "string") return;
-    if (n.type === "ImportExpression" && n.source.type === "Literal" && typeof n.source.value === "string" && n.source.value.startsWith("/@")) out.push(n.source.value.slice(1).replace(/\.js(\?.*)?$/, ""));
+    if (n.type === "ImportExpression" && n.source.type === "Literal" && typeof n.source.value === "string" && n.source.value.startsWith("/@")) at.push(n);
     for (const k in n) { const v = n[k]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") walk(v); }
   };
   walk(parse(text));
-  return [...new Set(out)];
+  let out = text;
+  if (hookKey !== undefined) for (const n of [...at].sort((a, b) => b.start - a.start)) out = out.slice(0, n.start) + `globalThis[${JSON.stringify(hookKey)}](${JSON.stringify(n.source.value)})` + out.slice(n.end);
+  return { imports: [...new Set(at.map((n) => n.source.value.slice(1).replace(/\.js(\?.*)?$/, "")))], text: out };
 }
+// stage 9: the last definition of each name (a cell, a deletion or an import's local name) of each module
+export type EditStore = Map<string, Map<string, EditDef>>;
+export const keepEdits = (store: EditStore, defs: readonly EditDef[]) => {
+  for (const d of defs) {
+    const k = "import" in d ? d.import.local : d.name, m = store.get(d.module) ?? store.set(d.module, new Map()).get(d.module)!;
+    m.delete(k);
+    m.set(k, d);
+  }
+};
 
 // The page side. member, isVariable: the runtime module's functions; moduleOf: a page module by name, for a
 // Variable's live edge; cellsOf: the cells of a module (its record), the members of an instance; stateCellsOf: its
@@ -293,25 +291,26 @@ export type PageHooks = {
   // serialisation of the live module (core.ojs: exportModuleJS), or null
   textOf?: (module: string) => Promise<string | null>;
 };
-export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks) {
+// store: the edits kept for an instance that starts later (stdlib/engines.ts gives every engine the one editLog)
+export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks, store: EditStore = new Map()) {
   let seq = 0, oseq = 0, ready = false;
   const subs = new Map<number, { value: (v: unknown) => void; error: (e: string) => void }>(), waiting = new Map<number, (m: Msg) => void>(), disposed = new Set<number>(), onDisposed = new Map<number, () => void>();
-  // offered: page values a bridge took (fed, or held for a latest edge); dropped: held values a newer one replaced
-  const stats = { instances: 0, started: 0, disposed: 0, values: 0, feeds: 0, skipped: 0, errors: 0, offered: 0, dropped: 0 };
-  const wants = new Map<string, () => void>();
+  const stats = { instances: 0, started: 0, disposed: 0, values: 0, feeds: 0, skipped: 0, errors: 0 };
   const T = transport(kind, (m) => { got(m); P.changed?.(); });
   const got = (m: Msg) => {
     if (m.t === "ready") { ready = true; return; }
     if (m.t === "failed") { console.error("engine:", m.error); return; }
     if (m.t === "value") { stats.values++; subs.get(m.oid)?.value(m.value); return; }
     if (m.t === "error") { stats.errors++; subs.get(m.oid)?.error(m.error); return; }
-    if (m.t === "want") { wants.get(`${m.id} ${m.cell}`)?.(); return; }
     if (m.t === "disposed") { stats.disposed++; disposed.add(m.id); onDisposed.get(m.id)?.(); return; }
     if (m.t === "stats" || m.t === "probe") waiting.get(m.seq)?.(m.none ? null : m);
   };
-  T.post({ t: "init", runtime: sources.runtime, acorn: sources.acorn, capsModule: sources.capsModule, names: sources.names, contents: sources.contents, flags: sources.flags, flagsModule: sources.flagsModule });
+  T.post({ t: "init", runtime: sources.runtime, capsModule: sources.capsModule, names: sources.names, contents: sources.contents, flags: sources.flags, flagsModule: sources.flagsModule });
   // a module's text goes to the engine once, with the first start or edit whose import closure holds it
-  const texts = new Map(sources.modules), sent = new Set<string>(), importsMemo = new Map<string, string[]>();
+  const texts = new Map(sources.modules), sent = new Set<string>(), prepared = new Map<string, { imports: string[]; text: string }>();
+  const prep = (n: string) => prepared.get(n) ?? prepared.set(n, importsOf(P.parse, texts.get(n)!, T.key)).get(n)!;
+  // a module's imports: those of its text and those its kept edits add
+  const importsOfModule = (n: string) => [...prep(n).imports, ...[...(store.get(n)?.values() ?? [])].flatMap((d) => ("import" in d ? [d.import.from] : []))];
   const closureOf = (name: string) => {
     const out: string[] = [], todo = [name];
     while (todo.length) {
@@ -319,11 +318,14 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks)
       if (n === sources.capsModule || out.includes(n)) continue;
       if (!texts.has(n)) throw new Error(`the page has no module ${n}`);
       out.push(n);
-      if (!importsMemo.has(n)) importsMemo.set(n, importsOf(P.parse, texts.get(n)!));
-      todo.push(...importsMemo.get(n)!);
+      todo.push(...importsOfModule(n));
     }
     return out;
   };
+  // inFlight: kept edits a define message waiting in the outbox carries; a start made before it goes leaves them out,
+  // so the instance gets each once (review, delta-1)
+  const inFlight = new Set<EditDef>();
+  const keptOf = (names: string[]) => names.flatMap((n) => [...(store.get(n)?.values() ?? [])]).filter((d) => !inFlight.has(d));
   // stage 8: a module with no text is asked of P.textOf (with the modules its text imports). While texts are asked
   // for, every message to the engine waits, and they go in the order they were made; a message is made when it goes
   const asked = new Set<string>(), held: (() => void)[] = [];
@@ -335,8 +337,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks)
       if (n === sources.capsModule || seen.has(n)) continue;
       seen.add(n);
       if (!texts.has(n)) { if (!asked.has(n)) miss.push(n); continue; }
-      if (!importsMemo.has(n)) importsMemo.set(n, importsOf(P.parse, texts.get(n)!));
-      todo.push(...importsMemo.get(n)!);
+      todo.push(...importsOfModule(n));
     }
     return miss;
   };
@@ -357,13 +358,11 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks)
     const g = () => { try { f(); } catch (e) { console.error("engine:", e); } };
     if (asking || flushing) held.push(g); else f();
   };
-  const unsent = (names: string[]) => { const out = names.filter((n) => !sent.has(n)).map((n): [string, string] => [n, texts.get(n)!]); for (const [n] of out) sent.add(n); return out; };
+  const unsent = (names: string[]) => { const out = names.filter((n) => !sent.has(n)).map((n): [string, string] => [n, prep(n).text]); for (const [n] of out) sent.add(n); return out; };
   // instantiate is a description (Tom 2026-11-29): it has no effect; the instance starts at the first pull of one of
   // its members, which is when a listener attaches to it
-  // opts.latest (stage 5): injected cells whose edge holds one value, the newest: a value fed while the instance has
-  // not taken the one before replaces it, so a request it has not started on is dropped (pair replies by a number)
-  const instantiate = (module: string, inputs: Record<string, unknown> = {}, opts: { latest?: readonly string[] } = {}) => {
-    const latest = new Set(opts.latest ?? []);
+  // each fed value reaches the instance in order (stage 9: no one-value edge; the lint client sends one request at a time)
+  const instantiate = (module: string, inputs: Record<string, unknown> = {}) => {
     stats.instances++;
     const cells = P.cellsOf(module), states = new Set(P.stateCellsOf(module));
     for (const [cell, h] of Object.entries(inputs)) if (!P.isVariable(h)) throw new Error(`instantiate ${module}: ${cell} is not a Variable`);
@@ -378,17 +377,14 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks)
       if (runs++ > 0) id = ++seq;
       engineIds.set(out, id);
       stats.started++;
-      need([module]);
+      need([module, ...keptOf([module]).flatMap((d) => ("import" in d ? [d.import.from] : []))]);
       const sid = id;
       outbox(() => {
         // a start that cannot be made (a module with no text) leaves the instance not running, so the next listener
         // tries again; its error is the member's, as before stage 8
         try {
           const closure = closureOf(module);
-          const toSend = closure.filter((n) => !sent.has(n));
-          const mods = unsent(closure);
-          flushFor(toSend);
-          T.post({ t: "start", id: sid, module, closure, modules: mods, inject: Object.keys(inputs).map((cell) => ({ cell, state: states.has(cell), latest: latest.has(cell) })) });
+          T.post({ t: "start", id: sid, module, closure, modules: unsent(closure), defs: keptOf(closure), inject: Object.keys(inputs).map((cell) => ({ cell, state: states.has(cell) })) });
         } catch (e) { running = false; for (const b of bridges) b.delete(); bridges = []; throw e; }
       });
       // each input: a named page variable that observes the cell and feeds its values (public Module API only). Its
@@ -398,25 +394,28 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks)
       bridges = Object.entries(inputs).map(([cell, h]) => {
         const d = h as { module: string; name: string };
         let has = false, last: unknown;
-        // a latest edge (stage 5): a value goes when the instance wants one; until then the newest is held
-        const lat = latest.has(cell);
-        let credit = false, held: { v: unknown } | null = null;
-        const send1 = (value: unknown) => { credit = false; stats.feeds++; post({ t: "feed", id: at, cell, value }); };
-        if (lat) wants.set(`${at} ${cell}`, () => { if (held !== null) { const v = held.v; held = null; send1(v); } else credit = true; });
         const post = (m: Msg) => outbox(() => { try { T.post(m); } catch (e) { has = false; console.error(`instance ${module}#${at}: the value of ${d.name} cannot be sent to ${cell}:`, e); T.post({ t: "feed", id: at, cell, error: `the page value of ${d.name} cannot be sent: ${String(e)}` }); } });
-        return P.moduleOf(d.module).variable({
-          fulfilled: (value: unknown) => {
-            if (has && Object.is(value, last)) { stats.skipped++; P.changed?.(); return; }
-            has = true; last = value; stats.offered++;
-            if (lat && !credit) { if (held !== null) stats.dropped++; held = { v: value }; P.changed?.(); return; }
-            send1(value);
-            P.changed?.();
-          },
-          rejected: (e: unknown) => { has = false; stats.feeds++; post({ t: "feed", id: at, cell, error: String((e as Error)?.message ?? e) }); },
-        }).define(`dynamic ${T.key} #${at} ${cell}`, [d.name], (x: unknown) => x);
+        const give = (value: unknown) => {
+          if (has && Object.is(value, last)) { stats.skipped++; P.changed?.(); return; }
+          has = true; last = value; stats.feeds++;
+          post({ t: "feed", id: at, cell, value });
+          P.changed?.();
+        };
+        const fail = (e: unknown) => { has = false; stats.feeds++; post({ t: "feed", id: at, cell, error: String((e as Error)?.message ?? e) }); };
+        // delta-3: an input that is a state cell is sent when its write commits: its handle (viewof) tells each commit
+        // (an input event), so no page compute comes between the action and the post. Other cells: their observer
+        let isState = false;
+        try { isState = P.stateCellsOf(d.module).includes(d.name); } catch {}
+        let sh: (EventTarget & { value: unknown }) | null = null;
+        const tell = () => { try { give(sh!.value); } catch (e) { fail(e); } };
+        const v = P.moduleOf(d.module).variable({
+          fulfilled: isState ? (x: any) => { if (x !== sh) { sh?.removeEventListener("input", tell); sh = x; sh!.addEventListener("input", tell); } tell(); } : give,
+          rejected: fail,
+        }).define(`dynamic ${T.key} #${at} ${cell}`, [isState ? `viewof ${d.name}` : d.name], (x: unknown) => x);
+        return { delete: () => { sh?.removeEventListener("input", tell); v.delete(); } };
       });
     };
-    const end = () => { if (!running) return; running = false; for (const k of [...wants.keys()]) if (k.startsWith(`${id} `)) wants.delete(k); for (const b of bridges) b.delete(); bridges = []; const at = id; outbox(() => T.post({ t: "dispose", id: at })); };
+    const end = () => { if (!running) return; running = false; for (const b of bridges) b.delete(); bridges = []; const at = id; outbox(() => T.post({ t: "dispose", id: at })); };
     const inst: Record<string, unknown> = {};
     for (const cell of cells) {
       // a member's values: observed in the instance while a listener is attached to it. An error of the instance's
@@ -469,33 +468,25 @@ export function engineOf(kind: EngineKind, sources: EngineSources, P: PageHooks)
   // a test's read of named cells of a running instance: each one's first value or error
   const probe = (inst: object, names: string[], module?: string) => ask({ t: "probe", id: engineIdOf(inst), names, module }).then((m) => m.out);
   // a page edit of modules an instance may run: its definitions, in one message, with the text of each module an
-  // added import reaches that the engine does not have
-  const define = (defs: readonly EditDef[]) => {
+  // added import reaches that the engine does not have, and the kept edits of those modules. keep false: the running
+  // instances get it, an instance that starts later does not
+  const define = (defs: readonly EditDef[], keep = true) => {
+    if (keep) keepEdits(store, defs);
+    for (const d of defs) inFlight.add(d);
     need(defs.flatMap((d) => ("import" in d ? [d.import.from] : [])));
-    outbox(() => postDefine(defs));
+    outbox(() => {
+      for (const d of defs) inFlight.delete(d);
+      const closure = defs.flatMap((d) => ("import" in d ? closureOf(d.import.from) : []));
+      const newly = closure.filter((n) => !sent.has(n));
+      T.post({ t: "define", defs: [...defs, ...keptOf(newly).filter((d) => !defs.includes(d))], modules: unsent(closure) });
+    });
   };
   // stage 6: a page edit of module (forwardEdit). When an instance holds the module (its text was sent), the edit
-  // goes now, in one message; else it waits for the first start that sends the module, and goes just before it
-  // (the instance side keeps each define for an instance that starts later). The text sent stays the one the page
-  // was given; the edits follow it, in order
-  // stage 8: pending keeps the last definition of each name, as editLog does
-  const pending = new Map<string, Map<string, EditDef>>();
-  const forward = (module: string, defs: readonly EditDef[]): boolean => {
-    if (sent.has(module)) { define(defs); return true; }
-    need(defs.flatMap((d) => ("import" in d ? [d.import.from] : [])));
-    const kept = pending.get(module) ?? pending.set(module, new Map()).get(module)!;
-    for (const d of defs) { const k = `${d.module}\u0000${"import" in d ? d.import.local : d.name}`; kept.delete(k); kept.set(k, d); }
+  // goes now, in one message; else only the store keeps it, and the first start that sends the module takes it
+  const forward = (module: string, defs: readonly EditDef[], keep = true): boolean => {
+    if (sent.has(module)) { define(defs, keep); return true; }
+    if (keep) keepEdits(store, defs);
     return false;
-  };
-  // in a start's message step: the edits go before the start, in one message per module
-  const flushFor = (names: string[]) => { for (const n of names) { const l = pending.get(n); if (!l) continue; pending.delete(n); postDefine([...l.values()]); } };
-  // a define message with the text of each module its imports reach that was not sent; the edits kept for those
-  // modules follow it
-  const postDefine = (defs: readonly EditDef[]) => {
-    const closure = defs.flatMap((d) => ("import" in d ? closureOf(d.import.from) : []));
-    const newly = closure.filter((n) => !sent.has(n));
-    T.post({ t: "define", defs, modules: unsent(closure) });
-    flushFor(newly);
   };
   const whenDisposed = (inst: object) => new Promise<void>((res) => { const id = engineIdOf(inst); if (disposed.has(id)) res(); else onDisposed.set(id, res); });
   return { kind, engine: Object.freeze({ instantiate }), define, forward, statsOf, probe, whenDisposed, disposedNow: (inst: object) => disposed.has(engineIdOf(inst)), stats, ready: () => ready, close: T.close };
