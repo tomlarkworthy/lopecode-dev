@@ -317,6 +317,8 @@ export type PageHooks = {
   textOf?: (module: string) => Promise<string | null>;
   // a module that was on the page and is not now (its instances end, nothing is reported); absent: no module is
   gone?: (module: string) => boolean;
+  // hang: a member of an instance is in error (after the console report), so a page that waits on it can stop
+  memberError?: (module: string, cell: string, error: unknown) => void;
 };
 // store: the edits kept for an instance that starts later (stdlib/engines.ts gives every engine the one editLog).
 // The engine starts nothing until its first message (an instance's start): then it reads sources (a function is
@@ -495,7 +497,7 @@ export function engineOf(kind: EngineKind, sources: EngineSources | (() => Promi
           live.add(oid);
           subs.set(oid, {
             value: (v) => { if (wake) { const w = wake; wake = null; w({ value: v, done: false }); } else q.push(v); },
-            error: (e) => console.error(`instance ${module}#${id}: ${cell} is in error:`, e),
+            error: (e) => { console.error(`instance ${module}#${id}: ${cell} is in error:`, e); P.memberError?.(module, cell, e); },
           });
           const at = id, o = oid;
           outbox(() => T!.post({ t: "observe", id: at, cell, oid: o }));

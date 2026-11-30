@@ -1193,6 +1193,32 @@ describe("the lint client over a test session", () => {
     void c.check({ whole: true, moduleName: "@me/a" }, null);
     await turns(() => c.stats.starts === 3);
   });
+  // hang: an error of the lint page or of the instance's member: the waiting requests give false (this thread checks
+  // them) and the client is not usable until a retry (ss_sent: the lint page changed), after which a check starts the sessions again
+  test("hang: a session's error gives its waiting requests false; the client is not usable until a retry (the lint page changed)", async () => {
+    const mk = () => { const s: any = { asks: [] as any[], f: (_x: any) => {}, e: (_w: string) => {}, closed: 0 }; s.session = { ask: (a: any) => s.asks.push(a), store: () => {}, onAnswer: (h: any) => { s.f = h; }, onError: (h: any) => { s.e = h; }, close: () => { s.closed++; } }; return s; };
+    const ss = [mk(), mk()];
+    let k = 0;
+    const c = lintClient({ start: async () => ss[k++].session, memoRaw: () => null, stamp: () => 0, checker: CK, runtime: RTM });
+    const p = c.check({ moduleName: "@me/a" }, null), q = c.check({ moduleName: "@me/b" }, "other");
+    await turns(() => ss[0].asks.length === 1);
+    ss[0].e("lintAnswer: x is not defined");
+    expect(await p).toBe(false);
+    expect(await q).toBe(false);
+    expect(c.usable()).toBe(false);
+    expect(ss[0].closed).toBe(1);
+    expect(c.stats.faults).toBe(1);
+    expect(await c.check({ moduleName: "@me/a" }, null)).toBe(false);
+    c.define([], true, true, true);
+    expect(c.usable()).toBe(false);
+    c.retry();
+    expect(c.usable()).toBe(true);
+    const r = c.check({ moduleName: "@me/a" }, null);
+    await turns(() => ss[1].asks.length === 1);
+    ss[1].f({ seq: ss[1].asks[0].seq, a: JSON.stringify({ r: "R" }), fresh: "[]" });
+    expect(await r).toEqual("R");
+    expect(c.stats.starts).toBe(2);
+  });
   test("an answer that is not an object gives false and the next request is sent; a query that does not serialise gives false", async () => {
     const F = fake();
     F.go();

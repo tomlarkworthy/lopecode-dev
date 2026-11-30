@@ -600,6 +600,7 @@ ss_engineServices = {
   const { sessions, sessionName } = ss_engineSessions;
   const latest = () => { const l = ss_engineSessions.latest; if (!l.soundscript || !l.outside) throw new Error("engine services: ss_outside is not made yet"); return l; };
   const ss = () => latest().soundscript, out = () => latest().outside;
+  const memberErrors = new Set();
   const services = Object.freeze({
     ready: ss_engineSessions.latest.ready,
     sources: async () => {
@@ -620,6 +621,8 @@ ss_engineServices = {
       importsOf: (n) => { const m = out().moduleNamed(n); return m ? [...m._scope.values()].filter((v) => v._type === 1 && String(v._name).startsWith("module ")).map((v) => v._name.slice(7)) : null; },
       // stage 8: a module made after load has no saved text; the exporter's serialisation of the live module is one
       gone: (n) => !out().moduleNamed(n),
+      // hang: a member of an instance in error, told to each listener (ss_lintEngine's sessions)
+      memberError: (n, cell, e) => { for (const h of [...memberErrors]) h(n, cell, e); },
       textOf: async (n) => { const c = bytes(n); if (c) return text(c); try { return (await exportModuleJS(n)).source; } catch { return null; } } },
   });
   ss_runtimeModule.redefine("engineServices", [], () => services);
@@ -633,7 +636,7 @@ ss_engineServices = {
   const imp = km.import("forwardEdit", ss_runtimeModule);
   const keep = km.variable({ fulfilled: (f) => { fwd = f; for (const [m, d, k] of held.splice(0)) f(m, d, k); } }).define(null, ["forwardEdit"], (f) => f);
   invalidation.then(() => { keep.delete(); imp.delete(); });
-  return { ...services, sessions, sessionName, latest, forward: (module, defs, keep = true) => { if (fwd) return fwd(module, defs, keep); held.push([module, defs, keep]); return 0; } };
+  return { ...services, sessions, sessionName, latest, onMemberError: (h) => { memberErrors.add(h); return () => memberErrors.delete(h); }, forward: (module, defs, keep = true) => { if (fwd) return fwd(module, defs, keep); held.push([module, defs, keep]); return 0; } };
 }
 // %%
 ss_sent = {
@@ -648,7 +651,9 @@ ss_sent = {
   const identity = ss_module._scope.get("soundscript")?._definition;
   // the lint page's module on this page is not the engines' copy: they define theirs from LINT_PAGE_SOURCE
   const LP = "@tomlarkworthy/soundscript-lint-page";
-  const own = (v, n) => n !== LP && typeof v._name === "string" && !v._name.startsWith("module ") && !v._name.startsWith("dynamic ") && !v._name.startsWith("@") && !(n === RTM && v._name === "engineServices");
+  // a variable the runtime made for a name read (_type 2, implicit: a global's value, its definition () => x) or a
+  // duplicate (_type 3) is not one the page defined
+  const own = (v, n) => n !== LP && v._type === 1 && typeof v._name === "string" && !v._name.startsWith("module ") && !v._name.startsWith("dynamic ") && !v._name.startsWith("@") && !(n === RTM && v._name === "engineServices");
   // an import is sent as the import defineAll sends (its module's name and the remote name); an import from a module
   // with no name, or a builtin, is not sent
   let by = new Map();
@@ -697,9 +702,14 @@ ss_sent = {
     if (part.length) client?.define(part, true, true, true);
   };
   take();
-  let queued = false;
-  const sync = () => { queued = false; const d = take(); if (d.size) send(d); };
-  const off = onCodeChange(() => { if (!queued) { queued = true; queueMicrotask(sync); } });
+  let queued = false, lpChanged = false;
+  // hang: the lint page checked again may repair the client's failed start (retry)
+  const sync = () => { queued = false; const d = take(); if (d.size) send(d); if (lpChanged) { lpChanged = false; lint.client?.retry?.(); } };
+  const off = onCodeChange(({ variable, previous }) => {
+    const m = (variable ?? previous)?._module;
+    if (m && !lpChanged && by?.get(m) === LP) lpChanged = true;
+    if (!queued) { queued = true; queueMicrotask(sync); }
+  });
   invalidation.then(off);
   return { take, send, sync, lint, stats, CK, RTM };
 }
@@ -727,20 +737,26 @@ ss_lintEngine = {
   // the cells of module from observed in a module of its own (not saved), each name of observe; f gets its values
   const observeIn = (from, observe, states) => {
     const km = runtime.module(), made = [];
-    for (const [n, f] of observe) {
+    // r: told when the cell is in error (hang: the page rejected the lint page's cell)
+    for (const [n, f, r] of observe) {
       const st = !!f && states.includes(n), name = st ? `viewof ${n}` : n;
-      made.push(km.import(name, from), km.variable(st ? { fulfilled: tellOf(f) } : f ? { fulfilled: f } : {}).define(null, [name], (x) => x));
+      made.push(km.import(name, from), km.variable({ ...(st ? { fulfilled: tellOf(f) } : f ? { fulfilled: f } : {}), ...(r ? { rejected: r } : {}) }).define(null, [name], (x) => x));
     }
     return () => { for (const v of made) v.delete(); };
   };
+  // hang: an error of the lint page's cells on this page, or of a member of an instance of the checker, fails the
+  // session that is told (lintClient's fault): its requests are then checked on this thread
+  const errorsTo = (h) => { const why = (e) => String(e?.message ?? e); const off = ss_engineServices.onMemberError((n, cell, e) => { if (n === CK) h(`${cell}: ${why(e)}`); }); return { rejected: (e) => h(why(e)), off }; };
   const start = async () => {
-    let f = () => {};
-    const lp = await ss_module.value(`module ${LP}`);
-    const close = observeIn(lp, [["lintNow", (x) => f(x)], ["showLint", null], ["lintOnEngine", null]], latest().outside.stateCellsNamed(LP));
-    // the first of the instance is awaited, so an instantiate that fails fails here
-    try { await lp.value("lintOnEngine"); } catch (e) { close(); throw e; }
+    let f = () => {}, h = () => {};
+    const lp = await ss_module.value(`module ${LP}`), E = errorsTo((why) => h(why));
+    const stop = observeIn(lp, [["lintNow", (x) => f(x)], ["showLint", null, E.rejected], ["lintOnEngine", null, E.rejected]], latest().outside.stateCellsNamed(LP));
+    const close = () => { E.off(); stop(); };
+    // the first of the instance is awaited, so an instantiate that fails fails here; so does a lint page whose
+    // listener the page rejected (the checker cannot move: [engine-move])
+    try { await lp.value("lintOnEngine"); await lp.value("showLint"); } catch (e) { close(); throw e; }
     const ask = await lp.value("askLint"), store = await lp.value("storeLint");
-    return { ask, store, onAnswer: (g) => { f = g; }, close };
+    return { ask, store, onAnswer: (g) => { f = g; }, onError: (g) => { h = g; }, close };
   };
   // stage 8 (the port's watch): an instance of module on the same engine, its cell name observed by a page cell
   // listener (on), each value added to a state cell whose values f gets. Its cells are made from the module's record
@@ -801,17 +817,18 @@ const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watch
       else m.variable().define(name, v._inputs.map((i) => i._name), v._definition);
     }
     ss_engineServices.sessions.set(mname, { m, states });
-    let f = () => {};
-    const stop = observeIn(m, [["lintNow", (x) => f(x)], ["showLint", null], ["lintOnEngine", null]], states);
+    let f = () => {}, e = () => {};
+    const E = errorsTo((why) => e(why));
+    const stop0 = observeIn(m, [["lintNow", (x) => f(x)], ["showLint", null, E.rejected], ["lintOnEngine", null, E.rejected]], states), stop = () => { E.off(); stop0(); };
     // item A: the instance made again (a settle of the checker's record) or failed; the client gives this lane's requests to lane 0
     let g = () => {};
     m.variable({ pending: () => g("pending"), fulfilled: () => g("ok"), rejected: () => g("failed") }).define(null, ["lintOnEngine"], (x) => x);
     // each variable on its own: the delete of one (the Generators builtin's) throws, and a loop that stopped there left
     // the session's instance and listener alive after its close (item A)
     const close = () => { g = () => {}; stop(); ss_engineServices.sessions.delete(mname); for (const v of [...runtime._variables]) if (v._module === m) try { v.delete(); } catch {} };
-    try { await m.value("lintOnEngine"); } catch (e) { close(); throw e; }
+    try { await m.value("lintOnEngine"); await m.value("showLint"); } catch (x) { close(); throw x; }
     const ask = await m.value("askLint"), store = await m.value("storeLint");
-    return { ask, store, onAnswer: (h) => { f = h; }, onInstance: (h) => { g = h; }, close };
+    return { ask, store, onAnswer: (h) => { f = h; }, onInstance: (h) => { g = h; }, onError: (h) => { e = h; }, close };
   };
   const client = lintClient({ start, startWhole, memoRaw: (n) => ss_memoStore.raw(n), stamp: () => ss_memoStamp(), checker: CK, runtime: RTM,
     forward: (m, defs, keep) => ss_engineServices.forward(m, defs, keep), resync: () => { if (ss_sent.lint.client === client) ss_sent.sync(); }, now: () => performance.now(), watch });
@@ -1154,11 +1171,18 @@ ss_lifecycle = {
       for (const m of now) ss_language.settle(m).then(() => again([...ss_outside.consumersOf(m)])).catch((e) => console.error(e));
       // the instantiators once the index is read (settle is serial, so after the settles above); of the checker, only
       // those whose instantiating cell is computed on the page (as apply's readers step)
-      const onPage = (c, m) => !ss_outside.viaWorker(m) || ss_outside.instantiatesOnPage(c, m) || (ss_engineSessions.deferred.has(c) || ss_engineSessions.deferred.set(c, null), false);
+      const onPage = (c, m) => !ss_outside.viaWorker(m) || ss_outside.instantiatesOnPage(c, m) || ss_language.selfFed(c) || (ss_engineSessions.deferred.has(c) || ss_engineSessions.deferred.set(c, null), false);
       if (recs.size) ss_outside.indexSoon((by) => { for (const m of recs) again([...ss_outside.instantiatorsOf(m, by)].filter((c) => onPage(c, m))).catch((e) => console.error(e)); });
     });
   };
-  const off = onCodeChange(({ variable, previous }) => {
+  // an edit of the checker makes this cell again; onCodeChange's events in the gap reach no lifecycle (seen 2026-11-30:
+  // the checker's instantiators were not checked again, so [engine-move] was not enforced). Each event updates a
+  // snapshot kept in ss_engineSessions (no inputs, outlives this cell); a new lifecycle gives the difference as events
+  const snap = (v) => ({ variable: v, _module: v._module, _name: v._name, _definition: v._definition, _inputs: v._inputs.map((i) => i._name) });
+  const seen = ss_engineSessions.lifecycleSeen;
+  const handle = ({ variable, previous }) => {
+    if (variable) { if (previous && seen?.get(variable)?._definition === variable._definition) return; seen?.set(variable, snap(variable)); }
+    else seen?.delete(previous.variable);
     const module = variable?._module ?? previous?._module;
     // a cell redefined (a JavaScript cell given or losing /** pure */, too) may change the module's record
     if (variable && previous && module && !ss_instances.has(module)) redefined.add(module);
@@ -1172,7 +1196,14 @@ ss_lifecycle = {
     if (variable === null && !outsideNamed) ss_deleted(previous.variable);
     if (ss_language.hosts(module) && !ss_instances.has(module)) touched.add(module);
     schedule(true);
-  });
+  };
+  const off = onCodeChange(handle);
+  if (!seen) ss_engineSessions.lifecycleSeen = new Map([...runtime._variables].map((v) => [v, snap(v)]));
+  else {
+    const now = runtime._variables;
+    for (const v of now) { const p = seen.get(v); if (!p || p._definition !== v._definition) handle({ variable: v, previous: p ?? null }); }
+    for (const [v, p] of [...seen]) if (!now.has(v)) handle({ variable: null, previous: p });
+  }
   // where a listener's cell is, for the order listeners of one events cell run in: its module's name
   // and its place among that module's variables, which is the order the module is saved in
   soundscript.setListenerOrder((values) => {
@@ -1543,6 +1574,15 @@ ss_language = {
     exportsLanded(ss_checkerModule, { types: r.exports.types, decls: r.exports.decls });
     return true;
   };
+  // hang: on the engine build the checker's record comes from the lint page's instance; when that cannot start (the
+  // lint page waits for this record, or is rejected) the waiting modules take the record from this thread
+  // so is the lint page itself while its client is down: it is checked here, not deferred (selfFed)
+  const selfFed = (m) => lintPort.kind === "engine" && !lintPort.usable() && ss_moduleName(m) === "@tomlarkworthy/soundscript-lint-page";
+  if (lintPort.kind === "engine") lintPort.onDown = () => {
+    const lp = [...ss_engineSessions.deferred.keys()].find(selfFed);
+    if (lp) ss_engineSessions.deferred.delete(lp);
+    if ((lp || ss_outside.waiting.size) && recordHere() && lp) settle(lp).catch((e) => console.error(e));
+  };
   const applyInWorker = async (source, variables, cell) => {
     const P = prep(source, variables, cell), keys = () => ss_moduleCells(P.module).map((c) => c.key);
     // an apply with readers in other modules (cross-module types) takes this thread: it checks and compiles them with
@@ -1589,7 +1629,7 @@ ss_language = {
     // it is kept in ss_engineSessions.deferred with the key of the record it was compiled against, and is settled when
     // its instantiating cell is first computed if the record's key is another then (instantiating, below)
     const deferred = ss_engineSessions.deferred, keyBefore = () => ss_outside.recordNamed(ss_moduleName(module))?.key ?? null;
-    const loaded = (m) => !ss_outside.viaWorker(module) || ss_outside.instantiatesOnPage(m, module) || (count(module, "readers", "notLoaded"), deferred.has(m) || deferred.set(m, keyBefore()), false);
+    const loaded = (m) => !ss_outside.viaWorker(module) || ss_outside.instantiatesOnPage(m, module) || selfFed(m) || (count(module, "readers", "notLoaded"), deferred.has(m) || deferred.set(m, keyBefore()), false);
     const others = [...ss_outside.readersOf(module)].filter((m) => m !== module && loaded(m)), was = new Map(others.map((m) => [m, recs(m)]));
     ss_outside.after.set(module, r.texts);
     if (exports) ss_outside.afterExports.set(module, exports);
@@ -1917,6 +1957,7 @@ ss_language = {
     return serial(() => { pending.delete(module); return recompileNow(module, undefined, true); });
   };
   return {
+    selfFed,
     id: "ss",
     label: "SoundScript",
     claimsSource,

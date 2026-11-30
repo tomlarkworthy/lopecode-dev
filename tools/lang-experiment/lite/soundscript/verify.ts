@@ -1260,6 +1260,70 @@ async function outsideSync() {
   for (const [step, x] of Object.entries(r) as [string, any][])
     report(x.ready && x.at !== "main" && x.lint && x.check && x.tag === want[step] && (step !== "deleted" || x.deletes === 1), `engine-sync, ${step}: edits of the checker outside apply (lintProblems marks with the cell encodeURI, added then changed; zz_sync_unread added and deleted, ${x.deletes} deletion sent (1)), then an apply edit of checkKey: lint in ${x.at} (not main; usable ${x.ready}) equals this thread's ${x.lint}, the apply's check equals ${x.check}, mark ${x.tag} (${want[step]})`);
 }
+// hang: a checker that no engine may run (a vouched cell takes an unvouched JavaScript cell: [engine-move], S12.6)
+// makes the page reject the lint page's listener; the lint client then fails, and lint and apply complete on this
+// thread. Restored, the lint goes back to the worker or engine
+async function unmovable() {
+  const A = await open(file);
+  const r = await A.page.evaluate(async (src) => {
+    await (0, eval)(src);
+    const H = (window as any).__MH, rt = (window as any).__ojs_runtime;
+    const fr = () => new Promise((res) => requestAnimationFrame(res));
+    const until = async (f: () => boolean, n = 3000) => { for (let i = 0; i < n && !f(); i++) await fr(); return f(); };
+    const within = (p: any) => Promise.race([Promise.resolve(p), (async () => { for (let i = 0; i < 900; i++) await fr(); return "no answer"; })()]);
+    const core = rt.mains.get("@tomlarkworthy/soundscript"), ck = await core.value("ss_checkerModule");
+    const varOf = (n: string) => [...rt._variables].find((v: any) => v._module === ck && v._name === n);
+    const tut = rt.mains.get("@tomlarkworthy/soundscript-tutorial"), wv = H.varOf(tut, "width");
+    let where: any = null;
+    (window as any).__ssLintDone = (x: any) => { where = x.where; };
+    let k = 0;
+    const lint = async () => { await H.fresh(); where = null; const d = await within(H.lang.lint(`const width = () => zz_unmov_${k++};`, [wv])); return { at: where, done: d !== "no answer" }; };
+    await H.fresh();
+    const engine = H.lang.lintPort.kind === "engine";
+    await until(() => H.lang.lintPort.usable() && H.lang.lintPort.idle());
+    const before = await lint();
+    const rejected = () => [...rt._variables].some((v: any) => v._name === "showLint" && /engine-move/.test(String(v._definition)));
+    const P = varOf("lintProblems"), orig = P._definition, ins = P._inputs.map((i: any) => i._name);
+    const out: any = { engine, before };
+    const P0 = H.lang.lintPort, spans = () => P0.stats.startSpans?.length ?? 0;
+    let n0 = 0;
+    try {
+      ck.define("zz_unvouched", [], () => 1);
+      ck.redefine("lintProblems", [...ins, "zz_unvouched"], (0, eval)(`(function (...a) { a.pop(); return (${String(orig)}).apply(this, a); })`));
+      // the page rejects the lint page's listener once it has checked the lint page again
+      let n = 0;
+      // the port build has no engine lint session: nothing rejects the listener
+      for (; engine && n < 3000 && !rejected(); n++) await fr();
+      out.rejected = rejected();
+      out.frames = n;
+      out.waiting = (await core.value("ss_outside")).waiting.size;
+      out.lint = await lint();
+      await H.fresh();
+      const ws = await H.lang.decompile([wv]);
+      out.apply = (await within(H.lang.apply(ws + " ", [H.varOf(tut, "width")]))) !== "no answer";
+      out.lint2 = await lint();
+      out.faults = H.lang.lintPort.stats.faults ?? null;
+    } finally {
+      n0 = spans();
+      ck.redefine("lintProblems", ins, orig);
+      varOf("zz_unvouched")?.delete();
+    }
+    await H.fresh();
+    // restored: the page checks the lint page again (its listener is no longer rejected), then the client is usable
+    out.unrejected = await until(() => !rejected());
+    out.usable = await until(() => H.lang.lintPort.usable() && H.lang.lintPort.idle());
+    // on the engine build, a session of the restored lint page has started (a start made while the page still
+    // checked it fails, and the next change of the lint page tries again)
+    if (engine) { P0.warm(); out.started = await until(() => spans() > n0 && P0.usable() && P0.idle()); } else out.started = true;
+    out.after = await lint();
+    const ws2 = await H.lang.decompile([H.varOf(tut, "width")]);
+    await H.lang.apply(ws2.replace(/ +$/, ""), [H.varOf(tut, "width")]);
+    return out;
+  }, MEMO_HELPERS);
+  await A.page.close();
+  const ok = r.before.done && r.lint.done && r.lint2.done && r.apply && r.after.done && r.after.at !== "main" && r.unrejected && r.usable && r.started && (!r.engine || (r.rejected && r.lint.at === "main" && r.lint2.at === "main"));
+  report(ok, `hang: a checker no engine may run (lintProblems, vouched, takes an unvouched cell): the lint page's listener rejected ${r.rejected} (after ${r.frames} frames; ${r.waiting} modules waiting for a record); lint ${r.lint.done ? "done" : "no answer"} in ${r.lint.at}, apply ${r.apply ? "done" : "no answer"}, lint again in ${r.lint2.at} (${r.engine ? "main on the engine build" : "any on the port"}; ${r.faults} faults); restored: listener not rejected ${r.unrejected}, a session started ${r.started}, lint in ${r.after.at} (not main), usable ${r.usable}`);
+}
 async function crossLint() {
   const A = await open(file);
   const r = await A.page.evaluate(async (src) => {
@@ -3046,6 +3110,7 @@ if (process.argv.includes("--focus-repro")) {
   await browser.close();
   process.exit(0);
 }
+if (process.argv.includes("--hang-only")) { await unmovable(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--broken-repro")) {
   // brokenState's check on a reopened export, n times, without open()'s wait for the spec tests: the check must
   // wait for what it reads. Needs .scratch/export-broken.html from a run that reached brokenState.
@@ -3193,6 +3258,7 @@ await memoSaved();
 await memoNarrow();
 await crossLint();
 await outsideSync();
+await unmovable();
 if (QUICK) throw new QuickDone();
 enter("reopened export");
 

@@ -21,6 +21,9 @@ export type LintSession = {
   // item A: told when the instance is being made again (pending), is made (ok) or failed; a lane whose instance is not
   // there gives its requests to lane 0, as its answers would not come
   onInstance?: (f: (s: "pending" | "ok" | "failed") => void) => void;
+  // hang: told when a cell of the lint page or of its instance is in error (the page rejects the lint page's cell,
+  // or the instance's member throws); the client then fails (fault) and checks on this thread until the next define
+  onError?: (f: (why: string) => void) => void;
 };
 export type LintClientOpts = {
   start: () => Promise<LintSession>;
@@ -48,9 +51,10 @@ const enc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v
 const dec = (_k: string, v: any) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
 type Req = { q: any; owner: unknown; resolve: (r: any) => void; seq?: number; at?: number; epoch?: number };
 export const lintClient = (o: LintClientOpts) => {
-  const stats = { startSpans: [] as [number, number, number][], starts: 0, handedOver: 0, failed: null as string | null, superseded: 0, queued: 0, replies: 0, defines: 0, lastDefs: 0, lastHits: null as any, ms: [] as number[], rtt: [] as number[], pageMs: 0, stores: 0, storedEntries: 0, freshEntries: 0, nulled: 0, errors: 0 };
+  const stats = { startSpans: [] as [number, number, number][], starts: 0, handedOver: 0, faults: 0, failed: null as string | null, superseded: 0, queued: 0, replies: 0, defines: 0, lastDefs: 0, lastHits: null as any, ms: [] as number[], rtt: [] as number[], pageMs: 0, stores: 0, storedEntries: 0, freshEntries: 0, nulled: 0, errors: 0 };
   const control = { off: false, breakInit: false };
-  let dead = false, seq = 0, epoch = 0, expected = o.stamp(), told = 0;
+  // faulted: an error of a session (fault); no check starts one until the next define
+  let faulted = false, dead = false, seq = 0, epoch = 0, expected = o.stamp(), told = 0;
   // an answer carries the epoch it was asked under (r.epoch, as the port's); onEpoch's listeners are told when the
   // epoch moves (an editor marks diagnostics of an older one; a listener that returns false is forgotten)
   const listeners = new Set<() => unknown>();
@@ -75,7 +79,15 @@ export const lintClient = (o: LintClientOpts) => {
   // thread) and sends later whole checks to lane 0
   const fail = (why: string, L: Lane = lanes[0]) => {
     stats.failed = why;
-    if (L.n === 0) { dead = true; for (const x of lanes) shut(x); } else { L.failed = true; shut(L); }
+    if (L.n === 0) { dead = true; for (const x of lanes) shut(x); api.onDown?.(); } else { L.failed = true; shut(L); }
+  };
+  // hang: an error of the lint page or its instance: every request waiting gives false (this thread checks it) and the
+  // client is not usable until the next define, which starts the sessions again
+  const fault = (why: string) => {
+    stats.faults++;
+    faulted = true;
+    fail(`in error: ${why}`);
+    for (const L of lanes) { L.gen++; L.S = null; }
   };
   // only: the one lane to store to
   const storeNow = (only: Lane | null = null) => {
@@ -130,6 +142,7 @@ export const lintClient = (o: LintClientOpts) => {
       L.live = s;
       L.down = false;
       s.onInstance?.((st) => { if (g === L.gen) instanceOf(L, st); });
+      s.onError?.((why) => { if (g === L.gen) fault(why); });
       o.forward?.(o.checker, [{ module: o.checker, name: "lintEpoch", inputs: [], definition: `() => ${epoch}` }]);
       storeNow();
       return s;
@@ -182,7 +195,7 @@ export const lintClient = (o: LintClientOpts) => {
   const next = (L: Lane) => { if (!L.busy && L.queue.length && L.live) post(L, L.queue.shift()!); };
   // a started session takes the request in this step (the port posts it at once too)
   const check = (q: any, owner: unknown = null): Promise<any> => {
-    if (control.off || !inStep()) return Promise.resolve(false);
+    if (control.off || faulted || !inStep()) return Promise.resolve(false);
     const L = laneOf(q);
     if (L.live && !dead) return enqueue(L, q, owner);
     return start(L).then((s) => (!s || dead ? (L.n === 1 && L.failed && !dead ? check(q, owner) : false) : enqueue(L, q, owner)));
@@ -204,6 +217,9 @@ export const lintClient = (o: LintClientOpts) => {
   // the definitions of one module are defined there in one step (S8.3); core.ojs defineAll has sent its own (sent
   // true). keep false: not kept for an engine made later, as the port does not keep them
   // drop false: the record, the epoch and the request in the instance stay, as the port keeps its memo
+  // hang: a change of the lint page (the page checked it again) may repair a start that failed on it or a fault; a
+  // define does not (the lint page may still be the one the page rejected)
+  const retry = () => { if (!dead && !faulted) return; faulted = false; dead = false; stats.failed = null; for (const L of lanes) { L.gen++; L.S = null; L.failed = false; } };
   const define = (defs: unknown[], keep = true, drop = true, sent = false) => {
     if (!sent && o.forward) {
       const by = new Map<string, any[]>();
@@ -220,7 +236,7 @@ export const lintClient = (o: LintClientOpts) => {
     storeNow();
     for (const L of lanes) next(L);
   };
-  const warm = () => { if (!lanes[0].S && !control.off && inStep()) void start(); };
+  const warm = () => { if (!lanes[0].S && !control.off && !faulted && inStep()) void start(); };
   const idle = () => lanes.every((L) => !L.busy && !L.queue.length);
   const restart = () => { const had = lanes.some((L) => L.live || L.S); for (const L of lanes) { L.gen++; shut(L); L.S = null; L.failed = false; } if (had) stats.failed = "restarted"; dead = false; record = new Map(); };
   // a module's entries in the record, as ss_memoStore.raw gives them (JSON text)
@@ -230,5 +246,7 @@ export const lintClient = (o: LintClientOpts) => {
     return o.watch(module, name, f, type);
   };
   const onEpoch = (f: () => unknown) => { listeners.add(f); };
-  return { kind: "engine" as const, check, define, editDefs, warm, idle, watch, epoch: () => epoch, onEpoch, stats, control, usable: () => { if (!control.off && !inStep() && !dead) o.resync?.(); return !control.off && inStep() && !dead; }, restart, entriesOf };
+  // onDown (ss_language sets it): told when lane 0 fails, so what waited for a worker check is done on this thread
+  const api: any = { kind: "engine" as const, check, define, retry, editDefs, warm, idle, watch, epoch: () => epoch, onEpoch, stats, control, usable: () => { if (!control.off && !inStep() && !dead) o.resync?.(); return !control.off && !faulted && inStep() && !dead; }, restart, entriesOf, onDown: null as null | (() => void) };
+  return api as typeof api & { kind: "engine" };
 };
