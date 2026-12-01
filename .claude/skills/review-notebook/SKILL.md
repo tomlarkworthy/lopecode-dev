@@ -484,3 +484,7 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   owner asks gave no method, and the reviewer's own reading got 33 DM spans where the report had 13 (the four open asks hold
   either way); the Cloudflare figures it called unexplained were run 1 summing across the period's restart on the 19th; and
   a tracker comment said two retros a day follow from both of the owner's acts, where only one of them does that.
+- 2026-12-01 `plan/retros/2026-12-01.md`, authored by the spawning session: BLOCK, 10 findings (8 confirmed, 2 plausible),
+  all taken. 124.5k subagent tokens, 5m49s. What the author had not seen: the diagnosis called the scout's figures flat
+  where the goal's 7-day callers had risen 4 to 11 and substance 23 to 38 in the same week (the issue it filed said the
+  same; corrected on the tracker); the brief-size table's stated method gave other numbers than the one used.
