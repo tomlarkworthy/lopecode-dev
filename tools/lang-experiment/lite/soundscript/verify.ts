@@ -1293,7 +1293,8 @@ async function unmovable() {
       out.sentUnvouched = 0;
       es.forward = (m: string, defs: any[], keep: any) => { out.sentUnvouched += defs.filter((d: any) => d.name === "zz_unvouched" || d.name === "lintProblems").length; return f0(m, defs, keep); };
       out.restoreForward = () => { es.forward = f0; };
-      const st0 = { r: P0.stats.replies, e: P0.stats.errors };
+      // the verdict's own whole check on the lane (checkHeld) is not a lint answer: left out
+      const st0 = { r: P0.stats.replies, e: P0.stats.errors, h: P0.stats.held ?? 0 };
       ck.define("zz_unvouched", [], () => 1);
       ck.redefine("lintProblems", [...ins, "zz_unvouched"], (0, eval)(`(function (...a) { a.pop(); return (${String(orig)}).apply(this, a); })`));
       // the page rejects the lint page's listener once it has checked the lint page again
@@ -1305,7 +1306,8 @@ async function unmovable() {
       for (; engine && n < 3000 && (at < 0 || n < 100); n++) { if (at < 0 && rejected()) at = n; if (n % 10 === 0) out.during.push((await lint()).at); await fr(); }
       if (at >= 0) n = at;
       out.rejected = rejected();
-      out.engineReplies = P0.stats.replies - st0.r + (P0.stats.errors - st0.e);
+      out.engineReplies = P0.stats.replies - st0.r + (P0.stats.errors - st0.e) - ((P0.stats.held ?? 0) - st0.h);
+      out.heldInfo = `held answers ${(P0.stats.held ?? 0) - st0.h}, lost ${P0.stats.heldLost ?? 0}, faults ${P0.stats.faults}, failed ${String(P0.stats.failed).slice(0, 160)}, nulled ${P0.stats.nulled}, errors ${P0.stats.errors}; verdicts ${JSON.stringify((await core.value("ss_language")).verdictStats.slice(-2).map((x: any) => [x.via, Math.round(x.ms), x.ok]))}`;
       out.frames = n;
       out.waiting = (await core.value("ss_outside")).waiting.size;
       out.lint = await lint();
@@ -1334,7 +1336,7 @@ async function unmovable() {
   }, MEMO_HELPERS);
   await A.page.close();
   // window: between the outside edit and the verdict no engine is sent the edit or asked; each lint is on this thread
-  if (r.engine) report(r.sentUnvouched === 0 && r.engineReplies === 0 && r.during.length > 0 && r.during.every((w: string) => w === "main"), `window: an outside edit that makes the checker unmovable: definitions of it sent to an engine ${r.sentUnvouched}, engine replies and errors in the first 100 frames ${r.engineReplies}, ${r.during.length} lints meanwhile, where ${[...new Set(r.during)].join("/")} (all main)`);
+  if (r.engine) report(r.sentUnvouched === 0 && r.engineReplies === 0 && r.during.length > 0 && r.during.every((w: string) => w === "main"), `window: an outside edit that makes the checker unmovable: definitions of it sent to an engine ${r.sentUnvouched}, engine replies and errors in the first 100 frames ${r.engineReplies}, ${r.during.length} lints meanwhile, where ${[...new Set(r.during)].join("/")} (all main); ${r.heldInfo}`);
   const ok = r.before.done && r.lint.done && r.lint2.done && r.apply && r.after.done && r.after.at !== "main" && r.unrejected && r.usable && r.started && (!r.engine || (r.rejected && r.lint.at === "main" && r.lint2.at === "main"));
   report(ok, `hang: a checker no engine may run (lintProblems, vouched, takes an unvouched cell): the lint page's listener rejected ${r.rejected} (after ${r.frames} frames; ${r.waiting} modules waiting for a record); lint ${r.lint.done ? "done" : "no answer"} in ${r.lint.at}, apply ${r.apply ? "done" : "no answer"}, lint again in ${r.lint2.at} (${r.engine ? "main on the engine build" : "any on the port"}; ${r.faults} faults); restored: listener not rejected ${r.unrejected}, a session started ${r.started}, lint in ${r.after.at} (not main), usable ${r.usable}`);
 }
@@ -1343,6 +1345,35 @@ async function unmovable() {
 // apply's record (with its own definitions and the imports it adds) in the apply's step, and rejected there
 // twin sources: two modules with the same texts share one check; each plain reader's import names its own source
 // (the import record memo was keyed by the cell only: test_ss_typed_import_plain's flake, 2026-11-30)
+// outside checker edit (switch on): its verdict takes the checker's record from the whole-check lane, so no whole
+// check of the checker runs on this thread, and the longest task until the edit reaches the engines is reported
+async function outsideVerdict() {
+  if (process.env.SS_VERIFY_LINT_ENGINE !== "1") return;
+  const page = await browser.newPage();
+  await page.addInitScript(() => { const w = window as any; w.__long = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) w.__long.push(e.duration); }).observe({ type: "longtask", buffered: true }); } catch {} });
+  await page.goto(`file://${file}#view=R100(S100(@tomlarkworthy/soundscript-tutorial))`);
+  await page.waitForFunction(() => [...((window as any).__ojs_runtime?._variables ?? [])].some((v: any) => v._name === "ss_language" && v._value?.apply), null, { timeout: 300000 });
+  const r = await page.evaluate(async () => {
+    const w = window as any, rt = w.__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
+    const fr = () => new Promise((res) => requestAnimationFrame(res));
+    const ck = await core.value("ss_checkerModule"), es = await core.value("ss_engineServices"), OS = (await core.value("ss_outside")).stats;
+    let L = await core.value("ss_language");
+    for (let i = 0; i < 3000 && !(L.lintPort.usable() && L.lintPort.idle()); i++) await fr();
+    const n0 = OS.checkerOnPage, why0 = { ...OS.why }, l0 = w.__long.length, v0 = L.verdictStats.length;
+    let sent = false; const f0 = es.forward; es.forward = (m: string, d: any, k: any) => { if (d.some((x: any) => x.name === "zz_outside_verdict")) sent = true; return f0(m, d, k); };
+    const t0 = performance.now();
+    ck.define("zz_outside_verdict", [], () => 1);
+    for (let i = 0; i < 3000 && !sent; i++) await fr();
+    es.forward = f0;
+    const ms = Math.round(performance.now() - t0);
+    L = await core.value("ss_language");
+    const why = Object.entries(OS.why).map(([k, n]: any) => [k, n - (why0[k] ?? 0)]).filter(([, n]) => n);
+    [...rt._variables].find((v: any) => v._module === ck && v._name === "zz_outside_verdict")?.delete();
+    return { sent, ms, checks: OS.checkerOnPage - n0, why: JSON.stringify(Object.fromEntries(why)), longest: Math.round(Math.max(0, ...w.__long.slice(l0))), via: L.verdictStats.slice(v0).map((x: any) => x.via).join(",") };
+  });
+  await page.close();
+  report(r.sent && r.checks === 0, `outside checker edit: whole checks of the checker on this thread ${r.checks} ${r.why} (0); verdict via ${r.via}; sent to the engines ${r.sent} after ${r.ms} ms; longest task meanwhile ${r.longest} ms`);
+}
 async function twinSources() {
   const A = await open(file);
   const r = await A.page.evaluate(async () => {
@@ -3190,6 +3221,7 @@ if (process.argv.includes("--focus-repro")) {
   await browser.close();
   process.exit(0);
 }
+if (process.argv.includes("--verdict-only")) { await outsideVerdict(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--twin-only")) { await twinSources(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--hang-only")) { await unmovable(); await applyWindow(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--broken-repro")) {
@@ -3342,6 +3374,7 @@ await outsideSync();
 await unmovable();
 await applyWindow();
 await twinSources();
+await outsideVerdict();
 if (QUICK) throw new QuickDone();
 enter("reopened export");
 

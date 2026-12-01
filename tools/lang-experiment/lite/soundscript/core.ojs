@@ -736,7 +736,9 @@ ss_sent = {
   // after it: an instance whose listener that step rejects may be disposed before a later step (workerEngine)
   const releasing = new Map();
   const releases = (n, module) => { const r = releasing.get(n); return !!r && r.v === (vers.get(n) ?? 0) && r.left.size === 1 && r.left.has(module); };
-  const holdOf = () => { const core = lint.client?.kind === "engine"; return (n, m = modOf.get(n)) => (CORE.has(n) ? core : !!m && !!gate.holds?.(m)); };
+  const holdOf = () => { const core = lint.client?.kind === "engine"; return (n, m = modOf.get(n)) => (CORE.has(n) ? core : !!m && holds(m)); };
+  // the hold's cost (the table): calls of gate.holds and their time (it reads ss_outside.index())
+  const holds = (m) => { if (!gate.holds) return false; const t0 = performance.now(), h = gate.holds(m); stats.holdCalls = (stats.holdCalls ?? 0) + 1; stats.holdMs = (stats.holdMs ?? 0) + performance.now() - t0; return h; };
   // send what is not held; what is held stays not recorded as sent
   const sendFree = (d) => { const rest = new Map([...d].filter(([n]) => !d.held.has(n))); if (rest.size) send(rest); };
   const verifyModule = (n) => {
@@ -756,15 +758,20 @@ ss_sent = {
     })();
   };
   let verifying = null;
+  const after = [];
+  lint.holding = () => verifying !== null;
+  lint.afterHold = (f) => { if (verifying) after.push(f); else f(); };
   const verify = () => {
     if (verifying) return;
     verifying = (async () => {
       let v = null;
       try { v = await lint.verdict?.(); } catch (e) { console.error(e); }
       verifying = null;
-      if (!v) return;
-      if (v.stamp !== lint.stamp?.()) { queueMicrotask(sync); return; }
-      if (v.ok) { const h = holdOf(); sendFree(take((x) => !CORE.has(x) && h(x))); }
+      if (v && v.stamp !== lint.stamp?.()) { queueMicrotask(sync); return; }
+      if (v?.ok) { const h = holdOf(); sendFree(take((x) => !CORE.has(x) && h(x))); }
+      // what waited for the verdict (a recompile of the checker or the runtime) runs now: in the worker when the edit
+      // was sent, else on this thread
+      for (const f of after.splice(0)) f();
     })();
   };
   const sync = () => {
@@ -1401,15 +1408,29 @@ ss_language = {
   const verdictStats = [];
   // the verdict itself: no cell of the lint page is compiled as rejected (a rejected cell reads ss_rejected)
   const lintPageOk = () => { const lp = ss_outside.moduleNamed("@tomlarkworthy/soundscript-lint-page"); return !lp || ![...lp._scope.values()].some((v) => v._inputs.some((i) => i._name === soundscript.INPUTS.rejected)); };
+  // the checker's exports for the verdict: from the whole-check lane (its present code is the verified one; the held
+  // edit was not sent), else, with no lane or on its error, from a check on this thread. null: the stamp moved meanwhile
+  const verdictExports = async (stamp) => {
+    if (lintPort.checkHeld) {
+      const C = await lintPort.checkHeld(withExports(ss_checkerModule, { whole: true, before: ss_moduleCells(ss_checkerModule).map((c) => c.text), outside: ss_outside(ss_checkerModule), inputsRuntime: false, moduleName: ss_moduleName(ss_checkerModule) })).catch(() => false);
+      if (ss_memoStamp() !== stamp) return null;
+      const x = C?.types ? exportsOfReply(ss_checkerModule, C.exports) : null;
+      if (x) return { x, via: "lane" };
+    }
+    const r = ss_check(ss_checkerModule, undefined, "verdict").result;
+    return { x: { types: r.exports.types, decls: r.exports.decls }, via: "page" };
+  };
   ss_sent.lint.verdict = async () => {
     const stamp = ss_memoStamp();
     if (verdictAt?.stamp === stamp) return verdictAt;
-    const t0 = performance.now(), r = ss_check(ss_checkerModule, undefined, "verdict").result;
-    exportsLanded(ss_checkerModule, { types: r.exports.types, decls: r.exports.decls });
+    const t0 = performance.now(), got = await verdictExports(stamp);
+    // a newer stamp: this answer is not used (ss_sent asks again)
+    if (!got) return { stamp, ok: false };
+    exportsLanded(ss_checkerModule, got.x);
     const lp = ss_outside.moduleNamed("@tomlarkworthy/soundscript-lint-page"), t1 = performance.now();
     if (lp) { ss_engineSessions.deferred.delete(lp); ss_outside.waiting.delete(lp); await settle(lp); }
     const ok = lintPageOk();
-    verdictStats.push({ checkMs: t1 - t0, ms: performance.now() - t0, ok });
+    verdictStats.push({ checkMs: t1 - t0, ms: performance.now() - t0, ok, via: got.via });
     verdictAt = { stamp, ok };
     return verdictAt;
   };
@@ -1691,7 +1712,8 @@ ss_language = {
     if (refuse) throw new Error(`${ss_outside.instantiatingVars(refuse, ss_checkerModule)[0]?._name ?? "a cell"} is being checked again: ${n}'s record changed`);
   };
   const recordHere = () => {
-    if (lintPort.usable()) return false;
+    // a held edit's verdict lands the record (ss_sent.lint.verdict): the waiting modules settle then
+    if (lintPort.usable() || ss_sent.lint.holding?.()) return false;
     const r = ss_check(ss_checkerModule, undefined, "no worker").result;
     exportsLanded(ss_checkerModule, { types: r.exports.types, decls: r.exports.decls });
     return true;
@@ -1826,6 +1848,9 @@ ss_language = {
     return !!f && f.stamp === ss_memoStamp() && f.outside === JSON.stringify(ss_outside(module)) && f.defs.length === defs.length && f.defs.every((d, i) => d === defs[i]);
   };
   const recompileNow = async (module, skip, settling = false) => {
+    // window: the checker or the runtime while their edit is held is compiled once the verdict is known (a check here
+    // would take the page thread for the whole checker, ~7 s)
+    if (ss_sent.lint.holding?.() && (module === ss_checkerModule || module === ss_runtimeModule)) { ss_sent.lint.afterHold(() => settle(module).catch((e) => console.error(e))); count(module, "recompile", "skipped"); return 0; }
     // a module that instantiates the checker before any worker check gave the checker's record waits (exportsLanded)
     if (ss_outside.lacksRecord(module) && !(recordHere() && !ss_outside.lacksRecord(module))) { ss_outside.waiting.add(module); count(module, "recompile", "skipped"); return 0; }
     if (settling && !skip && atFixpoint(module)) { count(module, "recompile", "skipped"); return 0; }

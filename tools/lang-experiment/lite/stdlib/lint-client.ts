@@ -200,6 +200,15 @@ export const lintClient = (o: LintClientOpts) => {
     if (L.live && !dead) return enqueue(L, q, owner);
     return start(L).then((s) => (!s || dead ? (L.n === 1 && L.failed && !dead ? check(q, owner) : false) : enqueue(L, q, owner)));
   };
+  // window: a whole check of texts held from the engines (ss_sent's verdict), on the lane's present code, which is the
+  // verified code (the held edit was not sent). Not in step and no resync: the client stays not usable meanwhile.
+  // false: no lane, a fault or an error (the page checks on its own thread)
+  const checkHeld = (q: any): Promise<any> => {
+    if (control.off || faulted || dead) return Promise.resolve(false);
+    const L = laneOf({ ...q, whole: true }), held = (r: any) => { if (r) stats.held = (stats.held ?? 0) + 1; else stats.heldLost = (stats.heldLost ?? 0) + 1; return r; };
+    if (L.live) return enqueue(L, q, null).then(held);
+    return start(L).then((s) => (!s || dead || faulted ? false : enqueue(L, q, null).then(held)));
+  };
   const enqueue = (L: Lane, q: any, owner: unknown): Promise<any> =>
     new Promise((resolve) => {
       const x: Req = { q, owner, resolve };
@@ -247,7 +256,7 @@ export const lintClient = (o: LintClientOpts) => {
   };
   const onEpoch = (f: () => unknown) => { listeners.add(f); };
   // onDown (ss_language sets it): told when lane 0 fails, so what waited for a worker check is done on this thread
-  const api: any = { kind: "engine" as const, check, define, retry, editDefs, warm, idle, watch, epoch: () => epoch, onEpoch, stats, control, usable: () => { if (!control.off && !inStep() && !dead) o.resync?.(); return !control.off && !faulted && inStep() && !dead; }, restart, entriesOf, onDown: null as null | (() => void),
+  const api: any = { kind: "engine" as const, check, checkHeld, define, retry, editDefs, warm, idle, watch, epoch: () => epoch, onEpoch, stats, control, usable: () => { if (!control.off && !inStep() && !dead) o.resync?.(); return !control.off && !faulted && inStep() && !dead; }, restart, entriesOf, onDown: null as null | (() => void),
     // window: nothing of the checker or the runtime differs from what the engines hold (ss_sent): take the stamp
     align: () => { expected = o.stamp(); } };
   return api as typeof api & { kind: "engine" };
