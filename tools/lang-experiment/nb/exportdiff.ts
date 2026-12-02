@@ -1,7 +1,7 @@
 // exportDiff(notebook, exported): what an export of the running page has that the notebook does not, per module, on
 // each module's AST: a named variable more or fewer, and in our modules a definition or its inputs changed. Not
-// compared (the stock differences): prerender, block order, loader formatting, unnamed variables, "module X" loaders,
-// and modules only one side has (listed apart).
+// compared (the stock differences): prerender, block order, loader formatting, unnamed variables and "module X"
+// loaders. A module only one side has is a fault too.
 import { blocks } from "../../lib/notebook-blocks.ts";
 import { defsOf } from "../lite/nb.ts";
 import { OURS } from "./common.ts";
@@ -28,5 +28,6 @@ export function exportDiff(notebook: string, exported: string): { faults: string
     }
   }
   for (const id of B.keys()) if (!A.has(id)) onlyIn.push(`export: ${id}`);
+  for (const o of onlyIn) faults.push(`a module only in the ${o}`);
   return { faults, onlyIn, compared };
 }
