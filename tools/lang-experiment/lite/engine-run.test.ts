@@ -7,7 +7,10 @@ import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync, statSy
 import { blockContent } from "../../lib/notebook-blocks.ts";
 import { join } from "node:path";
 import * as acorn from "acorn";
-import { cells, load, cacheKey } from "./rt.ts";
+import { tsPlugin } from "@sveltejs/acorn-typescript";
+import { cells, load } from "./rt.ts";
+import { moduleText as nbText, contentSync } from "./nb.ts";
+import { pageSectionOf } from "./nb-corpus.ts";
 import { engineOf, importsOf, type EngineKind, type EditDef } from "./engine-host.ts";
 import { poolFor, pools, liveEngines } from "./stdlib/engines.ts";
 import { importNotebookModule } from "../../notebook-import.ts";
@@ -153,9 +156,8 @@ const ACORN_TEXT = readFileSync(Bun.resolveSync("acorn", import.meta.dir).replac
 // listener cell showLint is not observed until observeAll
 type PageOpts = { gone?: (module: string) => boolean; pool?: number; importsOf?: (module: string) => readonly string[] | null; onCellsOf?: (module: string, callers: readonly (string | null)[]) => void; textOf?: (module: string) => Promise<string | null>; texts?: Record<string, string>; extra?: [string, string][]; contents?: [string, any][]; built?: { flags: Readonly<Record<string, string>>; noObserve?: boolean; keepLog?: boolean } };
 async function pageOf(kind: EngineKind, pageSrc: Mod, opts: PageOpts = {}) {
-  await load(); // makes the runtime module's text for this key
   const L = await load();
-  const RT_TEXT = readFileSync(join(import.meta.dir, "soundscript/.scratch/rt", `${cacheKey()}.stage0`, "runtime.js"), "utf8");
+  const RT_TEXT = nbText(RTM);
   const rt = L.rt;
   const [member, isVariable, release] = await Promise.all(["member", "isVariable", "release"].map((n) => rt.value(n)));
   const pm = L.runtime.module();
@@ -681,36 +683,18 @@ for (const kind of ["here", "worker"] as EngineKind[]) describe(`engine ${kind},
 // LINT_PAGE_SOURCE; the engines can be the built runtime module's own cells (hereEngine, workerEngine)
 import { recordsOf, checkerLintFace } from "./engine-records.ts";
 const CK = "@tomlarkworthy/soundscript-checker", CM = "@tomlarkworthy/codemirror-6-v2", LP = "@tomlarkworthy/soundscript-lint-page";
-// delta-4: the built modules are $SS_BUILT (a directory of <name>.js), else those of a notebook built from this tree
-// (build.ts --no-tutorial, about 30 s), made again when a source of the build is newer or parser-entry.ts (which
-// only the build writes, PARSER below) is missing; $SS_BUILT still needs that file from a build of this tree
-const OUT = join(import.meta.dir, "soundscript/.scratch/engine-run"), ENTRY = join(import.meta.dir, "soundscript/.scratch/parser-entry.ts");
-const BUILT = process.env.SS_BUILT ?? (() => {
-  const T = join(import.meta.dir, "../../..");
-  const html = join(OUT, "ss.html"), srcs = [join(import.meta.dir, "../prelude.runtime.ts"), ...["lopecode/notebooks/quick_start.html", "tools/lib/notebook-blocks.ts", "tools/spec-notebook.ts", "tools/notebook-import.ts", "tools/lope-preflight.ts"].map((f) => join(T, f))];
-  const walk = (d: string): void => { for (const e of readdirSync(d, { withFileTypes: true })) if (e.name[0] !== "." && e.name !== "node_modules") e.isDirectory() ? walk(join(d, e.name)) : e.isFile() && /\.(ts|tsx|ojs|js)$/.test(e.name) && srcs.push(join(d, e.name)); };
-  walk(import.meta.dir);
-  if (!existsSync(html) || !existsSync(ENTRY) || srcs.some((f) => existsSync(f) && statSync(f).mtimeMs > statSync(html).mtimeMs)) {
-    mkdirSync(OUT, { recursive: true });
-    const t0 = new Date();
-    const b = Bun.spawnSync(["bun", join(import.meta.dir, "soundscript/build.ts"), "--no-memo", "--force", "--no-tutorial", "--out", html], { cwd: import.meta.dir, stdout: "pipe", stderr: "pipe" });
-    if (b.exitCode !== 0) throw new Error(`build.ts failed: ${(b.stdout.toString() + b.stderr.toString()).slice(-4000)}`);
-    utimesSync(html, t0, t0); // an edit made during the build is newer than it
-  }
-  const text = readFileSync(html, "utf8");
-  for (const m of [CK, RTM, CM, CORE, LP]) {
-    const c = blockContent(text, m);
-    if (c === null) throw new Error(`${html} has no module ${m}`);
-    writeFileSync(join(OUT, `${m.split("/")[1]}.js`), c);
-  }
+// the modules of the notebook (nb.ts: SS_MODULES puts a checked-out module in place of its block), written where
+// engine-records.ts reads them
+const OUT = join(import.meta.dir, "soundscript/.scratch/engine-run");
+const BUILT = (() => {
+  mkdirSync(OUT, { recursive: true });
+  for (const m of [CK, RTM, CM, CORE, LP]) writeFileSync(join(OUT, `${m.split("/")[1]}.js`), nbText(m));
   return OUT;
 })();
 const builtText = (m: string) => readFileSync(join(BUILT, `${m.split("/")[1]}.js`), "utf8");
 const BUILT_TEXTS = { [CK]: builtText(CK), [RTM]: builtText(RTM), [CM]: builtText(CM) };
-const PARSER = await (async () => {
-  const r = await Bun.build({ entrypoints: [ENTRY], format: "esm", target: "browser", minify: true });
-  return Bun.gzipSync(new TextEncoder().encode(await r.outputs[0].text()), { level: 9 });
-})();
+// the parser bundle the checker attaches
+const PARSER = (() => { const c = contentSync(`${CK}/acorn-typescript.js.gz`); if (!c.bytes) throw new Error(`the notebook has no ${CK}/acorn-typescript.js.gz`); return c.bytes; })();
 const CONTENTS: [string, any][] = [[`${CK}/acorn-typescript.js.gz`, { status: 200, mime: "application/gzip", bytes: PARSER }]];
 // the types of the checker's lint-face cells, from that section's own check (as the build checks it, lint.ts its shell)
 const FACE = checkerLintFace(C);
@@ -794,7 +778,8 @@ const pageAdaptor = (over: (module: any, v: any) => any = (_m, v) => v) => {
 const TUT = "@tomlarkworthy/soundscript-tutorial";
 const tutCells: string[] = C.splitCells(readFileSync(join(import.meta.dir, "soundscript/tutorial-ordinary.tsx"), "utf8"), true);
 const TUT_OUT = [{ name: "shop_basket" }, { name: "shop_price", view: true }];
-const msgCells: string[] = C.splitCells(readFileSync(join(import.meta.dir, "messages.ss.ts"), "utf8"), true);
+// the checker's section of messages, as the notebook holds it
+const msgCells: string[] = pageSectionOf("viewofInputName").cells;
 const qOf = (module: string, before: string[], outside: any[], at: number, source: string) => {
   const hint = C.declaredName(before[at]), named = C.declaredName(source);
   return { source, before, index: at, takesCell: !!named && named !== hint && before.some((t) => C.declaredName(t) === named), takesOther: false, named, hint, otherHint: null, outside, inputsRuntime: false, moduleName: module };
@@ -807,8 +792,8 @@ const EDITS: [string, any][] = [
   ["tutorial shopTotal does not parse (early)", qOf(TUT, tutCells, TUT_OUT, tutAt("shopTotal"), "const shopTotal = (shop_basket: Line[] => ;")],
 ];
 const msgAt = 1;
-EDITS.push(["checker section messages.ss.ts, a cell as stored", qOf(CK, msgCells, [], msgAt, msgCells[msgAt])]);
-EDITS.push(["checker section messages.ss.ts, a cell edited so it does not parse", qOf(CK, msgCells, [], msgAt, msgCells[msgAt].replace(/\)\s*=>/, ") => 1 as unknown as never ||"))]);
+EDITS.push(["checker section of messages, a cell as stored", qOf(CK, msgCells, [], msgAt, msgCells[msgAt])]);
+EDITS.push(["checker section of messages, a cell edited so it does not parse", qOf(CK, msgCells, [], msgAt, msgCells[msgAt].replace(/\)\s*=>/, ") => 1 as unknown as never ||"))]);
 // the page's writes are its actions askLint and storeLint, called as an event handler calls one
 // a real page is open once its actions are values
 // a real page is open once its actions are values; the stored record of epoch 0 with no entries is given unless bare
@@ -1012,7 +997,7 @@ const clientOn = async (kind: EngineKind, o: { memoRaw?: (m: string) => string |
 };
 const runRef = async (q: any) => (await REF.ck.value("lintRun"))({ seq: 0, q }).r;
 const jsonOf = (x: unknown) => JSON.stringify(x, memoEnc);
-const HEAVY_C = { whole: true, before: ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts"].flatMap((f) => C.splitCells(readFileSync(join(import.meta.dir, f), "utf8"), true)), outside: [], inputsRuntime: false, moduleName: "@me/heavy" };
+const HEAVY_C = { whole: true, before: [...new Set(["type Flags", "hasErrWith"].flatMap((k) => pageSectionOf(k).cells))], outside: [], inputsRuntime: false, moduleName: "@me/heavy" };
 const WHOLE = { whole: true, before: tutCells, outside: TUT_OUT, inputsRuntime: false, moduleName: TUT };
 const KEYS = { ...EDITS[1][1], keys: tutCells.map((t) => C.declaredName(t)) };
 const WHOLE_KEYS = { ...WHOLE, keys: tutCells.map((t) => C.declaredName(t)), skip: [null] };
@@ -1497,10 +1482,21 @@ for (const kind of ["here", "worker"] as EngineKind[]) test(`${kind}: delta-3: a
   expect(p.last("reads")).toBe("abcdefg");
 });
 
-// stage 9 (S12.9b): the generator marks every cell made from a file of VOUCHED_FILES, and no cell of another file
-// (the built checker's text, read on its AST: the first comment in each function's body)
-test("stage 9: in the built checker every JavaScript cell of facts.ts starts /** pure */ and no JavaScript cell of complete.ts does", async () => {
-  const { exportedNames } = await import("./soundscript/ts-cells.ts");
+// stage 9 (S12.9b): every cell made from a file of VOUCHED_FILES is marked, and no cell of another file (the
+// notebook's checker text, read on its AST: the first comment in each function's body; a file's exports read on its AST)
+test("stage 9: in the notebook's checker every JavaScript cell of facts.ts starts /** pure */ and no JavaScript cell of complete.ts does", async () => {
+  const TS = (acorn.Parser as any).extend(tsPlugin());
+  const exportedNames = (file: string): string[] => {
+    const out: string[] = [];
+    for (const s of TS.parse(readFileSync(join(import.meta.dir, file), "utf8"), { ecmaVersion: "latest", sourceType: "module", locations: true }).body) {
+      if (s.type !== "ExportNamedDeclaration" || s.exportKind === "type") continue;
+      const d = s.declaration;
+      if (!d) { for (const sp of s.specifiers) if (sp.exportKind !== "type") out.push(sp.exported.name); continue; }
+      if (d.type === "VariableDeclaration" && !d.declare) { for (const x of d.declarations) if (x.id.type === "Identifier") out.push(x.id.name); }
+      else if (d.type === "FunctionDeclaration" && !d.declare) out.push(d.id.name);
+    }
+    return out;
+  };
   const comments: acorn.Comment[] = [];
   const tree = acorn.parse(BUILT_TEXTS[CK], { ecmaVersion: "latest", sourceType: "module", onComment: comments });
   const first = new Map<string, string | null>();

@@ -1,7 +1,7 @@
 // rt.ts: the cells bun takes from a Runtime of the generated modules. A mutant cellsWith makes sees what a cell of a
 // section sees (the prelude functions, Map as the freezable SsMap); the record throws on a name that is not a cell;
 // the prelude names cellsWith puts in scope (prelude.runtime.ts PRELUDE_NAMES) are the checker's list. Replaces
-// link.test.ts (link.ts is gone). Stage 1 crosses shell values at the boundary and stage 0 does not. Run: bun lite/rt.test.ts
+// link.test.ts (link.ts is gone). The page's cells cross shell values at the boundary. Run: bun lite/rt.test.ts
 import { cells, cellsWith } from "./rt.ts";
 const C = await cells();
 
@@ -15,10 +15,10 @@ ok("a mutant sees the nine prelude functions", JSON.stringify(M.describeSeen.fns
 ok("a mutant's Map is SsMap", M.describeSeen.map instanceof M.SsMap);
 ok("a mutant's value is deep-frozen", Object.isFrozen(M.describeSeen) && Object.isFrozen(M.describeSeen.fns));
 ok("the shared record is not changed by a mutant", typeof C.describeSeen === "function");
-// stage 0 does not cross a shell value at the boundary; stage 1 (the page's) does: acornParse giving a wrong shape
-const crossed = async (stage: 0 | 1) => { const W = await cellsWith({}, ["parseTree"], { acornParse: () => ({ wrong: true }) }, stage); try { W.parseTree("const x = 1;", false); return ""; } catch (e) { return (e as Error).message; } };
-ok("stage 1: a wrong acornParse value is refused at parseTree's boundary", (await crossed(1)).startsWith("acornParse(...): expected"));
-ok("stage 0: the same value is not checked (the gap stage-0 tests have)", (await crossed(0)) === "");
+// the page's stage (the only one) crosses a shell value at the boundary: acornParse giving a wrong shape
+const crossed = async () => { const W = await cellsWith({}, ["parseTree"], { acornParse: () => ({ wrong: true }) }); try { W.parseTree("const x = 1;", false); return ""; } catch (e) { return (e as Error).message; } };
+ok("stage 1: a wrong acornParse value is refused at parseTree's boundary", (await crossed()).startsWith("acornParse(...): expected"));
+// (retired: "stage 0: the same value is not checked"; stage 0, the type-erased sources with no boundary, is gone)
 // a cycle: the Runtime's "circular definition" names no cell; rt.ts adds the cycle from the cells' inputs
 const cyc = await cellsWith({ describeSeen: (mismatchText: unknown) => mismatchText, mismatchText: (describeSeen: unknown) => describeSeen }, ["describeSeen"]);
 let cycle = "";

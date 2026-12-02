@@ -18,14 +18,14 @@ import { parse, type Node, type Parsed } from "./ts/parse.ts";
 import { Registry } from "./ts/registry.ts";
 import { Checker } from "./infer.ts";
 import { ownership, actionEscapes, iterIn, mutIn, stripMut } from "./own.ts";
-import type { Ty } from "../../types.ts";
+import type { Ty } from "../../page-types.ts";
 // DELIBERATE CHANGE (2026-11-24, d1): the prelude names a compiled cell binds, from the toolchain's own cell (F)
 // DELIBERATE CHANGE (2026-11-30, compile/pool deleted): no compile(...) calls, islands or compile hook (ts/island.ts is gone)
 import { factsOf, type CellInfo } from "./ts/facts.ts";
 import { captures, opaqueCaptures } from "./capture.ts";
 import { kids, isFn } from "./ts/parse.ts";
 import type { Shape } from "../../boundary.ts";
-import type { SyntaxDiag } from "../../acorn/index.ts";
+import type { SyntaxDiag } from "../../page-types.ts";
 // DELIBERATE CHANGE (2026-11-24, t1): the live checker's md-cell.ss.ts mdJsxH, mdProtoMembers and PROTO_MEMBER_MSG, over this parse
 import { cells as rtCells } from "../../rt.ts";
 const { ERR, UNKNOWN, isNamed, named, show, rec, union, reservedName, RESERVED_MSG, reservedCellName, RESERVED_CELL_MSG, reservedText, RESERVED_TEXT_MSG, captureMessage, uncloneableWith, admitsUndefinedWith, holdsWith, hasErrWith, forgotWith, extraParamsWith, tcPrelude, tcPRELUDE_HOME: PRELUDE_HOME, tcCAPABILITIES: CAPABILITIES, boundaryShape, messageOf, syntaxCheck, RESERVED_INPUTS, PROTO_MEMBERS } = await rtCells();

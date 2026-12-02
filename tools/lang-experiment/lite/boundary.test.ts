@@ -4,7 +4,7 @@
 // shapeOf gives through the checker, and what cross() does with trees, cycles, shared objects and deep values. Then a
 // function from another language: the checker's verdicts and the wrapper the cell is given.
 // Run: bun lite/boundary.test.ts
-import type { Shape } from "./runtime-ss.ts";
+import type { Shape } from "./page-types.ts";
 import { cells as rtCells } from "./rt.ts";
 const { cross, checkShape, cast, checkSources } = await rtCells();
 

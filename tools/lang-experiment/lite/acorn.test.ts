@@ -1,6 +1,6 @@
 // bun lite/acorn.test.ts: the acorn cells (acorn/).
-//  1. gen.ts --check: regenerating acorn-types.ss.ts and acorn-kids.ss.ts (which holds ACORN_ROWS) gives the same files.
-//  2. the checker accepts the acorn cells. (Until the Runtime loader, acorn/index.ts computed the shape the boundary
+//  1. (retired with the section files: gen.ts --check compared a regeneration with acorn-types.ss.ts and acorn-kids.ss.ts)
+//  2. the checker accepts the acorn cells (the notebook's sections of them). (Until the Runtime loader, acorn/index.ts computed the shape the boundary
 //     gives acornParse and this checked it against the checker's; the compiled cells now cross with the checker's.)
 //  3. parseTree (stage 1: through the boundary) against parse.ts on the census inputs (acorn/census.ts) and on held-out
 //     TypeScript (the .ts files at the top of tools/): every node in acorn's pre-order against the node of that nid
@@ -10,8 +10,9 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { inputs, type Input } from "./acorn/census.ts";
 import { cells as rtCells } from "./rt.ts";
+import { pageSectionOf } from "./nb-corpus.ts";
 // stage 1, the page's compiled cells: parseTree takes acornParse through the boundary, as on the page
-const A = await rtCells(1);
+const A = await rtCells();
 const { parse, checkSources } = A;
 
 let pass = 0, fail = 0;
@@ -19,14 +20,9 @@ const ok = (c: boolean, what: string, detail?: unknown) => { console.log(`${c ? 
 const HERE = import.meta.dir;
 
 {
-  const r = Bun.spawnSync(["bun", join(HERE, "acorn/gen.ts"), "--check"], { stdout: "pipe" });
-  const out = r.stdout.toString().trim().split("\n");
-  ok(r.exitCode === 0, `gen.ts --check: ${out[out.length - 1]}`, out);
-}
-{
   const read = (f: string) => readFileSync(join(HERE, "acorn", f), "utf8");
-  const r = checkSources({ cells: ["acorn-types.ss.ts", "acorn-kids.ss.ts", "acorn.ss.ts"].map(read).join("\n\n"), tsx: true, shell: read("acorn-shell.ts") });
-  ok(r.cells.every((c) => c.status === "ok"), `the checker accepts the ${r.cells.length} cells of acorn-kids.ss.ts and acorn.ss.ts`, r.cells.filter((c) => c.status !== "ok").map((c) => c.name));
+  const r = checkSources({ cells: ["type ArrayExpression", "kidOne", "parseTree"].flatMap((k) => pageSectionOf(k).cells).join("\n\n"), tsx: true, shell: read("acorn-shell.ts") });
+  ok(r.cells.every((c) => c.status === "ok"), `the checker accepts the ${r.cells.length} cells of the acorn sections`, r.cells.filter((c) => c.status !== "ok").map((c) => c.name));
 }
 
 const DROP = new Set(["type", "start", "end", "loc", "extra"]);

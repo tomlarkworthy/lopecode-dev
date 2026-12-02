@@ -5,7 +5,7 @@ import { makeReg as regView, regCore, globalsOf } from "./frozen/ts/core.ts";
 import type { Sources, CheckOpts, CheckRun } from "../core.ts";
 import type { Parsed } from "./frozen/ts/parse.ts";
 import type { Registry } from "./frozen/ts/registry.ts";
-import type { IxReg, IxDiag, IxInput, IxOutput } from "./ix-types.ss.ts";
+import type { IxReg, IxDiag, IxInput, IxOutput } from "../page-types.ts";
 import { kids } from "./frozen/ts/parse.ts";
 import { cells as rtCells } from "../rt.ts";
 const { runCheck, mdRegistry } = await rtCells();

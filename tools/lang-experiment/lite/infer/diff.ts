@@ -16,16 +16,18 @@ import { Checker } from "./frozen/infer.ts";
 import { parse, type Parsed } from "./frozen/ts/parse.ts";
 import { splitCells } from "./frozen/ts/toolchain/ss-toolchain.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
-import type { Ty } from "../types.ts";
-import { runIx, regCore, IX_FILES, OW_FILES, MD_FILES, runMd, type IxLinked, type MdLinked } from "./index.ts";
+import type { Ty } from "../page-types.ts";
+import { runIx, regCore, runMd, type IxLinked, type MdLinked } from "./index.ts";
 import { ownership, actionEscapes } from "./frozen/own.ts";
 import { captures, opaqueCaptures } from "./frozen/capture.ts";
-import type { AstNode, Ast } from "../acorn/acorn-types.ss.ts";
+import type { AstNode, Ast } from "../page-types.ts";
 import { MODULE_PROBES } from "./probes/module.ts";
-import type { IxOutput, IxFacts, IxBinding } from "./ix-types.ss.ts";
+import { pageSections, pageInlines, pageModuleCells } from "../nb-corpus.ts";
+import { RUNTIME, CHECKER, NOTEBOOK, OVERRIDES, hashOf, moduleText } from "../nb.ts";
+import type { IxOutput, IxFacts, IxBinding } from "../page-types.ts";
 import type { Checker as RealChecker, Binding } from "./frozen/infer.ts";
-import type { Fn, Flags } from "../types.ts";
-import { cells as rtCells, cellsWith, sectionCells } from "../rt.ts";
+import type { Fn, Flags } from "../page-types.ts";
+import { cells as rtCells, cellsWith, pageCellTexts } from "../rt.ts";
 const { show, ALLOWED_GLOBALS } = await rtCells();
 
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1] ?? ""; };
@@ -37,12 +39,6 @@ const A = await rtCells();
 // ---- the corpus (collect.ts's jobs; ss sections split as ts-cells.ts ssCellTexts does) ----
 type Job = { key: string; run: () => unknown; src: Sources | null; opts: { strictIndex?: boolean } };
 const mkJob = (key: string, src: Sources, opts: { strictIndex?: boolean } = {}): Job => ({ key, src, opts, run: run(!!src.tsx, () => checkSources(src, opts)) });
-function headerEnd(src: string): number {
-  let at = 0;
-  for (const c of parse(src).comments) { if (src.slice(at, c.start).trim()) break; at = c.end; }
-  return at;
-}
-const ssTexts = (rel: string) => { const s = readFileSync(join(ROOT, "lite", rel), "utf8"); return splitCells(s.slice(headerEnd(s)).trimStart(), false); };
 let curTsx = true;
 // a section split into cells; a text that does not split throws when its job runs, as it did before jobs were data
 const ssJob = (key: string, text: string, tsx: boolean): Job => {
@@ -66,41 +62,16 @@ function jobs(): Job[] {
       out.push(mkJob(`file:${f}`, { cells, tsx, name: f }));
     }
   // checkCells (stdlib/runtime.ts) without its fallback for a text that does not parse: such a source is skipped
-  for (const g of ["lite/*.ss.ts", "selfhost/*.ss.ts", "selfhost/rt/*.ss.ts", "lite/soundscript/.scratch/checker-port/probes/*.ss.ts"]) for (const f of [...new Glob(g).scanSync(ROOT)].sort()) {
+  for (const g of ["selfhost/*.ss.ts", "selfhost/rt/*.ss.ts", "lite/soundscript/.scratch/checker-port/probes/*.ss.ts"]) for (const f of [...new Glob(g).scanSync(ROOT)].sort()) {
     const text = readFileSync(join(ROOT, f), "utf8");
     for (const tsx of [false, true]) out.push(ssJob(`ss${tsx ? "x" : ""}:${f}`, text, tsx));
   }
-  const ACORN_WITH: Record<string, string[]> = { "acorn/acorn-kids.ss.ts": ["acorn/acorn-types.ss.ts"], "acorn/acorn.ss.ts": ["acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts"], "acorn/syntax.ss.ts": ["acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "messages.ss.ts"] };
-  const ACORN_SHELL: Record<string, string> = { "acorn/acorn.ss.ts": "acorn/acorn-shell.ts", "acorn/syntax.ss.ts": "acorn/acorn-shell.ts" };
-  for (const f of [...new Glob("lite/acorn/*.ss.ts").scanSync(ROOT)].sort()) {
-    const text = readFileSync(join(ROOT, f), "utf8");
-    for (const tsx of [false, true]) out.push(ssJob(`ss${tsx ? "x" : ""}:${f}`, text, tsx));
-    const rel = f.slice("lite/".length);
-    const shell = ACORN_SHELL[rel] ? readFileSync(join(ROOT, "lite", ACORN_SHELL[rel]), "utf8") : null;
-    out.push(mkJob(`sswith:${f}`, { cells: [...(ACORN_WITH[rel] ?? []), rel].flatMap(ssTexts).join("\n\n"), tsx: true, shell, name: rel }));
-  }
+  // the notebook's runtime and checker, a section at a time (nb-corpus.ts)
+  for (const sec of pageSections()) for (const tsx of [false, true]) out.push(ssJob(`ss${tsx ? "x" : ""}:${sec.key}`, sec.cells.join("\n\n"), tsx));
   for (const [i, c] of specRejects().entries())
     out.push(mkJob(`reject:${c.statement}#${i}`, { cells: c.source, tsx: true, shell: c.shell ?? null, outside: c.outside ?? null, name: "r" }));
-  // collect.ts's inline jobs: code held in string literals of the .ojs files, chosen as collect.ts chooses them
-  for (const f of ["spec.ojs", "tutorial.ojs", "checker-tests.ojs", "runtime-tests.ojs", "core.ojs", ...readdirSync(join(ROOT, "lite/soundscript/sections")).map((x) => "sections/" + x)]) {
-    const p = join(ROOT, "lite/soundscript", f);
-    if (!existsSync(p) || !statSync(p).isFile()) continue;
-    for (const cell of readFileSync(p, "utf8").split(/^\/\/ %%$/m)) {
-      let ast: any;
-      try { ast = acorn.parse(cell.replace(/^\s*viewof\s+/m, "").replace(/^\s*mutable\s+/m, ""), { ecmaVersion: "latest", sourceType: "module", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true }); } catch { continue; }
-      (function walk(n: any) {
-        if (!n || typeof n.type !== "string") return;
-        let s: string | null = null;
-        if (n.type === "TemplateLiteral" && n.expressions.length === 0) s = n.quasis[0].value.cooked;
-        if (n.type === "Literal" && typeof n.value === "string") s = n.value;
-        if (s && /=>/.test(s) && /^\s*(const|type|interface|\/\/|function)/.test(s)) {
-          const text = s;
-          out.push(mkJob(`inline:${f}#${Bun.hash(text).toString(36)}`, { cells: text, tsx: true, name: "i" }));
-        }
-        for (const key in n) { if (key === "loc") continue; const v = n[key]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") walk(v); }
-      })(ast);
-    }
-  }
+  // collect.ts's inline jobs: code held in string literals of the page's cells (nb-corpus.ts)
+  for (const x of pageInlines()) out.push(mkJob(`inline:${x.key}`, { cells: x.text, tsx: true, name: "i" }));
   // --file f: one more source, checked as a cells file (the repros under repro/)
   for (const f of process.argv.flatMap((a, i) => (process.argv[i - 1] === "--file" ? [a] : []))) {
     const cells = readFileSync(f, "utf8"), tsx = f.endsWith(".tsx");
@@ -385,14 +356,11 @@ const tally = (xs: string[]) => [...xs.reduce((m, x) => m.set(x, (m.get(x) ?? 0)
 
 // ---- the whole module (--module, --module-only): checkSources against the md cells' entry (runMd), per source: every
 // module error, every cell record field in order, the facts, and the Checker's two lists with their spans ----
-// ts-cells.ts SS_CHECKED_WITH, copied (that file is another agent's): a section is checked with these in front
-const SS_WITH: Record<string, string[]> = { "shape.ss.ts": ["types.ss.ts"], "store.ss.ts": ["events.ss.ts"], "render.ss.ts": ["runtime.ss.ts"], "cross.ss.ts": ["runtime.ss.ts"], "subtype.ss.ts": ["types.ss.ts"], "walks.ss.ts": ["types.ss.ts", "subtype.ss.ts"] };
-export const INFER_WITH = ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts"];
 function moduleJobs(base: Job[]): Job[] {
   const out = [...base];
-  for (const [f, w] of Object.entries(SS_WITH)) out.push(mkJob(`sswith:lite/${f}`, { cells: [...w, f].flatMap(ssTexts).join("\n\n"), tsx: true, name: f }));
-  const infer = [...INFER_WITH, ...[...IX_FILES, ...OW_FILES, ...MD_FILES].map((f) => `infer/${f}`)];
-  out.push(mkJob("module:lite/infer", { cells: infer.flatMap(ssTexts).join("\n\n"), tsx: true, shell: readFileSync(join(ROOT, "lite/acorn/acorn-shell.ts"), "utf8"), name: "infer" }));
+  // the notebook's runtime and checker modules whole, as the page checks them
+  out.push(mkJob(`module:${RUNTIME}`, { cells: pageModuleCells(RUNTIME).join("\n\n"), tsx: true, name: "runtime" }));
+  out.push(mkJob(`module:${CHECKER}`, { cells: pageModuleCells(CHECKER).join("\n\n"), tsx: true, shell: readFileSync(join(ROOT, "lite/acorn/acorn-shell.ts"), "utf8"), name: "checker" }));
   // the 47-cell tutorial module as the built notebook held it (a dump of 2026-11-21 14:17)
   const tut = join(ROOT, "lite/soundscript/.scratch/switch-cost/tutorial.json");
   if (existsSync(tut)) { const j = JSON.parse(readFileSync(tut, "utf8")); out.push(mkJob("module:tutorial", { cells: j.texts.join("\n\n"), tsx: true, outside: j.outside })); }
@@ -464,7 +432,6 @@ function moduleReport(recs: ModRec[], label = "whole module", show = SHOW) {
 }
 if (process.argv.includes("--module") || process.argv.includes("--module-only")) {
   const MJ = moduleJobs(jobs());
-  console.log(`md files ${MD_FILES.map((f) => `${f}:${Bun.hash(readFileSync(join(import.meta.dir, f), "utf8")).toString(36)}`).join(" ")}`);
   console.log(`core.ts ${Bun.hash(readFileSync(join(ROOT, "lite/core.ts"), "utf8")).toString(36)}`);
   const mr = modulePass(MJ);
   moduleReport(mr);
@@ -473,7 +440,7 @@ if (process.argv.includes("--module") || process.argv.includes("--module-only"))
   mkdirSync(dirname(OUT), { recursive: true });
   writeFileSync(OUT.replace(/\.json$/, "-module.json"), JSON.stringify(mr, null, 1));
   // the sources, for module-time.ts
-  if (!ONLY) writeFileSync(join(dirname(OUT), "module-sources.json"), JSON.stringify(MJ.filter((j) => j.src !== null && j.key !== "module:lite/infer").map((j) => ({ key: j.key, src: j.src, opts: j.opts }))));
+  if (!ONLY) writeFileSync(join(dirname(OUT), "module-sources.json"), JSON.stringify(MJ.filter((j) => j.src !== null && !j.key.startsWith("module:@")).map((j) => ({ key: j.key, src: j.src, opts: j.opts }))));
   if (process.argv.includes("--control-module")) {
     // one cell broken per md file, each in a linked copy; the module of lite/infer is left out (its check takes a minute)
     const overs: [string, string, string][] = [
@@ -489,7 +456,7 @@ if (process.argv.includes("--module") || process.argv.includes("--module-only"))
       ["md-facts: mdReturnsRef always false", "mdReturnsRef", "() => () => false"],
       ["md-entry: mdShownNames counts from 3", "mdShownNames", "() => (dups, out, cellNames) => { const shown = new Map(); for (const d of dups) { if (!out.has(d.ph)) continue; let k = 3; while (cellNames.has(`${d.name} (${k})`) || [...shown.values()].includes(`${d.name} (${k})`)) k++; shown.set(d.ph, `${d.name} (${k})`); } return shown; }"],
     ];
-    const CJ = MJ.filter((j) => j.key !== "module:lite/infer");
+    const CJ = MJ.filter((j) => !j.key.startsWith("module:@"));
     for (const [what, name, text] of overs) {
       LM = await cellsWith({ [name]: new Function(`return (${text});`)() });
       moduleReport(modulePass(CJ), `control module (${what})`, 1);
@@ -499,8 +466,7 @@ if (process.argv.includes("--module") || process.argv.includes("--module-only"))
   if (process.argv.includes("--module-only")) process.exit(0);
 }
 
-const files = [...IX_FILES, ...OW_FILES].map((f) => `${f}:${Bun.hash(readFileSync(join(import.meta.dir, f), "utf8")).toString(36)}`);
-console.log(`ix files ${files.join(" ")}`);
+console.log(`notebook ${NOTEBOOK}${OVERRIDES.size ? ` with ${[...OVERRIDES.values()].join(", ")}` : ""}: runtime and checker ${hashOf(moduleText(RUNTIME), moduleText(CHECKER))}`);
 console.log(`frozen infer.ts ${Bun.hash(readFileSync(join(import.meta.dir, "frozen/infer.ts"), "utf8")).toString(36)} core.ts ${Bun.hash(readFileSync(join(import.meta.dir, "frozen/core.ts"), "utf8")).toString(36)}`);
 const JOBS = jobs();
 // the real checker alone first: what core.ts gives with no port run, to hold the wrapped pass's results against
@@ -644,7 +610,8 @@ if (process.argv.includes("--hits")) {
   const hit = new Set<string>();
   (globalThis as Record<string, unknown>).__ixHit = hit;
   const over: Record<string, (...a: never[]) => unknown> = {};
-  for (const [name, f] of [...IX_FILES, ...OW_FILES].flatMap((x) => sectionCells(`infer/${x}`))) {
+  // the ix and ow cells of the page, by name
+  for (const [name, f] of [...pageCellTexts()].filter(([n]) => /^(ix|IX_|ow|OW_)/.test(n))) {
     const params = (acorn.parseExpressionAt(`(${String(f)})`, 0, { ecmaVersion: "latest" }) as any).params.map((p: any) => p.name).join(", ");
     over[name] = new Function(`return (${params}) => { const v = (${String(f)})(${params}); return typeof v === "function" ? (...a) => (globalThis.__ixHit.add(${JSON.stringify(name)}), v(...a)) : v; };`)();
   }

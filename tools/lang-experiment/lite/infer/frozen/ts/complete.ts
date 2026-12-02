@@ -5,9 +5,9 @@
 // parse, the cell is cut at the cursor and its open brackets closed. When neither copy can be checked
 // the answer is an empty list, never a guess from runtime values.
 import { checkSources, type Outside, type LiteResult } from "./core.ts";
-import type { IxScopeName } from "../../../infer-ss.ts";
+import type { IxScopeName } from "../../../page-types.ts";
 import { Registry } from "./registry.ts";
-import type { Ty } from "../../../types.ts";
+import type { Ty } from "../../../page-types.ts";
 import { cells as rtCells } from "../../../rt.ts";
 const { show, named, isNamed, propT, members, PRELUDE_DECLS, JSX_DECLS, PRELUDE_FNS, tcCAPABILITIES: CAPABILITIES } = await rtCells();
 

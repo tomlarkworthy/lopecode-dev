@@ -5,6 +5,7 @@
 // saw. Writes census.json, the input gen.ts reads, so regenerating does not depend on the corpus as it is that day.
 // Run: bun lite/acorn/census.ts
 import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { pageSections } from "../nb-corpus.ts";
 import { join } from "node:path";
 import * as acorn from "acorn";
 import { tsPlugin } from "@sveltejs/acorn-typescript";
@@ -40,7 +41,9 @@ export function inputs(): Input[] {
     }
   };
   for (const d of ["ports", "fixtures", "port-editor5", "horde"]) if (existsSync(join(ROOT, d))) walk(join(ROOT, d), (f) => f === "cells.ts" || f === "cells.tsx");
-  walk(LITE, (f) => /\.tsx?$/.test(f));
+  // lite's .ts files; the SoundScript cells are the notebook's, a section at a time (nb-corpus.ts), not the .ss.ts files
+  walk(LITE, (f) => /\.tsx?$/.test(f) && !f.endsWith(".ss.ts"));
+  for (const sec of pageSections()) out.push({ id: `page:${sec.key}`, src: sec.cells.join("\n\n"), tsx: false });
   for (const d of ["selfhost", "selfhost/rt"]) for (const f of readdirSync(join(ROOT, d)).filter((f) => f.endsWith(".ss.ts")).sort()) out.push({ id: `${d}/${f}`, src: readFileSync(join(ROOT, d, f), "utf8"), tsx: false });
   specRejects().forEach((c, i) => out.push({ id: `spec#${i}`, src: c.source, tsx: true }));
   return [...out, ...SYNTHETIC, ...MORE];

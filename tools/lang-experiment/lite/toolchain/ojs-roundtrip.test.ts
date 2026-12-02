@@ -17,7 +17,7 @@ import { blocks, blockContent } from "../../../lib/notebook-blocks.ts";
 import { loadOjs } from "../../ojs-roundtrip/ojs.ts";
 import { CORPUS, EXTRA, OUTSIDE } from "../../ojs-roundtrip/corpus.ts";
 import { run, diffRuns } from "../../ojs-roundtrip/harness.ts";
-import { RUNTIME, CHECKER, SS_SOURCES, ssCellTexts } from "../soundscript/ts-cells.ts";
+import { RUNTIME, CHECKER, notebookFile } from "../nb.ts";
 import { cells } from "../rt.ts";
 const C = await cells();
 import { moduleJs } from "./module-js.ts";
@@ -25,7 +25,7 @@ const { compileCell, compileCellText, contextFromCheck, decompileVariable, langO
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "../../../..");
-const html = readFileSync(resolve(process.argv[2] ?? join(ROOT, "lopebooks/notebooks/soundscript.html")), "utf8");
+const html = readFileSync(resolve(process.argv[2] ?? notebookFile()), "utf8");
 const log = console.log;
 console.log = () => {};
 const ojs = await loadOjs();
@@ -108,7 +108,6 @@ const cellsOf = (vs: V[]): V[][] => {
 };
 // module blocks only, not their file attachments
 const modules = blocks(html).filter((b) => /^@tomlarkworthy\/soundscript(-[\w-]+)?$/.test(b.id) && b.attrs.includes('data-mime="application/javascript"')).map((b) => b.id);
-const generatedSs: string[] = [];
 for (const m of modules) {
   const all = cellsOf(defsOf(m));
   const generated = m === RUNTIME || m === CHECKER;
@@ -118,7 +117,6 @@ for (const m of modules) {
       // a SoundScript section of the generated modules (ts-cells.ts SS_FILES): a notebook SoundScript cell
       if (cell.length !== 1) fail("generated-ss", `${m} ${cell[0].name}`, "a generated SoundScript cell has more than one variable");
       const source = decompileVariable(ss.definition);
-      generatedSs.push(source ?? "");
       await trip("generated-ss", `${m} ${ss.name}`, cell, source);
     } else if (generated) {
       if (cell[0].name === null || !cell[0].name.startsWith("module ")) await trip("generated", `${m} ${cell[0].name}`, cell, null);
@@ -129,13 +127,6 @@ for (const m of modules) {
   }
 }
 
-// 2a. the generated modules' SoundScript cells decompile to exactly the cells of their source files
-{
-  const c = counts.get("generated-ss") ?? { cells: 0, vars: 0, fail: 0 };
-  counts.set("generated-ss", c);
-  const want = SS_SOURCES.flatMap((f) => ssCellTexts(f, C));
-  if (JSON.stringify(generatedSs) !== JSON.stringify(want)) fail("generated-ss", SS_SOURCES.join(", "), `the decompiled cells are not the source's ${want.length} cells in order (got ${generatedSs.length})`);
-}
 
 // 2b. compiled cells depend on the runtime module only: no compiled definition takes ss, and each runtime cell one
 // takes (ss_<name>) is, in its module, an import of the runtime module's cell <name>; in the runtime module it is

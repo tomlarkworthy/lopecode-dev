@@ -1,7 +1,7 @@
 // Unit tests for the decision cells of render.ss.ts, each called alone with plain values, and for the four renderer
 // defects these cells and jsx/render.ts fix, drawn in happy-dom. Run: bun lite/render.test.ts
 import { Window } from "happy-dom";
-import type { Drawn, Kid, ChildOp } from "./render.ss.ts";
+import type { Drawn, Kid, ChildOp } from "./page-types.ts";
 import { cells } from "./rt.ts";
 
 const S = await cells();

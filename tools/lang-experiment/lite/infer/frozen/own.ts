@@ -18,7 +18,7 @@
 //  - state(...) and borrow(...) placement
 import { kids, isFn, type Node } from "./ts/parse.ts";
 import { copyText, type Checker, type Binding } from "./infer.ts";
-import type { Ty } from "../../types.ts";
+import type { Ty } from "../../page-types.ts";
 import type { Registry } from "./ts/registry.ts";
 import { cells as rtCells } from "../../rt.ts";
 const { isNamed, unwrap, show, ERR, isPrimitive, union, typeKey, UNKNOWN, hasTv, PRELUDE_FNS } = await rtCells();

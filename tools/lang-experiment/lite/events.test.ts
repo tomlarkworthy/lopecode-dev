@@ -1,6 +1,6 @@
 // Unit tests for the decision cells of events.ss.ts, each called alone with plain values; the handlers are given
 // plain Maps and arrays for their Mut working copies. Run: bun lite/events.test.ts
-import type { EventsRecord, ListenerRecord, Effect } from "./events.ss.ts";
+import type { EventsRecord, ListenerRecord, Effect } from "./page-types.ts";
 import { cells } from "./rt.ts";
 
 const S = await cells();

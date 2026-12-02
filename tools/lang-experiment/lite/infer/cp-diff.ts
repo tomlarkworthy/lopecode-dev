@@ -16,11 +16,12 @@ import { splitCells } from "./frozen/ts/toolchain/ss-toolchain.ts";
 import { lowerJsx } from "./frozen/ts/jsx/lower.ts";
 import type { Outside, Sources, CheckOpts } from "../core.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
+import { pageSections, pageInlines } from "../nb-corpus.ts";
 import type { CpLinked } from "./cp-index.ts";
 import { PROBES } from "./cp-probes.ts";
 import { reviewedClass } from "./cp-reviewed.ts";
-import type { AstNode } from "../acorn/acorn-types.ss.ts";
-import type { Ty } from "../types.ts";
+import type { AstNode } from "../page-types.ts";
+import type { Ty } from "../page-types.ts";
 import { cells as rtCells, cellsWith } from "../rt.ts";
 const { checkSources, PRELUDE_FNS, tcOJS_INPUT_GLOBALS: OJS_INPUT_GLOBALS, completionsAtWith, addParameter, annotationOf, completionWork: cpWork, cellsOf, factsOf: cpFactsOf, preludeCalls, globalRefs } = await rtCells();
 
@@ -207,29 +208,19 @@ function corpusSources(): { key: string; text: string; tsx: boolean }[] {
   }
   for (const g of ["lite/notebook/examples/*.ts*", "lite/soundscript/spec-[0-9]*.ts*", "lite/soundscript/core-example.ts", "lite/soundscript/tutorial-*.tsx"])
     for (const f of [...new Glob(g).scanSync(ROOT)].sort()) out.push({ key: `file:${f}`, text: readFileSync(join(ROOT, f), "utf8"), tsx: f.endsWith(".tsx") });
-  for (const g of ["lite/*.ss.ts", "selfhost/*.ss.ts", "selfhost/rt/*.ss.ts", "lite/soundscript/.scratch/checker-port/probes/*.ss.ts", "lite/acorn/*.ss.ts", "lite/infer/*.ss.ts"])
+  // the notebook's runtime and checker: each section, and each cell (nb-corpus.ts)
+  for (const sec of pageSections()) {
+    out.push({ key: `ss:${sec.key}`, text: sec.cells.join("\n\n"), tsx: false });
+    for (const [i, c] of sec.cells.entries()) out.push({ key: `cell:${sec.key}#${i}`, text: c, tsx: false });
+  }
+  for (const g of ["selfhost/*.ss.ts", "selfhost/rt/*.ss.ts", "lite/soundscript/.scratch/checker-port/probes/*.ss.ts"])
     for (const f of [...new Glob(g).scanSync(ROOT)].sort()) {
       const text = readFileSync(join(ROOT, f), "utf8");
       out.push({ key: `ss:${f}`, text, tsx: false });
       try { for (const [i, c] of splitCells(text.slice(headerEnd(text)).trimStart(), false).entries()) out.push({ key: `cell:${f}#${i}`, text: c, tsx: false }); } catch {}
     }
   for (const [i, c] of specRejects().entries()) out.push({ key: `reject:${c.statement}#${i}`, text: c.source, tsx: true });
-  for (const f of ["spec.ojs", "tutorial.ojs", "checker-tests.ojs", "runtime-tests.ojs", "core.ojs", ...readdirSync(join(ROOT, "lite/soundscript/sections")).map((x) => "sections/" + x)]) {
-    const p = join(ROOT, "lite/soundscript", f);
-    if (!existsSync(p) || !statSync(p).isFile()) continue;
-    for (const cell of readFileSync(p, "utf8").split(/^\/\/ %%$/m)) {
-      let ast: any;
-      try { ast = acorn.parse(cell.replace(/^\s*viewof\s+/m, "").replace(/^\s*mutable\s+/m, ""), { ecmaVersion: "latest", sourceType: "module", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true }); } catch { continue; }
-      (function walk(n: any) {
-        if (!n || typeof n.type !== "string") return;
-        let s: string | null = null;
-        if (n.type === "TemplateLiteral" && n.expressions.length === 0) s = n.quasis[0].value.cooked;
-        if (n.type === "Literal" && typeof n.value === "string") s = n.value;
-        if (s && /=>/.test(s) && /^\s*(const|type|interface|\/\/|function)/.test(s)) out.push({ key: `inline:${f}#${Bun.hash(s).toString(36)}`, text: s, tsx: true });
-        for (const key in n) { if (key === "loc") continue; const v = n[key]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") walk(v); }
-      })(ast);
-    }
-  }
+  for (const x of pageInlines()) out.push({ key: `inline:${x.key}`, text: x.text, tsx: true });
   const tut = join(ROOT, "lite/soundscript/.scratch/switch-cost/tutorial.json");
   if (existsSync(tut)) for (const [i, t] of (JSON.parse(readFileSync(tut, "utf8")).texts as string[]).entries()) out.push({ key: `tutorial#${i}`, text: t, tsx: true });
   // ss-toolchain.ts reads the facts of a lowered JSX text

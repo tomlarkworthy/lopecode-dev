@@ -756,10 +756,9 @@ const flip = (pick: State<string | null>) => action(() => pick.update((p) => (p 
   L.runtime.dispose();
 });
 
-// the checker module's rule tables (soundscript/checker-tests.ojs), run here on lite's checkSources
+// the checker module's rule tables (its test cells in the notebook), run here on lite's checkSources
 await run("k1_checker_rule_tables", async () => {
-  const { readFileSync } = await import("node:fs");
-  const ojs = readFileSync(new URL("../soundscript/checker-tests.ojs", import.meta.url), "utf8");
+  const { definitionOf, CHECKER } = await import("../nb.ts");
   for (const name of [
     "test_checker_action_capture_by_binding",
     "test_checker_iterator_rules",
@@ -775,10 +774,9 @@ await run("k1_checker_rule_tables", async () => {
     "test_checker_regexp_match_is_indexed",
     "test_checker_handle_pass",
   ]) {
-    const cell = ojs.split(/^\/\/ %%$/m).map((x) => x.trim()).find((x) => x.startsWith(`${name} = {`));
     let msg = "";
-    try { msg = new Function("soundscript", cell!.slice(cell!.indexOf("{")))({ checkSources }); } catch (e) { msg = `threw ${(e as Error).message}`; }
-    ok(`k1_${name}`, !!cell && !msg.startsWith("threw"), msg);
+    try { const d = definitionOf(CHECKER, name); if (d.inputs.join() !== "soundscript") throw new Error(`takes ${d.inputs.join(", ")}`); msg = String(d.fn({ checkSources })); } catch (e) { msg = `threw ${(e as Error).message}`; }
+    ok(`k1_${name}`, !msg.startsWith("threw"), msg);
   }
 });
 

@@ -11,15 +11,15 @@
 // registry makes, with their lines; one view of it per cell; and the result as LiteResult.
 import { parse, type Node, type Parsed } from "./parse.ts";
 import { Registry } from "./registry.ts";
-import type { Ty } from "../../../types.ts";
+import type { Ty } from "../../../page-types.ts";
 // DELIBERATE CHANGE (2026-11-24, d1): the md cells take the prelude names a compiled cell binds (F)
 // DELIBERATE CHANGE (2026-11-24, t1): the registry record carries Object.prototype's names and the reserved input names (live core.ts)
 import { protoMembersT1, protoMsgT1 } from "../core.ts";
 import type { CellInfo } from "./facts.ts";
 import type { Shape } from "../../../boundary.ts";
-import type { AstNode } from "../../../acorn/acorn-types.ss.ts";
-import type { IxReg, IxRegCore, IxDiag, IxInput, IxKind, IxProbe, IxProbeAsk } from "../../ix-types.ss.ts";
-import type { MdReg, MdResult, MdReport, MdForeign } from "../../md-types.ss.ts";
+import type { AstNode } from "../../../page-types.ts";
+import type { IxReg, IxRegCore, IxDiag, IxInput, IxKind, IxProbe, IxProbeAsk } from "../../../page-types.ts";
+import type { MdReg, MdResult, MdReport, MdForeign } from "../../../page-types.ts";
 import { cells as rtCells } from "../../../rt.ts";
 const { ERR, UNDEF, cloneProblemWith, ALLOWED_GLOBALS, PRELUDE_FNS, tcPrelude, tcCAPABILITIES: CAPABILITIES, tcPRELUDE_HOME: PRELUDE_HOME, PROTO_MEMBERS, RESERVED_INPUTS, childrenOf, mdCheckSources, rgMayHide, memo } = await rtCells();
 

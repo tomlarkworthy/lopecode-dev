@@ -14,9 +14,9 @@ import { join } from "node:path";
 import type { CheckRun } from "../../core.ts";
 import * as acorn from "acorn";
 import { jobs } from "../../../selfhost/late-code/corpus.ts";
-import type { MdEntry } from "../md-types.ss.ts";
-import type { Parse } from "../../acorn/acorn-types.ss.ts";
-import type { PartTrees } from "../../acorn/acorn.ss.ts";
+import type { MdEntry } from "../../page-types.ts";
+import type { Parse } from "../../page-types.ts";
+import type { PartTrees } from "../../page-types.ts";
 import { cells as rtCells, cellsWith, cellSource } from "../../rt.ts";
 const { mdCheckSources, runCheck, parse, parseTree, parseParts, contextFromCheck, cellStates, splitCells } = await rtCells();
 

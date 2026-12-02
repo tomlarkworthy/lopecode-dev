@@ -2,8 +2,6 @@
 // TS constructs the eraser must not break, comment terminators and control characters in source.
 import * as acorn from "acorn";
 import { cells as rtCells } from "../rt.ts";
-import { exportedNames } from "../soundscript/ts-cells.ts";
-import { join } from "node:path";
 
 const { out, SsMap, SsSet, compileCell, decompileVariable, contextFromCheck, checkSources } = await rtCells();
 const toolchain = await rtCells();
@@ -73,8 +71,9 @@ const def = (src: string, tsx = false) => compileCell(src, tsx).at(-1)!.definiti
 
 // C4: a definition carries no compiler id, and a user's `id:` property is untouched. A checked plain cell is its
 // typed function applied to its inputs, with no ss; it decompiles to its source and runs with no stdlib.
-const shipped = exportedNames(join(import.meta.dir, "ss-toolchain.ts"));
-expect(!shipped.includes("idOf") && !shipped.includes("withId"), "C4 ss-toolchain has no idOf or withId");
+// the page's toolchain object (the checker's TOOLCHAIN cell), as ss-toolchain.ts's exports were
+const shipped = Object.keys(toolchain.TOOLCHAIN);
+expect(shipped.includes("compileCell") && !shipped.includes("idOf") && !shipped.includes("withId"), "C4 the page's toolchain has no idOf or withId");
 {
   const src = `const user = () => ({ id: "anon", n: 1 });`;
   const d = def(src);

@@ -1,58 +1,18 @@
-// cd lite && bun test toolchain/tc.test.ts: the tc cells are accepted by the live checker, their names are their own
-// across every .ss.ts file, the toolchain's test files pass with the cells in place of the shipped functions (and fail
-// with a broken cell), and tc-diff.ts finds no call where the cells and today's functions differ.
+// cd lite && bun test toolchain/tc.test.ts: the notebook's tc cells hold no cast and only const cells and types, the
+// toolchain's test files pass with them (and fail with a broken cell), and tc-diff.ts finds no call where they and
+// today's functions differ.
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Glob } from "bun";
-import type { Node } from "../parse.ts";
-import { TC_FILES, IX_FILES, OW_FILES, MD_FILES } from "../cell-files.ts";
+import { pageCells, CHECKER } from "../nb.ts";
 import { cells as rtCells } from "../rt.ts";
 const { checkSources, parse, splitCells } = await rtCells();
 
 const LITE = join(import.meta.dir, "..");
-function headerEnd(src: string): number {
-  let at = 0;
-  for (const c of parse(src).comments) { if (src.slice(at, c.start).trim()) break; at = c.end; }
-  return at;
-}
-const texts = (f: string) => { const s = readFileSync(join(LITE, f), "utf8"); return splitCells(s.slice(headerEnd(s)).trimStart(), false); };
-const declared = (st: Node): string => {
-  const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
-  return d.type === "VariableDeclaration" ? d.declarations[0].id.name : d.id.name;
-};
 // the sections the tc cells take cells of: the acorn cells, and md-facts with the infer sections it is checked with
-const WITH = ["types.ss.ts", "subtype.ss.ts", "walks.ss.ts", "shape.ss.ts", "messages.ss.ts", "acorn/acorn-types.ss.ts", "acorn/acorn-kids.ss.ts", "acorn/acorn.ss.ts", "acorn/syntax.ss.ts",
-  ...[...IX_FILES, ...OW_FILES, ...MD_FILES].map((f) => `infer/${f}`)];
 
-test("TC_FILES is every tc-*.ss.ts file", () => {
-  expect([...new Glob("tc-*.ss.ts").scanSync(import.meta.dir)].sort()).toEqual([...TC_FILES].sort());
-});
-test("every tc cell is accepted by the checker", () => {
-  const tc = TC_FILES.map((f) => `toolchain/${f}`);
-  const shell = ["acorn/acorn-shell.ts", "toolchain/tc-shell.ts"].map((f) => readFileSync(join(LITE, f), "utf8")).join("\n");
-  const r = checkSources({ cells: [...WITH, ...tc].flatMap(texts).join("\n\n"), tsx: true, shell });
-  const own = new Set(tc.flatMap(texts).map((t) => parse(t).program.body[0]).filter((st) => (st.type === "ExportNamedDeclaration" ? st.declaration : st).type === "VariableDeclaration").map(declared));
-  const mine = r.cells.filter((c: { name: string }) => own.has(c.name));
-  expect(r.module).toEqual([]);
-  expect(mine.length).toBe(own.size);
-  expect(mine.filter((c: { status: string }) => c.status !== "ok").map((c: { name: string; status: string; errors: { msg: string }[] }) => `${c.name}: ${c.status} ${c.errors.map((e) => e.msg).join("; ")}`)).toEqual([]);
-}, 600000);
-test("no name declared in a tc file is declared in another .ss.ts file, and each starts with tc or Tc", () => {
-  const ROOT = join(LITE, "..");
-  const where = new Map<string, string[]>();
-  for (const f of new Glob("lite/**/*.ss.ts").scanSync(ROOT)) {
-    // selfhost/** is skipped: prototype agents keep copies of the lite tree there (opaque-handles, effect-runner)
-    // selfhost/opaque-handles/{base,proto}/lite is another agent's copy of lite/, tc files included
-    if (f.includes("node_modules") || f.includes(".scratch") || (f.startsWith("selfhost/") && f.includes("/lite/"))) continue;
-    let body: Node[];
-    try { body = parse(readFileSync(join(ROOT, f), "utf8")).program.body; } catch { expect(f.startsWith("lite/toolchain/")).toBe(false); continue; }
-    for (const st of body) where.set(declared(st), [...(where.get(declared(st)) ?? []), f]);
-  }
-  const mine = [...where].filter(([, fs]) => fs.some((f) => f.startsWith("lite/toolchain/tc-")));
-  expect(mine.filter(([, fs]) => fs.length > 1)).toEqual([]);
-  expect(mine.map(([n]) => n).filter((n) => !/^(tc|Tc)[A-Z]/.test(n))).toEqual([]);
-});
+// Retired with the .ss.ts files: the cells are the notebook's (nb.ts); which file held a cell is no longer a fact.
+// Retired: the checker's acceptance of these cells is the page's own check of its module (nb.test.ts, every runtime and checker cell ok).
+// Retired: a name declared twice in one page module is a Runtime error at load (rt.ts cells()), so it cannot pass unseen.
 
 // the owner's shape rules on the AST: no `!`, no cast, no module state; every ===/!== between two non-literals is listed
 // here after reading it (all compare strings, numbers or booleans: names, nids, positions, lengths), so a new one fails
@@ -65,8 +25,10 @@ test("tc cells: no non-null assertion or cast, nothing at the top but const cell
   const lit = (n: any) => n.type === "Literal" || n.type === "TemplateLiteral" || n.type === "UnaryExpression" || (n.type === "Identifier" && n.name === "undefined");
   const bad: string[] = [];
   let eq = 0;
-  for (const f of TC_FILES) {
-    const src = readFileSync(join(import.meta.dir, f), "utf8");
+  // the tc cells: the checker's SoundScript cells whose names start tc or Tc (the old rule of the tc files), each its decompiled text
+  const tc = pageCells().modules[CHECKER].cells.filter((c) => /^(type |interface )?(tc|Tc)/.test(c.key));
+  expect(tc.length).toBeGreaterThan(50);
+  for (const { key: f, text: src } of tc) {
     const body = parse(src).program.body;
     for (const st of body) {
       const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;

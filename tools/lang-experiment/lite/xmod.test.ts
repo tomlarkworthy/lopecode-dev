@@ -5,7 +5,8 @@
 // the imported type changes, and keeps its result when it does not.
 import { test, expect } from "bun:test";
 import { cells } from "./rt.ts";
-import { ssCellTexts, SS_SOURCES, SS_HOME, CHECKER } from "./soundscript/ts-cells.ts";
+import { CHECKER } from "./nb.ts";
+import { pageModuleCells } from "./nb-corpus.ts";
 const C = await cells();
 
 // a module's check and what a consumer is given for its cells
@@ -19,7 +20,7 @@ const cellOf = (r: any, n: string) => r.result.cells.find((c: any) => c.name ===
 const rulesOf = (r: any, n: string) => [...cellOf(r, n).errors, ...cellOf(r, n).unsupported].map((e: any) => e.rule);
 
 test("the text form of every cell type and type declaration of the checker module reads back to the same type", () => {
-  const texts = SS_SOURCES.filter((f) => SS_HOME[f] === CHECKER).flatMap((f) => ssCellTexts(f, C)).join("\n\n");
+  const texts = pageModuleCells(CHECKER).join("\n\n");
   const t0 = performance.now(), r = C.checkSources({ cells: texts, tsx: true, home: CHECKER });
   const ms = performance.now() - t0;
   let n = 0;

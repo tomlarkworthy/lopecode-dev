@@ -1,9 +1,8 @@
-// bun lite/toolchain/tc-diff.ts [--controls] [--rounds R] [--only <key part>] [--show N] [--no-ojs]: today's toolchain
+// bun lite/toolchain/tc-diff.ts [--controls] [--rounds R] [--only <key part>] [--show N]: today's toolchain
 // (ss-toolchain.ts, comment-types.ts, module-js.ts, erase.ts, frozen in lite/infer/frozen/ts/ on 2026-11-22) against
 // the shipped files, which are the tc cells (ss-toolchain.ts toolchainOf; a control's copy, ../rt.ts cellsWith), call by call, over
-// the corpus of lite/infer/diff.ts (sources, cells and the .ojs inline strings), the string literals of the toolchain's
-// test files, every cell of the shipped .ojs files (compiled by the standard Observable compiler) and every variable
-// of the built notebook. Per call: SAME (equal value, or the same thrown message), DIFFERENT, NOT COVERED (the port
+// the corpus of lite/infer/diff.ts (sources, the notebook's sections and the code in its cells' string literals), the
+// string literals of the toolchain's test files, and every variable of the notebook. Per call: SAME (equal value, or the same thrown message), DIFFERENT, NOT COVERED (the port
 // threw "tc-gap: ..."), TODAY TYPEERROR (today's threw a TypeError and the port did not match it).
 import { readFileSync, existsSync, readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
@@ -16,7 +15,8 @@ import { erase } from "../infer/frozen/ts/browser/erase.ts";
 import { lowerJsx } from "../infer/frozen/ts/jsx/lower.ts";
 import { parse } from "../infer/frozen/ts/parse.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
-import { TC_FILES } from "../cell-files.ts";
+import { pageSections, pageInlines } from "../nb-corpus.ts";
+import { RUNTIME, CHECKER, notebookFile, hashOf, moduleText } from "../nb.ts";
 import { blocks, blockContent } from "../../../lib/notebook-blocks.ts";
 import { CORPUS, EXTRA, OUTSIDE } from "../../ojs-roundtrip/corpus.ts";
 import { cells as rtCells, cellsWith, STAGE } from "../rt.ts";
@@ -32,7 +32,7 @@ mkdirSync(OUT, { recursive: true });
 // ---- the tree this ran on ----
 const stamp = (f: string) => `${f}:${Bun.hash(readFileSync(join(LITE, f), "utf8")).toString(36)}`;
 console.log("today (frozen)", ["toolchain/ss-toolchain.ts", "toolchain/comment-types.ts", "toolchain/module-js.ts", "browser/erase.ts", "facts.ts", "jsx/lower.ts"].map((f) => stamp(`infer/frozen/ts/${f}`)).join(" "));
-console.log("tc", [...TC_FILES, "tc-shell.ts", "tc-index.ts"].map((f) => stamp(`toolchain/${f}`)).join(" "));
+console.log("tc", stamp("toolchain/tc-shell.ts"), `notebook ${notebookFile()}: runtime and checker ${hashOf(moduleText(RUNTIME), moduleText(CHECKER))}`);
 
 // ---- the corpus: module sources (lite/infer/diff.ts's jobs, copied: that file runs when imported) ----
 type Src = { key: string; cells: string; tsx: boolean };
@@ -49,7 +49,13 @@ function sources(): Src[] {
   }
   for (const g of ["lite/notebook/examples/*.ts*", "lite/soundscript/spec-[0-9]*.ts*", "lite/soundscript/core-example.ts", "lite/soundscript/tutorial-*.tsx"])
     for (const f of [...new Glob(g).scanSync(ROOT)].sort()) out.push({ key: `file:${f}`, cells: readFileSync(join(ROOT, f), "utf8"), tsx: f.endsWith(".tsx") });
-  for (const g of ["lite/*.ss.ts", "lite/acorn/*.ss.ts", "lite/infer/*.ss.ts", "lite/toolchain/*.ss.ts", "selfhost/*.ss.ts", "selfhost/rt/*.ss.ts", "lite/soundscript/.scratch/checker-port/probes/*.ss.ts"])
+  // the notebook's runtime and checker, a section at a time (nb-corpus.ts); a section that holds a tc cell is marked
+  // toolchain, as the tc files were by their directory (--only toolchain)
+  for (const sec of pageSections()) {
+    const tc = sec.keys.some((k) => /^(type |interface )?(tc|Tc)/.test(k)) ? " (toolchain)" : "";
+    for (const tsx of [false, true]) out.push({ key: `ss${tsx ? "x" : ""}:${sec.key}${tc}`, cells: sec.cells.join("\n\n"), tsx });
+  }
+  for (const g of ["selfhost/*.ss.ts", "selfhost/rt/*.ss.ts", "lite/soundscript/.scratch/checker-port/probes/*.ss.ts"])
     for (const f of [...new Glob(g).scanSync(ROOT)].sort()) {
       const s = readFileSync(join(ROOT, f), "utf8");
       let body = s;
@@ -57,14 +63,12 @@ function sources(): Src[] {
       for (const tsx of [false, true]) out.push({ key: `ss${tsx ? "x" : ""}:${f}`, cells: body, tsx });
     }
   for (const [i, c] of specRejects().entries()) out.push({ key: `reject:${c.statement}#${i}`, cells: c.source, tsx: true });
-  for (const f of ojsFiles()) for (const s of ojsStrings(readFileSync(f, "utf8"))) out.push({ key: `inline:${f.slice(ROOT.length + 1)}#${Bun.hash(s).toString(36)}`, cells: s, tsx: true });
+  for (const x of pageInlines()) out.push({ key: `inline:${x.key}`, cells: x.text, tsx: true });
   for (const f of TEST_FILES) for (const s of literals(readFileSync(join(LITE, f), "utf8"))) for (const tsx of [false, true]) out.push({ key: `test${tsx ? "x" : ""}:${f}#${Bun.hash(s).toString(36)}`, cells: s, tsx });
   for (const f of new Glob("lite/toolchain/repro/*.ts*").scanSync(ROOT)) out.push({ key: `repro:${f}`, cells: readFileSync(join(ROOT, f), "utf8"), tsx: f.endsWith("x") });
   return ONLY ? out.filter((s) => s.key.includes(ONLY)) : out;
 }
 const TEST_FILES = ["toolchain/ss-toolchain.test.ts", "toolchain/roundtrip-edge.test.ts", "toolchain/ojs-roundtrip.test.ts", "toolchain/translate.test.ts", "toolchain/comment-types.test.ts", "browser/erase.test.ts"];
-const ojsFiles = () => ["spec.ojs", "tutorial.ojs", "checker-tests.ojs", "runtime-tests.ojs", "core.ojs", "raw-cells.ojs", ...readdirSync(join(LITE, "soundscript/sections")).map((x) => "sections/" + x)]
-  .map((f) => join(LITE, "soundscript", f)).filter((p) => existsSync(p) && statSync(p).isFile() && p.endsWith(".ojs"));
 // every string literal and expression-free template of a source, from its parse
 function literals(src: string): string[] {
   const out = new Set<string>();
@@ -78,17 +82,6 @@ function literals(src: string): string[] {
   return [...out];
 }
 // collect.ts's inline selection, as lite/infer/diff.ts copies it
-function ojsStrings(text: string): string[] {
-  const out: string[] = [];
-  for (const cell of text.split(/^\/\/ %%$/m)) {
-    let ast: any;
-    try { ast = acorn.parse(cell.replace(/^\s*viewof\s+/m, "").replace(/^\s*mutable\s+/m, ""), { ecmaVersion: "latest", sourceType: "module", allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true }); } catch { continue; }
-    for (const s of literals(cell.replace(/^\s*viewof\s+/m, "").replace(/^\s*mutable\s+/m, ""))) if (/=>/.test(s) && /^\s*(const|type|interface|\/\/|function)/.test(s)) out.push(s);
-    void ast;
-  }
-  return out;
-}
-
 // ---- comparing ----
 type Got = { ok: true; v: string } | { ok: false; msg: string; type: string };
 const json = (v: unknown) => JSON.stringify(v, (_k, x) => (x instanceof Set ? { set: [...x] } : x instanceof Map ? { map: [...x] } : x));
@@ -219,8 +212,8 @@ const str = (x: unknown) => (typeof x === "string" ? x : null);
 const summary = (p: orig.Compiled | null) => p && { header: { d: str(p.header.d), h: str(p.header.h), t: str(p.header.t) }, headerEnd: p.headerEnd, callee: p.callee, name: p.name, fnEnd: p.fn ? p.fn.end : -1, comments: p.comments.map((c) => [c.type === "Block", c.value, c.start, c.end]) };
 const summaryTc = (p: ReturnType<Api["parseCompiled"]>) => p && { header: { d: p.header.d, h: p.header.h, t: p.header.t }, headerEnd: p.headerEnd, callee: p.callee, name: p.name, fnEnd: p.fnEnd, comments: p.comments.map((c) => [c.block, c.text, c.start, c.end]) };
 
-// ---- the notebook's variables and the .ojs cells (the standard compiler) ----
-const NB = join(ROOT, "../../lopebooks/notebooks/soundscript.html");
+// ---- the notebook's variables ----
+const NB = notebookFile();
 function notebook(): { defs: { key: string; definition: string }[]; ojs: Ojs[]; modules: { key: string; src: string }[] } {
   if (!existsSync(NB)) return { defs: [], ojs: [], modules: [] };
   const html = readFileSync(NB, "utf8");
@@ -236,26 +229,11 @@ function notebook(): { defs: { key: string; definition: string }[]; ojs: Ojs[]; 
   }
   return { defs, ojs, modules };
 }
-async function ojsCompiled(): Promise<Ojs[]> {
-  if (process.argv.includes("--no-ojs")) return [];
-  const { loadOjs } = await import("../../ojs-roundtrip/ojs.ts");
-  const log = console.log; console.log = () => {};
-  const o = await loadOjs();
-  console.log = log;
-  const out: Ojs[] = [];
-  for (const f of ojsFiles()) for (const [i, cell] of readFileSync(f, "utf8").split(/^\/\/ %%$/m).entries()) {
-    let vs: any[];
-    try { vs = o.compile(cell.trim()); } catch { continue; }
-    out.push({ key: `${f.slice(LITE.length + 1)}#${i}`, vars: vs.map((v) => ({ name: v._name ?? null, inputs: v._inputs ?? [], definition: String(v._definition) })) });
-  }
-  o.dispose();
-  return out;
-}
-
 const srcs = sources();
 const TIME_ONLY = process.argv.includes("--time-only");
 const nb = notebook();
-const ojsCells = TIME_ONLY ? [] : [...(await ojsCompiled()), ...nb.ojs];
+// the cells in other languages as the notebook holds them compiled (the .ojs files, compiled by the standard compiler, are gone)
+const ojsCells = TIME_ONLY ? [] : nb.ojs;
 const t0 = performance.now();
 const main = TIME_ONLY ? new Diff() : pass(TOOLCHAIN, srcs, ojsCells, [...nb.defs], nb.modules, true);
 // cells that take cells of another language (OUTSIDE), as ojs-roundtrip.test.ts compiles the study: the boundary params

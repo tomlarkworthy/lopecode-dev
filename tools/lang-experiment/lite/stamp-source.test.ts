@@ -4,11 +4,12 @@
 // `${fn}`, fn.toString(), fn + "") during a cold check of the checker's and the runtime's own cells is counted.
 import { test, expect } from "bun:test";
 import { cells } from "./rt.ts";
-import { ssCellTexts, SS_SOURCES, SS_HOME, CHECKER, RUNTIME } from "./soundscript/ts-cells.ts";
+import { CHECKER, RUNTIME } from "./nb.ts";
+import { pageModuleCells } from "./nb-corpus.ts";
 const C = await cells();
 
 test("a cold check and its compile read no function's text", () => {
-  const of = (m: string) => SS_SOURCES.filter((f) => SS_HOME[f] === m).flatMap((f) => ssCellTexts(f, C));
+  const of = pageModuleCells;
   const orig = Function.prototype.toString;
   let n = 0, mine = 0;
   const probe = () => 1;

@@ -5,8 +5,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cellsWith } from "./rt.ts";
 import type { Node } from "./parse.ts";
-import type { Ty } from "./types.ts";
+import type { Ty } from "./page-types.ts";
 import { cells as rtCells } from "./rt.ts";
+import { pageCellText } from "./nb-corpus.ts";
 const { parse } = await rtCells();
 
 const eq = (a: unknown, b: unknown) => Bun.deepEquals(a, b, true);
@@ -82,9 +83,9 @@ for (const [name, over] of mutants) {
 
 // TypeShape is Shape under another name: the two declarations' types are the same tree
 const declOf = (file: string, name: string): Node => {
-  const P = parse(readFileSync(join(import.meta.dir, file), "utf8"));
+  const P = parse(pageCellText(`type ${name}`));
   for (const s of P.program.body as Node[]) { const d = s.type === "ExportNamedDeclaration" ? s.declaration : s; if (d?.type === "TSTypeAliasDeclaration" && d.id.name === name) return d.typeAnnotation; }
-  throw new Error(`${file} declares no type ${name}`);
+  throw new Error(`the notebook declares no type ${name} (${file})`);
 };
 const tree = (n: unknown, rename: string): unknown => {
   if (Array.isArray(n)) return n.map((x) => tree(x, rename));
@@ -93,11 +94,11 @@ const tree = (n: unknown, rename: string): unknown => {
   if (o.type === "Identifier" && o.name === rename) return { type: "Identifier", name: "Shape" };
   return Object.fromEntries(Object.entries(o).filter(([k]) => !["start", "end", "loc", "range", "leadingComments", "trailingComments", "innerComments"].includes(k)).map(([k, v]) => [k, tree(v, rename)]));
 };
-const shape = tree(declOf("runtime.ss.ts", "Shape"), "Shape"), typeShape = tree(declOf("shape.ss.ts", "TypeShape"), "TypeShape");
+const shape = tree(declOf("runtime", "Shape"), "Shape"), typeShape = tree(declOf("checker", "TypeShape"), "TypeShape");
 const same = JSON.stringify(shape) === JSON.stringify(typeShape);
-console.log(`${same ? "pass" : "FAIL"} shape.ss.ts TypeShape is runtime.ss.ts Shape, renamed`);
+console.log(`${same ? "pass" : "FAIL"} the checker's TypeShape is the runtime's Shape, renamed`);
 if (!same) fail++;
-const fewer = tree({ ...(declOf("shape.ss.ts", "TypeShape") as any), types: (declOf("shape.ss.ts", "TypeShape") as any).types.slice(1) }, "TypeShape");
+const fewer = tree({ ...(declOf("checker", "TypeShape") as any), types: (declOf("checker", "TypeShape") as any).types.slice(1) }, "TypeShape");
 const caught = JSON.stringify(shape) !== JSON.stringify(fewer);
 console.log(`${caught ? "pass" : "FAIL"} control: TypeShape without its first member differs from Shape`);
 if (!caught) fail++;

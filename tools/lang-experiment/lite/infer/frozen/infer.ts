@@ -21,7 +21,7 @@ const PROTO_NAMES_6 = new Set(["__proto__", "constructor", "toString", "toLocale
 // own.ts reads for the ownership rules.
 import { kids, isFn, type Node, type Parsed } from "./ts/parse.ts";
 import type { Registry } from "./ts/registry.ts";
-import type { Ty, Fn, Rec, Param, Subst, Flags } from "../../types.ts";
+import type { Ty, Fn, Rec, Param, Subst, Flags } from "../../page-types.ts";
 import { mutIn, stripMut } from "./own.ts";
 // holes2 step C (2026-11-22): freeze of a group reads each owned field Mut<X> as X; null when a Mut is left (as ixThaw)
 function thaw(t: Ty, reg: Registry): Ty | null {

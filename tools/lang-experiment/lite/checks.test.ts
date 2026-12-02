@@ -1,6 +1,6 @@
 // Unit tests for the cells of checks.ss.ts, called with plain values; each control links a mutant of one cell and must
 // fail at least one of the same checks. Run: bun lite/checks.test.ts
-import type * as cells from "./checks.ss.ts";
+import type * as cells from "./page-types.ts";
 import { cellsWith, type Linked } from "./rt.ts";
 
 const linkChecks = async (over: Record<string, (...inputs: never[]) => unknown> = {}) => (await cellsWith(over)) as Linked<typeof cells>;

@@ -8,7 +8,7 @@
 import { checkSources, type Outside } from "./core.ts";
 import type { Checker, Env, Scope } from "./infer.ts";
 import { Registry } from "./ts/registry.ts";
-import type { Ty } from "../../types.ts";
+import type { Ty } from "../../page-types.ts";
 import type { Node } from "./ts/parse.ts";
 import { cells as rtCells } from "../../rt.ts";
 const { show, named, isNamed, propT, members, UNKNOWN, PRELUDE_DECLS, JSX_DECLS, PRELUDE_FNS, tcCAPABILITIES: CAPABILITIES } = await rtCells();

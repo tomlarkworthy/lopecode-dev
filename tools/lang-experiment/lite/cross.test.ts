@@ -1,8 +1,8 @@
 // Unit tests for the cells of cross.ss.ts, called with plain shapes and descriptions; each control links a mutant of one
 // cell and must fail at least one of the same checks. Run: bun lite/cross.test.ts
-import type * as rtCells from "./runtime.ss.ts";
-import type * as crossCells from "./cross.ss.ts";
-import type { Shape } from "./runtime.ss.ts";
+import type * as rtCells from "./page-types.ts";
+import type * as crossCells from "./page-types.ts";
+import type { Shape } from "./page-types.ts";
 import { cellsWith, type Linked } from "./rt.ts";
 
 const linkCross = async (over: Record<string, (...inputs: never[]) => unknown> = {}) => (await cellsWith(over)) as Linked<typeof rtCells & typeof crossCells>;

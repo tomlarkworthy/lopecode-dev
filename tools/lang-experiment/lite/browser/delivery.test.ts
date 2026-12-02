@@ -13,6 +13,7 @@
 // with new inputs gives each of its values to the listener once, in order; one with the same inputs as the run
 // before it keeps its generator and gives nothing (S7.5); one listener is attached at the end.
 import { cells as rtCells } from "../rt.ts";
+import { definitionOf, SPEC } from "../nb.ts";
 const realImmediate = (globalThis as any).setImmediate as (f: () => void) => void;
 type Q = "R" | "C" | "T";
 type Job = { q: Q; f: () => void; label: string };
@@ -118,13 +119,8 @@ const ONE = fetchThenStore("    yield loaded;");
 const TWO = fetchThenStore("    yield loaded;\n    yield loaded + \"!\";");
 const valuesOf = (two: boolean) => (x: string) => (two ? [x, x + "!"] : [x]);
 
-// The example programs of S6.12, read from spec.ojs: the cell's template literal, evaluated as JavaScript
-const specProgram = async (name: string): Promise<string> => {
-  const ojs = await Bun.file(new URL("../soundscript/spec.ojs", import.meta.url).pathname).text();
-  const cell = ojs.split(/^\/\/ %%$/m).map((b) => b.trim()).find((b) => b.startsWith(`${name} = `));
-  if (!cell) throw new Error(`spec.ojs has no cell ${name}`);
-  return new Function(`return (${cell.slice(cell.indexOf("=") + 1)});`)();
-};
+// The example programs of S6.12: the values of the notebook's spec cells (each takes no input)
+const specProgram = async (name: string): Promise<string> => definitionOf(SPEC, name).fn();
 const LATEST_WINS = await specProgram("spec_s6_latestWins");
 const EVERY_ANSWER = await specProgram("spec_s6_everyAnswer");
 // what the log says each fetch asked for and was answered with, how many asks came before the answer, and every

@@ -1,5 +1,5 @@
 // Unit tests for the decision cells of store.ss.ts, each called alone with plain values. Run: bun lite/store.test.ts
-import type { StoreRecord, StoreState, Writes } from "./store.ss.ts";
+import type { StoreRecord, StoreState, Writes } from "./page-types.ts";
 import { cells } from "./rt.ts";
 
 const S = await cells();

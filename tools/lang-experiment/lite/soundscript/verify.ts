@@ -27,6 +27,7 @@ import { blockContent, blockSpans } from "../../../lib/notebook-blocks.ts";
 import { offlineWithAir, setTheme, contrasts, THEME_BASE } from "./theme-check.ts";
 import { RAW_CELLS, RAW_TESTS, POLY, rawOnPage, rawAfterSave, rawExport, rawUnloaded, pickerPaths } from "./verify-raw.ts";
 import { cells as rtCells } from "../rt.ts";
+import { defsOf, moduleText as nbModuleText } from "../nb.ts";
 const { checkSources, compiledKind, importOf, moduleRecordOf } = await rtCells();
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -34,7 +35,7 @@ const CORE = "@tomlarkworthy/soundscript";
 const TUTORIAL = "@tomlarkworthy/soundscript-tutorial";
 const SPEC = "@tomlarkworthy/soundscript-spec";
 // the specification module's tests, by name (a test is named after the statements it checks)
-const SPEC_TESTS = [...readFileSync(join(dirname(fileURLToPath(import.meta.url)), "spec.ojs"), "utf8").matchAll(/^(test_spec_\w+) = /gm)].map((m) => m[1]);
+const SPEC_TESTS = defsOf(nbModuleText(SPEC)).map((d) => d.name).filter((n): n is string => !!n?.startsWith("test_spec_"));
 const SECTIONS = ["@tomlarkworthy/soundscript-reducer", "@tomlarkworthy/soundscript-model", "@tomlarkworthy/soundscript-mandelbrot", "@tomlarkworthy/soundscript-breakout", "@tomlarkworthy/soundscript-polyglot"];
 const file = resolve(process.argv[2] && !process.argv[2].startsWith("--") ? process.argv[2] : join(HERE, "../../../../lopebooks/notebooks/soundscript.html"));
 const shot = process.argv.includes("--shot") ? process.argv[process.argv.indexOf("--shot") + 1] : null;
