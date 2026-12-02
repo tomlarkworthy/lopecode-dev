@@ -488,3 +488,6 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   all taken. 124.5k subagent tokens, 5m49s. What the author had not seen: the diagnosis called the scout's figures flat
   where the goal's 7-day callers had risen 4 to 11 and substance 23 to 38 in the same week (the issue it filed said the
   same; corrected on the tracker); the brief-size table's stated method gave other numbers than the one used.
+- 2026-12-02 `plan/retros/2026-12-02.md`, authored by the spawning session: FIX, 6 findings, all confirmed and taken.
+  103.6k subagent tokens, 4m50s. What the author had not seen: the posted tracker comment said 11-30 run 2's suite had 0
+  fails where it had 2 (corrected on the tracker, #56818), and the secret check's 2 matching lines were 6.
