@@ -748,6 +748,78 @@ const exportPage = (page: Page) => page.evaluate(async () => {
   const r = await v._value({ mains: rt.mains });
   return r.source ?? r;
 });
+// the page's two drop and prose faults (Tom, 2026-12-03): the build kept neither import-wizard-js nor editable-md.
+// A module .js dropped on the page is installed (lopepage-2's drop import finds the .js importer), an export holds it
+// and the saved page opens with it; an in-place edit of a tutorial prose cell rewrites its definition and keeps its
+// holes (compared on the definition's AST) and inputs
+const DROP_SRC = `const _a = function _dropped(){return(
+41
+)};
+export default function define(runtime, observer) {
+  const main = runtime.module();
+  main.variable(observer("dropped")).define("dropped", [], _a);
+  return main;
+}
+`;
+const mdHoles = (def: string) => {
+  const text = `(${def})`, out: string[] = [];
+  const walk = (n: any) => { if (!n || typeof n.type !== "string") return;
+    if (n.type === "TaggedTemplateExpression" && n.tag.type === "Identifier" && n.tag.name === "md") for (const e of n.quasi.expressions) out.push(text.slice(e.start, e.end));
+    for (const k in n) { const v = n[k]; if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") walk(v); } };
+  walk(acorn.parse(text, { ecmaVersion: "latest" }));
+  return out;
+};
+async function pageFaults(file: string) {
+  const P = await open(file, undefined, false);
+  const page = P.page;
+  try {
+    await page.waitForFunction(() => { const m = (window as any).__ojs_runtime?.mains?.get("@tomlarkworthy/lopepage-2"); return m && typeof m._scope.get("lp2_import_sync")?._value === "string" && document.getElementById("lopepage-2"); }, null, { timeout: 90000 });
+    await page.evaluate((src) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([src], "tomlarkworthy_dropped-probe.js", { type: "text/javascript" }));
+      const el = document.getElementById("lopepage-2")!;
+      el.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }));
+      el.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }, DROP_SRC);
+    await page.waitForFunction(() => { const d = document.querySelector(".lp2-import-dialog"); return d && !/Looking for importers/.test(d.textContent ?? ""); }, null, { timeout: 30000 });
+    const offered = (await page.locator(".lp2-import-dialog", { hasText: "Install as module" }).count()) > 0;
+    let installed = false, saved = false, reopened: unknown = null;
+    if (offered) {
+      await page.locator(".lp2-import-dialog").getByText("Install as module").click();
+      await page.locator(".lp2-import-dialog button", { hasText: /^Install$/ }).click();
+      installed = await page.waitForFunction(() => (window as any).__ojs_runtime.mains.has("@tomlarkworthy/dropped-probe"), null, { timeout: 30000 }).then(() => true, () => false);
+    }
+    if (installed) {
+      const html = await exportPage(page);
+      saved = blockContent(html, "@tomlarkworthy/dropped-probe") !== null && (JSON.parse(blockContent(html, "bootconf.json") ?? "{}").mains ?? []).includes("@tomlarkworthy/dropped-probe");
+      const path = join(SCRATCH, "dropped-export.html");
+      writeFileSync(path, html);
+      const R = await browser.newPage();
+      await R.route("**/*", (r) => (/^(file|blob|data):/.test(r.request().url()) ? r.continue() : r.abort()));
+      await R.goto(`file://${path}`);
+      if (await R.waitForFunction(() => (window as any).__ojs_runtime?.mains?.has("@tomlarkworthy/dropped-probe"), null, { timeout: 90000 }).then(() => true, () => false))
+        reopened = await R.evaluate(() => (window as any).__ojs_runtime.mains.get("@tomlarkworthy/dropped-probe").value("dropped"));
+      await R.close();
+    }
+    report(offered && installed && saved && reopened === 41, `drop: a module .js dropped on the page is offered as a module (${offered}), installed in runtime.mains (${installed}), held by an export with its bootconf main (${saved}), and the saved page opens with it (dropped = ${reopened})`);
+    // an in-place edit of a tutorial prose cell with a linkTo hole
+    await page.evaluate((T) => { location.hash = `#view=S100(${T})`; }, TUTORIAL);
+    const pick = await page.waitForFunction((T) => { const rt = (window as any).__ojs_runtime, m = rt.mains.get(T);
+      const v = [...rt._variables].find((v: any) => v._module === m && v._inputs?.[0]?._name === "md" && v._inputs.some((i: any) => i._name === "linkTo") && v._value?.querySelector?.("p")?.isConnected);
+      if (!v) return null; (window as any).__prose = v; return { pid: v.pid, md: m._scope.get("md")?._inputs?.[0]?._name ?? null, inputs: v._inputs.map((i: any) => i._name), def: String(v._definition) }; }, TUTORIAL, { timeout: 60000 }).then((h) => h.jsonValue() as any);
+    const p = await page.evaluateHandle(() => (window as any).__prose._value.querySelector("p"));
+    await p.asElement()!.scrollIntoViewIfNeeded();
+    await p.asElement()!.click();
+    await page.waitForFunction(() => !!document.querySelector(".ProseMirror"), null, { timeout: 20000 });
+    await page.keyboard.type(" EDITED");
+    await page.keyboard.press("Shift+Enter");
+    const edited = await page.waitForFunction((pid) => { const v = [...(window as any).__ojs_runtime._variables].find((v: any) => v.pid === pid); return /EDITED/.test(String(v?._definition)); }, pick.pid, { timeout: 20000 }).then(() => true, () => false);
+    const after = await page.evaluate((pid) => { const v = [...(window as any).__ojs_runtime._variables].find((v: any) => v.pid === pid); return { def: String(v._definition), inputs: v._inputs.map((i: any) => i._name), error: v._error ? String(v._error) : null }; }, pick.pid);
+    const h0 = mdHoles(pick.def), h1 = mdHoles(after.def);
+    report(edited && after.error === null && JSON.stringify(after.inputs) === JSON.stringify(pick.inputs) && h0.length > 0 && JSON.stringify(h0) === JSON.stringify(h1),
+      `prose edit: an in-place edit of the tutorial cell ${pick.pid} rewrites its definition (${edited}), keeps its inputs ${JSON.stringify(after.inputs)} and its holes ${JSON.stringify(h1)} (before ${JSON.stringify(h0)}); error ${after.error}`);
+  } finally { await page.close(); }
+}
 // the checker module's `check` (Observable JavaScript: check = checksRun_cells.check) picked as SoundScript in its
 // editor: the translation reads a cell in another language through an unannotated parameter, so the pick is refused
 // and names the rule; the text, the select, the cell's definition and the module's variables are unchanged
@@ -3216,6 +3288,7 @@ if (process.argv.includes("--focus-repro")) {
 }
 if (process.argv.includes("--verdict-only")) { await outsideVerdict(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--twin-only")) { await twinSources(); await browser.close(); process.exit(fails ? 1 : 0); }
+if (process.argv.includes("--faults-only")) { await pageFaults(file); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--hang-only")) { await unmovable(); await applyWindow(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--broken-repro")) {
   // brokenState's check on a reopened export, n times, without open()'s wait for the spec tests: the check must
@@ -3366,6 +3439,7 @@ await unmovable();
 await applyWindow();
 await twinSources();
 await outsideVerdict();
+await pageFaults(file);
 if (QUICK) throw new QuickDone();
 enter("reopened export");
 

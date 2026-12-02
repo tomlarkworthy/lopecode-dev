@@ -104,16 +104,18 @@ if (existsSync(OUT)) {
   }
 }
 
-const MAINS = ["@tomlarkworthy/lopepage-2", ...(withTutorial ? [TUTORIAL, ...SECTIONS.map((x) => x.name)] : []), ...(coreMain ? [CORE] : []), ...(withSpec ? [SPEC] : []), ...(rawMain ? [RAW_CELLS] : []), "@tomlarkworthy/claude-code-pairing", "@tomlarkworthy/save-in-place"];
+const MAINS = ["@tomlarkworthy/lopepage-2", ...(withTutorial ? [TUTORIAL, ...SECTIONS.map((x) => x.name)] : []), ...(coreMain ? [CORE] : []), ...(withSpec ? [SPEC] : []), ...(rawMain ? [RAW_CELLS] : []), "@tomlarkworthy/claude-code-pairing", "@tomlarkworthy/save-in-place",
+  // registers the .js probe with lopepage-2's drop import (lp2_import_drop); a main, as in quick_start, since nothing imports it
+  "@tomlarkworthy/import-wizard-js"];
 const POLYGLOT = "@tomlarkworthy/soundscript-polyglot";
 const SPEC_TAB = withSpec ? `,${SPEC}` : "";
 const HASH = !coreMain ? `#view=S100(${TUTORIAL})` : withTutorial ? `#view=S100(${TUTORIAL},${CORE},${POLYGLOT}${SPEC_TAB})` : `#view=S100(${CORE})`;
 // quick_start modules this notebook does not use, and the modules only they import.
 const EXPECT_REMOVED = [
   "@tomlarkworthy/annotate", "@tomlarkworthy/at-login", "@tomlarkworthy/at-write", "@tomlarkworthy/atproto",
-  "@tomlarkworthy/debugger-2", "@tomlarkworthy/editable-md", "@tomlarkworthy/escodegen", "@tomlarkworthy/grid-container",
-  "@tomlarkworthy/import-wizard-file", "@tomlarkworthy/import-wizard-js", "@tomlarkworthy/import-wizard-notebook",
-  "@tomlarkworthy/inputs-reference", "@tomlarkworthy/local-disk", "@tomlarkworthy/markdown-wiki", "@tomlarkworthy/prosemirror",
+  "@tomlarkworthy/debugger-2", "@tomlarkworthy/escodegen", "@tomlarkworthy/grid-container",
+  "@tomlarkworthy/import-wizard-file", "@tomlarkworthy/import-wizard-notebook",
+  "@tomlarkworthy/inputs-reference", "@tomlarkworthy/local-disk", "@tomlarkworthy/markdown-wiki",
   "@tomlarkworthy/robocoop-5", "@tomlarkworthy/robocoop-5-context", "@tomlarkworthy/robocoop-5-core", "@tomlarkworthy/robocoop-5-engine",
   "@tomlarkworthy/robocoop-5-sessions", "@tomlarkworthy/robocoop-5-srctools", "@tomlarkworthy/robocoop-5-tools",
   "@tomlarkworthy/sticky", "@tomlarkworthy/svg-lens", "@tomlarkworthy/switchboard",
@@ -422,7 +424,8 @@ while (stack.length) {
 }
 for (const m of MAINS) if (!ids.includes(m)) throw new Error(`main ${m} has no block`);
 const removed = modules.filter((m) => !keep.has(m)).sort();
-const expectRemoved = rawMain ? EXPECT_REMOVED : [...EXPECT_REMOVED, RAW_CELLS];
+// editable-md (and prosemirror, which only it imports) is reached through the tutorial's md import
+const expectRemoved = [...EXPECT_REMOVED, ...(withTutorial ? [] : ["@tomlarkworthy/editable-md", "@tomlarkworthy/prosemirror"]), ...(rawMain ? [] : [RAW_CELLS])];
 if (q(removed) !== q([...expectRemoved].sort())) throw new Error(`strip would remove ${q(removed)}; expected ${q(expectRemoved)}`);
 const owner = (id: string) => modules.find((m) => id === m || id.startsWith(m + "/"));
 // an attachment block its module's FileAttachment map does not list is never read, and a save drops it
