@@ -395,3 +395,11 @@ for e in E:
         if b.startswith("deploy.ts approved with the review key"): kc[x][k]+=1
 for x in ("24h","7d"):
     P(x,"holds:",dict(sorted(hc[x].items())),"| 'owner, other' on a bug or feedback:",sum(v for (r,k),v in hc[x].items() if r=="owner, other" and k in("bug","feedback")),"| review-key approvals by kind:",dict(kc[x]))
+# ---- the daily routines, by UTC day: a day with no issue writes no row and no red, so the canary skipped 4 of 33 days
+# unseen (canary.ts opens 24 h after its last opening, which drifts later each day; retro 2026-12-02, canary-by-utc-date)
+P("\n## daily routines opened, by UTC day: the 7 whole days before now (a letter suffix, as delve-scout-DATEb, counts)")
+today=datetime.datetime.fromtimestamp(NOW/1000,datetime.timezone.utc).date()
+days=[(today-datetime.timedelta(days=n)).isoformat() for n in range(7,0,-1)]
+for pre in ("canary-","delve-scout-","digest-","retro-"):
+    miss=[d for d in days if not any(i==pre+d or re.fullmatch(re.escape(pre+d)+r"(-?[a-z]|-\d)",i) for i in ISSUE)]
+    P(f"  {pre}DATE: {7-len(miss)} of 7 | missing: {miss} | today: {any(i.startswith(pre+today.isoformat()) for i in ISSUE)}")
