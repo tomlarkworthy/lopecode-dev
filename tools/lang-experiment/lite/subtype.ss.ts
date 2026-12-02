@@ -214,10 +214,10 @@ export const takesRecord = () => (se: Ty, t: Rec): boolean => {
 };
 // w1: why s is not assignable to t by the forgetting rule, as a message ending in a fix, or null: s or a part of s
 // (by t's members, array elements and an alias or Mut expanded) is a non-record given a record type
-export const forgotWith = (show) => (R: PlainR) => {
+export const forgotWith = (show, TY_PAIR_DEEP) => (R: PlainR) => {
   function why(s0: Ty, t0: Ty, d: number): string | null {
     const s = R.expand(s0.k === "named" && (s0.n === "Mut" || s0.n === "Borrowed") ? s0.args[0] ?? s0 : s0), t = R.expand(t0);
-    if (d > 6) return null;
+    if (d > TY_PAIR_DEEP) return null;
     if (s.k === "arr" && t.k === "arr") return why(s.el, t.el, d + 1);
     // x1 (2026-11-24, C): a member every function has, which the type gives another type
     const fnLike = s.k === "fn" || (s.k === "rec" && (!!s.calls?.length || !!s.ctors?.length));
@@ -234,14 +234,14 @@ export const forgotWith = (show) => (R: PlainR) => {
 // open (2026-11-25): why s is not assignable to t by fnSubWith's parameter count, as a message ending in a fix, or null:
 // s or a part of s (by t's members, elements, type arguments and union members) is a function with a parameter
 // that the function type it is given does not declare
-export const extraParamsWith = (show) => (R: PlainR) => {
+export const extraParamsWith = (show, TY_PAIR_DEEP) => (R: PlainR) => {
   const sigs = (t: Ty): Fn[] => (t.k === "fn" ? [t] : t.k === "rec" ? t.calls ?? [] : []);
   const over = (f: Fn, c: Fn): boolean => !c.rest && (!!f.rest || f.ps.length > c.ps.length);
   // open part 5 (OP, RP): the first parameter f requires that c lets a caller leave out, or -1
   const omit = (f: Fn, c: Fn): number => f.ps.findIndex((p, i) => !p.opt && (c.ps[i]?.opt ?? true));
   function why(s0: Ty, t0: Ty, d: number): string | null {
     const s = R.expand(s0.k === "named" && (s0.n === "Mut" || s0.n === "Borrowed") ? s0.args[0] ?? s0 : s0), t = R.expand(t0);
-    if (d > 6) return null;
+    if (d > TY_PAIR_DEEP) return null;
     const pairs: Mut<[Ty, Ty][]> = s.k === "arr" && t.k === "arr" ? [[s.el, t.el]] : s.k === "tup" && t.k === "arr" ? s.els.map((x): [Ty, Ty] => [x, t.el])
       : s.k === "tup" && t.k === "tup" ? s.els.map((x, i): [Ty, Ty] => [x, t.els[i] ?? x]) : s.k === "named" && t.k === "named" && s.n === t.n ? s.args.map((x, i): [Ty, Ty] => [x, t.args[i] ?? x])
       : s.k === "union" ? s.ts.map((x): [Ty, Ty] => [x, t]) : t.k === "union" ? t.ts.map((x): [Ty, Ty] => [s, x]) : [];
@@ -363,13 +363,17 @@ export const memberOfWith = (unwrapsWith) => (R: RegOps) => (s: Ty, t: Ty): bool
 };
 
 // Subtyping. Values are immutable: covariant everywhere except function parameters, Mut and State
-export const subWith = (typeKey, isNamed, primSub, seqSubWith, fnSubWith, someFnSub, recSubWith, namedSubWith) => (R: RegOps, iterElem: (t: Ty) => Ty | undefined, callSigs: (t: Ty) => Fn[]) => {
+export const subWith = (typeKey, isNamed, primSub, seqSubWith, fnSubWith, someFnSub, recSubWith, namedSubWith, tyTooDeep, TY_DEEP) => (R: RegOps, iterElem: (t: Ty) => Ty | undefined, callSigs: (t: Ty) => Fn[]) => {
   const seqSub = seqSubWith(R, sub), fnSub = fnSubWith(R, sub), some = someFnSub(fnSub);
   const recSub = recSubWith(R, sub, fnSub, callSigs), namedSub = namedSubWith(R, sub, iterElem);
   function sub(s: Ty, t: Ty, seen: Mut<Set<string>>): boolean {
     if (R.same(s, t) || t.k === "unknown" || s.k === "err" || t.k === "err" || s.k === "never") return true;
     if ((s.k === "named" && R.isAlias(s.n)) || (t.k === "named" && R.isAlias(t.n))) {
+      // typekey (2026-12-02): a pair nested deeper than TY_DEEP is not taken as assignable (a generic alias that grows
+      // at each expansion ends here; the key collision that ended it before answered true). Each level adds a
+      // character to the key, so a key no longer than TY_DEEP is of a pair no deeper
       const key = typeKey(s) + " <: " + typeKey(t);
+      if (key.length > TY_DEEP && (tyTooDeep(s) || tyTooDeep(t))) return false;
       if (seen.has(key)) return true;
       seen.add(key);
       return sub(R.expand(s), R.expand(t), seen);
@@ -440,10 +444,10 @@ export const unifyShapeWith = () => (R: RegOps, unify: Unify, unifyRec: (p: Rec,
 };
 
 // Inference: the candidates for the type variables in tvs, found by matching parameter type p against argument type a
-export const unifyWith = (union, isNamed, unifyUnionWith, unifyRecWith, unifyShapeWith) => (R: RegOps, sub: Sub, iterElem: (t: Ty) => Ty | undefined, callSigs: (t: Ty) => Fn[]) => {
+export const unifyWith = (union, isNamed, unifyUnionWith, unifyRecWith, unifyShapeWith, TY_DEEP) => (R: RegOps, sub: Sub, iterElem: (t: Ty) => Ty | undefined, callSigs: (t: Ty) => Fn[]) => {
   const byUnion = unifyUnionWith(unify, sub), byShape = unifyShapeWith(R, unify, unifyRecWith(R, unify), iterElem, callSigs);
   function unify(p: Ty, a: Ty, m: Mut<Subst>, tvs: Set<string>, depth: number): void {
-    if (depth > 12 || a.k === "err") return;
+    if (depth > TY_DEEP || a.k === "err") return;
     if (p.k === "tv") {
       const prev = m.get(p.n);
       if (tvs.has(p.n)) m.set(p.n, prev ? union([prev, a]) : a);

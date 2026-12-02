@@ -132,5 +132,20 @@ const T = (n: string) => named(n);
     ok(`${name}: [${rule}] on the control and on the added part`, finds(control, cell, rule) && finds(added, cell, rule), { control: cellOf(control, cell), added: cellOf(added, cell) });
 }
 
+// typekey (2026-12-02): typeKey has no cut, so two types that differ only past 200 levels keep two keys: a union keeps
+// both, and sub does not take one pair for another (control 3 levels, deep 202)
+{
+  const arr = (leaf: string, n: number) => { for (let i = 0; i < n; i++) leaf = `readonly (${leaf})[]`; return leaf; };
+  const rulesOf = (src: string) => { const c = checkSources({ cells: src, tsx: true }).cells.find((x: any) => x.name === "c"); return (c?.errors ?? []).map((e: any) => e.rule); };
+  const cases: [string, (n: number) => string][] = [
+    ["union keeps a member", (n) => `const c = () => { const g = (x: ${arr("number", n)} | ${arr("string", n)}): ${arr("number", n)} => x; return 1; };`],
+    ["sub takes no pair for another", (n) => `type A<T> = { readonly v: T };\nconst c = () => { const g = (x: { p: A<${arr("1", n)}>; q: A<${arr("number", n)}> }): { p: A<${arr("number", n)}>; q: A<${arr("string", n)}> } => x; return 1; };`],
+  ];
+  for (const [name, src] of cases) {
+    const control = rulesOf(src(3)), deep = rulesOf(src(202));
+    ok(`typeKey: ${name}: [type] at 3 and at 202 levels`, control.includes("type") && deep.includes("type"), { control, deep });
+  }
+}
+
 console.log(`${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);

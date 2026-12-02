@@ -43,7 +43,7 @@ function iterMsg(b: Binding, it: string): string {
 export const onceIn = (seen: Set<string>, t: Ty): boolean => {
   const k = t.k === "named" && !t.args?.length ? t.n : typeKey(t);
   if (seen.has(k)) return false;
-  if (!k.includes("…")) seen.add(k);
+  seen.add(k);
   return true;
 };
 export function iterIn(t: Ty, reg: Registry, depth = 0, seen = new Set<string>()): string | null {
@@ -70,17 +70,17 @@ export function iterIn(t: Ty, reg: Registry, depth = 0, seen = new Set<string>()
 // DELIBERATE CHANGE (2026-11-23, k1): every Mut that mutDeep finds, inside a function's result too; an alias met again
 // inside itself, or a part deeper than mutDeep looks, that holds one is unknown
 // DELIBERATE CHANGE (2026-12-02, one walk): no count of generic expansions, only the 200-level cap (the cells' tyFind and
-// owStripMut); a key typeKey shortened (…) is not kept
+// owStripMut)
 export function stripMut(t0: Ty, reg: Registry): Ty {
   const open = new Set<string>(), done = new Map<string, Ty>();
   const named = (t: Ty & { k: "named" }, d: number): Ty => {
     if (t.n === "Mut") return go(t.args[0] ?? UNKNOWN, d + 1);
     if (!reg.isAlias(t.n)) return { k: "named", n: t.n, args: (t.args ?? []).map((x) => go(x, d + 1)) };
-    const key = typeKey(t), hit = key.includes("…") ? undefined : done.get(key);
+    const key = typeKey(t), hit = done.get(key);
     if (hit !== undefined || open.has(key)) return hit ?? UNKNOWN;
     open.add(key);
     const r = go(reg.expand(t), d + 1);
-    open.delete(key); if (!key.includes("…")) done.set(key, r);
+    open.delete(key); done.set(key, r);
     return r;
   };
   const go = (t: Ty, d: number): Ty => {

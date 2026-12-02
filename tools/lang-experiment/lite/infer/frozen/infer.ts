@@ -635,7 +635,7 @@ export class Checker {
   once(seen: Set<string>, s: Ty): boolean {
     const k = s.k === "named" && !s.args.length ? s.n : typeKey(s);
     if (seen.has(k)) return false;
-    if (!k.includes("…")) seen.add(k);
+    seen.add(k);
     return true;
   }
   // the first Action in s that a position of t of type unknown, object or an opaque type parameter would take

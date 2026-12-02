@@ -77,12 +77,14 @@ export const union = (show, typeKey, ERR, UNKNOWN, NEVER) => (ts: Ty[]): Ty => {
   return first === undefined ? NEVER : kept.length === 1 ? first : { k: "union", ts: kept };
 };
 // a type in full, with what show() leaves out past depth 6, a closed record and a member's flags (not a parameter's
-// name or a signature's flags, which show() and the dedupe before it leave out too): two types with one key are one type. A memo or a dedupe keyed by show() takes two types for one when they differ only deep (holes step 8)
+// name or a signature's flags, which show() and the dedupe before it leave out too): two types with one key are one type. A memo or a dedupe keyed by show() takes two types for one when they differ only deep (holes step 8).
+// The key has no depth cut (typekey, 2026-12-02): a cut past 200 levels gave two types one key, so a union lost a member
+// and sub took a pair as assumed. It walks no alias, so it ends on every type; what grows a type (an alias expanded
+// again) is capped where it is expanded (tyFind, sub)
 export const typeKey = () => {
   const fl = (f: Flags | undefined): string => (f === undefined ? "" : `#${f.mutates ? "m" : ""}${f.fresh ? "f" : ""}${f.view ? "v" : ""}${f.retains ? "r" : ""}${f.banned ? "b" : ""}${f.intrinsic ? "i" : ""}`);
-  function key(t: Ty, d: number): string {
-    if (d > 200) return "…";
-    const k = (x: Ty) => key(x, d + 1);
+  function key(t: Ty): string {
+    const k = (x: Ty) => key(x);
     switch (t.k) {
       case "lit": return `L${typeof t.v}:${JSON.stringify(t.v)}`;
       case "arr": return `A(${k(t.el)})`;
@@ -98,19 +100,22 @@ export const typeKey = () => {
       default: return t.k;
     }
   }
-  return (t: Ty): string => key(t, 0);
+  return (t: Ty): string => key(t);
 };
 // One walk over a type (2026-12-02): each question the checker asks of a type by walking it is a hit given to tyFind,
 // which expands each alias, with its arguments, once per walk (met again on any path, it adds nothing its first
 // expansion does not find). A generic alias can still grow without end (L<T> = { n: L<T[]> }), so a part deeper than
-// TY_DEEP levels is found, as TY_TOO_DEEP: the safe answer of every question asked this way. A key typeKey shortened
-// (…) is not kept, as two could be one
+// TY_DEEP levels is found, as TY_TOO_DEEP: the safe answer of every question asked this way
 export const TY_DEEP = () => 200;
 export const TY_TOO_DEEP = () => "a type nested too deep to check";
+// a walk over a pair of types expands aliases on both sides with no alias-once step and branches on both: past 10
+// levels its cost grows past use (ixHidden at TY_DEEP: the checker module took more than 10 minutes to check, 9.5 s at
+// 10). It stops at TY_PAIR_DEEP with its own safe answer
+export const TY_PAIR_DEEP = () => 10;
 export const tyOnce = (typeKey) => (seen: Mut<Set<string>>, t: Ty): boolean => {
   const k = t.k === "named" && !t.args.length ? t.n : typeKey(t);
   if (seen.has(k)) return false;
-  if (!k.includes("…")) seen.add(k);
+  seen.add(k);
   return true;
 };
 // the parts of t a walk goes into. "data": elements, members, properties, the index signature, type arguments;
@@ -128,6 +133,16 @@ export const tyKids = () => (t: Ty, w: TyWalk): Ty[] => {
     case "fn": return w === "data" ? [] : w === "results" ? [t.ret] : [...t.ps.map((p) => p.t), ...(t.rest ? [t.rest] : []), t.ret];
     default: return [];
   }
+};
+// t is nested deeper than TY_DEEP levels, through every part (tyKids "all"; an alias is a leaf, not expanded)
+export const tyTooDeep = (tyKids, TY_DEEP) => (t0: Ty): boolean => {
+  const todo: Mut<[Ty, number][]> = [[t0, 0]];
+  for (let top = todo.pop(); top !== undefined; top = todo.pop()) {
+    const [t, d] = top;
+    if (d > TY_DEEP) return true;
+    for (const x of tyKids(t, "all")) todo.push([x, d + 1]);
+  }
+  return false;
 };
 // the first part of t (t itself first) that hit finds: hit gives a text (found), null (nothing below this part) or
 // undefined (walk into it: an alias's expansion, else its tyKids). A part already walked to the end adds nothing

@@ -50,10 +50,18 @@ outside the editor.
 
 Recorded 2026-12-02, with the commit that deleted the old lint worker.
 
-- The page-errors row of the page tests failed once in 9 runs: `error building module dependancy map` from
-  `@tomlarkworthy/module-map`, for an import of the runtime module whose host module was not in the map. Cause not
-  found. It failed once in 5 runs with the wait in `defineAll` and in none of 4 runs without it.
-- The row "lint engine: a fresh worker's first check" failed once and passed in every run after. Cause not found.
+- The page-errors row of the page tests fails in about 1 run in 3: `error building module dependancy map` from
+  `@tomlarkworthy/module-map`. Cause found 2026-12-02: a race in module-map. `test_ss_engine_recheck` makes a named
+  module, which gets an import cell of the runtime module. A code change starts module-map's scan. The test deletes its
+  module in the last pass of the scan. The scan's result still holds the deleted import cell, the module list does not
+  hold the module, and `summary` logs the message. Forced 5 times in 5 (`.scratch/mm/force.ts`); 0 in 5 in the control.
+  It does no damage. The fix is one line in module-map's `summary` (skip a variable the Runtime no longer holds). That
+  is a shared module; Tom decides.
+- The rows "lint engine: a fresh worker's first check" fail rarely, in two forms: "5 cells checked again" with all 46
+  entries found, and "took 0 of the 0 entries it found". Cause not found. Not seen in 4 runs made to catch it. Nothing
+  that is in the memo stamp changed during a load. Not checked: the `unknown` and `imp` entries of `ss_outside`, which
+  depend on timing, and whether the row reads the figures of an earlier request when a reply does not come. A copy of
+  `verify.ts` that prints the request's state on a fail is in `.scratch/refactor/verify.fw-evidence.ts`.
 - No browser evidence for the fix of the window race. The race: an edit makes a module `[engine-move]`, the cell that
   instantiates it is rejected, and the Worker's answer reaches the action before the old listener has ended. The fix is
   the wait in `defineAll` (`core.ojs`) before the edit goes to live instances. A browser probe that tried to force the

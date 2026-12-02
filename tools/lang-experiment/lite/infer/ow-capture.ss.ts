@@ -26,18 +26,17 @@ export const owLocalHoldsMut = (owMutDeep) => (O: OwCtx, b: IxBinding): boolean 
   !b.cellParam && b.kind !== "global" && b.kind !== "prelude" && b.kind !== "fn" && owMutDeep(O.R, b.t) !== null;
 // S4.4 (k1, 2026-11-23): what a cell exposes, with every Mut<X> that owMutDeep finds read as X, at any depth (inside a
 // function's result too, not in a parameter). An alias met again inside itself, or a part deeper than owMutDeep looks,
-// that holds a Mut is unknown. A key typeKey shortened (…) is not kept, as two could be one
+// that holds a Mut is unknown
 export const owStripMut = (owMutDeep, typeKey, union, UNKNOWN, TY_DEEP) => (R: IxRegCore, t0: Ty): Ty => {
   const open: Mut<Set<string>> = new Set(), done: Mut<Map<string, Ty>> = new Map();
   function named(t: Named, d: number): Ty {
     if (t.n === "Mut") return strip(t.args[0] ?? UNKNOWN, d + 1);
     if (!R.isAlias(t.n)) return { k: "named", n: t.n, args: t.args.map((x) => strip(x, d + 1)) };
-    const key = typeKey(t), hit = key.includes("…") ? undefined : done.get(key);
+    const key = typeKey(t), hit = done.get(key);
     if (hit !== undefined || open.has(key)) return hit ?? UNKNOWN;
     open.add(key);
     const r = strip(R.expand(t), d + 1);
-    open.delete(key);
-    if (!key.includes("…")) done.set(key, r);
+    open.delete(key); done.set(key, r);
     return r;
   }
   function strip(t: Ty, d: number): Ty {

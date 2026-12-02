@@ -25,13 +25,13 @@ export type IxHide = { R: IxRegCore; opaque: Set<string> | null; find: (x: Ty) =
 // the first Action (or handle, by find) in s that a position of t of type unknown, object or an opaque type parameter
 // would take. w1 (2026-11-24): t1's record-that-takes-any-object case (ixAnyObject, ixExtraHidden) is gone: what a
 // record type leaves out of a value must be plain data, in subtype.ss.ts takesRecord, at every site
-export const ixHidden = (ixMayHide, ixHiddenIn, isNamed) => {
+export const ixHidden = (ixMayHide, ixHiddenIn, isNamed, TY_PAIR_DEEP) => {
   function hidden(H: IxHide, s: Ty, t: Ty, depth: number): string | null {
     if (s.k === "err" || t.k === "err" || s.k === "never") return null;
     const R = H.R;
     if (!ixMayHide(R, t)) return null;
-    // deeper than 10 pairs: hidden when s holds one anywhere (the safe answer)
-    if (depth > 10) return H.find(s);
+    // deeper than TY_PAIR_DEEP pairs: hidden when s holds one anywhere (the safe answer)
+    if (depth > TY_PAIR_DEEP) return H.find(s);
     // the same alias, with no arguments, on both sides: t keeps all s says (Ty to Ty walked every Flags member)
     if (s.k === "named" && t.k === "named" && s.n === t.n && !s.args.length && !t.args.length && R.isAlias(s.n)) return null;
     if (t.k === "unknown" || t.k === "object" || (t.k === "tv" && H.opaque?.has(t.n))) return H.find(s);
