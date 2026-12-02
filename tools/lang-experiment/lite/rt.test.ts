@@ -17,7 +17,7 @@ ok("a mutant's value is deep-frozen", Object.isFrozen(M.describeSeen) && Object.
 ok("the shared record is not changed by a mutant", typeof C.describeSeen === "function");
 // the page's stage (the only one) crosses a shell value at the boundary: acornParse giving a wrong shape
 const crossed = async () => { const W = await cellsWith({}, ["parseTree"], { acornParse: () => ({ wrong: true }) }); try { W.parseTree("const x = 1;", false); return ""; } catch (e) { return (e as Error).message; } };
-ok("stage 1: a wrong acornParse value is refused at parseTree's boundary", (await crossed()).startsWith("acornParse(...): expected"));
+ok("stage 1: a wrong acornParse value is refused at parseAt's boundary (acornParseAt gives it for a whole text)", (await crossed()).startsWith("acornParseAt(...): expected"));
 // (retired: "stage 0: the same value is not checked"; stage 0, the type-erased sources with no boundary, is gone)
 // a cycle: the Runtime's "circular definition" names no cell; rt.ts adds the cycle from the cells' inputs
 const cyc = await cellsWith({ describeSeen: (mismatchText: unknown) => mismatchText, mismatchText: (describeSeen: unknown) => describeSeen }, ["describeSeen"]);

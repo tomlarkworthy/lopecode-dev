@@ -11,7 +11,7 @@ import { join, dirname } from "node:path";
 import { inputs, type Input } from "./acorn/census.ts";
 import { cells as rtCells } from "./rt.ts";
 import { pageSectionOf } from "./nb-corpus.ts";
-// stage 1, the page's compiled cells: parseTree takes acornParse through the boundary, as on the page
+// stage 1, the page's compiled cells: parseTree takes its tree through parseAt's boundary, as on the page
 const A = await rtCells();
 const { parse, checkSources } = A;
 
