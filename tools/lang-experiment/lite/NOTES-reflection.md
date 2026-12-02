@@ -3,6 +3,21 @@
 Parked 2026-11-14, from a discussion with Tom. Nothing here is built. These notes record what was decided,
 what was measured, and the order of work proposed.
 
+Paths: `ports/...` and `fixtures/...` are under `tools/lang-experiment`; `bun lite/...` commands run from there. Other
+file names are under `tools/lang-experiment/lite`.
+
+Checked against the code on 2026-12-02 by a fresh reviewer. What no longer holds as written:
+
+- The name `Variable` is now a built-in type (spec S12.1): `x: Variable<T>` is a handle to a cell of the same module,
+  with no members. It is not the `Variable<T, Args>` sketched below, and the sketch needs another name.
+- The probe output below is from 2026-11-14. The fixture declares an interface named `Variable`, so today the same
+  command gives `[builtin-type-name]` and 4 rejected cells. The probe does not show today that generic interfaces
+  work; rename the fixture's type and run it again before relying on that.
+- `RULES.md` was deleted (commit `afceccf4`); the rule on reflective code is in `tools/lang-experiment/README.md`,
+  lines 177-178.
+- `registry.ts` was deleted (commit `c2d86bc0`). The refusal of `keyof` is in `lite/infer/rg-convert.ss.ts`. Where a
+  tuple rest type is refused today was not found.
+
 ## Where it stands
 
 - RULES.md:17-18 puts "anything reflective" in `shell.ts`, so it is unchecked. The one port that met it:
