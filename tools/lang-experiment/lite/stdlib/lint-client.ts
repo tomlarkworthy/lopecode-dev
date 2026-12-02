@@ -47,8 +47,10 @@ export type LintClientOpts = {
   // start fails, the whole checks go to the one session
   startWhole?: () => Promise<LintSession>;
 };
-const enc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
+// lint.ts memoEnc and memoDec: a copy, as an import of lint.ts takes the checker's runtime into a bun test, and an
+// import of these by lint.ts makes the lint page's cells engine-move
 const dec = (_k: string, v: any) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
+const enc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
 type Req = { q: any; owner: unknown; resolve: (r: any) => void; seq?: number; at?: number; epoch?: number };
 export const lintClient = (o: LintClientOpts) => {
   const stats = { startSpans: [] as [number, number, number][], starts: 0, handedOver: 0, faults: 0, failed: null as string | null, superseded: 0, queued: 0, replies: 0, defines: 0, lastDefs: 0, lastHits: null as any, ms: [] as number[], rtt: [] as number[], storedEntries: 0, freshEntries: 0, nulled: 0, errors: 0 };

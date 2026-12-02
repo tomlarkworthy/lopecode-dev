@@ -52,18 +52,19 @@ export const lintProblems = (q: LintQ, texts: string[], at: number, after: any, 
   }
   return { problems, mine, parseMsg };
 };
-// what storing the edit does to the other cells: ok before and rejected or blocked after, or not ok before and ok after
-export const lintEffect = (statesBefore: Map<string, any>, statesAfter: Map<string, any>): string => {
+// what storing the edit does to the other cells: ok before and rejected or blocked after, or not ok before and ok after;
+// done: said of an edit already stored
+export const lintEffect = (statesBefore: Map<string, any>, statesAfter: Map<string, any>, done = false): string => {
   const plural = (n: number) => `${n} cell${n === 1 ? "" : "s"}`;
   const was = (n: string, f: (s: string) => boolean) => statesBefore.has(n) && f(statesBefore.get(n).state);
   const breaks = [...statesAfter].filter(([n, x]) => x.state === "rejected" && was(n, (s) => s === "ok")).map(([n]) => n);
   const blocks = [...statesAfter].filter(([n, x]) => x.state === "blocked" && was(n, (s) => s === "ok")).map(([n]) => n);
   const repairs = [...statesAfter].filter(([n, x]) => x.state === "ok" && was(n, (s) => s !== "ok")).map(([n]) => n);
   const parts: string[] = [];
-  if (breaks.length) parts.push(`breaks ${plural(breaks.length)}: ${breaks.join(", ")}`);
-  if (blocks.length) parts.push(`blocks ${plural(blocks.length)}: ${blocks.join(", ")}`);
-  if (repairs.length) parts.push(`repairs ${plural(repairs.length)}: ${repairs.join(", ")}`);
-  return parts.length ? `applying this ${parts.join("; ")}` : "";
+  if (breaks.length) parts.push(`${done ? "broke" : "breaks"} ${plural(breaks.length)}: ${breaks.join(", ")}`);
+  if (blocks.length) parts.push(`${done ? "blocked" : "blocks"} ${plural(blocks.length)}: ${blocks.join(", ")}`);
+  if (repairs.length) parts.push(`${done ? "repaired" : "repairs"} ${plural(repairs.length)}: ${repairs.join(", ")}`);
+  return parts.length ? `${done ? "this edit" : "applying this"} ${parts.join("; ")}` : "";
 };
 // the check of q: early (a parse or compile failure, problems only), or the problems, effect, states and definitions
 export const lintCore = (memoFor: MemoFor, q: LintQ) => {
@@ -163,6 +164,7 @@ export const lintApplyPart = (r: any, q: LintQ & { keys: string[] }): any => ({
 // a request that arrives first waits for the stored record of its epoch, and a request of an older epoch (one an edit
 // of the checker made stale) gets no answer. A page feeds one stored record for each epoch ({epoch, modules: []} when
 // it has no entries); until it does, lintStored is "", which is no epoch, and no request is answered
+// the JSON codec of Maps and Sets ({$map}, {$set}); lint-client.ts and core.ojs ss_mapSetJson are its copies
 const memoDec = (_k: string, v: any) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
 const memoEnc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
 export const lintStoredOf = (stored: string): LintStoredRec => (stored ? JSON.parse(stored) : { epoch: -1, modules: [] });

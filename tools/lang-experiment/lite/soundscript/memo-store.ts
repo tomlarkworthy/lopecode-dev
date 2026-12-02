@@ -18,7 +18,7 @@ export async function pageStore(html: string): Promise<{ stamp: string; modules:
       const cellsOf = await core.value("ss_moduleCells"), nameOf = await core.value("ss_moduleName"), check = await core.value("ss_check"), stampOf = await core.value("ss_memoStamp");
       const store = await core.value("ss_memoStore"), ss = await core.value("soundscript"), CK = "@tomlarkworthy/soundscript-checker";
       const ENTRY = Symbol.for("soundscript.incr.entry");
-      const enc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
+      const { enc } = await core.value("ss_mapSetJson");
       const modules: Record<string, string> = {}, counts: string[] = [], exports: Record<string, { stamp: string; text: string; face: string | null }> = {};
       // the checker first: its exports are the record its instantiators are checked against
       const all = [...new Set([...rt._variables].map((v: any) => v._module))].sort((a: any, b: any) => (nameOf(b) === CK ? 1 : 0) - (nameOf(a) === CK ? 1 : 0));

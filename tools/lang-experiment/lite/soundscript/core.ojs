@@ -115,12 +115,19 @@ ss_moduleName = {
   // a module's name in runtime.mains, else the name it is imported under (the build compiles its cells with that
   // name); a module that is neither gets a name of its own, the same each time
   const unnamed = new WeakMap();
-  return (module) => {
+  // all(): every named module -> its name, in one scan (a later main of the same module wins)
+  const all = () => {
+    const by = new Map();
+    for (const [n, m] of runtime.mains ?? []) by.set(m, n);
+    for (const v of runtime._variables) if (typeof v._name === "string" && v._name.startsWith("module ") && v._value && typeof v._value === "object" && !by.has(v._value)) by.set(v._value, v._name.slice(7));
+    return by;
+  };
+  return Object.assign((module) => {
     for (const [n, m] of runtime.mains ?? []) if (m === module) return n;
     for (const v of runtime._variables) if (v._value === module && typeof v._name === "string" && v._name.startsWith("module ")) return v._name.slice(7);
     if (!unnamed.has(module)) unnamed.set(module, `~${Math.random().toString(36).slice(2, 10)}`);
     return unnamed.get(module);
-  };
+  }, { all });
 }
 // %%
 ss_isSs = (v) => {
@@ -131,6 +138,13 @@ ss_isSs = (v) => {
   if (soundscript.langOf(def) === "ss") return true;
   const handle = def === soundscript.STATE_VALUE && typeof v._name === "string" ? v._module?._scope?.get(`viewof ${v._name}`) : null;
   return typeof handle?._definition === "function" && soundscript.langOf(String(handle._definition)) === "ss";
+}
+// %%
+ss_defsOf = {
+  // the definitions of a module's SoundScript variables in scope order: a cache of a module's check is valid while
+  // they are the same (same(a, b): the same functions in the same order)
+  const same = (a, b) => a.length === b.length && a.every((d, i) => d === b[i]);
+  return Object.assign((module) => { const defs = []; for (const v of module._scope.values()) if (ss_isSs(v)) defs.push(v._definition); return defs; }, { same });
 }
 // %%
 ss_moduleCells = (module) => {
@@ -223,11 +237,10 @@ ss_memoStore = {
       if (typeof top?.module === "string" && typeof top.exports?.text === "string") exps.set(top.module, { stamp: top.exports.stamp, text: top.exports.text, v: null, face: top.exports.face ?? null });
     } catch {}
   }));
-  const dec = (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
+  const { enc, dec } = ss_mapSetJson;
   const parsed = new Map();
   // raw(name): the module's entries as the file holds them (JSON), for the lint engine; null as above
   const raw = (name) => { const top = tops.get(name); return top === undefined || top.stamp !== ss_memoStamp.memo() ? null : top.entries; };
-  const enc = (_k, v) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
   const exportsOf = (name) => { const e = exps.get(name); return !e || e.stamp !== ss_memoStamp() ? null : (e.v ??= JSON.parse(e.text, dec)); };
   const prev = new Map();
   const keepExports = (name, v) => { const e = exps.get(name); if (e && e.v !== v) prev.set(name, e); exps.set(name, { stamp: ss_memoStamp(), text: e?.v === v ? e.text : null, v, face: v.face ?? null }); };
@@ -246,6 +259,13 @@ ss_memoStore = {
   }, { raw, exportsOf, keepExports, exportsText, faceOf, held });
 }
 // %%
+ss_mapSetJson = ({
+  // the JSON codec of Maps and Sets ({$map}, {$set}) of the stored memo; no inputs, so a checker edit does not remake
+  // the cells that use it (the checker's stdlib/lint.ts has its own)
+  enc: (_k, v) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v),
+  dec: (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v)
+})
+// %%
 ss_memoFile = (name) => `memo-${name.replace(/^@tomlarkworthy\//, "").replace(/[^\w.-]/g, "_")}.json.gz`   // build.ts memoFileName
 // %%
 ss_memoSave = {
@@ -254,7 +274,7 @@ ss_memoSave = {
   // written in the next idle callback, not in the check that kept the entries; save() writes every named module now.
   // The promise settles after that write.
   const ENTRY = Symbol.for("soundscript.incr.entry");
-  const enc = (_k, v) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
+  const { enc } = ss_mapSetJson;
   const files = getFileAttachmentsMap(FileAttachment);
   const urls = new Map(), dirty = new Set();
   let pending = null;
@@ -402,12 +422,11 @@ ss_outside = {
   const checkOf = (from) => {
     if (viaWorker(from)) ss_engineSessions.countOnPage("ss_outside");
     if (!partial && round.has(from)) return round.get(from);
-    const defs = [];
-    for (const v of from._scope.values()) if (ss_isSs(v)) defs.push(v._definition);
+    const defs = ss_defsOf(from);
     // an instantiated module is in the key by its record (mod.key): a vouch mark there changes this check (outside-key.test.ts)
     const os = outside(from), key = JSON.stringify(os.map((o) => [o.name, !!o.view, o.imp?.key ?? null, o.mod?.key ?? null]));
     const hit = checks.get(from);
-    if (!after.has(from) && hit && hit.key === key && hit.defs.length === defs.length && hit.defs.every((d, i) => d === defs[i])) { if (!partial) round.set(from, hit.r); return hit.r; }
+    if (!after.has(from) && hit && hit.key === key && ss_defsOf.same(hit.defs, defs)) { if (!partial) round.set(from, hit.r); return hit.r; }
     const texts = after.get(from) ?? ss_moduleCells(from).map((c) => c.text);
     const r = soundscript.checkCells(texts, true, os, ss_memo(from, texts)).result;
     // a check made inside a partial one saw cycles that its own check would not: it is not kept
@@ -672,12 +691,6 @@ ss_sent = {
   let by = new Map();
   const importOf = (v) => (v._definition === identity && v._inputs.length === 1 ? { from: by.get(v._inputs[0]._module) ?? null, remote: v._inputs[0]._name } : null);
   const inputsOf = (v) => { const i = importOf(v); return i ? `import ${i.from} ${i.remote}` : v._inputs.map((x) => x._name).join(","); };
-  const named = () => {
-    const by = new Map();
-    for (const [n, m] of runtime.mains ?? []) by.set(m, n);
-    for (const v of runtime._variables) if (typeof v._name === "string" && v._name.startsWith("module ") && v._value && typeof v._value === "object" && !by.has(v._value)) by.set(v._value, v._name.slice(7));
-    return by;
-  };
   // base: name -> variable name -> {def, inputs, text}; a module first seen is taken as sent as it is then
   const base = new Map(), modOf = new Map();
   const CORE = new Set([CK, RTM]), NONE = new Set();
@@ -685,7 +698,7 @@ ss_sent = {
   const take = (hold = NONE) => {
     const isHeld = typeof hold === "function" ? hold : (n) => hold.has(n);
     const now = new Map();
-    by = named();
+    by = ss_moduleName.all();
     for (const v of runtime._variables) { const n = by.get(v._module); if (n !== undefined && own(v, n)) { modOf.set(n, v._module); (now.get(n) ?? now.set(n, new Map()).get(n)).set(v._name, v); } }
     const out = new Map();
     out.held = new Set();
@@ -1100,23 +1113,6 @@ ss_language = {
     throw new Error(`no SoundScript source for ${key}`);
   };
 
-  // what storing an edit does to the other cells: those ok now that would not be, and the reverse
-  const plural = (n) => `${n} cell${n === 1 ? "" : "s"}`;
-  // (breaks: ok before, rejected after; blocks: ok before, blocked after; repairs: not ok before, ok after)
-  const effectOf = (before, after) => {
-    const was = (n, f) => before.has(n) && f(before.get(n).state);
-    const breaks = [...after].filter(([n, x]) => x.state === "rejected" && was(n, (s) => s === "ok")).map(([n]) => n);
-    const blocks = [...after].filter(([n, x]) => x.state === "blocked" && was(n, (s) => s === "ok")).map(([n]) => n);
-    const repairs = [...after].filter(([n, x]) => x.state === "ok" && was(n, (s) => s !== "ok")).map(([n]) => n);
-    return { breaks, blocks, repairs };
-  };
-  const sayEffect = ({ breaks, blocks, repairs }, done) => {
-    const parts = [];
-    if (breaks.length) parts.push(`${done ? "broke" : "breaks"} ${plural(breaks.length)}: ${breaks.join(", ")}`);
-    if (blocks.length) parts.push(`${done ? "blocked" : "blocks"} ${plural(blocks.length)}: ${blocks.join(", ")}`);
-    if (repairs.length) parts.push(`${done ? "repaired" : "repairs"} ${plural(repairs.length)}: ${repairs.join(", ")}`);
-    return parts.length ? `${done ? "this edit" : "applying this"} ${parts.join("; ")}` : "";
-  };
   // the last stored edit's effect, per module and cell, shown on that cell while its text is unchanged
   const lastEffect = new WeakMap();
   // incr2 (D2): an editor's overlay of draft entries (ss_memo), on its variables array, so it goes with the editor
@@ -1581,7 +1577,7 @@ ss_language = {
     const tx = { made: [], doomed: [] };
     // what the edit does is known before anything is defined; it is recorded now, so a lint that runs while
     // the cells are being defined (it sees no change left to make) still says what the edit did
-    const msg = sayEffect(effectOf(r.statesBefore, r.statesAfter), true);
+    const msg = soundscript.lintEffect(r.statesBefore, r.statesAfter, true);
     if (!lastEffect.has(module)) lastEffect.set(module, new Map());
     lastEffect.get(module).set(r.key, { text: source, msg });
     let next;
@@ -1629,7 +1625,7 @@ ss_language = {
   const fixed = new WeakMap();
   const atFixpoint = (module) => {
     const f = fixed.get(module), defs = defsOf(module);
-    return !!f && f.stamp === ss_memoStamp() && f.outside === JSON.stringify(ss_outside(module)) && f.defs.length === defs.length && f.defs.every((d, i) => d === defs[i]);
+    return !!f && f.stamp === ss_memoStamp() && f.outside === JSON.stringify(ss_outside(module)) && ss_defsOf.same(f.defs, defs);
   };
   const recompileNow = async (module, skip, settling = false) => {
     // window: the checker or the runtime while their edit is held is compiled once the verdict is known (a check here
@@ -1684,10 +1680,10 @@ ss_language = {
 
   // the checker's value type of each cell of a module, checked again only when one of its definitions changes
   const typeCache = new WeakMap();
-  const defsOf = (module) => { const defs = []; for (const v of module._scope.values()) if (isSs(v)) defs.push(v._definition); return defs; };
+  const defsOf = ss_defsOf;
   const cachedTypes = (module, defs) => {
     const hit = typeCache.get(module);
-    return hit && hit.defs.length === defs.length && hit.defs.every((d, i) => d === defs[i]) ? hit.types : null;
+    return hit && ss_defsOf.same(hit.defs, defs) ? hit.types : null;
   };
   // the types of a module's cells from a check on the lint engine, kept as typesOf keeps its own; false when the
   // reply cannot be used (inWorker) or the definitions changed while it was made
@@ -1697,7 +1693,7 @@ ss_language = {
     const q = () => { const cells = ss_moduleCells(module); return withExports(module, { whole: true, before: cells.map((c) => c.text), outside: ss_outside(module), inputsRuntime: module === ss_runtimeModule, moduleName: ss_moduleName(module) }); };
     const C = await inWorker(q(), q);
     const now = defsOf(module);
-    if (!C?.types || now.length !== defs.length || !now.every((d, i) => d === defs[i])) return false;
+    if (!C?.types || !ss_defsOf.same(now, defs)) return false;
     exportsLanded(module, exportsOfReply(module, C.exports));
     typeCache.set(module, { defs, types: new Map(C.types) });
     counts.types++;

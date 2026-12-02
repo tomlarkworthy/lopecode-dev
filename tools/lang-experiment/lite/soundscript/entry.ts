@@ -8,7 +8,7 @@ export * from "../stdlib/runtime.ts";
 export { INPUTS, inputsIn, RUNTIME_CELLS, LANG, compiledKind, vouchedOf, declaredNameAt, tokensOf, paramsOf, fromObservableVariables } from "../toolchain/ss-toolchain.ts";
 export { completionsAt, annotationOf, addParameter } from "../complete.ts";
 export { builtinTypeNames, engineImport, ENGINE_CELLS } from "../core.ts";
-export { lintCore, LINT_PAGE_SOURCE, lintKeysOf, lintFaceOf } from "../stdlib/lint.ts";
+export { lintCore, lintEffect, LINT_PAGE_SOURCE, lintKeysOf, lintFaceOf } from "../stdlib/lint.ts";
 export { parseTree } from "../acorn/index.ts";
 export { importOf, importKeyText, importName, moduleRecordOf } from "../infer-ss.ts";
 export { forwardEdit, liveEngines } from "../stdlib/engines.ts";
