@@ -28,6 +28,7 @@ import { offlineWithAir, setTheme, contrasts, THEME_BASE } from "./theme-check.t
 import { RAW_CELLS, RAW_TESTS, POLY, rawOnPage, rawAfterSave, rawExport, rawUnloaded, pickerPaths } from "./verify-raw.ts";
 import { cells as rtCells } from "../rt.ts";
 import { defsOf, moduleText as nbModuleText } from "../nb.ts";
+import { exportDiff } from "../../nb/exportdiff.ts";
 const { checkSources, compiledKind, importOf, moduleRecordOf } = await rtCells();
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -3426,6 +3427,11 @@ for (const m of [CORE, TUTORIAL, ...SECTIONS]) {
 }
 report(exp1.includes("/*ss:: State<number>*/"), "export: the type comments are in the exported module");
 sameBlocks("export", orig, exp1);
+{
+  // a test's variable or a page value redefined at run time must not reach the saved file (s11_late; engineServices)
+  const d = exportDiff(orig, exp1);
+  report(d.compared > 0 && !d.faults.length, `export: an export of the loaded, tested page has the variables and the definitions of our modules that the notebook has (${d.compared} modules compared${d.faults.length ? `; ${d.faults.join("; ")}` : ""})`);
+}
 const rawA = await rawExport(rawHelpers(), orig, exp1, A.page, null);
 await instanceStops(A.page);
 await deleteStops(A.page);

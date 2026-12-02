@@ -1,24 +1,16 @@
-// bun lite/nb-page.ts <notebook.html> <out.json>: boots the notebook as bun-verify does (lope-runtime and its
-// capabilities), and for each SoundScript module block side-loads the block as an unobserved module (none of its cells
+// bun lite/nb-page.ts <notebook.html> <out.json>: boots the notebook with ../nb/boot.ts (as bun-verify does, then
+// until the page's load work is idle), and for each SoundScript module block side-loads the block as an unobserved module (none of its cells
 // runs) and asks the page's toolchain cells (ss_moduleCells, ss_context, soundscript.compileCell, ss_check) for its
 // SoundScript cells, each decompiled, and whether each recompiles to its stored definition and inputs. nb.ts runs it
 // and keeps the answer per notebook text. (The trial's ss-normalise.ts, without the write.)
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import * as acorn from "acorn";
-import { loadNotebook } from "../../lope-runtime.js";
-import { ALL } from "../bun-verify/capabilities.ts";
+import { boot } from "../nb/boot.ts";
 import { ssModules, defsOf, moduleText, type Page, type PageCell } from "./nb.ts";
 
 const [nb, outFile] = process.argv.slice(2);
-for (const k of ["log", "info", "warn", "error", "debug"] as const) (console as any)[k] = () => {};
-process.on("unhandledRejection", () => {});
-for (const c of ALL) c.preBoot?.();
-const ex: any = await loadNotebook(nb, {
-  settleTimeout: 30000, pollInterval: 100,
-  instrument: (runtime: any) => { for (const c of ALL) c.install((n: string) => runtime._global(n), runtime); },
-});
-const rt = ex.runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
+const { ex, rt, core } = await boot(nb);
 const value = (n: string) => core.value(n);
 const [cellsOf, ctxOf, ss, check, nameOf, rtMod] = await Promise.all(["ss_moduleCells", "ss_context", "soundscript", "ss_check", "ss_moduleName", "ss_runtimeModule"].map(value));
 const byName = new Map([...nameOf.all()].map(([m, n]: any) => [n, m]));
