@@ -116,7 +116,7 @@ export const ixPlainResult = (plainWith, ixErr, show) => (K: IxK, C: IxCtls, e: 
   return r;
 };
 // a promise never fulfils with a promise-like: resolving with one adopts what it settles to
-export const ixSettled = (ixUm, ixAwaited, union, named, isNamed) => (R: IxRegCore, t: Ty): Ty => {
-  const deep = (x: Ty, d: number): Ty => (d > 10 ? x : union(ixUm(R, x).map((m) => (m.k === "named" && m.n === "Promise" ? deep(m.args[0] ?? m, d + 1) : ixAwaited(R, m, false)))));
+export const ixSettled = (ixUm, ixAwaited, union, named, isNamed, TY_DEEP) => (R: IxRegCore, t: Ty): Ty => {
+  const deep = (x: Ty, d: number): Ty => (d > TY_DEEP ? x : union(ixUm(R, x).map((m) => (m.k === "named" && m.n === "Promise" ? deep(m.args[0] ?? m, d + 1) : ixAwaited(R, m, false)))));
   return t.k === "union" || isNamed(t, "Promise") ? union(ixUm(R, t).map((m) => (m.k === "named" && m.n === "Promise" ? named("Promise", deep(m.args[0] ?? m, 0)) : m))) : t;
 };

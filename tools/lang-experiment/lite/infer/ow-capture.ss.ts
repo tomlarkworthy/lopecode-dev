@@ -1,136 +1,57 @@
 // Captures to a fixpoint through helper calls, and what one may not capture (lite/own.ts iterIn and the captures
 // part of ownership): iterator-capture, borrowed-escape, mut-capture, let-capture.
 
-// what in t may be a one-shot iterator; none: per alias without type arguments, the least depth its walk found nothing from
-// the member types iterIn looks into, in own.ts's order
-export const owTyKids = () => (t: Ty): Ty[] => {
-  switch (t.k) {
-    case "arr": return [t.el];
-    case "tup": return t.els;
-    case "union": return t.ts;
-    case "rec": return [...[...t.props.values()].map((p) => p.t), ...(t.index ? [t.index] : [])];
-    default: return [];
-  }
-};
-export const owIterIn = (show, owTyKids) => {
-  function iterIn(R: IxRegCore, t: Ty, depth: number, none: Mut<Map<string, number>>): string | null {
-    if (depth > 12) return null;
-    switch (t.k) {
-      case "tv": return `the type parameter ${show(t)}`;
-      case "arr": case "tup": case "union": case "rec": return inner(R, owTyKids(t), depth, none);
-      case "named": {
-        // d1 (2026-11-24): a FetchResponse's body can be read once, so it is one-shot as an iterator is
-        if (t.n === "Iterable" || t.n === "Generator" || t.n === "FetchResponse") return show(t);
-        if (t.n === "Action" || t.n === "State" || t.n === "Events") return null;
-        if (!R.isAlias(t.n)) return inner(R, t.args, depth, none);
-        const plain = !t.args.length, at = none.get(t.n);
-        if (plain && at !== undefined && at <= depth) return null;
-        const w = iterIn(R, R.expand(t), depth + 1, none);
-        if (!w && plain) none.set(t.n, depth);
-        return w;
-      }
-      default: return null;
-    }
-  }
-  function inner(R: IxRegCore, ts: Ty[], depth: number, none: Mut<Map<string, number>>): string | null {
-    for (const x of ts) { const w = iterIn(R, x, depth + 1, none); if (w) return w; }
-    return null;
-  }
-  return iterIn;
-};
-export const owIter = (owIterIn) => (R: IxRegCore, t: Ty): string | null => {
-  const none: Mut<Map<string, number>> = new Map();
-  return owIterIn(R, t, 0, none);
-};
-// where a type holds Mut<…>: through arrays, tuples, unions, records, type arguments and aliases; not inside a function
-// type (its parameters are its callers'; a result can hold only a Mut the caller gave it, as a registry's memo)
-export const owMutIn = (show, owTyKids) => {
-  function mutIn(R: IxRegCore, t: Ty, depth: number, none: Mut<Map<string, number>>): string | null {
-    if (depth > 12) return null;
-    switch (t.k) {
-      case "arr": case "tup": case "union": case "rec": return inner(R, owTyKids(t), depth, none);
-      case "named": {
-        if (t.n === "Mut") return show(t);
-        if (!R.isAlias(t.n)) return inner(R, t.args, depth, none);
-        const plain = !t.args.length, at = none.get(t.n);
-        if (plain && at !== undefined && at <= depth) return null;
-        const w = mutIn(R, R.expand(t), depth + 1, none);
-        if (!w && plain) none.set(t.n, depth);
-        return w;
-      }
-      default: return null;
-    }
-  }
-  function inner(R: IxRegCore, ts: Ty[], depth: number, none: Mut<Map<string, number>>): string | null {
-    for (const x of ts) { const w = mutIn(R, x, depth + 1, none); if (w) return w; }
-    return null;
-  }
-  return mutIn;
-};
-// rule set R (r2; k1, 2026-11-23): where a value of type t lets its holder reach a Mut: record fields, elements, unions,
-// type arguments, aliases, and the result of a function or of a record's call or construct signature, not a parameter
-// (what the holder gives). R-K, R-Y and R-A take a binding whose type this finds. A part already walked, or an alias met
-// again with the same arguments, adds nothing; more than 12 expansions of generic aliases on one path, or more than
-// 200 levels, count as holding one
-export const owMutDeep = (show, typeKey, owTyKids) => (R: IxRegCore, t0: Ty): string | null => {
-  const seen: Mut<Set<string>> = new Set(), done: Mut<Set<Ty>> = new Set();
-  function step(t: Ty, d: number, g: number): string | null {
-    const inner = (ts: Ty[]): string | null => { for (const x of ts) { const w = deep(x, d + 1, g); if (w) return w; } return null; };
-    if (t.k === "fn") return inner([t.ret]);
-    if (t.k === "rec") return inner([...owTyKids(t), ...[...(t.calls ?? []), ...(t.ctors ?? [])].map((c) => c.ret)]);
-    if (t.k !== "named") return inner(owTyKids(t));
-    if (t.n === "Mut") return show(t);
-    if (!R.isAlias(t.n)) return inner(t.args);
-    const key = typeKey(t);
-    if (seen.has(key)) return null;
-    seen.add(key);
-    return deep(R.expand(t), d + 1, t.args.length ? g + 1 : g);
-  }
-  function deep(t: Ty, d: number, g: number): string | null {
-    if (done.has(t)) return null;
-    if (d > 200 || g > 12) return `a part nested more deeply than the checker looks (${show(t)})`;
-    const w = step(t, d, g);
-    done.add(t);
-    return w;
-  }
-  return deep(t0, 0, 0);
-};
+// what in t may be a one-shot iterator: through its data parts (tyFind "data"), not an Action, State or Events (a
+// handle, not the values it gives)
+export const owIter = (tyFind, show) => (R: IxRegCore, t: Ty): string | null =>
+  tyFind(R, t, "data", (x: Ty): string | null | undefined => {
+    if (x.k === "tv") return `the type parameter ${show(x)}`;
+    if (x.k !== "named") return undefined;
+    // d1 (2026-11-24): a FetchResponse's body can be read once, so it is one-shot as an iterator is
+    if (x.n === "Iterable" || x.n === "Generator" || x.n === "FetchResponse") return show(x);
+    return x.n === "Action" || x.n === "State" || x.n === "Events" ? null : undefined;
+  });
+// where a type holds Mut<…>: through its data parts (tyFind "data"); not inside a function type (its parameters are
+// its callers'; a result can hold only a Mut the caller gave it, as a registry's memo)
+export const owMut = (tyFind, show) => (R: IxRegCore, t: Ty): string | null =>
+  tyFind(R, t, "data", (x: Ty): string | undefined => (x.k === "named" && x.n === "Mut" ? show(x) : undefined));
+// rule set R (r2; k1, 2026-11-23): where a value of type t lets its holder reach a Mut: its data parts and the result
+// of a function or of a record's call or construct signature (tyFind "results"), not a parameter (what the holder
+// gives). R-K, R-Y and R-A take a binding whose type this finds
+export const owMutDeep = (tyFind, show) => (R: IxRegCore, t: Ty): string | null =>
+  tyFind(R, t, "results", (x: Ty): string | undefined => (x.k === "named" && x.n === "Mut" ? show(x) : undefined));
 // a local of an enclosing function whose type holds a Mut (owMutDeep): not a cell input, a global, a prelude name or a
 // function declaration, which R-K, R-Y and R-A do not follow
 export const owLocalHoldsMut = (owMutDeep) => (O: OwCtx, b: IxBinding): boolean =>
   !b.cellParam && b.kind !== "global" && b.kind !== "prelude" && b.kind !== "fn" && owMutDeep(O.R, b.t) !== null;
-export const owMut = (owMutIn) => (R: IxRegCore, t: Ty): string | null => {
-  const none: Mut<Map<string, number>> = new Map();
-  return owMutIn(R, t, 0, none);
-};
 // S4.4 (k1, 2026-11-23): what a cell exposes, with every Mut<X> that owMutDeep finds read as X, at any depth (inside a
 // function's result too, not in a parameter). An alias met again inside itself, or a part deeper than owMutDeep looks,
-// that holds a Mut is unknown
-export const owStripMut = (owMutDeep, typeKey, union, UNKNOWN) => (R: IxRegCore, t0: Ty): Ty => {
+// that holds a Mut is unknown. A key typeKey shortened (…) is not kept, as two could be one
+export const owStripMut = (owMutDeep, typeKey, union, UNKNOWN, TY_DEEP) => (R: IxRegCore, t0: Ty): Ty => {
   const open: Mut<Set<string>> = new Set(), done: Mut<Map<string, Ty>> = new Map();
-  function named(t: Named, d: number, g: number): Ty {
-    if (t.n === "Mut") return strip(t.args[0] ?? UNKNOWN, d + 1, g);
-    if (!R.isAlias(t.n)) return { k: "named", n: t.n, args: t.args.map((x) => strip(x, d + 1, g)) };
-    const key = typeKey(t), hit = done.get(key);
+  function named(t: Named, d: number): Ty {
+    if (t.n === "Mut") return strip(t.args[0] ?? UNKNOWN, d + 1);
+    if (!R.isAlias(t.n)) return { k: "named", n: t.n, args: t.args.map((x) => strip(x, d + 1)) };
+    const key = typeKey(t), hit = key.includes("…") ? undefined : done.get(key);
     if (hit !== undefined || open.has(key)) return hit ?? UNKNOWN;
     open.add(key);
-    const r = strip(R.expand(t), d + 1, t.args.length ? g + 1 : g);
-    open.delete(key); done.set(key, r);
+    const r = strip(R.expand(t), d + 1);
+    open.delete(key);
+    if (!key.includes("…")) done.set(key, r);
     return r;
   }
-  function strip(t: Ty, d: number, g: number): Ty {
+  function strip(t: Ty, d: number): Ty {
     if (owMutDeep(R, t) === null) return t;
-    if (d > 200 || g > 12) return UNKNOWN;
-    const s = (x: Ty): Ty => strip(x, d + 1, g);
+    if (d > TY_DEEP) return UNKNOWN;
+    const s = (x: Ty): Ty => strip(x, d + 1);
     if (t.k === "arr") return { k: "arr", el: s(t.el) };
     if (t.k === "tup") return { k: "tup", els: t.els.map((x) => s(x)) };
     if (t.k === "union") return union(t.ts.map((x) => s(x)));
     if (t.k === "fn") return { ...t, ret: s(t.ret) };
-    if (t.k === "named") return named(t, d, g);
-    if (t.k !== "rec") return t;
+    if (t.k !== "rec") return t.k === "named" ? named(t, d) : t;
     return { ...t, props: new Map([...t.props].map(([k, p]): [string, Prop] => [k, { ...p, t: s(p.t) }])), index: t.index ? s(t.index) : t.index, calls: t.calls?.map((c): Fn => ({ ...c, ret: s(c.ret) })), ctors: t.ctors?.map((c): Fn => ({ ...c, ret: s(c.ret) })) };
   }
-  return strip(t0, 0, 0);
+  return strip(t0, 0);
 };
 // r is written: an assignment's or update's target, or a destructuring target
 export const owAssignedRef = () => (O: OwCtx, r: AstNode): boolean => {
@@ -233,50 +154,14 @@ export const owLateWrite = (isFnNode) => (O: OwCtx, r: AstNode, f: AstNode): boo
   }
   return false;
 };
-// where t holds a typed array (which cannot be frozen): through what owTyKids looks into, Mut, type arguments, aliases
 // whether a value of type t holds a promise (not through a function type): a function the cell keeps cannot capture one,
 // as the promise settles after the function is published (freeze.ts throws at publish; holes8, 2026-11-22)
-// perf2 (2026-11-27): per walk, the least depth an alias without type arguments was found to hold nothing from, as
-// owIterIn keeps; from as deep the walk finds nothing again. The answers are the same; a captured AstNode walked 3249536
-// aliases before
-export const owPromiseIn = (owTyKids) => {
-  function promiseIn(R: IxRegCore, t: Ty, depth: number, none: Mut<Map<string, number>>): boolean {
-    if (depth > 12) return false;
-    if (t.k === "named" && t.n === "Promise") return true;
-    if (t.k === "named" && R.isAlias(t.n)) {
-      const plain = !t.args.length, at = none.get(t.n);
-      if (plain && at !== undefined && at <= depth) return false;
-      const w = promiseIn(R, R.expand(t), depth + 1, none);
-      if (!w && plain) none.set(t.n, depth);
-      return w;
-    }
-    for (const x of t.k === "named" ? t.args : owTyKids(t)) if (promiseIn(R, x, depth + 1, none)) return true;
-    return false;
-  }
-  return (R: IxRegCore, t: Ty): boolean => {
-    const none: Mut<Map<string, number>> = new Map();
-    return promiseIn(R, t, 0, none);
-  };
-};
-export const owTypedIn = (owTyKids, OW_UNFREEZABLE) => {
-  function typedIn(R: IxRegCore, t: Ty, depth: number, none: Mut<Map<string, number>>): string | null {
-    if (depth > 12) return null;
-    const U: Set<string> = OW_UNFREEZABLE;
-    if (t.k === "named" && U.has(t.n)) return t.n;
-    if (t.k === "named" && R.isAlias(t.n)) {
-      const plain = !t.args.length, at = none.get(t.n);
-      if (plain && at !== undefined && at <= depth) return null;
-      const w = typedIn(R, R.expand(t), depth + 1, none);
-      if (w === null && plain) none.set(t.n, depth);
-      return w;
-    }
-    for (const x of t.k === "named" ? t.args : owTyKids(t)) { const w = typedIn(R, x, depth + 1, none); if (w !== null) return w; }
-    return null;
-  }
-  return (R: IxRegCore, t: Ty): string | null => {
-    const none: Mut<Map<string, number>> = new Map();
-    return typedIn(R, t, 0, none);
-  };
+export const owPromiseIn = (tyFind) => (R: IxRegCore, t: Ty): string | null =>
+  tyFind(R, t, "data", (x: Ty): string | undefined => (x.k === "named" && x.n === "Promise" ? "a promise" : undefined));
+// where t holds a typed array (which cannot be frozen): through its data parts (tyFind "data")
+export const owTypedIn = (tyFind, OW_UNFREEZABLE, TY_TOO_DEEP) => (R: IxRegCore, t: Ty): string | null => {
+  const w = tyFind(R, t, "data", (x: Ty): string | undefined => (x.k === "named" && OW_UNFREEZABLE.has(x.n) ? x.n : undefined));
+  return w === TY_TOO_DEEP ? "type nested too deep to check" : w;
 };
 // a binding no one else can write: a cell input, or a const typed read-only whose initializer is a fresh copy
 export const owTypedSafeB = (owFresh, isNamed) => (O: OwCtx, b: IxBinding): boolean => {
@@ -377,7 +262,8 @@ export const owCaptureErrs = (owKept, owIsBor, owWriteRef, owLateWrite, owLateLe
       if (b.kind === "let") owErr(W, f, "let-capture", owKeptReadMsg(O, b));
       else if (!c.mut.includes(b.id) && (holds.get(b.id) ?? holds.set(b.id, owLocalHoldsMut(O, b)).get(b.id))) owErr(W, f, "mut-capture", owKeptReadMsg(O, b));
       const ta = c.mut.includes(b.id) ? null : owTypedIn(O.R, b.t);
-      if (owPromiseIn(O.R, b.t)) owErr(W, f, "mut-capture", `${b.name} holds a promise, captured by a function the cell keeps: it settles after the function is published, so it cannot be frozen with it; make the promise inside the function, or publish the promise itself`);
+      const pr = owPromiseIn(O.R, b.t);
+      if (pr !== null) owErr(W, f, "mut-capture", `${b.name} holds ${pr}, captured by a function the cell keeps: it settles after the function is published, so it cannot be frozen with it; make the promise inside the function, or publish the promise itself`);
       if (ta !== null && !owTypedSafeB(O, b)) owErr(W, f, "mut-capture", `${b.name} holds a ${ta} that a name in this cell can still write, captured by a function the cell keeps: a typed array or URL cannot be frozen, nor can a copy of one; copy the data out of the ${ta} before the function and capture that (for the ${ta} x, ${owUnfreezableFix(ta, "x")})`);
     }
   }

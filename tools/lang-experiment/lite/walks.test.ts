@@ -46,7 +46,8 @@ const T = (n: string) => named(n);
   const [w2] = counted(() => holds(T("L2"), ["Listener"]));
   ok("holds finds a Listener inside a cycle", w2 === "Listener", w2);
   const [w3] = counted(() => holds(T("Deep13"), ["Listener"]));
-  ok("holds stops at its depth limit: a Listener 13 arrays deep is not found", w3 === null, w3);
+  // 1b (2026-12-02): no depth limit short of TY_DEEP (200); before, a Listener 13 arrays deep was not found
+  ok("holds finds a Listener 13 arrays deep", w3 === "Listener", w3);
 }
 {
   const [w, n] = counted(() => owIter(R, T("Node")));
@@ -83,6 +84,52 @@ const T = (n: string) => named(n);
     const g = r.cells.find((x) => x.name === "g");
     ok(`checkSources of a cell over Node: g ok, ${n} expansions (at most 100000)`, g?.status === "ok" && n <= 100000, { status: g?.status, n });
   }
+}
+
+// 1b (2026-12-02): each rule its walk serves rejects a program with an alias chain longer than the walk's old depth
+// limit (10 or 12, where it answered "none"), as it rejects the same program with a chain of 1 (control, deep)
+{
+  const chain = (base: string, n: number) => Array.from({ length: n + 1 }, (_, i) => `type A${i} = ${i === 0 ? base : `A${i - 1}`};`).join("\n");
+  const arr = (t: string, n: number) => { for (let i = 0; i < n; i++) t = `readonly (${t})[]`; return t; };
+  const S = "const s = (): StateCell<number> => state(0);\nconst a = (s: State<number>) => action((v: number) => s.set(v));";
+  const rulesOf = (src: string, cell: string) => { const c = checkSources({ cells: src, tsx: true }).cells.find((x: any) => x.name === cell); return [...(c?.errors ?? []), ...(c?.unsupported ?? [])].map((e: any) => e.rule); };
+  const cases: [string, string, string, (n: number) => string][] = [
+    ["cloneProblem", "type", "c", (n) => `${chain("() => number", n)}\nconst v = (): A${n} => () => 1;\nconst c = (v: A${n}) => structuredClone(v);`],
+    ["admitsUndefined", "state-undefined", "s", (n) => `${chain("number | undefined", n)}\nconst s = (): StateCell<A${n}> => state<A${n}>(undefined);`],
+    ["holds", "state-in-state", "s", (n) => `${chain("State<number>", n)}\nconst a = (): StateCell<number> => state(0);\nconst s = (a: State<number>): StateCell<readonly A${n}[]> => state<readonly A${n}[]>([a]);`],
+    ["owIter", "iterator-capture", "g", (n) => `${chain("Iterable<number>", n)}\nconst g = () => { const it: A${n} = [1, 2].values(); return () => it; };`],
+    ["owPromiseIn", "mut-capture", "g", (n) => `${chain("Promise<number>", n)}\nconst g = () => { const p: A${n} = Promise.resolve(1); return () => p; };`],
+    ["owTypedIn", "mut-capture", "g", (n) => `${chain("Uint8Array", n)}\nconst g = () => (t: A${n}) => () => t[0];`],
+    ["ixHeldIn", "action-pass", "hold", (n) => `${chain("Action<[number]>", n)}\n${S}\nconst hold = (a: Action<[number]>) => { const box: A${n} = a; return JSON.stringify(box); };`],
+    ["ixHidden", "action-pass", "hold", (n) => `${S}\nconst hold = (a: Action<[number]>): ${arr("unknown", n)} => { const box: ${arr("Action<[number]>", n)} = ${"[".repeat(n)}a${"]".repeat(n)}; return box; };`],
+    ["ixPromiseIn", "action-async", "a", (n) => `${Array.from({ length: n + 1 }, (_, i) => `type P${i} = ${i === 0 ? "object" : `readonly P${i - 1}[]`};`).join("\n")}\nconst s = (): StateCell<number> => state(0);\nconst a = (s: State<number>) => action((v: number): P${n} => { const o: object = { v }; return ${"[".repeat(n)}o${"]".repeat(n)}; });`],
+  ];
+  for (const [walk, rule, cell, src] of cases) {
+    const control = rulesOf(src(1), cell), deep = rulesOf(src(14), cell);
+    ok(`${walk}: [${rule}] with a chain of 1 and of 14`, control.includes(rule) && deep.includes(rule), { control, deep });
+  }
+}
+
+// one walk (2026-12-02): each part tyFind added to a walk (control: a part the walk took before; new: the added part),
+// and the cap of a walk that had a smaller one (a chain of 1 and of 14)
+{
+  const chain = (base: string, n: number) => Array.from({ length: n + 1 }, (_, i) => `type A${i} = ${i === 0 ? base : `A${i - 1}`};`).join("\n");
+  const cellOf = (src: string, cell: string) => checkSources({ cells: src, tsx: true }).cells.find((x: any) => x.name === cell);
+  const finds = (src: string, cell: string, rule: string) => { const c = cellOf(src, cell); return rule === "blocked" ? (c?.blockedBy ?? []).length > 0 : [...(c?.errors ?? []), ...(c?.unsupported ?? [])].some((e: any) => e.rule === rule); };
+  const S = "const a = (): StateCell<number> => state(0);\nconst s = (a: State<number>): StateCell<{ f: ";
+  const cases: [string, string, string, string, string][] = [
+    ["cloneProblem: a construct signature", "type", "c", "type F = { (): number };\nconst v = (): F => () => 1;\nconst c = (v: F) => structuredClone(v);", "class K {}\ntype F = { new (): K };\nconst v = (): F => K;\nconst c = (v: F) => structuredClone(v);"],
+    ["jsonGap: past 10 aliases", "type", "c", `${chain("() => number", 1)}\nconst v = (): A1 => () => 1;\nconst c = (v: A1) => JSON.stringify(v);`, `${chain("() => number", 14)}\nconst v = (): A14 => () => 1;\nconst c = (v: A14) => JSON.stringify(v);`],
+    ["hasErr: an index signature", "blocked", "c", "const v = (): { a: Nope } | null => null;\nconst c = (v) => 1;", "const v = (): { [k: string]: Nope } => ({});\nconst c = (v) => 1;"],
+    ["hasErr: a rest parameter", "blocked", "c", "const v = (): (x: Nope) => void => (x) => {};\nconst c = (v) => 1;", "const v = (): (...xs: Nope[]) => void => (...xs) => {};\nconst c = (v) => 1;"],
+    ["hasErr: inside an alias", "blocked", "c", "const v = (): { a: Nope } | null => null;\nconst c = (v) => 1;", "type B = { a: Nope };\nconst v = (): B | null => null;\nconst c = (v) => 1;"],
+    ["hasErr: past 8 levels", "blocked", "c", "const v = (): Nope[][][] => [];\nconst c = (v) => 1;", `const v = (): Nope${"[]".repeat(12)} => [];\nconst c = (v) => 1;`],
+    ["holds: a rest parameter", "state-in-state", "s", `${S}(x: State<number>) => void } | null> => state(null);`, `${S}(...x: State<number>[]) => void } | null> => state(null);`],
+    // S5.8: a Mut 13 generic expansions down (control), and a generic alias that grows past TY_DEEP (it holds one)
+    ["owMutDeep: a growing generic alias", "mut-capture", "a", `type N<T> = { readonly n: T };\nconst a = () => (p: ${"N<".repeat(13)}Mut<number[]>${">".repeat(13)}) => () => p.n;`, "type L<T> = { readonly n: L<readonly T[]> | null };\nconst a = () => (p: L<number>) => () => p.n;"],
+  ];
+  for (const [name, rule, cell, control, added] of cases)
+    ok(`${name}: [${rule}] on the control and on the added part`, finds(control, cell, rule) && finds(added, cell, rule), { control: cellOf(control, cell), added: cellOf(added, cell) });
 }
 
 console.log(`${pass} pass, ${fail} fail`);

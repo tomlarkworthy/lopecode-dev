@@ -198,22 +198,9 @@ export const owPubWrites = (owPubPoints, owPubWhat, owLocalHoldsMut, owUsesOf, o
   }
 };
 // f1 (2026-11-23, S4.12): a type that holds a function: a function type, a record with a call or construct signature,
-// an Action, at any depth (an alias expanded once per key; past 400 parts it is taken to hold none: this check is
-// ergonomics, the run-time throw is the guarantee)
-export const owTyFn = (owTyKids, typeKey) => (R: IxRegCore, t0: Ty): boolean => {
-  const seen: Mut<Set<string>> = new Set(), todo: Mut<Ty[]> = [t0];
-  let n = 0;
-  for (let t = todo.pop(); t !== undefined && n < 400; t = todo.pop()) {
-    n++;
-    if (t.k === "fn" || (t.k === "rec" && ((t.calls ?? []).length > 0 || (t.ctors ?? []).length > 0))) return true;
-    if (t.k !== "named") { todo.push(...owTyKids(t)); continue; }
-    if (t.n === "Action") return true;
-    if (!R.isAlias(t.n)) { todo.push(...t.args); continue; }
-    const key = typeKey(t);
-    if (!seen.has(key)) { seen.add(key); todo.push(R.expand(t)); }
-  }
-  return false;
-};
+// an Action, in its data parts (tyFind "data")
+export const owTyFn = (tyFind) => (R: IxRegCore, t: Ty): boolean =>
+  tyFind(R, t, "data", (x: Ty): string | undefined => (x.k === "fn" || (x.k === "rec" && ((x.calls ?? []).length > 0 || (x.ctors ?? []).length > 0)) || (x.k === "named" && x.n === "Action") ? "fn" : undefined)) !== null;
 // f1: a function the argument a makes in g: a function literal, one inside an array, object, conditional or
 // parenthesised argument, or the value of a const of g bound to such an expression
 export const owMadeFn = (owEncl) => (O: OwCtx, g: AstNode, a: AstNode): AstNode | null => {

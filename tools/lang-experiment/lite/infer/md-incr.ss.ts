@@ -13,18 +13,16 @@ export const mdHash = () => (s: string): string => {
   }
   return `${a.toString(36)}.${b.toString(36)}.${s.length.toString(36)}`;
 };
-// the names of the named types in t
-export const mdTyNames = () => (t: Ty | null | undefined): Set<string> => {
+// the names of the named types in t, its aliases not expanded, through every part (tyKids "all"); null past TY_DEEP
+// (it collects, so it is not a tyFind: a test may not write what it captures)
+export const mdTyNames = (tyKids, TY_DEEP) => (t: Ty | null | undefined): Set<string> | null => {
   const out: Mut<Set<string>> = new Set();
   const todo: Mut<[Ty, number][]> = t === null || t === undefined ? [] : [[t, 0]];
   for (let top = todo.pop(); top !== undefined; top = todo.pop()) {
     const [x, depth] = top;
-    if (depth > 60) continue;
-    const kids: Ty[] = x.k === "named" ? x.args : x.k === "arr" ? [x.el] : x.k === "tup" ? x.els : x.k === "union" ? x.ts
-      : x.k === "fn" ? [...x.ps.map((p) => p.t), x.ret, ...(x.rest === undefined ? [] : [x.rest])]
-      : x.k === "rec" ? [...[...x.props.values()].map((p) => p.t), ...(x.index === undefined ? [] : [x.index]), ...(x.calls ?? []), ...(x.ctors ?? [])] : [];
+    if (depth > TY_DEEP) return null;
     if (x.k === "named") out.add(x.n);
-    for (const y of kids) todo.push([y, depth + 1]);
+    for (const y of tyKids(x, "all")) todo.push([y, depth + 1]);
   }
   return out;
 };
@@ -69,7 +67,9 @@ export const mdIface = (typeKey, mdTyNames, mdDigest) => (X: MdCtx, M: MdMod, n:
   if (hit !== undefined) return hit;
   const v = M.value.get(n) ?? null, ref = M.refInner.get(n) ?? null, ev = M.eventsInner.get(n) ?? null;
   const tk = (t: Ty | null): string => (t === null ? "-" : typeKey(t));
-  const named = [...new Set([...mdTyNames(v), ...mdTyNames(ref), ...mdTyNames(ev)])].toSorted().flatMap((t) => {
+  // a type too deep to list its names takes the digest of every declaration
+  const ns = [mdTyNames(v), mdTyNames(ref), mdTyNames(ev)];
+  const named = [...new Set(ns.some((x) => x === null) ? X.decls.keys() : ns.flatMap((x) => [...(x ?? [])]))].toSorted().flatMap((t) => {
     const g = mdDigest(X.decls, cache, t);
     return g === null ? [] : [`${t}=${g}`];
   });

@@ -89,7 +89,7 @@ export const ixActionCall = (ixErr, ixUnsup, ixPromiseIn, ixActionFn, ixFact, na
   if (a.async || a.generator) ixErr(K, C, a, "action-async", `the function given to action(...) is ${a.async ? "async" : "a generator"}; an action is synchronous (S6.12)`);
   const f = K.fnExpr(K, T, V, W, C, { ...env, fi: { ...env.fi, inAction: true } }, a, ctx, null);
   if (f.k !== "fn") return ERR;
-  const p = a.async || a.generator ? null : ixPromiseIn(K.reg, f.ret, 0);
+  const p = a.async || a.generator ? null : ixPromiseIn(K.reg, f.ret);
   if (p) ixErr(K, C, a, "action-async", `the function given to action(...) returns ${p}; an action is synchronous (S6.12)`);
   T.set(a.nid, f);
   return named("Action", { k: "tup", els: f.ps.map((q) => q.t) });

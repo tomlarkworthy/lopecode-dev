@@ -38,9 +38,17 @@ function iterMsg(b: Binding, it: string): string {
     ? `${b.name} may hold an iterator (${it}: a type parameter may be one), which reading uses up, so a function that captures it may give a different result for the same call; a copy has the same type, so read ${b.name} without a nested function that captures it (a for loop in place of a callback), or give it a type with no type parameter`
     : `${b.name} may hold an iterator (${it}), which reading uses up, so a function that captures it may give a different result for the same call; copy it into an array where it is made, under a read-only type, and capture that (const c: readonly T[] = [...${b.name}], T its element type)`;
 }
-export function iterIn(t: Ty, reg: Registry, depth = 0, none = new Map<string, number>()): string | null {
-  if (depth > 12) return null;
-  const inner = (ts: Ty[]) => { for (const x of ts) { const w = iterIn(x, reg, depth + 1, none); if (w) return w; } return null; };
+// DELIBERATE CHANGE (2026-12-02, 1b walk caps): iterIn, mutIn, typedIn and promiseIn walk each alias once (live tyOnce)
+// and answer found deeper than 200 levels
+export const onceIn = (seen: Set<string>, t: Ty): boolean => {
+  const k = t.k === "named" && !t.args?.length ? t.n : typeKey(t);
+  if (seen.has(k)) return false;
+  if (!k.includes("…")) seen.add(k);
+  return true;
+};
+export function iterIn(t: Ty, reg: Registry, depth = 0, seen = new Set<string>()): string | null {
+  if (depth > 200) return "a type nested too deep to check";
+  const inner = (ts: Ty[]) => { for (const x of ts) { const w = iterIn(x, reg, depth + 1, seen); if (w) return w; } return null; };
   switch (t.k) {
     case "tv": return `the type parameter ${show(t)}`;
     case "arr": return inner([t.el]);
@@ -52,11 +60,7 @@ export function iterIn(t: Ty, reg: Registry, depth = 0, none = new Map<string, n
       if (t.n === "Iterable" || t.n === "Generator" || t.n === "FetchResponse") return show(t);
       if (t.n === "Action" || t.n === "State" || t.n === "Events") return null;
       if (!reg.isAlias(t.n)) return inner(t.args ?? []);
-      const plain = !t.args?.length, at = none.get(t.n);
-      if (plain && at !== undefined && at <= depth) return null;
-      const w = iterIn(reg.expand(t), reg, depth + 1, none);
-      if (!w && plain) none.set(t.n, depth);
-      return w;
+      return onceIn(seen, t) ? iterIn(reg.expand(t), reg, depth + 1, seen) : null;
     }
     default: return null;
   }
@@ -65,38 +69,40 @@ export function iterIn(t: Ty, reg: Registry, depth = 0, none = new Map<string, n
 // DELIBERATE CHANGE (2026-11-22, S4 language change): what a cell exposes is never Mut (the cells' owStripMut)
 // DELIBERATE CHANGE (2026-11-23, k1): every Mut that mutDeep finds, inside a function's result too; an alias met again
 // inside itself, or a part deeper than mutDeep looks, that holds one is unknown
+// DELIBERATE CHANGE (2026-12-02, one walk): no count of generic expansions, only the 200-level cap (the cells' tyFind and
+// owStripMut); a key typeKey shortened (…) is not kept
 export function stripMut(t0: Ty, reg: Registry): Ty {
   const open = new Set<string>(), done = new Map<string, Ty>();
-  const named = (t: Ty & { k: "named" }, d: number, g: number): Ty => {
-    if (t.n === "Mut") return go(t.args[0] ?? UNKNOWN, d + 1, g);
-    if (!reg.isAlias(t.n)) return { k: "named", n: t.n, args: (t.args ?? []).map((x) => go(x, d + 1, g)) };
-    const key = typeKey(t), hit = done.get(key);
+  const named = (t: Ty & { k: "named" }, d: number): Ty => {
+    if (t.n === "Mut") return go(t.args[0] ?? UNKNOWN, d + 1);
+    if (!reg.isAlias(t.n)) return { k: "named", n: t.n, args: (t.args ?? []).map((x) => go(x, d + 1)) };
+    const key = typeKey(t), hit = key.includes("…") ? undefined : done.get(key);
     if (hit !== undefined || open.has(key)) return hit ?? UNKNOWN;
     open.add(key);
-    const r = go(reg.expand(t), d + 1, t.args?.length ? g + 1 : g);
-    open.delete(key); done.set(key, r);
+    const r = go(reg.expand(t), d + 1);
+    open.delete(key); if (!key.includes("…")) done.set(key, r);
     return r;
   };
-  const go = (t: Ty, d: number, g: number): Ty => {
+  const go = (t: Ty, d: number): Ty => {
     if (mutDeep(t, reg) === null) return t;
-    if (d > 200 || g > 12) return UNKNOWN;
-    const s = (x: Ty) => go(x, d + 1, g);
+    if (d > 200) return UNKNOWN;
+    const s = (x: Ty) => go(x, d + 1);
     switch (t.k) {
       case "arr": return { k: "arr", el: s(t.el) };
       case "tup": return { k: "tup", els: t.els.map(s) };
       case "union": return union(t.ts.map(s));
       case "fn": return { ...t, ret: s(t.ret) };
       case "rec": return { ...t, props: new Map([...t.props].map(([k, p]) => [k, { ...p, t: s(p.t) }])), index: t.index ? s(t.index) : t.index, calls: t.calls?.map((c) => ({ ...c, ret: s(c.ret) })), ctors: t.ctors?.map((c) => ({ ...c, ret: s(c.ret) })) };
-      case "named": return named(t, d, g);
+      case "named": return named(t, d);
       default: return t;
     }
   };
-  return go(t0, 0, 0);
+  return go(t0, 0);
 }
 // holes step 2 (2026-11-22): where a type holds Mut<…>, not inside a function type (as the cells' owMutIn)
-export function mutIn(t: Ty, reg: Registry, depth = 0, none = new Map<string, number>()): string | null {
-  if (depth > 12) return null;
-  const inner = (ts: Ty[]) => { for (const x of ts) { const w = mutIn(x, reg, depth + 1, none); if (w) return w; } return null; };
+export function mutIn(t: Ty, reg: Registry, depth = 0, seen = new Set<string>()): string | null {
+  if (depth > 200) return "a type nested too deep to check";
+  const inner = (ts: Ty[]) => { for (const x of ts) { const w = mutIn(x, reg, depth + 1, seen); if (w) return w; } return null; };
   switch (t.k) {
     case "arr": return inner([t.el]);
     case "tup": return inner(t.els);
@@ -105,11 +111,7 @@ export function mutIn(t: Ty, reg: Registry, depth = 0, none = new Map<string, nu
     case "named": {
       if (t.n === "Mut") return show(t);
       if (!reg.isAlias(t.n)) return inner(t.args ?? []);
-      const plain = !t.args?.length, at = none.get(t.n);
-      if (plain && at !== undefined && at <= depth) return null;
-      const w = mutIn(reg.expand(t), reg, depth + 1, none);
-      if (!w && plain) none.set(t.n, depth);
-      return w;
+      return onceIn(seen, t) ? mutIn(reg.expand(t), reg, depth + 1, seen) : null;
     }
     default: return null;
   }
@@ -119,10 +121,12 @@ export function mutIn(t: Ty, reg: Registry, depth = 0, none = new Map<string, nu
 // DELIBERATE CHANGE (2026-11-23, k1): also a record's call and construct signatures' results; a part already walked, or an
 // alias met again with the same arguments, adds nothing; more than 12 generic alias expansions on a path, or more than
 // 200 levels, count as holding one
+// DELIBERATE CHANGE (2026-12-02, one walk): each alias once (onceIn), and deeper than 200 levels found as a type nested too
+// deep; no count of generic expansions (the cells' tyFind)
 export function mutDeep(t0: Ty, reg: Registry): string | null {
   const seen = new Set<string>(), done = new Set<Ty>();
-  const step = (t: Ty, d: number, g: number): string | null => {
-    const inner = (ts: Ty[]) => { for (const x of ts) { const w = deep(x, d + 1, g); if (w) return w; } return null; };
+  const step = (t: Ty, d: number): string | null => {
+    const inner = (ts: Ty[]) => { for (const x of ts) { const w = deep(x, d + 1); if (w) return w; } return null; };
     switch (t.k) {
       case "fn": return inner([t.ret]);
       case "arr": return inner([t.el]);
@@ -132,22 +136,19 @@ export function mutDeep(t0: Ty, reg: Registry): string | null {
       case "named": {
         if (t.n === "Mut") return show(t);
         if (!reg.isAlias(t.n)) return inner(t.args ?? []);
-        const key = typeKey(t);
-        if (seen.has(key)) return null;
-        seen.add(key);
-        return deep(reg.expand(t), d + 1, t.args?.length ? g + 1 : g);
+        return onceIn(seen, t) ? deep(reg.expand(t), d + 1) : null;
       }
       default: return null;
     }
   };
-  const deep = (t: Ty, d: number, g: number): string | null => {
+  const deep = (t: Ty, d: number): string | null => {
+    if (d > 200) return "a type nested too deep to check";
     if (done.has(t)) return null;
-    if (d > 200 || g > 12) return `a part nested more deeply than the checker looks (${show(t)})`;
-    const w = step(t, d, g);
+    const w = step(t, d);
     done.add(t);
     return w;
   };
-  return deep(t0, 0, 0);
+  return deep(t0, 0);
 }
 
 export function ownership(cellFn: Node, ch: Checker): Rule[] {
@@ -266,19 +267,21 @@ export function ownership(cellFn: Node, ch: Checker): Rule[] {
   };
   const assignedRef = (r: Node): boolean => { const p = parent.get(r)!; return (p.type === "AssignmentExpression" && p.left === r) || (p.type === "UpdateExpression" && p.argument === r)
     || (p.type === "ArrayPattern" || p.type === "Property" && parent.get(p)?.type === "ObjectPattern" || p.type === "AssignmentPattern" && p.left === r); };
-  const typedIn = (t: Ty, depth = 0): string | null => {
-    if (depth > 12) return null;
+  const typedIn = (t: Ty, depth = 0, seen = new Set<string>()): string | null => {
+    if (depth > 200) return "type nested too deep to check";
+    if (t.k === "named" && ch.reg.isAlias(t.n) && !UNFREEZABLE.has(t.n)) return onceIn(seen, t) ? typedIn(ch.reg.expand(t), depth + 1, seen) : null;
     if (t.k === "named" && UNFREEZABLE.has(t.n)) return t.n;
     const ks: Ty[] = t.k === "named" ? (ch.reg.isAlias(t.n) ? [ch.reg.expand(t)] : t.args ?? []) : t.k === "arr" ? [t.el] : t.k === "tup" ? t.els : t.k === "union" ? t.ts : t.k === "rec" ? [...[...t.props.values()].map((p) => p.t), ...(t.index ? [t.index] : [])] : [];
-    for (const x of ks) { const w = typedIn(x, depth + 1); if (w !== null) return w; }
+    for (const x of ks) { const w = typedIn(x, depth + 1, seen); if (w !== null) return w; }
     return null;
   };
   // DELIBERATE CHANGE (2026-11-22, holes8): a function the cell keeps may not capture a promise (the cells' owPromiseIn)
-  const promiseIn = (t: Ty, depth = 0): boolean => {
-    if (depth > 12) return false;
+  const promiseIn = (t: Ty, depth = 0, seen = new Set<string>()): boolean => {
+    if (depth > 200) return true;
     if (t.k === "named" && t.n === "Promise") return true;
+    if (t.k === "named" && ch.reg.isAlias(t.n)) return onceIn(seen, t) && promiseIn(ch.reg.expand(t), depth + 1, seen);
     const ks: Ty[] = t.k === "named" ? (ch.reg.isAlias(t.n) ? [ch.reg.expand(t)] : t.args ?? []) : t.k === "arr" ? [t.el] : t.k === "tup" ? t.els : t.k === "union" ? t.ts : t.k === "rec" ? [...[...t.props.values()].map((p) => p.t), ...(t.index ? [t.index] : [])] : [];
-    return ks.some((x) => promiseIn(x, depth + 1));
+    return ks.some((x) => promiseIn(x, depth + 1, seen));
   };
   const typedSafeB = (b: Binding): boolean => {
     if (b.cellParam) return true;

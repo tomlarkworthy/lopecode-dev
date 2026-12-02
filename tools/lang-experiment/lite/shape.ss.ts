@@ -179,8 +179,8 @@ export const fnShape = (shapeAt) => (f: Fn, X: Expansion): ShapeOr => {
   return r.k === "error" ? r : { k: "fn", ps: ps, ret: r, async: ret !== undefined };
 };
 // The shape of a parameter's annotation. fnOk (not under State): a function type may be the whole annotation
-export const boundaryShapeAt = (shapeAt, fnShape) => (t: Ty, X: Expansion, fnOk: boolean): ShapeOr => {
+export const boundaryShapeAt = (shapeAt, fnShape, TY_DEEP) => (t: Ty, X: Expansion, fnOk: boolean): ShapeOr => {
   let f = t;
-  for (let i = 0; i < 16 && f.k === "named" && X.isAlias(f.n); i++) f = X.expand(f);
+  for (let i = 0; i < TY_DEEP && f.k === "named" && X.isAlias(f.n); i++) f = X.expand(f);
   return fnOk && f.k === "fn" ? fnShape(f, X) : shapeAt(t, X);
 };

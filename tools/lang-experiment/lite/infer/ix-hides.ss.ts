@@ -1,54 +1,21 @@
 // [action-pass] and [handle-pass] (lite/infer.ts hides and the walks it makes). Every registry call here is the
 // quiet one: the original makes these walks inside Registry.peek.
 
-// the first type in s that one of the names marks, looked for in elements, properties, type arguments and returns
-export const ixHeldIn = (show) => {
-  function heldIn(R: IxRegCore, s: Ty, depth: number, hit: (s: Ty) => boolean, calls: boolean): string | null {
-    if (depth > 10) return null;
-    const first = (xs: Ty[]): string | null => { for (const x of xs) { const w = heldIn(R, x, depth + 1, hit, calls); if (w) return w; } return null; };
-    switch (s.k) {
-      case "named":
-        if (hit(s)) return show(s);
-        if (R.isAlias(s.n)) return heldIn(R, R.expand(s), depth + 1, hit, calls);
-        return first(s.args);
-      case "arr": return first([s.el]);
-      case "tup": return first(s.els);
-      case "union": return first(s.ts);
-      case "rec": return first([...[...s.props.values()].map((p) => p.t), ...(s.index ? [s.index] : []), ...(calls ? (s.calls ?? []).map((c) => c.ret) : [])]);
-      case "fn": return calls ? first([s.ret]) : null;
-      default: return null;
-    }
-  }
-  return heldIn;
-};
+// the first type in s that hit marks, in its data parts and (calls) each function's result (tyFind)
+export const ixHeldIn = (tyFind, show) => (R: IxRegCore, s: Ty, hit: (s: Ty) => boolean, calls: boolean): string | null =>
+  tyFind(R, s, calls ? "results" : "data", (x: Ty): string | undefined => (hit(x) ? show(x) : undefined));
 // actionIn: the first Action held anywhere in s
-export const ixActionIn = (ixHeldIn) => (R: IxRegCore, s: Ty): string | null => ixHeldIn(R, s, 0, (x) => x.k === "named" && x.n === "Action", true);
+export const ixActionIn = (ixHeldIn) => (R: IxRegCore, s: Ty): string | null => ixHeldIn(R, s, (x) => x.k === "named" && x.n === "Action", true);
 // handleIn: the first State or Events handle, or (d1, 2026-11-24) a FetchResponse, whose body can be read once
-export const ixHandleIn = (ixHeldIn) => (R: IxRegCore, s: Ty): string | null => ixHeldIn(R, s, 0, (x) => x.k === "named" && (x.n === "State" || x.n === "Events" || x.n === "FetchResponse"), true);
+export const ixHandleIn = (ixHeldIn) => (R: IxRegCore, s: Ty): string | null => ixHeldIn(R, s, (x) => x.k === "named" && (x.n === "State" || x.n === "Events" || x.n === "FetchResponse"), true);
 // y1 (2026-11-24): pendingIn, the first Promise, generator or iterator (Iterable: what values() gives) held in s, not in
 // a function's result
 export const ixPendingIn = (ixHeldIn) => (R: IxRegCore, s: Ty): string | null =>
-  ixHeldIn(R, s, 0, (x) => x.k === "named" && ["Promise", "Generator", "AsyncGenerator", "Iterable", "Iterator", "IterableIterator", "AsyncIterator", "AsyncIterableIterator"].includes(x.n), false);
-// promiseIn: the first promise-like, a Promise, a type with a then member, or object
-export const ixPromiseIn = (show) => {
-  function promiseIn(R: IxRegCore, s: Ty, depth: number): string | null {
-    if (depth > 10) return null;
-    const first = (xs: Ty[]): string | null => { for (const x of xs) { const w = promiseIn(R, x, depth + 1); if (w) return w; } return null; };
-    if (s.k === "object" || (s.k !== "union" && s.k !== "err" && R.member(s, "then"))) return show(s);
-    switch (s.k) {
-      case "named":
-        if (s.n === "Promise") return show(s);
-        if (R.isAlias(s.n)) return promiseIn(R, R.expand(s), depth + 1);
-        return first(s.args);
-      case "arr": return first([s.el]);
-      case "tup": return first(s.els);
-      case "union": return first(s.ts);
-      case "rec": return first([...[...s.props.values()].map((p) => p.t), ...(s.index ? [s.index] : [])]);
-      default: return null;
-    }
-  }
-  return promiseIn;
-};
+  ixHeldIn(R, s, (x) => x.k === "named" && ["Promise", "Generator", "AsyncGenerator", "Iterable", "Iterator", "IterableIterator", "AsyncIterator", "AsyncIterableIterator"].includes(x.n), false);
+// promiseIn: the first promise-like, a Promise, a type with a then member, or object, in the data parts of s (tyFind)
+export const ixPromiseIn = (tyFind, show) => (R: IxRegCore, s: Ty): string | null =>
+  tyFind(R, s, "data", (x: Ty): string | undefined =>
+    x.k === "object" || (x.k !== "union" && x.k !== "err" && R.member(x, "then")) || (x.k === "named" && x.n === "Promise") ? show(x) : undefined);
 // t has, somewhere hidden walks, unknown, object, a type parameter or a function (rgMayHide, memoised per registry core)
 export const ixMayHide = () => (R: IxRegCore, t: Ty): boolean => R.mayHide(t);
 // t may be or hold a function, for the fed rule (S11.9): what ixMayHide says. w1 (2026-11-24): the second clause (a
@@ -60,9 +27,11 @@ export type IxHide = { R: IxRegCore; opaque: Set<string> | null; find: (x: Ty) =
 // record type leaves out of a value must be plain data, in subtype.ss.ts takesRecord, at every site
 export const ixHidden = (ixMayHide, ixHiddenIn, isNamed) => {
   function hidden(H: IxHide, s: Ty, t: Ty, depth: number): string | null {
-    if (depth > 10 || s.k === "err" || t.k === "err" || s.k === "never") return null;
+    if (s.k === "err" || t.k === "err" || s.k === "never") return null;
     const R = H.R;
     if (!ixMayHide(R, t)) return null;
+    // deeper than 10 pairs: hidden when s holds one anywhere (the safe answer)
+    if (depth > 10) return H.find(s);
     // the same alias, with no arguments, on both sides: t keeps all s says (Ty to Ty walked every Flags member)
     if (s.k === "named" && t.k === "named" && s.n === t.n && !s.args.length && !t.args.length && R.isAlias(s.n)) return null;
     if (t.k === "unknown" || t.k === "object" || (t.k === "tv" && H.opaque?.has(t.n))) return H.find(s);

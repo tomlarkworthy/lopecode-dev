@@ -193,27 +193,13 @@ export const NOT_PLAIN = () => new Set(["Action", "State", "StateCell", "Events"
 // An alias met again on the walk counts as plain (what it adds is walked where it was first met)
 // the reads plain takes, which a RegOps and the checker's registry core both give
 export type PlainR = { readonly isAlias: (n: string) => boolean; readonly expand: (t: Ty) => Ty; readonly member: (t: Ty, name: string) => Prop | undefined; readonly fnOwn?: (n: string) => boolean };
-export const plainWith = (typeKey, NOT_PLAIN) => (R: PlainR) => (t0: Ty): boolean => {
-  const seen: Mut<Set<string>> = new Set();
-  function plain(t: Ty): boolean {
-    switch (t.k) {
-      case "unknown": case "object": case "tv": case "fn": return false;
-      case "arr": return plain(t.el);
-      case "tup": return t.els.every((x) => plain(x));
-      case "union": return t.ts.every((x) => plain(x));
-      case "rec": return !t.calls?.length && !t.ctors?.length && [...t.props.values()].every((p) => plain(p.t)) && (t.index === undefined || plain(t.index));
-      case "named": {
-        if (!R.isAlias(t.n)) return !NOT_PLAIN.has(t.n) && R.member(t, "then") === undefined && R.member(t, "next") === undefined && t.args.every((x) => plain(x));
-        const key = typeKey(t);
-        if (seen.has(key)) return true;
-        seen.add(key);
-        return plain(R.expand(t));
-      }
-      default: return true;
-    }
-  }
-  return plain(t0);
-};
+export const plainWith = (NOT_PLAIN, tyFind) => (R: PlainR) => (t0: Ty): boolean =>
+  tyFind(R, t0, "data", (t: Ty): string | undefined => {
+    if (t.k === "unknown" || t.k === "object" || t.k === "tv" || t.k === "fn") return "not plain";
+    if (t.k === "rec") return t.calls?.length || t.ctors?.length ? "not plain" : undefined;
+    if (t.k !== "named" || R.isAlias(t.n)) return undefined;
+    return NOT_PLAIN.has(t.n) || R.member(t, "then") !== undefined || R.member(t, "next") !== undefined ? "not plain" : undefined;
+  }) === null;
 // w1: a record type t with no call or construct signature takes only a record s with none (not a function, array,
 // tuple, primitive, unknown, object, type parameter or a value of a named type such as Error, Map or Promise). y1
 // (2026-11-24): w1's width test (what t does not declare of s must be plain data) is gone: a response, promise or
@@ -275,19 +261,15 @@ export const extraParamsWith = (show) => (R: PlainR) => {
   return (s: Ty, t: Ty): string | null => why(s, t, 0);
 };
 // w1 (2026-11-24, A-4): what in t JSON.stringify gives undefined for (undefined, a function), or a type that may hold one
-// (unknown, object, a type parameter), or null: aliases expanded, Mut unwrapped, union members each
-export const jsonGapWith = (show) => (R: PlainR) => (t0: Ty): string | null => {
-  const go = (t: Ty, d: number): string | null => {
-    if (d > 10) return null;
-    if (t.k === "named" && (t.n === "Mut" || t.n === "Borrowed")) return go(t.args[0] ?? t, d + 1);
-    if (t.k === "named" && R.isAlias(t.n)) return go(R.expand(t), d + 1);
-    if (t.k === "union") { for (const m of t.ts) { const w = go(m, d + 1); if (w) return w; } return null; }
+// (unknown, object, a type parameter), or null: aliases expanded, Mut unwrapped, union members each (tyFind, which stops
+// at every other part); deeper than TY_DEEP: TY_TOO_DEEP
+export const jsonGapWith = (show, tyFind) => (R: PlainR) => (t0: Ty): string | null =>
+  tyFind(R, t0, "data", (t: Ty): string | null | undefined => {
+    if (t.k === "union" || (t.k === "named" && (t.n === "Mut" || t.n === "Borrowed" || R.isAlias(t.n)))) return undefined;
     if (t.k === "undef" || t.k === "void") return "undefined";
     if (t.k === "fn" || (t.k === "rec" && (!!t.calls?.length || !!t.ctors?.length))) return `a function (${show(t)})`;
     return t.k === "unknown" || t.k === "object" || t.k === "tv" ? `${show(t)}, which may be either` : null;
-  };
-  return go(t0, 0);
-};
+  });
 // a record type t: each of its properties, its index signature and its call signatures
 export const recSubWith = (propT, someFnSub, takesRecord, UNKNOWN) => (R: RegOps, sub: Sub, fnSub: FnSub, callSigs: (t: Ty) => Fn[]) => {
   return (s: Ty, t: Rec, seen: Mut<Set<string>>): boolean => {

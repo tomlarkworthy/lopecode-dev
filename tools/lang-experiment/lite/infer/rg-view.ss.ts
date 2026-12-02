@@ -32,32 +32,12 @@ export const rgPeekType = (rgBareCtx) => (G: RgK, Y: RgTypes, E: RgExpandMemo, I
   const t = G.convert(G, Y, E, I, Q, n, rgBareCtx(ast, "user"));
   return t.k === "named" && G.isAlias(t.n) ? G.expand(G, Y, E, I, Q, t) : t;
 };
-// t has, somewhere hidden walks, unknown, object, a type parameter or a function; true past a depth of generic aliases.
+// t has, somewhere hidden walks, unknown, object, a type parameter or a function, in its data parts (tyFind); deeper than TY_DEEP: true.
 // Not memoised here: the registry glue (rg-registry.ts core) memoises it per core with memo, since its key holds functions
 export type RgHideR = { readonly isAlias: (n: string) => boolean; readonly expand: (t: Ty) => Ty };
-export const rgMayHide = () => {
-  function anyHides(R: RgHideR, seen: Mut<Set<string>>, xs: Ty[], d: number): boolean {
-    for (const x of xs) if (go(R, seen, x, d)) return true;
-    return false;
-  }
-  function go(R: RgHideR, seen: Mut<Set<string>>, x: Ty, d: number): boolean {
-    switch (x.k) {
-      case "unknown": case "object": case "tv": case "fn": return true;
-      case "named":
-        if (!R.isAlias(x.n)) return anyHides(R, seen, x.args, d);
-        if (x.args.length) return d > 10 || go(R, seen, R.expand(x), d + 1);
-        if (seen.has(x.n)) return false;
-        seen.add(x.n);
-        return go(R, seen, R.expand(x), d);
-      case "arr": return go(R, seen, x.el, d);
-      case "tup": return anyHides(R, seen, x.els, d);
-      case "union": return anyHides(R, seen, x.ts, d);
-      case "rec": return !!x.calls?.length || !!x.ctors?.length || (!!x.index && go(R, seen, x.index, d)) || anyHides(R, seen, [...x.props.values()].map((p) => p.t), d);
-      default: return false;
-    }
-  }
-  return (R: RgHideR, t: Ty): boolean => go(R, new Set(), t, 0);
-};
+export const rgMayHide = (tyFind) => (R: RgHideR, t: Ty): boolean =>
+  tyFind(R, t, "data", (x: Ty): string | undefined =>
+    x.k === "unknown" || x.k === "object" || x.k === "tv" || x.k === "fn" || (x.k === "rec" && (!!x.calls?.length || !!x.ctors?.length)) ? "hides" : undefined) !== null;
 
 // core.ts's glue that reads no runtime state (ported from core.ts, 2026-11-29): the registry cells and the parser of
 // declaration texts as one record (rg-diff.ts hands a copy with one cell replaced, rg.test.ts one whose parser holds

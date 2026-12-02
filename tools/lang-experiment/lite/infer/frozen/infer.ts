@@ -12,7 +12,7 @@
 // (holes2 step A, 2026-11-22), as ixCheckLogical.
 // Changed since: freeze of an owned group reads each owned field Mut<X> as X, and fails closed (holes2 step C), as ixThaw.
 import { cells as rtCells } from "../../rt.ts";
-const { shapeOf, NUM, STR, BIGINT, NULL, UNDEF, VOID, NEVER, UNKNOWN, OBJECT, ERR, BOOL, SYMBOL, union, members, show, subst, instantiate, widen, hasTv, named, arr, isNamed, isPrimitive, lit, unwrap, propT, tpNames, cloneProblemWith, inexact, UNDEF_FIX, forgotWith, extraParamsWith, jsonGapWith, plainWith, ALLOWED_GLOBALS, PRELUDE_FNS } = await rtCells();
+const { typeKey, shapeOf, NUM, STR, BIGINT, NULL, UNDEF, VOID, NEVER, UNKNOWN, OBJECT, ERR, BOOL, SYMBOL, union, members, show, subst, instantiate, widen, hasTv, named, arr, isNamed, isPrimitive, lit, unwrap, propT, tpNames, cloneProblemWith, inexact, UNDEF_FIX, forgotWith, extraParamsWith, jsonGapWith, plainWith, ALLOWED_GLOBALS, PRELUDE_FNS } = await rtCells();
 const KIND_9 = new Map<string, Ty>([["string", STR], ["number", NUM], ["boolean", BOOL], ["bigint", BIGINT], ["undefined", UNDEF],
   ["symbol", SYMBOL], ["function", { k: "fn", tps: [], ps: [], rest: NEVER, ret: UNKNOWN }]]);
 const PROTO_NAMES_6 = new Set(["__proto__", "constructor", "toString", "toLocaleString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]);
@@ -595,14 +595,14 @@ export class Checker {
     return !w && !h && !f;
   }
   // DELIBERATE CHANGE (2026-11-24, y1): the first Promise, generator or iterator held in s, not in a function's result (live ixPendingIn)
-  pendingIn(s: Ty, depth: number): string | null {
-    if (depth > 10) return null;
-    const A = (x: Ty) => this.pendingIn(x, depth + 1);
+  pendingIn(s: Ty, depth: number, seen: Set<string> = new Set()): string | null {
+    if (depth > 200) return "a type nested too deep to check";
+    const A = (x: Ty) => this.pendingIn(x, depth + 1, seen);
     const first = (xs: Ty[]) => { for (const x of xs) { const w = A(x); if (w) return w; } return null; };
     switch (s.k) {
       case "named":
         if (["Promise", "Generator", "AsyncGenerator", "Iterable", "Iterator", "IterableIterator", "AsyncIterator", "AsyncIterableIterator"].includes(s.n)) return show(s);
-        if (this.reg.isAlias(s.n)) return A(this.reg.expand(s));
+        if (this.reg.isAlias(s.n)) return this.once(seen, s) ? A(this.reg.expand(s)) : null;
         return first(s.args);
       case "arr": return A(s.el);
       case "tup": return first(s.els);
@@ -612,15 +612,15 @@ export class Checker {
     }
   }
   // the first State or Events handle held anywhere in s, as actionIn finds an Action
-  handleIn(s: Ty, depth: number): string | null {
-    if (depth > 10) return null;
-    const A = (x: Ty) => this.handleIn(x, depth + 1);
+  handleIn(s: Ty, depth: number, seen: Set<string> = new Set()): string | null {
+    if (depth > 200) return "a type nested too deep to check";
+    const A = (x: Ty) => this.handleIn(x, depth + 1, seen);
     const first = (xs: Ty[]) => { for (const x of xs) { const w = A(x); if (w) return w; } return null; };
     switch (s.k) {
       case "named":
         // DELIBERATE CHANGE (2026-11-24, d1): a FetchResponse, whose body can be read once, is held as a handle is
         if (s.n === "State" || s.n === "Events" || s.n === "FetchResponse") return show(s);
-        if (this.reg.isAlias(s.n)) return A(this.reg.expand(s));
+        if (this.reg.isAlias(s.n)) return this.once(seen, s) ? A(this.reg.expand(s)) : null;
         return first(s.args);
       case "arr": return A(s.el);
       case "tup": return first(s.els);
@@ -630,10 +630,19 @@ export class Checker {
       default: return null;
     }
   }
+  // DELIBERATE CHANGE (2026-12-02, 1b walk caps): actionIn, handleIn, pendingIn and promiseIn walk each alias once (live
+  // tyOnce) and answer found deeper than 200 levels; hidden, past 10 pairs, is what find gives for s (live ixHidden)
+  once(seen: Set<string>, s: Ty): boolean {
+    const k = s.k === "named" && !s.args.length ? s.n : typeKey(s);
+    if (seen.has(k)) return false;
+    if (!k.includes("…")) seen.add(k);
+    return true;
+  }
   // the first Action in s that a position of t of type unknown, object or an opaque type parameter would take
   hidden(s: Ty, t: Ty, opaque: Set<string> | null, depth = 0, find: (x: Ty) => string | null = (x) => this.actionIn(x, 0)): string | null {
-    if (depth > 10 || s.k === "err" || t.k === "err" || s.k === "never") return null;
+    if (s.k === "err" || t.k === "err" || s.k === "never") return null;
     if (!this.mayHide(t)) return null;
+    if (depth > 10) return find(s);
     const H = (a: Ty, b: Ty) => this.hidden(a, b, opaque, depth + 1, find);
     if (t.k === "unknown" || t.k === "object" || (t.k === "tv" && opaque?.has(t.n))) return find(s);
     if (s.k === "named" && this.reg.isAlias(s.n)) return H(this.reg.expand(s), t);
@@ -718,15 +727,15 @@ export class Checker {
     return null;
   }
   // the first promise-like held anywhere in s: a Promise, a type with a then member, or object, which may be one
-  promiseIn(s: Ty, depth: number): string | null {
-    if (depth > 10) return null;
-    const A = (x: Ty) => this.promiseIn(x, depth + 1);
+  promiseIn(s: Ty, depth: number, seen: Set<string> = new Set()): string | null {
+    if (depth > 200) return "a type nested too deep to check";
+    const A = (x: Ty) => this.promiseIn(x, depth + 1, seen);
     const first = (xs: Ty[]) => { for (const x of xs) { const w = A(x); if (w) return w; } return null; };
     if (s.k === "object" || (s.k !== "union" && s.k !== "err" && this.reg.member(s, "then"))) return show(s);
     switch (s.k) {
       case "named":
         if (s.n === "Promise") return show(s);
-        if (this.reg.isAlias(s.n)) return A(this.reg.expand(s));
+        if (this.reg.isAlias(s.n)) return this.once(seen, s) ? A(this.reg.expand(s)) : null;
         return first(s.args);
       case "arr": return A(s.el);
       case "tup": return first(s.els);
@@ -736,14 +745,14 @@ export class Checker {
     }
   }
   // the first Action held anywhere in s: in an element, a property, a type argument or what a function returns
-  actionIn(s: Ty, depth: number): string | null {
-    if (depth > 10) return null;
-    const A = (x: Ty) => this.actionIn(x, depth + 1);
+  actionIn(s: Ty, depth: number, seen: Set<string> = new Set()): string | null {
+    if (depth > 200) return "a type nested too deep to check";
+    const A = (x: Ty) => this.actionIn(x, depth + 1, seen);
     const first = (xs: Ty[]) => { for (const x of xs) { const w = A(x); if (w) return w; } return null; };
     switch (s.k) {
       case "named":
         if (s.n === "Action") return show(s);
-        if (this.reg.isAlias(s.n)) return A(this.reg.expand(s));
+        if (this.reg.isAlias(s.n)) return this.once(seen, s) ? A(this.reg.expand(s)) : null;
         return first(s.args);
       case "arr": return A(s.el);
       case "tup": return first(s.els);

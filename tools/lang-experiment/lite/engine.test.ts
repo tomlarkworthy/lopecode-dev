@@ -157,6 +157,19 @@ const fnIn = (): ((n: number) => number) => (n: number) => n;`;
   const inj = consumer(`const g = () => (n: number) => n;\nconst lint = (workerEngine, g: Variable<(n: number) => number>) => workerEngine.instantiate("@me/lint", { fnIn: g });`, [L]);
   expect(rulesOf(inj, "lint")).toEqual(["compile-boundary"]);
 });
+// 1b (2026-12-02): a member past uncloneable's old depth limit, a record's index signature (of a function, of a State)
+// and a name structuredClone does not copy (URL) do not cross, as the same member with a named property does not
+test("[compile-boundary]: past 8 aliases, an index signature, a URL", () => {
+  const head = `const inst = (workerEngine) => workerEngine.instantiate("@me/x");\nconst add = () => action((v: unknown) => {});\nconst ln = (inst, add: Action<[unknown]>) => on(inst.x, add);`;
+  const rules = (src: string) => rulesOf(consumer(head, [recordOf("@me/x", checked(src))]), "ln");
+  const chain = (n: number) => Array.from({ length: n + 1 }, (_, i) => `type A${i} = ${i === 0 ? "() => number" : `A${i - 1}`};`).join("\n");
+  for (const n of [1, 10]) expect(rules(`${chain(n)}\nconst x = (): A${n} => () => 1;`)).toEqual(["compile-boundary"]);
+  expect(rules("type R = { readonly f: () => number };\nconst x = (): R => ({ f: () => 1 });")).toEqual(["compile-boundary"]);
+  expect(rules("type R = { readonly [k: string]: () => number };\nconst x = (): R => ({ f: () => 1 });")).toEqual(["compile-boundary"]);
+  expect(rules("const c = (): StateCell<number> => state(0);\nconst x = (c: State<number>): { readonly [k: string]: State<number> } => ({ c });")).toEqual(["compile-boundary"]);
+  expect(rules("const x = (): URL => new URL(\"https://a.b\");")).toEqual(["compile-boundary"]);
+  expect(rules("const x = (): { readonly [k: string]: number } => ({ a: 1 });")).toEqual([]);
+});
 test("an Instance goes into no memo and no state cell", () => {
   const L = lintRec();
   const head = `const lint = (workerEngine) => workerEngine.instantiate("@me/lint");\n`;

@@ -1,113 +1,54 @@
 // Questions the checker asks of a type by walking it, aliases expanded through RegOps (subtype.ss.ts): what may
 // not go to a worker, what structuredClone cannot copy, whether undefined is a value of it, which of some names it
-// mentions, and whether it holds a type the checker could not work out. Under bun,
+// mentions, and whether it holds a type the checker could not work out. Each is a hit given to tyFind (types.ss.ts),
+// which owns the alias expansion, the depth cap (TY_DEEP) and the parts of a type. Under bun,
 // types.ts links these cells with types.ss.ts and subtype.ss.ts; in the notebook they are compiled cells of
 // @tomlarkworthy/soundscript-checker.
 
-// structuredClone to a worker carries data, not functions, state handles, actions or borrowed views (core.ts compile)
-export const UNCLONEABLE_NAMES = () => ["Action", "State", "StateCell", "Mut", "Borrowed", "Promise", "Generator", "Events", "Listener", "Elem", "Variable", "Engine", "Instance"];
-export const uncloneableWith = (UNCLONEABLE_NAMES) => (R: RegOps) => {
-  function uncloneable(t: Ty, depth: number = 0): string | null {
-    // holes8: deeper than 8, a type argument and an open type were let through; the page's island now clones as a
-    // worker does, so these also fail at run time
-    if (depth > 8) return "a type nested deeper than 8 levels";
-    if (t.k === "named" && R.isAlias(t.n)) return uncloneable(R.expand(t), depth + 1);
-    const first = (xs: Ty[]): string | null => { for (const x of xs) { const w = uncloneable(x, depth + 1); if (w) return w; } return null; };
+// what structuredClone cannot carry in a value of type t: a function, a symbol, a host object, or a value of an open
+// type (unknown, object, a type parameter), which may be one. Mut<X> and Borrowed<X> carry X when mutIsData (a
+// structuredClone call), and are refused when not (a worker, core.ts compile: what it is sent is data, not a handle).
+// say gives the text for a named type and for an open type
+export const CLONEABLE_NAMES = () => ["Error", "RegExp", "RegExpMatchArray", "ArrayBuffer", "DataView"];
+export const cloneFind = (tyFind, CLONEABLE_NAMES) => (R: RegOps, t0: Ty, mutIsData: boolean, say: (t: Ty) => string): string | null =>
+  tyFind(R, t0, "data", (t: Ty): string | null | undefined => {
     switch (t.k) {
       case "fn": return "a function";
-      case "named": return UNCLONEABLE_NAMES.includes(t.n) ? t.n : first(t.args);
-      case "unknown": case "object": case "tv": return "a value of an open type (unknown, object or a type parameter), which may be a function";
-      case "arr": return uncloneable(t.el, depth + 1);
-      case "tup": return first(t.els);
-      case "union": return first(t.ts);
-      case "rec": return t.calls?.length ? "a function" : first([...t.props.values()].map((p) => p.t));
-      default: return null;
-    }
-  }
-  return uncloneable;
-};
-
-// what structuredClone cannot copy in a value of type t: it throws on a function, a symbol or a host object, and a
-// value of an open type (unknown, object, a type parameter) may be one (infer.ts, a structuredClone call)
-export const CLONEABLE_NAMES = () => ["Error", "RegExp", "RegExpMatchArray", "ArrayBuffer", "DataView"];
-export const cloneProblemWith = (show, CLONEABLE_NAMES) => (R: RegOps) => {
-  function cloneProblem(t: Ty, depth: number = 0): string | null {
-    if (depth > 10) return null;
-    const first = (xs: Ty[]): string | null => { for (const x of xs) { const w = cloneProblem(x, depth + 1); if (w) return w; } return null; };
-    switch (t.k) {
-      case "fn": return "is or holds a function";
-      case "symbol": return "is or holds a symbol";
-      case "unknown": case "object": case "tv": return `may be or hold a function (its type is ${show(t)})`;
-      case "arr": return cloneProblem(t.el, depth + 1);
-      case "tup": return first(t.els);
-      case "union": return first(t.ts);
-      case "rec": return t.calls?.length ? "is or holds a function" : first([...[...t.props.values()].map((p) => p.t), ...(t.index ? [t.index] : [])]);
+      case "symbol": return "a symbol";
+      case "unknown": case "object": case "tv": return say(t);
+      case "rec": return t.calls?.length || t.ctors?.length ? "a function" : undefined;
       case "named":
-        if (R.isAlias(t.n)) return cloneProblem(R.expand(t), depth + 1);
-        if (["Mut", "Borrowed", "Map", "Set"].includes(t.n)) return first(t.args);
-        if (CLONEABLE_NAMES.includes(t.n) || R.isTypedArray(t)) return null;
-        return `is or holds a ${t.n}`;
-      default: return null;
+        if (R.isAlias(t.n) || t.n === "Map" || t.n === "Set" || (mutIsData && (t.n === "Mut" || t.n === "Borrowed"))) return undefined;
+        return CLONEABLE_NAMES.includes(t.n) || R.isTypedArray(t) ? null : say(t);
+      default: return undefined;
     }
-  }
-  return cloneProblem;
+  });
+// what may not go to a worker: what cloneFind finds, Mut and Borrowed refused
+export const uncloneableWith = (cloneFind) => (R: RegOps) => (t: Ty): string | null =>
+  cloneFind(R, t, false, (x: Ty) => (x.k === "named" ? x.n : "a value of an open type (unknown, object or a type parameter), which may be a function"));
+// what structuredClone cannot copy in a value of type t (infer.ts, a structuredClone call)
+export const cloneProblemWith = (cloneFind, show) => (R: RegOps) => (t: Ty): string | null => {
+  const open = (x: Ty): string => `may be or hold a function (its type is ${show(x)})`;
+  const w = cloneFind(R, t, true, (x: Ty) => (x.k === "named" ? `a ${x.n}` : open(x)));
+  return w === null || w.startsWith("may be") ? w : `is or holds ${w}`;
 };
 
-// undefined is a value of t: t is undefined, void or unknown, or a union with one of them (aliases expanded)
-export const admitsUndefinedWith = () => (R: RegOps) => {
-  function admitsUndefined(t: Ty, depth: number = 0): boolean {
-    return depth <= 12 && (t.k === "undef" || t.k === "void" || t.k === "unknown" ||
-      (t.k === "named" && R.isAlias(t.n) && admitsUndefined(R.expand(t), depth + 1)) || (t.k === "union" && t.ts.some((x) => admitsUndefined(x, depth + 1))));
-  }
-  return admitsUndefined;
+// undefined is a value of t: t is undefined, void or unknown, or a union with one of them (aliases expanded); "deep":
+// t is nested deeper than TY_DEEP, and undefined may be a value of it
+export const admitsUndefinedWith = (tyFind, TY_TOO_DEEP) => (R: RegOps) => (t: Ty): boolean | "deep" => {
+  const w = tyFind(R, t, "data", (x: Ty): string | null | undefined =>
+    x.k === "undef" || x.k === "void" || x.k === "unknown" ? "yes" : x.k === "union" || (x.k === "named" && R.isAlias(x.n)) ? undefined : null);
+  return w === TY_TOO_DEEP ? "deep" : w !== null;
 };
 
-// the types t is made of: elements, members, properties, signatures' parameters and results
-export const partsOf = () => (t: Ty): Ty[] => {
-  switch (t.k) {
-    case "arr": return [t.el];
-    case "tup": return t.els;
-    case "union": return t.ts;
-    case "rec": return [...[...t.props.values()].map((p) => p.t), ...(t.calls ?? []).flatMap((f) => [...f.ps.map((p) => p.t), f.ret]), ...(t.index ? [t.index] : [])];
-    case "fn": return [...t.ps.map((p) => p.t), t.ret];
-    default: return [];
-  }
-};
-// the first of names that t mentions anywhere (aliases expanded), or null
-export const holdsWith = (partsOf) => (R: RegOps) => (t: Ty, names: string[]): string | null => {
-  // per alias without type arguments, the least depth its walk found nothing from; from as deep it finds nothing again
-  const none: Mut<Map<string, number>> = new Map();
-  function holds(x: Ty, depth: number): string | null {
-    if (depth > 12) return null;
-    if (x.k === "named" && names.includes(x.n)) return x.n;
-    if (x.k === "named" && R.isAlias(x.n)) {
-      const plain = x.args.length === 0, at = none.get(x.n);
-      if (plain && at !== undefined && at <= depth) return null;
-      const w = holds(R.expand(x), depth + 1);
-      if (!w && plain) none.set(x.n, depth);
-      return w;
-    }
-    for (const k of x.k === "named" ? x.args : partsOf(x)) { const w = holds(k, depth + 1); if (w) return w; }
-    return null;
-  }
-  return holds(t, 0);
-};
+// the first of names that t mentions anywhere, a function's parameters and results too (aliases expanded), or null
+export const holdsWith = (tyFind) => (R: RegOps) => (t: Ty, names: string[]): string | null =>
+  tyFind(R, t, "all", (x: Ty): string | undefined => (x.k === "named" && names.includes(x.n) ? x.n : undefined));
 
-// t holds err, or an alias the checker could not convert: such a parameter type was reported where it is written
-export const hasErrWith = () => (R: RegOps) => {
-  function hasErr(t: Ty, depth: number = 0): boolean {
-    if (depth > 8) return false;
-    const any = (xs: Ty[]): boolean => xs.some((x) => hasErr(x, depth + 1));
-    switch (t.k) {
-      case "err": return true;
-      case "arr": return hasErr(t.el, depth + 1);
-      case "tup": return any(t.els);
-      case "union": return any(t.ts);
-      case "named": return any(t.args) || R.expand(t).k === "err";
-      case "fn": return any(t.ps.map((p) => p.t)) || hasErr(t.ret, depth + 1);
-      case "rec": return any([...t.props.values()].map((p) => p.t));
-      default: return false;
-    }
-  }
-  return hasErr;
+// t holds err, or an alias the checker could not convert (its expansion is err): such a parameter type was reported
+// where it is written. Deeper than TY_DEEP: it holds none, as nothing reported it (a caller that finds err takes the
+// type as ERR and checks no further: mdInjectBoundary)
+export const hasErrWith = (tyFind, TY_TOO_DEEP) => (R: RegOps) => (t: Ty): boolean => {
+  const w = tyFind(R, t, "all", (x: Ty): string | undefined => (x.k === "err" || (x.k === "named" && !R.isAlias(x.n) && R.expand(x).k === "err") ? "err" : undefined));
+  return w !== null && w !== TY_TOO_DEEP;
 };

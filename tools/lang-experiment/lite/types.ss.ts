@@ -100,6 +100,52 @@ export const typeKey = () => {
   }
   return (t: Ty): string => key(t, 0);
 };
+// One walk over a type (2026-12-02): each question the checker asks of a type by walking it is a hit given to tyFind,
+// which expands each alias, with its arguments, once per walk (met again on any path, it adds nothing its first
+// expansion does not find). A generic alias can still grow without end (L<T> = { n: L<T[]> }), so a part deeper than
+// TY_DEEP levels is found, as TY_TOO_DEEP: the safe answer of every question asked this way. A key typeKey shortened
+// (…) is not kept, as two could be one
+export const TY_DEEP = () => 200;
+export const TY_TOO_DEEP = () => "a type nested too deep to check";
+export const tyOnce = (typeKey) => (seen: Mut<Set<string>>, t: Ty): boolean => {
+  const k = t.k === "named" && !t.args.length ? t.n : typeKey(t);
+  if (seen.has(k)) return false;
+  if (!k.includes("…")) seen.add(k);
+  return true;
+};
+// the parts of t a walk goes into. "data": elements, members, properties, the index signature, type arguments;
+// "results": those and each function's result (a function type's, a call or construct signature's); "all": those and
+// each parameter and rest parameter
+export type TyWalk = "data" | "results" | "all";
+export type TyExpand = { readonly isAlias: (n: string) => boolean; readonly expand: (t: Ty) => Ty };
+export const tyKids = () => (t: Ty, w: TyWalk): Ty[] => {
+  switch (t.k) {
+    case "named": return t.args;
+    case "arr": return [t.el];
+    case "tup": return t.els;
+    case "union": return t.ts;
+    case "rec": return [...[...t.props.values()].map((p) => p.t), ...(t.index ? [t.index] : []), ...(w === "data" ? [] : [...(t.calls ?? []), ...(t.ctors ?? [])])];
+    case "fn": return w === "data" ? [] : w === "results" ? [t.ret] : [...t.ps.map((p) => p.t), ...(t.rest ? [t.rest] : []), t.ret];
+    default: return [];
+  }
+};
+// the first part of t (t itself first) that hit finds: hit gives a text (found), null (nothing below this part) or
+// undefined (walk into it: an alias's expansion, else its tyKids). A part already walked to the end adds nothing
+export type TyHit = (t: Ty) => string | null | undefined;
+export const tyFind = (tyOnce, tyKids, TY_DEEP, TY_TOO_DEEP) => (R: TyExpand, t0: Ty, w: TyWalk, hit: TyHit): string | null => {
+  const seen: Mut<Set<string>> = new Set(), done: Mut<Set<Ty>> = new Set();
+  function find(t: Ty, depth: number): string | null {
+    if (depth > TY_DEEP) return TY_TOO_DEEP;
+    if (done.has(t)) return null;
+    const h = hit(t);
+    if (h !== undefined) return h;
+    if (t.k === "named" && R.isAlias(t.n)) return tyOnce(seen, t) ? find(R.expand(t), depth + 1) : null;
+    for (const x of tyKids(t, w)) { const v = find(x, depth + 1); if (v !== null) return v; }
+    done.add(t);
+    return null;
+  }
+  return find(t0, 0);
+};
 // cross-module types (2026-11-29): the text form of a type is tyTextOf(t) = JSON.stringify(tyJson(t)), and tyOfJson(JSON.parse(text))
 // is t again. A record's props are [name, prop] pairs in their order. A number literal JSON cannot hold (-0, NaN,
 // Infinity, -Infinity) keeps its text in s. A field that is undefined is left out by JSON (no checker cell tests whether a field is there).
@@ -178,9 +224,9 @@ export type ModuleRecord = { readonly name: string; readonly key: string; readon
 export type ShellCell = { readonly name: string; readonly inputs: readonly string[]; readonly vouched: boolean };
 export type ModuleImport = { readonly local: string; readonly from: ModuleRecord; readonly cell: string };
 // t with no closed record type: what a Mut or a state cell holds may be replaced or written by other values
-export const inexact = () => {
+export const inexact = (TY_DEEP) => {
   function go(t: Ty, d: number): Ty {
-    if (d > 12) return t;
+    if (d > TY_DEEP) return t;
     switch (t.k) {
       case "rec": return { k: "rec", props: new Map([...t.props].map(([k, p]): [string, Prop] => [k, { ...p, t: go(p.t, d + 1) }])), index: t.index, calls: t.calls, ctors: t.ctors };
       case "arr": return { k: "arr", el: go(t.el, d + 1) };

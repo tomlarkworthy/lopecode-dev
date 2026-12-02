@@ -15,9 +15,9 @@ export const mdKept = (ixMayHoldFn, show) => (R: IxRegCore, name: string, fedBy:
   fedBy !== null && ixMayHoldFn(R, t) ? [{ rule: "action-capture", line, msg: `${what} ${show(t)}, which may be or hold a function from another language (${name} ${fedBy}); ${then}` }] : [];
 // a state cell's content: not undefined, no State or StateCell in it, no function from another language
 export const mdStateRules = (mdKept, admitsUndefinedWith, holdsWith, show) => (R: IxReg, X: MdCtx, name: string, fedBy: string | null, line: number, inner: Ty): MdErr[] => {
-  const nested = holdsWith(X.R.ops)(inner, ["State", "StateCell"]), inst = holdsWith(X.R.ops)(inner, ["Instance"]);
+  const nested = holdsWith(X.R.ops)(inner, ["State", "StateCell"]), inst = holdsWith(X.R.ops)(inner, ["Instance"]), undef = admitsUndefinedWith(X.R.ops)(inner);
   return [
-    ...(admitsUndefinedWith(X.R.ops)(inner) ? [{ rule: "state-undefined", line, msg: `a state cell's value may not be undefined (its type is ${show(inner)}): Observable skips an undefined value, so the cell would never have one. Use null` }] : []),
+    ...(undef ? [{ rule: "state-undefined", line, msg: `a state cell's value may not be undefined (its type is ${show(inner)}${undef === "deep" ? ", nested too deep to check" : ""}): Observable skips an undefined value, so the cell would never have one. Use null` }] : []),
     ...(nested ? [{ rule: "state-in-state", line, msg: `a state cell holds ${show(inner)}, which contains ${nested}; a state cell's content may not contain a State or StateCell` }] : []),
     ...(inst ? [{ rule: "engine-state", line, msg: `a state cell holds ${show(inner)}, which contains ${inst}; a state cell may not hold an instance (for now)` }] : []),
     ...mdKept(R, name, fedBy, line, "a state cell holds", inner, "an action that reads the state cell could call it"),
@@ -36,9 +36,9 @@ export const mdThenable = () => (t: Ty): boolean => {
 // a9 (2026-11-23), B-3: the runtime awaits a cell's value (a sync cell's promise, a promise a generator yields or a
 // state cell holds), so the cells that take it get what it settles to: every Promise level is taken off, in each
 // member of a union. A promise inside a record is not awaited and keeps its type; State<T> and Events<T> keep theirs
-export const mdSettled = (ixUm, union, isNamed) => (R: IxRegCore, t: Ty): Ty => {
+export const mdSettled = (ixUm, union, isNamed, TY_DEEP) => (R: IxRegCore, t: Ty): Ty => {
   const isP = (m: Ty): boolean => m.k === "named" && isNamed(m, "Promise") && m.args[0] !== undefined;
-  const go = (x: Ty, d: number): Ty => (d > 16 || !ixUm(R, x).some(isP) ? x : union(ixUm(R, x).map((m) => (isP(m) && m.k === "named" ? go(m.args[0] ?? m, d + 1) : m))));
+  const go = (x: Ty, d: number): Ty => (d > TY_DEEP || !ixUm(R, x).some(isP) ? x : union(ixUm(R, x).map((m) => (isP(m) && m.k === "named" ? go(m.args[0] ?? m, d + 1) : m))));
   return go(t, 0);
 };
 // promises (y1, 2026-11-24): the value type, before the run time awaits it, names a promise (where the run time lets one
