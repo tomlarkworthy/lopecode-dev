@@ -110,6 +110,15 @@ const ex: any = await loadNotebook(opt.notebook, {
   instrument: (runtime: any) => { for (const c of installed) c.install((n: string) => runtime._global(n), runtime); if (deepFreezeOn) deepFreezeCells(runtime); },
 });
 const rt = ex.runtime;
+// SoundScript: load work that goes on after the variables settle. The tests start when none is pending: the lint
+// client idle, no module waiting for the checker's record (ss_outside.waiting), no held difference (ss_sent.busy)
+const valueOf = (n: string) => [...rt._variables].find((v: any) => v._name === n && (typeof v._value === "object" || typeof v._value === "function") && v._value)?._value;
+const pending = (): string[] => {
+  const L = valueOf("ss_language"), O = valueOf("ss_outside"), S = valueOf("ss_sent");
+  return L ? [L.lintPort.usable() && !L.lintPort.idle() && "lint", O?.waiting.size && "record", S?.busy?.() && "held"].filter((x): x is string => !!x) : [];
+};
+for (let i = 0; i < 600 && pending().length; i++) { rt._computeNow(); await new Promise((r) => setTimeout(r, opt.poll)); }
+const stillPending = pending();
 const tBoot = performance.now();
 
 // Module names: mains from bootconf, imported modules from their `module <name>` variable.
@@ -188,6 +197,7 @@ if (outside) out(`${outside} test cells in ${new Set(all.filter((v: any) => !inS
 out(`gated tests: ${gated.length - ranAtBoot.length} of ${gated.length} pending at boot${ranAtBoot.length ? "; ran: " + ranAtBoot.join(", ") : ""}; turned on: ${toggles.join(", ") || "none"}`);
 if (opt.without.length) out(`capabilities removed: ${opt.without.join(", ")}`);
 const sec = (a: number, b: number) => ((b - a) / 1000).toFixed(2);
+if (stillPending.length) out(`load work still pending when the tests started: ${stillPending.join(", ")}`);
 out(`boot ${sec(t0, tBoot)} s (parse ${sec(t0, tParsed)}, imports and settle ${sec(tParsed, tBoot)}), tests ${sec(tBoot, tTests)} s`);
 out(`bun-verify: ${n("passed")} pass, ${n("failed")} fail, ${n("timeout")} timed out, ${n("skipped")} skipped; ${((performance.now() - t0) / 1000).toFixed(1)} s`);
 if (deepFreezeOn) out(`deep-freeze: ${deepFreezeStat.values} cell values, ${deepFreezeStat.nodes} nodes frozen, ${deepFreezeStat.ms.toFixed(1)} ms`);

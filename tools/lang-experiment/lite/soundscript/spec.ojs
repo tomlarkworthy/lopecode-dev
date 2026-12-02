@@ -3947,7 +3947,8 @@ spec_s12_order = async (X, U, module, probe = []) => {
   // compiled as its check now says (rejected when the check rejects it). Each forward of module that an engine takes
   // (its instance holds the module) records the verdict of U's ln and the kind of ln's compiled definition then, and
   // reads the instance after that definition: probe's cells, and its observer count (stats). stop() gives the records
-  // whose verdict is rejected while ln is still compiled to run. Each live engine's forward is wrapped once, and calls
+  // whose verdict is rejected while ln is still compiled to run, or compiled rejected but not yet computed (its old
+  // listener has not ended). Each live engine's forward is wrapped once, and calls
   // every watcher of the tests that run at the same time (a wrapper restored by one test would drop another's)
   const live = await X.rtm.value("liveEngines"), log = [], W = Symbol.for("spec_s12_order");
   for (const e of live) {
@@ -3957,7 +3958,9 @@ spec_s12_order = async (X, U, module, probe = []) => {
   }
   const watch = (e) => (m, defs) => {
     if (m !== module) return null;
-    const at = { engine: e.kind, defs: defs.map((d) => d.name ?? (d.import ? `import ${d.import.local}` : "?")).join(","), verdict: X.verdict(U, "ln"), compiled: X.ss.compiledKind(String(U._scope.get("ln")?._definition))?.callee ?? null };
+    const ln = U._scope.get("ln");
+    // pending: ln redefined and not yet computed, so its old listener has not ended (the Runtime's dirty set)
+    const at = { engine: e.kind, defs: defs.map((d) => d.name ?? (d.import ? `import ${d.import.local}` : "?")).join(","), verdict: X.verdict(U, "ln"), compiled: X.ss.compiledKind(String(ln?._definition))?.callee ?? null, pending: !!ln && runtime._dirty.has(ln) };
     return (held) => {
       if (!held) return;
       log.push(at);
@@ -3972,7 +3975,7 @@ spec_s12_order = async (X, U, module, probe = []) => {
   };
   const mine = [...live].map((e) => [e[W], watch(e)]);
   for (const [s, w] of mine) s?.add(w);
-  return { log, stop: () => { for (const [s, w] of mine) s?.delete(w); return log.filter((r) => r.verdict.startsWith("rejected") && r.compiled !== "rejected"); } };
+  return { log, stop: () => { for (const [s, w] of mine) s?.delete(w); return log.filter((r) => r.verdict.startsWith("rejected") && (r.compiled !== "rejected" || r.pending)); } };
 }
 // %%
 spec_s12_window = async (engine, outside, movable = false) => {
@@ -4005,7 +4008,8 @@ spec_s12_window = async (engine, outside, movable = false) => {
     const ran = await Promise.all(order.log.map((r) => r.ran ?? null)), observers = await Promise.all(order.log.map((r) => r.observers ?? null));
     const seen = await X.value(U, "seen"), banned = seen.filter((v) => v === 200 || v === 30 && !movable);
     const facts = `add got ${JSON.stringify(seen)}; the instance computed ${JSON.stringify(ran)} with ${JSON.stringify(observers)} observers; readers of ${B}: ${readers0} -> ${JSON.stringify(X.lang.countsOf(T).readers)}`;
-    if (!order.log.length) throw new Error(`${how}: no engine got the edit; ${facts}`);
+    // a rejecting edit may reach no engine (the instance was disposed first; the engine keeps the edit for a later start)
+    if (movable && !order.log.length) throw new Error(`${how}: no engine got the edit; ${facts}`);
     if (early.length || banned.length) throw new Error(`${how}: ${facts}; ${early.length} of ${order.log.length} forwards [${[...new Set(early.map((r) => r.defs))].join(" | ")}] reached [${[...new Set(early.map((r) => r.engine))]}] while ln was ${early[0]?.verdict} and still compiled ${early[0]?.compiled}`);
     return `${how}: ${order.log.length} forwards, each while ln was ${[...new Set(order.log.map((r) => `${r.verdict} and compiled ${r.compiled}`))].join(", ")}; ${facts}`;
   } finally { X.dispose(); }

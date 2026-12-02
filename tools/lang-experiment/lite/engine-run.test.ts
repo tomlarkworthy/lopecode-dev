@@ -1250,7 +1250,7 @@ describe("the lint client over a test session", () => {
     F.c.define([], true, true, true);
     expect([F.c.epoch(), F.c.entriesOf("@me/a")]).toEqual([1, "[]"]);
   });
-  test("the rechecking mark's epochs: an answer carries the epoch it was asked under; a checker edit moves the epoch and tells the listeners once (the port's)", async () => {
+  test("the rechecking mark's epochs: an answer carries the epoch it was asked under; a checker edit moves the epoch and tells the listeners once", async () => {
     const F = fake();
     F.go();
     const told: number[] = [];
@@ -1563,8 +1563,7 @@ test("engine-lint-2: a state cell compiles to viewof <name> taking state (ss_out
 });
 // what a checker edit makes again in the core module: the variables downstream of its import of the checker's
 // soundscript (which every checker cell reaches; its other import, ss_acorn, changes only with the parser), read off
-// the built text. ss_lintEngine and the cells it holds are not among them, as
-// ss_lintPort is not; the browser check: after an edit of checkKey, the same client, instance id and started count
+// the built text. ss_lintEngine and the cells it holds are not among them; the browser check: after an edit of checkKey, the same client, instance id and started count
 test("engine-lint-2: no engine cell of the core is downstream of the checker; ss_lintEngine's inputs", () => {
   const text = builtText(CORE), deps = new Map<string, string[]>(), fromCk: string[] = [];
   const walk = (n: any) => {
@@ -1581,7 +1580,7 @@ test("engine-lint-2: no engine cell of the core is downstream of the checker; ss
   for (let grew = true; grew;) { grew = false; for (const [n, ins] of deps) if (!down.has(n) && ins.some((i) => down.has(i))) { down.add(n); grew = true; } }
   expect(fromCk.sort()).toEqual(["soundscript", "ss_acorn"]);
   for (const n of ["ss_language", "ss_outside", "ss_lifecycle"]) expect(down.has(n)).toBe(true);
-  for (const n of ["ss_lintEngine", "ss_engineServices", "ss_engineSessions", "ss_lintPort", "ss_memoStore", "ss_memoStamp", "ss_sent"]) expect(down.has(n)).toBe(false);
+  for (const n of ["ss_lintEngine", "ss_engineServices", "ss_engineSessions", "ss_memoStore", "ss_memoStamp", "ss_sent"]) expect(down.has(n)).toBe(false);
   expect(deps.get("ss_lintEngine")!.sort()).toEqual(["invalidation", "realize", "runtime", "ss_checkerModule", "ss_engineServices", "ss_memoStamp", "ss_memoStore", "ss_module", "ss_runtimeModule", "ss_sent"]);
   console.log(`engine-lint-2: a checker edit makes again ${down.size - 1} core cells (${[...down].filter((n) => n !== "soundscript").sort().join(", ")}); ss_lintEngine reads ${deps.get("ss_lintEngine")!.join(", ")}`);
 });

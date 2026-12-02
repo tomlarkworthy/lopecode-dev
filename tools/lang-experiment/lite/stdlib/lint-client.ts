@@ -1,18 +1,18 @@
-// stage 7: the page's side of the lint on an engine instance of the checker, with the interface of core.ojs
-// ss_lintPort (check, define, warm, idle, usable, stats, control, restart), so ss_language takes either one.
-// Every request of the port goes here: the editor's lint, apply's check and plan, a recompile's plan, the types of a
-// module and the warm-up; the instance's lintAnswerOf runs lintRun for each, as the port's worker does.
-// - One request is in the instance at a time; a newer request of the same owner replaces its queued one (null), as
-//   the port's does. The request carries the epoch it is asked under (choice 8).
+// stage 7: the page's side of the lint on an engine instance of the checker (check, define, warm, idle, usable,
+// stats, control, restart), which core.ojs ss_lintEngine makes and ss_language uses.
+// Every lint request goes here: the editor's lint, apply's check and plan, a recompile's plan, the types of a
+// module and the warm-up; the instance's lintAnswerOf runs lintRun for each.
+// - One request is in the instance at a time; a newer request of the same owner replaces its queued one (null).
+//   The request carries the epoch it is asked under (choice 8).
 // - The memo: the stored entries of a module (memoRaw, ss_memoStore.raw) go in with the module's first request; the
 //   entries each answer made (fresh) come back as a delta and are added to the page's record, so a record stored
 //   again (a new module) holds them and the instance's memo loses nothing.
 // - An edit of the checker or the runtime that moves the memo stamp (drop; editDefs, in the edit's own message; then
 //   define) moves to a new epoch: the record of the new epoch is empty, a request in the instance gets null, and the
-//   queued ones go under the new epoch. Any other such edit keeps all three, as the port keeps its memo.
+//   queued ones go under the new epoch. Any other such edit keeps all three.
 // - stats: ms, the check time each answer gives (the instance's lintRun); rtt, from the post to the answer on the
 //   page; pageMs, the page's own time in post and in taking an answer.
-// - The checker changed another way (stamp differs from the one the edits give): check gives false, as the port's.
+// - The checker changed another way (stamp differs from the one the edits give): check gives false.
 export type LintSession = {
   ask: (a: { seq: number; epoch: number; q: string }) => void;
   store: (s: string) => void;
@@ -38,7 +38,7 @@ export type LintClientOpts = {
   resync?: () => void;
   // a clock for stats.ms (the page's performance.now)
   now?: () => number;
-  // stage 8: the port's watch on the engine: f gets each value of a cell of module, observed in an instance of
+  // stage 8: the watch on the engine: f gets each value of a cell of module, observed in an instance of
   // module on the checker's engine as a page cell observes it (on(inst.name, action)); type is the cell's type.
   // Gives the function that stops it
   watch?: (module: string, name: string, f: (v: unknown) => void, type: string) => Promise<() => void>;
@@ -55,7 +55,7 @@ export const lintClient = (o: LintClientOpts) => {
   const control = { off: false, breakInit: false };
   // faulted: an error of a session (fault); no check starts one until the next define
   let faulted = false, dead = false, seq = 0, epoch = 0, expected = o.stamp(), told = 0;
-  // an answer carries the epoch it was asked under (r.epoch, as the port's); onEpoch's listeners are told when the
+  // an answer carries the epoch it was asked under (r.epoch); onEpoch's listeners are told when the
   // epoch moves (an editor marks diagnostics of an older one; a listener that returns false is forgotten)
   const listeners = new Set<() => unknown>();
   const withEpoch = (r: any, e: number | undefined) => { if (r && typeof r === "object") r.epoch = e; return r; };
@@ -75,7 +75,7 @@ export const lintClient = (o: LintClientOpts) => {
     try { L.live?.close(); } catch {}
     L.live = null;
   };
-  // lane 0 failing ends the client (the port's fail); lane 1 failing gives its requests false (checked on this
+  // lane 0 failing ends the client; lane 1 failing gives its requests false (checked on this
   // thread) and sends later whole checks to lane 0
   const fail = (why: string, L: Lane = lanes[0]) => {
     stats.failed = why;
@@ -193,7 +193,7 @@ export const lintClient = (o: LintClientOpts) => {
     if (p0 !== undefined) stats.pageMs += o.now!() - p0;
   };
   const next = (L: Lane) => { if (!L.busy && L.queue.length && L.live) post(L, L.queue.shift()!); };
-  // a started session takes the request in this step (the port posts it at once too)
+  // a started session takes the request in this step
   const check = (q: any, owner: unknown = null): Promise<any> => {
     if (control.off || faulted || !inStep()) return Promise.resolve(false);
     const L = laneOf(q);
@@ -222,10 +222,10 @@ export const lintClient = (o: LintClientOpts) => {
   const editDefs = (module: string, drop = true) => (drop && (module === o.checker || module === o.runtime) ? [{ module: o.checker, name: "lintEpoch", inputs: [], definition: `() => ${++epoch}` }] : []);
   // after an edit of the checker or the runtime was sent (the definitions themselves went with editDefs): the new
   // epoch's empty record; a request in the instance is answered no more (null), the queued ones go under the epoch
-  // defs not yet sent to the engine (sent false, as the port's define is called) go now, one message per module, so
+  // defs not yet sent to the engine (sent false) go now, one message per module, so
   // the definitions of one module are defined there in one step (S8.3); core.ojs defineAll has sent its own (sent
-  // true). keep false: not kept for an engine made later, as the port does not keep them
-  // drop false: the record, the epoch and the request in the instance stay, as the port keeps its memo
+  // true). keep false: not kept for an engine made later
+  // drop false: the record, the epoch and the request in the instance stay
   // hang: a change of the lint page (the page checked it again) may repair a start that failed on it or a fault; a
   // define does not (the lint page may still be the one the page rejected)
   const retry = () => { if (!dead && !faulted) return; faulted = false; dead = false; stats.failed = null; for (const L of lanes) { L.gen++; L.S = null; L.failed = false; } };

@@ -503,8 +503,8 @@ async function speed() {
     // computations of the page's SoundScript variables: the runtime's count of each variable's runs
     const computed = () => [...rt._variables].reduce((n: number, x: any) => n + (typeof x._definition === "function" && ss.langOf(String(x._definition)) === "ss" ? x._version : 0), 0);
     const c0 = ss.checksRun(), e0 = computed();
-    // the check on this thread (the lint worker off): the worker's checks are counted in its own thread
-    const LW = core._scope.get("ss_lintPort")._value;
+    // the check on this thread (the lint client off): an engine's checks are counted in its own thread
+    const LW = lang.lintPort;
     LW.control.off = true;
     for (let i = 0; i < 30; i++) { const a = performance.now(); lang.lint(src.replace(/\d+/, String(600 + i)), [v]); t.push(performance.now() - a); }
     LW.control.off = false;
@@ -855,7 +855,7 @@ async function memoPerModule(page: Page) {
   }, MEMO_HELPERS);
   report(r.had && !r.inCall && r.tut && !r.checker && r.saved?.modules === 1, `stored memo: saving the tutorial module writes its file after the call (in the call: ${r.inCall}; after: ${r.tut}) and leaves the checker's file (${r.checker ? "rewritten" : "unchanged"}): ${JSON.stringify(r.saved)}`);
 }
-// the lint worker (core.ojs ss_lintPort, the checker's lintReply in the worker's Runtime): for a sequence of edits its
+// the lint client (core.ojs ss_lintEngine, the checker's lintAnswer in an engine instance): for a sequence of edits its
 // result and diagnostics are this thread's; a newer request before the first reply wins; a worker that cannot start
 // leaves the check here; a fresh worker's first check of the checker takes every stored entry; the definitions of
 // one edit are defined there in one step (S8.3), against a control that sends them in two
@@ -909,14 +909,13 @@ async function recheckMark(page: Page) {
       if (lateAtEarly === null && first && !marked()) lateAtEarly = markOf(v2);
     });
     for (const v of [view, v2]) mo.observe(v.dom, { attributes: true, attributeFilter: ["data-e5-lint"] });
-    // engine-lint-2, on the engine build: the client, the lint page's instance and the engine's started count before
+    // engine-lint-2: the client, the lint page's instance and the engine's started count before
     // and after the edit (no restart), and the checks of the whole checker on this thread (ss_outside's count)
     const core = (window as any).__ojs_runtime.mains.get("@tomlarkworthy/soundscript");
     // the count before this edit: rows before this one check the checker on this thread on purpose (stored memo)
     const pc0 = JSON.parse(JSON.stringify((await core.value("ss_outside")).stats));
     const engineSide = async () => {
       const c = (await core.value("ss_language")).lintPort;
-      if (c?.kind !== "engine") return null;
       const lp = await core.value("module @tomlarkworthy/soundscript-lint-page"), rtm = await core.value("module @tomlarkworthy/soundscript-runtime");
       const host: any = [...(await rtm.value("liveEngines"))].find((e: any) => e.kind === "worker");
       return { c, inst: lp._scope.get("lintOnEngine")?._value ?? null, started: host?.stats.started ?? null, starts: c.stats.starts, onPage: ((s) => s.checkerOnPage - (s.why.verify ?? 0))((await core.value("ss_outside")).stats) };
@@ -957,17 +956,15 @@ async function recheckMark(page: Page) {
   report(r.diag && !r.control.marked && r.cold && r.usable && r.seen && r.kept > 0 && r.same && r.cleared && r.after > 0 && r.broken?.every((n: number) => n === 0) && r.seenMark?.every(Boolean) && r.atPresent?.every(Boolean),
     `rechecking mark: an edit of checkKey moves the checker epoch by 1 (${r.cold}); both editors are marked (${r.seenMark}), the early one keeping its last diagnostics (${r.kept} ranges, same text: ${r.same}); the mark is set exactly while the shown diagnostics are of an older epoch at every one of ${r.looks} frames and mark changes (broken: ${r.broken}); each mark goes with an answer under the present epoch (${r.cleared}, ${r.atPresent}), the late one still marked when the early one's went: ${r.lateAtEarly}; ${r.after} ranges after; control, no checker edit: not marked (${!r.control.marked}); the port usable after the edit: ${r.usable}`);
 }
-// stage 7 (browser check 5): on = "engine" runs the same rows against ss_language's chosen port when it is the engine
-// (LINT_ON_ENGINE true in the build): its stats (replies, superseded, queued, defines, lastDefs, lastHits, failed) are
-// the lint client's (stdlib/lint-client.ts). Stage 8: the S8.3 rows run on the engine too. Its module is a page
+// stage 7 (browser check 5): the rows run against ss_language's lint client, an engine instance of the checker: its
+// stats (replies, superseded, queued, defines, lastDefs, lastHits, failed) are stdlib/lint-client.ts's. Stage 8: the S8.3 rows run on the engine too. Its module is a page
 // module (SoundScript cells a, b, c, named in the core module), the engine has its text from the exporter (textOf),
 // and the client's watch observes c in an instance of it as a page cell does (on)
-async function lintWorker(page: Page, on: "port" | "engine" = "port") {
-  const r = await page.evaluate(async ([src, on]) => {
+async function lintWorker(page: Page) {
+  const r = await page.evaluate(async (src) => {
     await (0, eval)(src);
     const H = (window as any).__MH, rt = (window as any).__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
-    const lang = H.lang, LW = on === "engine" ? lang.lintPort : await core.value("ss_lintPort");
-    if (on === "engine" && LW.kind !== "engine") throw new Error("lintWorker engine: the build's ss_language does not use the engine (LINT_ON_ENGINE is false)");
+    const lang = H.lang, LW = lang.lintPort;
     const tut = rt.mains.get("@tomlarkworthy/soundscript-tutorial");
     const of = (mod: any, key: string) => { const v = H.varOf(mod, key); return { v, src: H.ss.decompileVariable(String(v._definition)) }; };
     const pick = (x: any) => JSON.stringify(x && { problems: x.problems, effect: x.effect, key: x.key, ok: x.ok, store: x.store, state: x.state });
@@ -1007,13 +1004,11 @@ async function lintWorker(page: Page, on: "port" | "engine" = "port") {
     const seen: number[][] = [];
     let wake: (() => void) | null = null;
     const saw = (n: number) => new Promise<void>((res) => { wake = () => { if (seen.length >= n) { wake = null; res(); } }; wake(); });
-    // on the engine: the module is made on the page after load, as a user makes one
-    const tm = on === "engine" ? rt.module() : null, tmName = on === "engine" ? core.variable({}).define(`module ${T}`, [], () => tm) : null;
-    if (tm) {
-      await core.value(`module ${T}`);
-      for (const t of ["const a = (): number => 1;", "const b = (): number => 1;", "const c = (a: number, b: number): readonly number[] => [a, b];"])
-        if ((await lang.apply(t, [], { module: { module: tm } })) === undefined) throw new Error(`S8.3 module: not stored: ${t}`);
-    }
+    // the module is made on the page after load, as a user makes one
+    const tm = rt.module(), tmName = core.variable({}).define(`module ${T}`, [], () => tm);
+    await core.value(`module ${T}`);
+    for (const t of ["const a = (): number => 1;", "const b = (): number => 1;", "const c = (a: number, b: number): readonly number[] => [a, b];"])
+      if ((await lang.apply(t, [], { module: { module: tm } })) === undefined) throw new Error(`S8.3 module: not stored: ${t}`);
     LW.define([{ module: T, name: "a", inputs: [], definition: "() => 1" }, { module: T, name: "b", inputs: [], definition: "() => 1" }, { module: T, name: "c", inputs: ["a", "b"], definition: "(a, b) => [a, b]" }], false);
     const unwatch = await LW.watch(T, "c", (v: number[]) => { seen.push(v); wake?.(); }, "readonly number[]");
     await saw(1);
@@ -1026,7 +1021,8 @@ async function lintWorker(page: Page, on: "port" | "engine" = "port") {
     await saw(4);
     const apart = seen.slice(2);
     if (typeof unwatch === "function") unwatch();
-    if (tm) { tmName.delete(); for (const v of [...rt._variables]) if (v._module === tm) v.delete(); }
+    tmName.delete();
+    for (const v of [...rt._variables]) if (v._module === tm) v.delete();
     // the edit path: an edit of the checker is one message with all its definitions, and the worker gives this
     // thread's result after it
     const n0 = LW.stats.defines;
@@ -1103,8 +1099,8 @@ async function lintWorker(page: Page, on: "port" | "engine" = "port") {
     LW.control.breakInit = false; LW.restart();
     const off = (() => { LW.control.off = true; const d = lang.lint(L.src, [L.v]); LW.control.off = false; return Array.isArray(d); })();
     return { rows, first, stale, two, together, apart, edited, viaWorker, freshTypes, warmed, fallback, off };
-  }, [MEMO_HELPERS, on] as const);
-  const who = on === "engine" ? "lint engine" : "lint worker";
+  }, MEMO_HELPERS);
+  const who = "lint engine";
   for (const x of r.rows) report(x.same && x.diags, `${who}: ${x.what} edit: the worker's result ${x.same ? "is" : "is NOT"} this thread's, its diagnostics ${x.diags ? "are" : "are NOT"} (ok ${x.ok}, ${x.problems} problems, effect ${x.effect}; ${x.worker} worker replies)`);
   report(r.rows.some((x) => !x.ok) && r.rows.some((x) => x.effect) && r.rows.at(-1)!.worker > 0, `${who}: the edits include a rejected cell and an effect on other cells, and the worker answered them`);
   report(r.first?.primed > 0 && r.first.hits === r.first.found && r.first.found >= r.first.primed, `${who}: a fresh worker's first request (two module checks, as edited and as stored) took ${r.first?.hits} of the ${r.first?.found} entries it found; ${r.first?.primed} were read from the memo file`);
@@ -1123,8 +1119,8 @@ async function lintWorker(page: Page, on: "port" | "engine" = "port") {
     report(x.main === 1 && x.same && x.rt > 0, `${who}: a reply that came after ${what} was not used: the apply was made here (${x.main}), the same module: ${x.same}; ss_roundtrip: ${x.rt}`);
   const ft = r.freshTypes;
   report(ft.took && ft.hits.primed > 0 && ft.hits.found === ft.hits.primed && ft.hits.checked === 0, `${who}: a fresh worker's first check of the checker (sent during its boot) took the stored memo: ${ft.hits.found} of ${ft.hits.primed} entries found, ${ft.hits.checked} cells checked`);
-  // on the engine the warm-up is a whole check, on lane 1, so the user's check (lane 0) need not wait for it
-  report(r.warmed.ran && r.warmed.warm === 1 && r.warmed.user && r.warmed.queued >= (on === "engine" ? 0 : 1), `${who}: the warm-up checked the checker in a fresh worker (${r.warmed.warm}); a user's check sent while it computed waited (${r.warmed.queued}${on === "engine" ? ", 0 allowed: lane 1 has the warm-up" : ""}) and got this thread's result: ${r.warmed.user}`);
+  // the warm-up is a whole check, on lane 1, so the user's check (lane 0) need not wait for it
+  report(r.warmed.ran && r.warmed.warm === 1 && r.warmed.user, `${who}: the warm-up checked the checker in a fresh worker (${r.warmed.warm}); a user's check sent while it computed (queued ${r.warmed.queued}; lane 1 has the warm-up) got this thread's result: ${r.warmed.user}`);
   report(r.fallback.same && r.fallback.failed.includes("broken") && !r.fallback.usable, `${who}: a worker that fails to start (${r.fallback.failed.split("\n")[0]}) leaves the check on this thread, the same result: ${r.fallback.same}`);
   report(r.off, `${who}: with the worker off, lint gives its diagnostics at once (an array)`);
 }
@@ -1172,7 +1168,7 @@ async function memoNarrow() {
     const comment = stamps();
     H.runtimeM.redefine("protoOf", ins, (0, eval)(`(${String(orig).replace("{", "{ void 0;")})`));
     await H.runtimeM.value("protoOf");
-    const js = { ...run(["const zz_memo_probe = () => 1;"]), ...stamps(), comment, engine: H.lang.lintPort?.kind === "engine" };
+    const js = { ...run(["const zz_memo_probe = () => 1;"]), ...stamps(), comment };
     H.runtimeM.redefine("protoOf", ins, orig);
     return { s0, during, outside, s1, inside, js };
   }, MEMO_HELPERS);
@@ -1182,7 +1178,7 @@ async function memoNarrow() {
   report(o.memo === s0.memo && o.wide !== s0.wide && o.ran === 1 && o.found > 0 && o.found >= o.cells - 2 && o.equal, `memo stamp: an edit of type Flags (outside checkCells' inputs) keeps it (${s0.memo} -> ${o.memo}; the wide stamp changed: ${o.wide !== s0.wide}); the next check ran (${o.ran}), found ${o.found} of ${o.cells} entries in ${o.ms} ms and equals a cold check: ${o.equal}`);
   report(i.memo !== r.s1.memo && i.ran === 1 && i.found === 0 && i.equal, `memo stamp, control: an edit of checkKey (inside) changes it (${r.s1.memo} -> ${i.memo}); the next check found ${i.found} of ${i.cells} entries (${i.ms} ms) and equals a cold check: ${i.equal}`);
   report(j.comment.memo === s0.memo && j.comment.wide !== s0.wide, `memo stamp: a comment added to protoOf keeps it (${s0.memo} -> ${j.comment.memo}; the wide stamp changed: ${j.comment.wide !== s0.wide})`);
-  report(j.memo !== s0.memo && j.ran === 1 && j.stale === 0 && (j.found === 0 || j.engine) && j.equal, `memo stamp, control: a statement added to the runtime's JavaScript cell protoOf (outside) changes it (${s0.memo} -> ${j.memo}); the next check found ${j.found} of ${j.cells} entries, ${j.stale} made under an older stamp (0; on the engine a page check of the checker after the edit may have made the others under this stamp; ${j.ms} ms) and equals a cold check: ${j.equal}`);
+  report(j.memo !== s0.memo && j.ran === 1 && j.stale === 0 && j.equal, `memo stamp, control: a statement added to the runtime's JavaScript cell protoOf (outside) changes it (${s0.memo} -> ${j.memo}); the next check found ${j.found} of ${j.cells} entries, ${j.stale} made under an older stamp (0; on the engine a page check of the checker after the edit may have made the others under this stamp; ${j.ms} ms) and equals a cold check: ${j.equal}`);
 }
 // cross-module types: a plain reader that an apply makes in the tutorial lints the same in the lint worker as on this
 // thread, and the worker's request carries the import records. A module with no name that takes runtime cells holds no
@@ -1279,12 +1275,11 @@ async function unmovable() {
     let k = 0;
     const lint = async () => { await H.fresh(); where = null; const d = await within(H.lang.lint(`const width = () => zz_unmov_${k++};`, [wv])); return { at: where, done: d !== "no answer" }; };
     await H.fresh();
-    const engine = H.lang.lintPort.kind === "engine";
     await until(() => H.lang.lintPort.usable() && H.lang.lintPort.idle());
     const before = await lint();
     const rejected = () => [...rt._variables].some((v: any) => v._name === "showLint" && /engine-move/.test(String(v._definition)));
     const P = varOf("lintProblems"), orig = P._definition, ins = P._inputs.map((i: any) => i._name);
-    const out: any = { engine, before };
+    const out: any = { before };
     const P0 = H.lang.lintPort, spans = () => P0.stats.startSpans?.length ?? 0;
     let n0 = 0;
     try {
@@ -1299,11 +1294,10 @@ async function unmovable() {
       ck.redefine("lintProblems", [...ins, "zz_unvouched"], (0, eval)(`(function (...a) { a.pop(); return (${String(orig)}).apply(this, a); })`));
       // the page rejects the lint page's listener once it has checked the lint page again
       let n = 0;
-      // the port build has no engine lint session: nothing rejects the listener
       // a lint every 10 frames while the page decides: each on this thread
       out.during = [];
       let at = -1;
-      for (; engine && n < 3000 && (at < 0 || n < 100); n++) { if (at < 0 && rejected()) at = n; if (n % 10 === 0) out.during.push((await lint()).at); await fr(); }
+      for (; n < 3000 && (at < 0 || n < 100); n++) { if (at < 0 && rejected()) at = n; if (n % 10 === 0) out.during.push((await lint()).at); await fr(); }
       if (at >= 0) n = at;
       out.rejected = rejected();
       out.engineReplies = P0.stats.replies - st0.r + (P0.stats.errors - st0.e) - ((P0.stats.held ?? 0) - st0.h);
@@ -1326,9 +1320,10 @@ async function unmovable() {
     // restored: the page checks the lint page again (its listener is no longer rejected), then the client is usable
     out.unrejected = await until(() => !rejected());
     out.usable = await until(() => H.lang.lintPort.usable() && H.lang.lintPort.idle());
-    // on the engine build, a session of the restored lint page has started (a start made while the page still
-    // checked it fails, and the next change of the lint page tries again)
-    if (engine) { P0.warm(); out.started = await until(() => spans() > n0 && P0.usable() && P0.idle()); } else out.started = true;
+    // a session of the restored lint page has started (a start made while the page still checked it fails, and the
+    // next change of the lint page tries again)
+    P0.warm();
+    out.started = await until(() => spans() > n0 && P0.usable() && P0.idle());
     out.after = await lint();
     const ws2 = await H.lang.decompile([H.varOf(tut, "width")]);
     await H.lang.apply(ws2.replace(/ +$/, ""), [H.varOf(tut, "width")]);
@@ -1336,8 +1331,8 @@ async function unmovable() {
   }, MEMO_HELPERS);
   await A.page.close();
   // window: between the outside edit and the verdict no engine is sent the edit or asked; each lint is on this thread
-  if (r.engine) report(r.sentUnvouched === 0 && r.engineReplies === 0 && r.during.length > 0 && r.during.every((w: string) => w === "main"), `window: an outside edit that makes the checker unmovable: definitions of it sent to an engine ${r.sentUnvouched}, engine replies and errors in the first 100 frames ${r.engineReplies}, ${r.during.length} lints meanwhile, where ${[...new Set(r.during)].join("/")} (all main); ${r.heldInfo}`);
-  const ok = r.before.done && r.lint.done && r.lint2.done && r.apply && r.after.done && r.after.at !== "main" && r.unrejected && r.usable && r.started && (!r.engine || (r.rejected && r.lint.at === "main" && r.lint2.at === "main"));
+  report(r.sentUnvouched === 0 && r.engineReplies === 0 && r.during.length > 0 && r.during.every((w: string) => w === "main"), `window: an outside edit that makes the checker unmovable: definitions of it sent to an engine ${r.sentUnvouched}, engine replies and errors in the first 100 frames ${r.engineReplies}, ${r.during.length} lints meanwhile, where ${[...new Set(r.during)].join("/")} (all main); ${r.heldInfo}`);
+  const ok = r.before.done && r.lint.done && r.lint2.done && r.apply && r.after.done && r.after.at !== "main" && r.unrejected && r.usable && r.started && r.rejected && r.lint.at === "main" && r.lint2.at === "main";
   report(ok, `hang: a checker no engine may run (lintProblems, vouched, takes an unvouched cell): the lint page's listener rejected ${r.rejected} (after ${r.frames} frames; ${r.waiting} modules waiting for a record); lint ${r.lint.done ? "done" : "no answer"} in ${r.lint.at}, apply ${r.apply ? "done" : "no answer"}, lint again in ${r.lint2.at} (${r.engine ? "main on the engine build" : "any on the port"}; ${r.faults} faults); restored: listener not rejected ${r.unrejected}, a session started ${r.started}, lint in ${r.after.at} (not main), usable ${r.usable}`);
 }
 // window, apply: an apply of a checker cell that reads an unvouched cell (compiled rejected, so lintAnswer reaches the
@@ -1345,10 +1340,9 @@ async function unmovable() {
 // apply's record (with its own definitions and the imports it adds) in the apply's step, and rejected there
 // twin sources: two modules with the same texts share one check; each plain reader's import names its own source
 // (the import record memo was keyed by the cell only: test_ss_typed_import_plain's flake, 2026-11-30)
-// outside checker edit (switch on): its verdict takes the checker's record from the whole-check lane, so no whole
+// outside checker edit: its verdict takes the checker's record from the whole-check lane, so no whole
 // check of the checker runs on this thread, and the longest task until the edit reaches the engines is reported
 async function outsideVerdict() {
-  if (process.env.SS_VERIFY_LINT_ENGINE !== "1") return;
   const page = await browser.newPage();
   await page.addInitScript(() => { const w = window as any; w.__long = []; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) w.__long.push(e.duration); }).observe({ type: "longtask", buffered: true }); } catch {} });
   await page.goto(`file://${file}#view=R100(S100(@tomlarkworthy/soundscript-tutorial))`);
@@ -1396,7 +1390,6 @@ async function twinSources() {
   report(r.every((x: string) => x === "ok"), `twin sources: two modules with the same texts, one named; each reader's import names its own source, named reader first and second: ${r.join(", ")}`);
 }
 async function applyWindow() {
-  if (process.env.SS_VERIFY_LINT_ENGINE !== "1") return;
   const A = await open(file);
   const r = await A.page.evaluate(async (src) => {
     await (0, eval)(src);
@@ -1440,7 +1433,7 @@ async function crossLint() {
   const r = await A.page.evaluate(async (src) => {
     await (0, eval)(src);
     const H = (window as any).__MH, rt = (window as any).__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
-    // the port ss_language chose (the engine client on a LINT_ON_ENGINE build)
+    // ss_language's lint client
     const LW = (await core.value("ss_language")).lintPort, tut = rt.mains.get("@tomlarkworthy/soundscript-tutorial");
     const isImp = [...rt._variables].find((v: any) => v._name === "isImportCell" && typeof v._value === "function")._value;
     const pick = (x: any) => JSON.stringify(x && { problems: x.problems, effect: x.effect, key: x.key, ok: x.ok, store: x.store, state: x.state });
@@ -3315,8 +3308,8 @@ await testsPass(A.page, "original", TUTORIAL, TUTORIAL_TESTS);
   const g = await A.page.evaluate(() => {
     const rt = (window as any).__ojs_runtime, bm = rt.mains.get("@tomlarkworthy/soundscript-breakout");
     const ss = [...(window as any).__ojs_runtime._variables].find((x: any) => x._name === "soundscript" && x._value)._value;
-    // the clocks of the page's own modules (its mains), as at boot; all: every handle pulled on the page (on a
-    // LINT_ON_ENGINE build the lint session's own handle is one, which no module of the page holds)
+    // the clocks of the page's own modules (its mains), as at boot; all: every handle pulled on the page (the lint
+    // session's own handle is one, which no module of the page holds)
     const own = [...rt._variables].filter((v: any) => [...rt.mains.values()].includes(v._module) && ss.isEvents(v._value)).map((v: any) => v._value);
     return { ballRuns: bm._scope.get("ballView")._version, y: bm._scope.get("world")._value.ball.y, pulling: ss.pulling(own), all: ss.pulling() };
   });
@@ -3342,10 +3335,8 @@ await mandelZoom(A.page);
 await memoStored(A.page, "original");
 await memoPerModule(A.page);
 await recheckMark(A.page);
-// browser check 5 (stage 7): the same rows on the engine, for a build with LINT_ON_ENGINE true (the port's rows are
-// not run then: they would start a port worker on that build)
-if (process.env.SS_VERIFY_LINT_ENGINE === "1") await lintWorker(A.page, "engine");
-else await lintWorker(A.page);
+// browser check 5 (stage 7): the lint client's rows
+await lintWorker(A.page);
 await treesDropped(A.page);
 await optionsSave(A.page);
 
@@ -3447,11 +3438,11 @@ if (!uiOnly && !speedOnly && !process.argv.includes("--no-variant")) {
   await coreCards(C.page, "core-only README");
   await editorOn(C.page, "core-only", CORE, "bump", "tally: State<number>", "tally: State<string>", "inject-state");
   {
-    // no Worker made by the page but the lint worker's and workerEngine's one: the core-only build has no cell on
-    // poolEngine; the core test test_ss_engine_recheck instantiates on workerEngine, which starts one Worker
-    const { made, lint, engines } = await C.page.evaluate(async () => { const w = window as any, core = w.__ojs_runtime.mains.get("@tomlarkworthy/soundscript"); const LW = await core.value("ss_lintPort"); const rtm = await core.value("module @tomlarkworthy/soundscript-runtime"); return { made: w.__workersMade, lint: LW.stats.starts, engines: [...(await rtm.value("liveEngines"))].filter((e: any) => e.kind === "worker").length }; });
-    report(made === lint + engines && engines <= 1,
-      `core-only: the page constructed ${made} Workers after the core tests and the editor: the lint worker's (${lint}) and workerEngine's (${engines}, at most 1), none on a pool`);
+    // no Worker made by the page but workerEngine's one: the core-only build has no cell on poolEngine; the lint and
+    // the core test test_ss_engine_recheck instantiate on workerEngine, which starts one Worker
+    const { made, engines } = await C.page.evaluate(async () => { const w = window as any, core = w.__ojs_runtime.mains.get("@tomlarkworthy/soundscript"); const rtm = await core.value("module @tomlarkworthy/soundscript-runtime"); return { made: w.__workersMade, engines: [...(await rtm.value("liveEngines"))].filter((e: any) => e.kind === "worker").length }; });
+    report(made === engines && engines <= 1,
+      `core-only: the page constructed ${made} Workers after the core tests and the editor: workerEngine's (${engines}, at most 1), none on a pool`);
   }
   // the editor commands on a SoundScript cell with the language registered; guard_probe is made for it, and deleted by it
   await addCell(C.page, CORE, "doubled", "const guard_probe = (tally: number) => tally * 2;", true);

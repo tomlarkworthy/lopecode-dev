@@ -168,7 +168,7 @@ async function run(browserName: "chromium" | "webkit") {
     const page = await open(LAYOUT);
     await page.waitForFunction(() => { const V = [...(window as any).__ojs_runtime?._variables ?? []]; const ed = V.find((v: any) => v._name === "editors" && v._value instanceof Map)?._value;
       return !!ed && [...ed.values()].some((h: any) => h.isConnected && h.querySelector(".hotbar")) && V.some((v: any) => v._name === "ss_language" && v._value?.apply); }, null, { timeout: 240000, polling: 100 });
-    await page.evaluate(() => { (window as any).__R.lintHook = ["ss_lintPort", "ss_lintWorker"].find((n) => [...(window as any).__ojs_runtime._variables].some((v: any) => v._name === n)) ?? null; });
+    await page.evaluate(() => { (window as any).__R.lintHook = ["ss_lintEngine", "ss_lintPort", "ss_lintWorker"].find((n) => [...(window as any).__ojs_runtime._variables].some((v: any) => v._name === n)) ?? null; });
     const interactive = Math.round(await page.evaluate(() => performance.now()));
     await profStop(page, "load");
     const idle = await page.evaluate(async () => { const t = performance.now(); await new Promise((r) => setTimeout(r, 30000)); return [t, performance.now()]; });

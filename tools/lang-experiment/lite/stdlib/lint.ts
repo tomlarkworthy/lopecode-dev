@@ -1,6 +1,6 @@
 // The editor's lint check (core.ojs ss_language's check, lint and checkAsync): the checks of a module as edited and as
 // stored, the compile of the edited cell and the problems on its lines. It reads no runtime state, so the page runs it
-// on its own thread and the lint worker runs it as a cell of its copy of the checker (lintReply). The problems of
+// on its own thread and an engine instance of the checker runs it (lintAnswer). The problems of
 // names already in the module (duplicate-cell) need the page's runtime and are added there (ss_language finish).
 // q, ss_language's prep: {source, before, index, takesCell, takesOther, named, hint, otherHint, outside,
 // inputsRuntime, moduleName}. memoFor(which, texts): the memo of the check "after" (as edited) or "before" (as stored).
@@ -151,14 +151,13 @@ export const lintApplyPart = (r: any, q: LintQ & { keys: string[] }): any => ({
   plan: lintPlan(r.ctx, q.before, q.keys, [r.key, q.hint]), ...lintExportsPart(r.after, q),
 });
 
-// --- the lint worker's cells: in the worker's copy of the checker, the page redefines lintRequest for each request
-// and observes lintReply. lintMemos is the worker's memo, per module, kept between requests (the stored entries of a
-// module are put in before its first request); unused on the page, where nothing observes these cells.
+// --- the lint instance's cells. lintMemos is the instance's memo, per module, kept between requests; unused on the
+// page, where nothing observes these cells.
 // stage 5 (engines, a prototype): lintMemos is made from lintStored, the stored entries a page gives an instance of this
-// module, so they are in before its first request by dataflow (the port's "memo" message is not needed). lintStored
+// module, so they are in before its first request by dataflow. lintStored
 // is JSON text {epoch, modules: [[module, entries]]}, entries as ss_memoStore.raw gives them; its entries are used only
-// when its epoch is lintEpoch, which a page's edit of a checker cell redefines in the same message (the port clears
-// its memos on each edit). The default gives no entries
+// when its epoch is lintEpoch, which a page's edit of a checker cell redefines in the same message. The default
+// gives no entries
 // stage 6 (choice 8): lintAsk carries the epoch it is asked under, and lintAnswer answers it only when lintEpoch and the
 // stored record's epoch are that epoch. So the order in which stored and a request arrive does not change the answer:
 // a request that arrives first waits for the stored record of its epoch, and a request of an older epoch (one an edit
@@ -174,7 +173,6 @@ export const lintMemosOf = (s: LintStoredRec, epoch: number): Map<string, Map<st
   return out;
 };
 export const lintMemos = lintMemosOf(lintStoredRec, lintEpoch);
-export const lintRequest: { seq: number; q: LintQ } | null = null;
 // the reply to the newest request: its number, its time, the memo's counts and the part of lintCore's result the page reads
 export const lintRun = (x: { seq: number; q: LintQ }) => {
   let mm = lintMemos.get(x.q.moduleName ?? "");
@@ -193,11 +191,10 @@ export const lintRun = (x: { seq: number; q: LintQ }) => {
   const out = { early: r.early, problems: r.problems, effect: r.effect, key: r.key, defNames: r.defNames, state: r.state, status: r.status, ...(q.keys && !r.early && !q.takesOther ? lintApplyPart(r, q) : {}) };
   return { seq: x.seq, ms: performance.now() - t0, hits: { hits, found, checked, primed: memo.size, before: size0 }, r: out, fresh };
 };
-export const lintReply = lintRequest === null ? null : lintRun(lintRequest);
 // stage 5: the same check as an instance's input and output, plain text across the engine: lintAsk {seq, q} with q as
 // JSON text, lintAnswer {seq, a, fresh}: a, the reply with its check time (ms), and fresh, the entries the check made that
 // the memo did not have (the page adds them to its store), both JSON text with Maps and Sets tagged
-// stage 7: a request whose check throws is answered with {error} (the port's worker posts its error), so the page's
+// stage 7: a request whose check throws is answered with {error}, so the page's
 // request does not wait for an answer an error in the instance would never give
 export const lintAnswerOf = (x: LintAsk): LintAnswer => {
   try {

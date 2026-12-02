@@ -1,6 +1,6 @@
 // Engines, stage 3 (.design/engines.md): the run time of engine.instantiate("<module>", { cell: variable }) and
 // on(inst.cell, action), a prototype. Two parts:
-// - engineMain, the instance side. It is one function whose text runs in a worker, as ss_lintPortMain's does, or on
+// - engineMain, the instance side. It is one function whose text runs in a worker, or on
 //   this thread for the "here" engine, with the same messages. It loads the Observable Runtime and the modules from
 //   their text, each import of a module rewritten on the AST to read the text it was given, and makes one Runtime per
 //   instance. Only the cells something observes compute there.

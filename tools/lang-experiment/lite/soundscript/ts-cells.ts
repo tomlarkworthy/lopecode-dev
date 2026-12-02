@@ -39,8 +39,8 @@ export const RUNTIME = RUNTIME_MODULE;
 export const CHECKER = "@tomlarkworthy/soundscript-checker";
 // the declarations no page cell reaches, which bun tools import: a fourth module that only lite/rt.ts loads
 export const BUN = "@tomlarkworthy/soundscript-bun";
-// the checker's cells the lint worker observes in its copy of the checker (core.ojs ss_lintPort), and an engine instance of it (lintAnswer), which no other cell takes
-const CHECKER_ROOTS = ["lintReply", "lintAnswer"];
+// the checker's cell an engine instance of it observes (lintAnswer), which no other cell takes
+const CHECKER_ROOTS = ["lintAnswer"];
 // stage 6: the runtime module's cells a page imports that no other cell takes (stdlib/engines.ts)
 const RUNTIME_ROOTS = ["hereEngine", "workerEngine", "poolEngine", "poolIndex", "poolSize"];
 // in dependency order; where each declaration goes is decided in generate() ("module placement")
@@ -141,7 +141,7 @@ const SECTIONS: Record<string, { title: string; checkerTitle?: string; runtime?:
   "stdlib/lint-face.ss.ts": { title: "The lint check on an engine", checker: "`lintAsk` and `lintStored` are what a page gives an instance of this module, and `lintAnswer` is what it gives back, typed: a value of `lintAnswerOf` or `lintStoredOf` is checked where it crosses. An answer is made only for a request asked under the epoch of the stored entries." },
   "stdlib/lint-client.ts": { title: "The lint client of an engine", checker: "`lintClient` is the page's side of the lint on an engine instance of the checker: one request at a time with its epoch, a newer request of the same editor replacing its queued one, the stored memo sent with a module's first request and each answer's new entries kept, and a new epoch on an edit of the checker or the runtime." },
   "stdlib/records.ts": { title: "Module records", checker: "`pageRecords` makes the record of a module of the page's Runtime that an engine instance would run: its cells, their types and which of them may run in another engine. `instantiatedModules` finds the modules a module's cells instantiate." },
-  "stdlib/lint.ts": { title: "The editor's lint check", checker: "`lintCore` checks an edit of one cell: the module as edited and as stored, the compile of the cell and the problems on its lines. The editor runs it on the page or in the lint worker, whose copy of this module computes `lintReply` for each `lintRequest`." },
+  "stdlib/lint.ts": { title: "The editor's lint check", checker: "`lintCore` checks an edit of one cell: the module as edited and as stored, the compile of the cell and the problems on its lines. The editor runs it on the page or in an engine instance of this module, which computes `lintAnswer` for each `lintAsk`." },
   "core.ts": { title: "Checking a module", checker: "`checkSources` checks every cell of a module and gives each one ok, rejected, unsupported or blocked. The cells before `checkSources` are SoundScript; it hands them a registry built from the cells of the section \"Declarations over typed trees\" as a record of functions, and rejects every cell checked after the registry met a form it does not read." },
   "complete.ts": { title: "Completion", checker: "`completionsAt` runs the module checks the cells of the section \"Completion and cell facts over typed trees\" ask for and gives them the registry those checks built; `annotationOf` reads a value's prototype and own properties for them." },
   "jsx/lower.ts": { title: "Lowering JSX", checker: "Replaces each JSX element with `h(...)` calls and leaves the rest of the text unchanged." },

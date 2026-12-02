@@ -218,4 +218,17 @@ export const NEEDS: { module: string; test: string; capability: string; why: str
       } catch { return false; } finally { f.remove(); }
     },
   },
+  // The stored memo is made in a browser, where es-module-shims writes each import(x) as importShim(x, parent); the
+  // checker's definitions here keep import(x), so the memo stamp differs, the stored entries are not used and the
+  // lint's first check of the checker is cold (11 s here). These ungated tests run at boot, during it, and their
+  // 10 s waits end first; run once that check is done they pass (measured 2026-12-02)
+  ...["test_spec_S11_10", "test_spec_S11_15"].map((test) => ({
+    module: "@tomlarkworthy/soundscript-spec", test,
+    capability: "the stored memo matching this host's memo stamp",
+    why: "bun's module text keeps import(x) where a browser's has importShim(x, parent)",
+    present: (g: (name: string) => any) => {
+      const v = [...g("__ojs_runtime")._variables].find((x: any) => x._name === "ss_memoStore" && typeof x._value === "function");
+      return !!v && v._value.raw("@tomlarkworthy/soundscript-checker") !== null;
+    },
+  })),
 ];
