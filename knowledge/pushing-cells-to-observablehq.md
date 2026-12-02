@@ -212,11 +212,20 @@ Runs on 2026-11-22 against the scrap notebook:
 
 **Not yet known:**
 - **Publishing.** The scrap notebook shows `publish_version: null`, and nothing here publishes.
-- **Attachments.** The edits route carries no files. The site CSP's `connect-src` lists
-  `observable-file-attachments-production.s3.us-east-1.amazonaws.com`, which suggests a presigned
-  S3 upload; that route has not been captured. Inside a notebook, the worker's stdlib has
-  `FileAttachment.attach(file)`. It posts `{type:"attachFile", file}` to the editor frame. This
-  was read from `chat-worker/assets/index-DNNwTBO5.js` and not exercised.
+- **Attachments: captured 2026-12-02, not yet in a tool.** Uploading
+  `observablehq-stdlib-5.8.8.js.gz` (17,404 bytes) through the Files panel ("Attach files", a
+  file chooser with no `input[type=file]` in the DOM until clicked) of `98ac73b4e2b81285` made
+  four requests, recorded by `tools/scratch/newobs-upload-probe.ts`:
+  ```
+  POST /api/notebook/<id>/files            {"size":17404,"type":"application/x-gzip"}  -> {id:<uuid>, url:<presigned S3 PUT, 120 s>}
+  PUT  <that S3 url>                       the bytes, Content-Type application/x-gzip   -> 200
+  POST /api/notebook/<id>/files/<uuid>     (no body)                                    -> {id:<128-hex>, url:"https://static.observableusercontent.com/files/<128-hex>"}
+  POST /api/notebook/<id>/edits            {version:5, edits:[{type:"resolve_dependency", specifier_type:"file",
+                                            specifier:"observablehq-stdlib-5.8.8.js.gz", new_resolution:"<128-hex>.1796234390871"}]}
+  ```
+  The name-to-file binding is an ordinary edit, so it takes a version like a cell edit. What the
+  `.1796234390871` suffix is was not established. `FileAttachment("observablehq-stdlib-5.8.8.js.gz")`
+  in a cell then resolved, and the module's test passed on the page.
 - **Cookie lifetime.** `D`'s suffix `1819515881390` reads as a 2027 epoch-ms timestamp, which
   is an inference. `sesh`'s lifetime is unknown.
 - **Pacing.** The ~57-save socket limit and the 404-under-load behaviour were measured on the
