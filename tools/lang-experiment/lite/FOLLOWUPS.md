@@ -24,6 +24,14 @@ The page-thread call runs in five cases:
 Only case 5 needs it, and only for apply: an apply checks an edit before it defines it, so without a page-thread check
 an unmovable checker cannot be repaired from the editor.
 
+Correction, 2026-12-02, from an audit of the code: the list above is not complete. The page-thread check has two more
+callers, and they are not fallbacks:
+
+- An apply of a module with fewer than 300 cells (`tuning.workerFrom` in `core.ojs`) checks on the page thread.
+- The language picker of the editor calls the synchronous `check` when a cell changes language.
+
+So `lintHere` and its finishing code stay after this change. The estimate of the audit is about 15 lines removed.
+
 Proposal: keep the page-thread call for case 5 and for an engine that does not start. In cases 1 to 4 the lint waits
 and the editor shows its "rechecking" mark.
 

@@ -205,8 +205,8 @@ export const lintAnswerOf = (x: LintAsk): LintAnswer => {
   }
 };
 // lintAsk, lintStored, lintStoredRec and lintAnswer are SoundScript cells of lint-face.ss.ts
-// stage 6: the page's cells of the lint check on an engine, in SoundScript (core.ojs ss_lintEngine defines them in a
-// module of their own when ss_language's switch is on). askLint and storeLint are the page's writes; lintNow is the
+// the page's cells of the lint check on an engine, in SoundScript (core.ojs ss_lintEngine defines them in a
+// module of their own). askLint and storeLint are the page's writes; lintNow is the
 // newest answer. The types LintAsk and LintAnswer are the checker module's, from its record. Each request is answered
 // in order; the lint client (lint-client.ts) sends the next one after the answer, so no request waits on the edge
 export const LINT_PAGE_SOURCE = (engine: string): string => `const lintAsks = (): StateCell<LintAsk | null> => state<LintAsk | null>(null);

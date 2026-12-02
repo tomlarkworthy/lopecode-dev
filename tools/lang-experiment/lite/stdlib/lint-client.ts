@@ -11,7 +11,7 @@
 //   define) moves to a new epoch: the record of the new epoch is empty, a request in the instance gets null, and the
 //   queued ones go under the new epoch. Any other such edit keeps all three.
 // - stats: ms, the check time each answer gives (the instance's lintRun); rtt, from the post to the answer on the
-//   page; pageMs, the page's own time in post and in taking an answer.
+//   page.
 // - The checker changed another way (stamp differs from the one the edits give): check gives false.
 export type LintSession = {
   ask: (a: { seq: number; epoch: number; q: string }) => void;
@@ -51,7 +51,7 @@ const enc = (_k: string, v: unknown) => (v instanceof Map ? { $map: [...v] } : v
 const dec = (_k: string, v: any) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
 type Req = { q: any; owner: unknown; resolve: (r: any) => void; seq?: number; at?: number; epoch?: number };
 export const lintClient = (o: LintClientOpts) => {
-  const stats = { startSpans: [] as [number, number, number][], starts: 0, handedOver: 0, faults: 0, failed: null as string | null, superseded: 0, queued: 0, replies: 0, defines: 0, lastDefs: 0, lastHits: null as any, ms: [] as number[], rtt: [] as number[], pageMs: 0, stores: 0, storedEntries: 0, freshEntries: 0, nulled: 0, errors: 0 };
+  const stats = { startSpans: [] as [number, number, number][], starts: 0, handedOver: 0, faults: 0, failed: null as string | null, superseded: 0, queued: 0, replies: 0, defines: 0, lastDefs: 0, lastHits: null as any, ms: [] as number[], rtt: [] as number[], storedEntries: 0, freshEntries: 0, nulled: 0, errors: 0 };
   const control = { off: false, breakInit: false };
   // faulted: an error of a session (fault); no check starts one until the next define
   let faulted = false, dead = false, seq = 0, epoch = 0, expected = o.stamp(), told = 0;
@@ -95,7 +95,7 @@ export const lintClient = (o: LintClientOpts) => {
     for (const L of live) L.stale = false;
     if (!live.length) return;
     const s = JSON.stringify({ epoch, modules: [...record].map(([m, es]) => [m, JSON.stringify([...es], enc)]) });
-    for (const L of live) { stats.stores++; L.live!.store(s); }
+    for (const L of live) L.live!.store(s);
   };
   const answered = (L: Lane) => (x: { seq: number; a: string; fresh: string } | null) => {
     if (!x || !L.busy || x.seq !== L.busy.seq) return;
@@ -103,7 +103,6 @@ export const lintClient = (o: LintClientOpts) => {
     L.busy = null;
     stats.replies++;
     if (o.now && b.at !== undefined) stats.rtt.push(o.now() - b.at);
-    const p0 = o.now?.();
     let A: any;
     try {
       A = JSON.parse(x.a, dec);
@@ -117,7 +116,6 @@ export const lintClient = (o: LintClientOpts) => {
       // finds what a whole check made (a store replaces the instance's memo with the record)
       if (n && b.epoch === epoch) for (const y of lanes) if (y !== L) y.stale = true;
     } catch (e) { A = { error: String(e) }; }
-    if (p0 !== undefined) stats.pageMs += o.now!() - p0;
     if (!A || typeof A !== "object") A = { error: `an answer of ${x.a}` };
     if (A.error) { stats.errors++; b.resolve(false); }
     else {
@@ -190,7 +188,6 @@ export const lintClient = (o: LintClientOpts) => {
     x.at = p0;
     x.epoch = epoch;
     L.live!.ask({ seq: x.seq, epoch, q });
-    if (p0 !== undefined) stats.pageMs += o.now!() - p0;
   };
   const next = (L: Lane) => { if (!L.busy && L.queue.length && L.live) post(L, L.queue.shift()!); };
   // a started session takes the request in this step
@@ -205,7 +202,7 @@ export const lintClient = (o: LintClientOpts) => {
   // false: no lane, a fault or an error (the page checks on its own thread)
   const checkHeld = (q: any): Promise<any> => {
     if (control.off || faulted || dead) return Promise.resolve(false);
-    const L = laneOf({ ...q, whole: true }), held = (r: any) => { if (r) stats.held = (stats.held ?? 0) + 1; else stats.heldLost = (stats.heldLost ?? 0) + 1; return r; };
+    const L = laneOf({ ...q, whole: true }), held = (r: any) => { if (r) stats.held = (stats.held ?? 0) + 1; return r; };
     if (L.live) return enqueue(L, q, null).then(held);
     return start(L).then((s) => (!s || dead || faulted ? false : enqueue(L, q, null).then(held)));
   };
@@ -256,8 +253,8 @@ export const lintClient = (o: LintClientOpts) => {
   };
   const onEpoch = (f: () => unknown) => { listeners.add(f); };
   // onDown (ss_language sets it): told when lane 0 fails, so what waited for a worker check is done on this thread
-  const api: any = { kind: "engine" as const, check, checkHeld, define, retry, editDefs, warm, idle, watch, epoch: () => epoch, onEpoch, stats, control, usable: () => { if (!control.off && !inStep() && !dead) o.resync?.(); return !control.off && !faulted && inStep() && !dead; }, restart, entriesOf, onDown: null as null | (() => void),
+  const api: any = { check, checkHeld, define, retry, editDefs, warm, idle, watch, epoch: () => epoch, onEpoch, stats, control, usable: () => { if (!control.off && !inStep() && !dead) o.resync?.(); return !control.off && !faulted && inStep() && !dead; }, restart, entriesOf, onDown: null as null | (() => void),
     // window: nothing of the checker or the runtime differs from what the engines hold (ss_sent): take the stamp
     align: () => { expected = o.stamp(); } };
-  return api as typeof api & { kind: "engine" };
+  return api;
 };

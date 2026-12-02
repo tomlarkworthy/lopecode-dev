@@ -207,7 +207,7 @@ ss_memoStore = {
   // check. While ss_memoStamp is not a file's stamp (another checker or runtime), it gives null for that module.
   // engine-lint-2: exports, per module, the exports of its check (each cell's status and type, the declarations) that
   // ss_outside makes the checker's record from without checking it: a file's exports {stamp, text}, made by
-  // memo-store.ts or a save, then the newest a lint worker check gave (keepExports). exportsOf gives them only while
+  // memo-store.ts or a save, then the newest a lint engine check gave (keepExports). exportsOf gives them only while
   // ss_memoStamp() (every definition of the checker and runtime modules) is the stamp they were made under.
   // record-in-worker: they carry each cell's import key and their face (stdlib/lint.ts lintExportsPart). faceOf gives
   // the face held, and held(name, face) those exports, whatever their stamp: a worker check whose face is that one
@@ -225,7 +225,7 @@ ss_memoStore = {
   }));
   const dec = (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? ("$map" in v ? new Map(v.$map) : "$set" in v ? new Set(v.$set) : v) : v);
   const parsed = new Map();
-  // raw(name): the module's entries as the file holds them (JSON), for the lint worker; null as above
+  // raw(name): the module's entries as the file holds them (JSON), for the lint engine; null as above
   const raw = (name) => { const top = tops.get(name); return top === undefined || top.stamp !== ss_memoStamp.memo() ? null : top.entries; };
   const enc = (_k, v) => (v instanceof Map ? { $map: [...v] } : v instanceof Set ? { $set: [...v] } : v);
   const exportsOf = (name) => { const e = exps.get(name); return !e || e.stamp !== ss_memoStamp() ? null : (e.v ??= JSON.parse(e.text, dec)); };
@@ -388,7 +388,7 @@ ss_outside = {
   // round: the checks made in one call of outside, each module's once
   let round = new Map();
   // engine-lint-2: the checker module's types (its record, and an import of one of its cells) come from the exports of
-  // a check the lint worker or engine made (ss_language: an apply's own check, or a check of the whole module; while
+  // a check the lint engine made (ss_language: an apply's own check, or a check of the whole module; while
   // an apply checks its readers, afterExports), else the stored ones (ss_memoStore.exportsOf: of the load, then the
   // newest a worker check gave), never from a check of the checker on this thread (6.8 s with no memo). With none,
   // the entry is {name, unknown: true}, a cell in another language to the checker; ss_language does not settle a
@@ -653,7 +653,7 @@ ss_engineServices = {
 }
 // %%
 ss_sent = {
-  // engine-sync: what the lint worker and the engines hold of each page module: the definition each named variable
+  // engine-sync: what the engines hold of each page module: the definition each named variable
   // had when it was last sent (the saved text at load, then each send). take() gives the page's difference from it
   // (changed, added, deleted variables) and records it as sent. ss_language's defineAll sends take() with each edit,
   // and a lint client takes the stamp only after such a send, so an edit made by any route (outside apply too)
@@ -679,12 +679,12 @@ ss_sent = {
     return by;
   };
   // base: name -> variable name -> {def, inputs, text}; a module first seen is taken as sent as it is then
-  const base = new Map(), modOf = new Map(), stats = { takes: 0, sent: 0, ms: 0, lastMs: 0 };
+  const base = new Map(), modOf = new Map();
   const CORE = new Set([CK, RTM]), NONE = new Set();
   // hold: module names whose difference is given but not recorded as sent (verdict: not yet forwarded)
   const take = (hold = NONE) => {
     const isHeld = typeof hold === "function" ? hold : (n) => hold.has(n);
-    const t0 = performance.now(), now = new Map();
+    const now = new Map();
     by = named();
     for (const v of runtime._variables) { const n = by.get(v._module); if (n !== undefined && own(v, n)) { modOf.set(n, v._module); (now.get(n) ?? now.set(n, new Map()).get(n)).set(v._name, v); } }
     const out = new Map();
@@ -710,7 +710,6 @@ ss_sent = {
       for (const k of [...b.keys()]) if (!vs.has(k)) { put().delete(k); defs.push({ module: n, name: k, delete: true }); }
       if (defs.length) out.set(n, defs);
     }
-    stats.takes++; stats.lastMs = performance.now() - t0; stats.ms += stats.lastMs;
     return out;
   };
   // the lint client in use (ss_language sets it): resync(defs) sends the checker's and runtime's part with a new epoch
@@ -718,7 +717,7 @@ ss_sent = {
   const send = (d, client = lint.client) => {
     const part = [...(d.get(CK) ?? []), ...(d.get(RTM) ?? [])].filter((x) => !x.import);
     if (part.length && client?.editDefs) { const e = client.editDefs(CK, true); if (e.length) ss_engineServices.forward(CK, e); }
-    for (const [n, defs] of d) { stats.sent += defs.length; ss_engineServices.forward(n, defs); }
+    for (const [n, defs] of d) ss_engineServices.forward(n, defs);
     if (part.length) client?.define(part, true, true, true);
   };
   take();
@@ -737,8 +736,7 @@ ss_sent = {
   const releasing = new Map();
   const releases = (n, module) => { const r = releasing.get(n); return !!r && r.v === (vers.get(n) ?? 0) && r.left.size === 1 && r.left.has(module); };
   const holdOf = () => { const core = !!lint.client; return (n, m = modOf.get(n)) => (CORE.has(n) ? core : !!m && holds(m)); };
-  // the hold's cost (the table): calls of gate.holds and their time (it reads ss_outside.index())
-  const holds = (m) => { if (!gate.holds) return false; const t0 = performance.now(), h = gate.holds(m); stats.holdCalls = (stats.holdCalls ?? 0) + 1; stats.holdMs = (stats.holdMs ?? 0) + performance.now() - t0; return h; };
+  const holds = (m) => !!gate.holds && gate.holds(m);
   // send what is not held; what is held stays not recorded as sent
   const sendFree = (d) => { const rest = new Map([...d].filter(([n]) => !d.held.has(n))); if (rest.size) send(rest); };
   const verifyModule = (n) => {
@@ -746,10 +744,9 @@ ss_sent = {
     checking.add(n);
     const v0 = vers.get(n) ?? 0;
     (async () => {
-      const t0 = performance.now(), rel = { left: new Set(), v: v0 };
+      const rel = { left: new Set(), v: v0 };
       releasing.set(n, rel);
       try { const m = modOf.get(n); if (m) await gate.verdict?.(m, rel.left); } catch (e) { console.error(e); } finally { releasing.delete(n); }
-      stats.verdicts = (stats.verdicts ?? 0) + 1; stats.verdictMs = (stats.verdictMs ?? 0) + performance.now() - t0;
       checking.delete(n);
       // a change made while its instantiators were checked is checked again
       if ((vers.get(n) ?? 0) !== v0) { queueMicrotask(sync); return; }
@@ -795,7 +792,7 @@ ss_sent = {
   invalidation.then(off);
   // busy: a held difference is waiting for its verdict
   const busy = () => verifying !== null || checking.size > 0;
-  return { take, send, sync, lint, stats, CK, RTM, CORE, gate, holdOf, releases, busy };
+  return { take, send, sync, lint, CK, RTM, CORE, gate, holdOf, releases, busy };
 }
 // %%
 ss_lintEngine = {
@@ -937,14 +934,13 @@ ss_outsideNames = (module) => {
   return [...names].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, view]) => (view ? { name, view } : { name }));
 }
 // %%
-ss_check = (module, wrapMemo = (m) => m, why = "ss_check") => {
+ss_check = (module, why = "ss_check") => {
   // one check of the module; a cell that does not parse is checked as a stand-in (soundscript.checkCells).
-  // wrapMemo: given the memo, gives the one the check uses (the inspector counts its hits so); why: the reason a check
-  // of the checker module is counted under (ss_engineSessions.onPage)
+  // why: the reason a check of the checker module is counted under (ss_engineSessions.onPage)
   if (module === ss_checkerModule) ss_engineSessions.countOnPage(why);
   const cells = ss_moduleCells(module);
   const texts = cells.map((c) => c.text);
-  const { result } = soundscript.checkCells(texts, true, ss_outside(module), wrapMemo(ss_memo(module, texts)));
+  const { result } = soundscript.checkCells(texts, true, ss_outside(module), ss_memo(module, texts));
   return { cells, source: cells.map((c) => c.text).join("\n\n"), result, states: soundscript.cellStates(result) };
 }
 // %%
@@ -1196,7 +1192,7 @@ ss_language = {
     if (ss_memoStamp() !== stamp) return null;
     const x = C?.types ? exportsOfReply(ss_checkerModule, C.exports) : null;
     if (x) return { x, via: "lane" };
-    const r = ss_check(ss_checkerModule, undefined, "verdict").result;
+    const r = ss_check(ss_checkerModule, "verdict").result;
     return { x: { types: r.exports.types, decls: r.exports.decls }, via: "page" };
   };
   ss_sent.lint.verdict = async () => {
@@ -1285,7 +1281,7 @@ ss_language = {
     }
     return diags;
   };
-  // in the lint worker when it can be used (a Promise; a request a newer one of the editor replaced never settles,
+  // on the lint engine when it can be used (a Promise; a request a newer one of the editor replaced never settles,
   // and the editor drops it), else on this thread; __ssLintDone, when a page sets it, is told when they are ready
   const lint = (source, variables = [], cell) => {
     const t0 = performance.now();
@@ -1360,7 +1356,7 @@ ss_language = {
     // new epoch, so a request it answered already is not run again with them and the old epoch's memo (lintAnswer
     // gives null for an older epoch). Sent after them, the instance ran its last request once more in between, a
     // check nobody reads that mixes the two
-    // engine-sync: every other difference of the page from what the engines and the lint worker hold goes in the
+    // engine-sync: every other difference of the page from what the engines hold goes in the
     // same messages (ss_sent); the edit's own definitions are this call's
     // window: an engine gets a definition of the checker or the runtime only in the step where
     // the lint page is checked under the record that holds it. An apply has done that (its reader check, under a
@@ -1440,7 +1436,7 @@ ss_language = {
     return v && String(v._definition) === d.definition && JSON.stringify(v._inputs.map((i) => i._name)) === JSON.stringify(d.inputs);
   });
 
-  // the lint worker's reply to a request q is used only when it is for the texts and the checker this thread has when
+  // the lint engine's reply to a request q is used only when it is for the texts and the checker this thread has when
   // it comes: the request again (again()) gives the same q and the same keys, the checker's stamp is the same and no
   // checker edit was sent to the worker in between; else null, and the work is done on this thread
   // exports (the face held, withExports) may move while a request waits: the reply is still of the same check
@@ -1503,7 +1499,7 @@ ss_language = {
   const recordHere = () => {
     // a held edit's verdict lands the record (ss_sent.lint.verdict): the waiting modules settle then
     if (lintPort.usable() || ss_sent.lint.holding?.()) return false;
-    const r = ss_check(ss_checkerModule, undefined, "no worker").result;
+    const r = ss_check(ss_checkerModule, "no worker").result;
     exportsLanded(ss_checkerModule, { types: r.exports.types, decls: r.exports.decls });
     return true;
   };
@@ -1688,15 +1684,12 @@ ss_language = {
 
   // the checker's value type of each cell of a module, checked again only when one of its definitions changes
   const typeCache = new WeakMap();
-  // typeStats: per module name, the memo's use in the last check made for types (found: entries the memo gave,
-  // asked: cells it was asked for, kept: entries the check gave back)
-  const typeStats = new Map();
   const defsOf = (module) => { const defs = []; for (const v of module._scope.values()) if (isSs(v)) defs.push(v._definition); return defs; };
   const cachedTypes = (module, defs) => {
     const hit = typeCache.get(module);
     return hit && hit.defs.length === defs.length && hit.defs.every((d, i) => d === defs[i]) ? hit.types : null;
   };
-  // the types of a module's cells from a check in the lint worker, kept as typesOf keeps its own; false when the
+  // the types of a module's cells from a check on the lint engine, kept as typesOf keeps its own; false when the
   // reply cannot be used (inWorker) or the definitions changed while it was made
   const typesInWorker = async (module) => {
     if (!big(module)) return false;
@@ -1706,7 +1699,6 @@ ss_language = {
     const now = defsOf(module);
     if (!C?.types || now.length !== defs.length || !now.every((d, i) => d === defs[i])) return false;
     exportsLanded(module, exportsOfReply(module, C.exports));
-    typeStats.set(ss_moduleName(module), { worker: true });
     typeCache.set(module, { defs, types: new Map(C.types) });
     counts.types++;
     return true;
@@ -1729,10 +1721,7 @@ ss_language = {
     const hit = cachedTypes(module, defs);
     if (hit) return hit;
     let types = new Map();
-    const stat = { found: 0, asked: 0, kept: 0 };
-    const count = (m) => m && { find: (n) => { stat.asked++; const e = m.find(n); if (e) stat.found++; return e; }, keep: (es) => { stat.kept = [...es].length; return m.keep(es); } };
-    try { types = new Map(ss_check(module, count, "types").result.cells.map((c) => [c.name, c.value])); } catch {}
-    typeStats.set(ss_moduleName(module), stat);
+    try { types = new Map(ss_check(module, "types").result.cells.map((c) => [c.name, c.value])); } catch {}
     typeCache.set(module, { defs, types });
     return types;
   };
@@ -1749,7 +1738,7 @@ ss_language = {
       const all = [...waiting];
       const [module, redraws] = all.find(([, r]) => [...r.keys()].some(inView)) ?? all[0];
       waiting.delete(module);
-      // the check is made in the lint worker when it can be (typesInWorker); else the first decompile of a module's
+      // the check is made on the lint engine when it can be (typesInWorker); else the first decompile of a module's
       // cells (remembered per definition) is one task and its check the next
       if (!cachedTypes(module, defsOf(module)) && !(await typesInWorker(module))) { ss_moduleCells(module); await frame(); }
       typesOf(module);
@@ -1908,14 +1897,13 @@ ss_language = {
     complete,
     header,
     inspect,
-    typeStats,
     apply,
     faults,
     counts,
     tuning,
     workerTakes,
     countsOf,
-    // the lint worker checks again after an edit of the checker or the runtime: an editor marks its diagnostics so
+    // the lint engine checks again after an edit of the checker or the runtime: an editor marks its diagnostics so
     // the checker epoch now (lintPort's), and a listener told when it moves; an editor marks diagnostics of an older one
     epoch: () => lintPort.epoch(),
     onEpoch: (f) => lintPort.onEpoch(f),
@@ -2234,7 +2222,7 @@ test_ss_typed_import_plain = {
     await ss_language.apply("const curried = () => (k: number) => (x: number): number => x * k + 0;", [S._scope.get("curried")], { module: { module: S } });
     if (ss_language.countsOf(S).readers.skipped <= k0.skipped || ss_language.countsOf(S).readers.checked !== k0.checked) throw new Error(`a same-type edit checked its readers: ${JSON.stringify(ss_language.countsOf(S).readers)}`);
     const before = M._scope.get("six")._definition;
-    // even where the lint worker would check this apply (workerFrom 0), an apply with readers in other modules takes this thread
+    // even where the lint engine would check this apply (workerFrom 0), an apply with readers in other modules takes this thread
     const L = await mod(["const lone = 1;"]), from0 = ss_language.tuning.workerFrom, c0 = { ...ss_language.countsOf(S).apply };
     ss_language.tuning.workerFrom = 0;
     try {

@@ -1,4 +1,4 @@
-// bun lite/soundscript/build.ts [--force] [--out file.html] [--no-tutorial] [--no-spec]
+// bun lite/soundscript/build.ts [--force] [--out file.html] [--no-tutorial]
 // Builds lopebooks/notebooks/soundscript.html from lopecode/notebooks/quick_start.html:
 //  - @tomlarkworthy/soundscript (core.ojs): the language. Its `ss` is the checker module's `soundscript`.
 //  - @tomlarkworthy/soundscript-runtime and @tomlarkworthy/soundscript-checker: the TypeScript sources entry.ts
@@ -14,7 +14,7 @@
 //  - @tomlarkworthy/soundscript-tutorial (tutorial.ojs): imports only from the core. Attachments:
 //    the example sources. Left out with --no-tutorial (a test artefact; needs --out).
 //  - @tomlarkworthy/soundscript-spec (spec.ojs, SoundScript cells in spec.ts): the numbered statements, their
-//    tests and the coverage table. Its own tab. Left out with --no-spec (needs --out) and with --no-tutorial.
+//    tests and the coverage table. Its own tab. Left out with --no-tutorial.
 //  - @tomlarkworthy/editor-5, cell-map and visualizer replaced by <name>.fork.js, each refused unless
 //    quick_start's copy still equals <name>.base.js (the copy the fork was made from).
 //  - every module block not reachable from MAINS removed, checked against EXPECT_REMOVED.
@@ -74,20 +74,17 @@ const HASH_FILE = join(HERE, "built.sha256");
 // incr2: the stored memo, attached to the core module as one file per module, memo-<name>.json.gz (memoFileName;
 // {stamp, module, entries}), unless --no-memo. memo-store.json holds
 // the digest of the checker and runtime blocks it was made for (blocks); when that is not this build's, the build
-// makes it again from the page it has just written (memo-store.ts) and builds once more. --memo <file>: that file,
-// attached as it is.
-const MEMO_GIVEN = process.argv.includes("--memo") ? resolve(process.argv[process.argv.indexOf("--memo") + 1]) : null;
-const MEMO_FILE = MEMO_GIVEN ?? join(HERE, "memo-store.json");
+// makes it again from the page it has just written (memo-store.ts) and builds once more.
+const MEMO_FILE = join(HERE, "memo-store.json");
 // the attachment of a module's stored entries; core.ojs ss_memoStore and ss_memoSave use the same name
 const memoFileName = (module: string) => `memo-${module.replace(/^@tomlarkworthy\//, "").replace(/[^\w.-]/g, "_")}.json.gz`;
 const arg = (k: string) => (process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : null);
 const OUT = resolve(arg("--out") ?? DEFAULT_OUT);
 const withTutorial = !process.argv.includes("--no-tutorial");
 // the specification goes with the tutorial: a --no-tutorial build (the core-only variant) has neither
-const withSpec = withTutorial && !process.argv.includes("--no-spec");
+const withSpec = withTutorial;
 const guarded = OUT === DEFAULT_OUT;
 if (!withTutorial && guarded) throw new Error("--no-tutorial builds a test artefact; pass --out");
-if (process.argv.includes("--no-spec") && guarded) throw new Error("--no-spec leaves the specification out of the notebook; pass --out");
 // --core-not-main: the core only as the tutorial's import, so ss_registration never runs (a test artefact)
 const coreMain = !process.argv.includes("--core-not-main");
 // --no-raw: raw-cells is not booted, so the polyglot module's raw cells have no loaded language (a test artefact)
@@ -353,15 +350,15 @@ try {
   lintPage = buildLintPage();
   const noMemo = process.argv.includes("--no-memo");
   const memo = !noMemo && existsSync(MEMO_FILE) ? readFileSync(MEMO_FILE) : null;
-  const madeFor = memo && !MEMO_GIVEN ? (JSON.parse(memo.toString("utf8")).blocks ?? null) : null;
-  const fits = memo !== null && (MEMO_GIVEN !== null || madeFor === memoBlocks);
-  memoStale = !noMemo && !fits && !MEMO_GIVEN;
+  const madeFor = memo ? (JSON.parse(memo.toString("utf8")).blocks ?? null) : null;
+  const fits = memo !== null && madeFor === memoBlocks;
+  memoStale = !noMemo && !fits;
   // exports (engine-lint-2): the checker's check exports, which the page makes its record from (core.ojs ss_memoStore)
   const top = fits ? JSON.parse(memo.toString("utf8")) as { stamp: string; modules: Record<string, string>; exports?: Record<string, { stamp: string; text: string; face?: string | null }> } : null;
   const memoFiles = top ? Object.entries(top.modules).map(([module, entries]) => ({ name: memoFileName(module), mime: "application/gzip", base64: true,
     data: Buffer.from(Bun.gzipSync(JSON.stringify({ stamp: top.stamp, module, entries, ...(top.exports?.[module] ? { exports: top.exports[module] } : {}) }), { level: 9 })).toString("base64") })) : [];
   core = buildModule(CORE, "core.ojs", memoFiles);
-  console.log(noMemo ? "stored memo: none (--no-memo)" : fits ? `stored memo: ${MEMO_FILE} (${memo.length} bytes${MEMO_GIVEN ? ", as given" : ", made for this checker"}) attached as ${memoFiles.length} files, ${memoFiles.map((f) => f.name).join(", ")}` : `stored memo: ${memo ? "made for another checker" : "none"}; it is made from this build's page after the build`);
+  console.log(noMemo ? "stored memo: none (--no-memo)" : fits ? `stored memo: ${MEMO_FILE} (${memo.length} bytes, made for this checker) attached as ${memoFiles.length} files, ${memoFiles.map((f) => f.name).join(", ")}` : `stored memo: ${memo ? "made for another checker" : "none"}; it is made from this build's page after the build`);
   if (withTutorial) {
     const files: File[] = readdirSync(EXAMPLES).sort().map((f) => {
       const data = readFileSync(join(EXAMPLES, f), "utf8");

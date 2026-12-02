@@ -526,7 +526,7 @@ async function speed() {
     const ss = [...rt._variables].find((x: any) => x._name === "soundscript" && x._module._scope.has("parser_lib"))._value;
     const vars = [...rt._variables].filter((v: any) => v._module === mod && ss.langOf(String(v._definition)) === "ss");
     // why "verify": this check is the verifier's own, which engine-lint-2 leaves out of the page's checks of the checker
-    const states = check(mod, undefined, "verify").states;
+    const states = check(mod, "verify").states;
     const notOk = vars.map((v: any) => ss.keyOfVariable(v._name)).filter((k: string) => !k.startsWith("type ") && states.get(k)?.state !== "ok");
     const edits: string[] = [];
     for (const v of vars) {
@@ -783,7 +783,7 @@ const MEMO_HELPERS = `(async () => {
   const rt = window.__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript"), get = (n) => core.value(n);
   const H = { cellsOf: await get("ss_moduleCells"), nameOf: await get("ss_moduleName"), outsideOf: await get("ss_outside"), runtimeM: await get("ss_runtimeModule") };
   H.checker = [...rt._variables].find((x) => x._name === "parser_lib")._module;
-  H.fresh = async () => { H.ss = await get("soundscript"); H.lang = await get("ss_language"); H.check = ((c) => (m) => c(m, undefined, "verify"))(await get("ss_check")); H.store = await get("ss_memoStore"); H.stamp = await get("ss_memoStamp"); H.save = await get("ss_memoSave"); };
+  H.fresh = async () => { H.ss = await get("soundscript"); H.lang = await get("ss_language"); H.check = ((c) => (m) => c(m, "verify"))(await get("ss_check")); H.store = await get("ss_memoStore"); H.stamp = await get("ss_memoStamp"); H.save = await get("ss_memoSave"); };
   H.varOf = (mod, key) => [...rt._variables].find((v) => v._module === mod && H.ss.langOf(String(v._definition)) === "ss" && H.ss.keyOfVariable(v._name) === key);
   H.whole = (mod) => H.ss.checkSources({ cells: H.cellsOf(mod).map((c) => c.text).join("\\n\\n"), tsx: true, outside: H.outsideOf(mod) });
   H.same = (a, b) => JSON.stringify({ c: a.cells, m: a.module }) === JSON.stringify({ c: b.cells, m: b.module });
@@ -1301,7 +1301,7 @@ async function unmovable() {
       if (at >= 0) n = at;
       out.rejected = rejected();
       out.engineReplies = P0.stats.replies - st0.r + (P0.stats.errors - st0.e) - ((P0.stats.held ?? 0) - st0.h);
-      out.heldInfo = `held answers ${(P0.stats.held ?? 0) - st0.h}, lost ${P0.stats.heldLost ?? 0}, faults ${P0.stats.faults}, failed ${String(P0.stats.failed).slice(0, 160)}, nulled ${P0.stats.nulled}, errors ${P0.stats.errors}; verdicts ${JSON.stringify((await core.value("ss_language")).verdictStats.slice(-2).map((x: any) => [x.via, Math.round(x.ms), x.ok]))}`;
+      out.heldInfo = `held answers ${(P0.stats.held ?? 0) - st0.h}, faults ${P0.stats.faults}, failed ${String(P0.stats.failed).slice(0, 160)}, nulled ${P0.stats.nulled}, errors ${P0.stats.errors}; verdicts ${JSON.stringify((await core.value("ss_language")).verdictStats.slice(-2).map((x: any) => [x.via, Math.round(x.ms), x.ok]))}`;
       out.frames = n;
       out.waiting = (await core.value("ss_outside")).waiting.size;
       out.lint = await lint();
