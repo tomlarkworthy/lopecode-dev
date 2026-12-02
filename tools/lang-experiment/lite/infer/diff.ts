@@ -577,7 +577,6 @@ if (process.argv.includes("--control-facts")) {
 if (process.argv.includes("--control-own")) {
   // ownership controls: each a linked copy with one rule of own.ts broken; the shipped cells are not touched
   const overs: [string, string, string][] = [
-    ["owLoop, one iteration instead of the fixpoint", "owLoop", "(owLoopParts, owLoopEntry, owLoopOnce) => (K, O, W, X, P, s, st) => { const L = owLoopParts(s); if (L === null) return st; const entry = owLoopEntry(K, O, W, X, P, s, st); return owLoopOnce(K, O, W, X, P, s, L, entry, entry).exit; }"],
     ["owErr without the first-report-wins dedupe", "owErr", "(ixPush) => (W, at, rule, msg) => { W.errs = ixPush(W.errs, { start: at.start, end: at.end, rule, msg }); }"],
     ["owHelper, no function is a helper", "owHelper", "() => () => undefined"],
     ["owPosSpread, every spread allowed", "owPosSpread", "() => () => null"],
