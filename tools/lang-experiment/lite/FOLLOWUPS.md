@@ -91,3 +91,20 @@ Recorded 2026-12-02, with the commit that deleted the old lint worker.
 - Against the old lint worker, load to idle is about 2 to 3.7 s longer and an apply after a checker edit is 1.4 to 2
   times longer. A change of the build that lets the page skip the recompile of the lint page at load was described and
   not built.
+
+## 3. Over-rejections found by the soundness probes of 2026-12-03
+
+Six suspected faults of the checker were probed. None accepts a wrong cell. One rejects a valid cell:
+
+- `hasTv` does not walk a record's call or construct signatures. Source 1:
+  `const mk = <T,>(g: { (): T }): T => g(); const s: string = mk(() => "s");` is rejected with
+  "() => string is not assignable to { () => T'1000001 }". The message shows a raw type variable.
+- The one-line change (`hasTv` over `tyKids(t, "all")`) accepts source 1 and then rejects source 2, which is accepted
+  today: `ap = <T,>(x: T, g: { (y: T): number }) => g(x); ap("s", (y) => y.length)`. The cause is that
+  `ixDeferredArg` does not widen a literal inside a call signature. The two must be fixed together.
+- `Map` and `Set` are assignable to `{ new (): string }`. No path builds a value from it: `new g()` is
+  `[new-non-intrinsic]`.
+- `tyHolds` does not expand type aliases. Two other rules reject every case found, so no test shows a fault.
+- Not verified: a memo result that is a DOM element, shared across cells. The Bun tests have no DOM.
+
+The probe scripts are in `lite/soundscript/.scratch/probes/` (not committed).
