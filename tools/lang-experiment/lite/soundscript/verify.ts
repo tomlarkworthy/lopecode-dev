@@ -3356,14 +3356,38 @@ if (process.argv.includes("--broken-core")) {
   const pagesOpen = () => browser.contexts().flatMap((c: any) => c.pages().map((p: any) => p.url().replace(/^.*\//, "").slice(0, 60)));
   console.log("  BC pages before core-only:", JSON.stringify(pagesOpen()));
   const C = await open(variant, undefined, true, true);
+  await applyProbe(C.page, "after broken state");
   const t0 = Date.now();
   const probe = setInterval(async () => { try { console.log(`  BC +${Date.now() - t0} ms pages ${pagesOpen().length}`, JSON.stringify(await C.page.evaluate(() => { const rt = (window as any).__ojs_runtime; const s = rt?.mains?.get("@tomlarkworthy/soundscript")?._scope; const o = s?.get("ss_outside")?._value; return { stats: o?.stats ?? null, workers: (window as any).__ssWorkers ?? null }; }))); } catch (e) { console.log("  BC probe", String(e).slice(0, 100)); } }, 5000);
   await testsOn(C.page, "core-only"); await testsPass(C.page, "core-only", CORE, CORE_TESTS);
   clearInterval(probe);
   await browser.close(); process.exit(fails ? 1 : 0);
 }
+// the hang of 2026-12-03: the frame rate, the browser's worker targets, and one apply with no frame bound, timed
+async function applyProbe(page: any, label: string) {
+  let targets: any[] = [];
+  try { const b = await (browser as any).newBrowserCDPSession(); targets = (await b.send("Target.getTargets")).targetInfos; await b.detach(); } catch (e) { console.log("  AP targets", String(e).slice(0, 80)); }
+  const kinds = targets.reduce((a: any, t: any) => ((a[t.type] = (a[t.type] ?? 0) + 1), a), {});
+  const r = await page.evaluate(async () => {
+    const fps = await new Promise((r) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 1000) requestAnimationFrame(f); else r(n); }; requestAnimationFrame(f); });
+    const core = (window as any).__ojs_runtime.mains.get("@tomlarkworthy/soundscript");
+    const one = async () => {
+      const K = (await core.value("ss_scratch"))();
+      const t = performance.now();
+      let err = null;
+      try { await Promise.race([K.mod(["const x = (): number => 1;"]), new Promise((_, rej) => setTimeout(() => rej(new Error("no end in 60 s")), 60000))]); } catch (e) { err = String(e); }
+      const ms = Math.round(performance.now() - t);
+      let derr = null;
+      try { await K.dispose(); } catch (e) { derr = String(e); }
+      return { ms, err, derr };
+    };
+    const a = await one(), b = await one();
+    return { fps, a, b, vis: document.visibilityState };
+  });
+  console.log(`  AP ${label}: ${JSON.stringify(r)} targets ${JSON.stringify(kinds)}`);
+}
 // a core-only variant built beforehand (nb/variant.ts core-only), as the file: its core tests only
-if (process.argv.includes("--core-only-only")) { const C = await open(file, undefined, true, true); await testsOn(C.page, "core-only"); await testsPass(C.page, "core-only", CORE, CORE_TESTS); await browser.close(); process.exit(fails ? 1 : 0); }
+if (process.argv.includes("--core-only-only")) { const C = await open(file, undefined, true, true); await applyProbe(C.page, "alone"); await testsOn(C.page, "core-only"); const during = applyProbe(C.page, "during tests"); await testsPass(C.page, "core-only", CORE, CORE_TESTS); await during; await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--lint-only")) { const L = await open(file); await lintWorker(L.page); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--faults-only")) { await pageFaults(file); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--hang-only")) { await unmovable(); await applyWindow(); await browser.close(); process.exit(fails ? 1 : 0); }
