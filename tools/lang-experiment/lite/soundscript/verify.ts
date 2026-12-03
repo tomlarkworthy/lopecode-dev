@@ -961,10 +961,20 @@ async function jsConsumer(page: Page) {
     try { await H.lang.apply(ks.replace('(tsx ? "x" : "s")', '(tsx ? "x3" : "s")'), [K]); } finally { await H.lang.apply(ks, [H.varOf(H.checker, "checkKey")]); }
     const s1 = await stats();
     v.delete();
-    const why = Object.fromEntries(Object.entries(s1.why).map(([k, n]: any) => [k, n - (s0.why[k] ?? 0)]).filter(([, n]) => n));
-    return { rows, n: s1.checkerOnPage - s0.checkerOnPage, why: JSON.stringify(why) };
+    const delta = (a: any, b: any) => JSON.stringify(Object.fromEntries(Object.entries(b.why).map(([k, n]: any) => [k, n - (a.why[k] ?? 0)]).filter(([, n]) => n)));
+    // the mirror: a scratch module with a SoundScript cell that takes the same checker cell is a reader, so the edit
+    // goes on this thread, where the reader's cells are compiled again with the new texts
+    const scratch = (await core.value("ss_scratch"))();
+    const S = await scratch.mod(["const heldCount = (HELD) => 1;"], (m: any) => m.import("HELD", H.checker));
+    const ssCells = (await core.value("ss_moduleCells"))(S).length;
+    const s2 = await stats();
+    try { await H.lang.apply(ks.replace('(tsx ? "x" : "s")', '(tsx ? "x4" : "s")'), [H.varOf(H.checker, "checkKey")]); } finally { await H.lang.apply(ks, [H.varOf(H.checker, "checkKey")]); }
+    const s3 = await stats();
+    scratch.dispose();
+    return { rows, n: s1.checkerOnPage - s0.checkerOnPage, why: delta(s0, s1), ssCells, n2: s3.checkerOnPage - s2.checkerOnPage, why2: delta(s2, s3) };
   }, MEMO_HELPERS);
   report(!r.err && r.rows > 0 && r.n === 0, `engine-lint-2c: a JavaScript module that imports a checker cell (HELD, ${r.rows} rows) is no SoundScript reader: checks of the whole checker on this thread through a checkKey edit and back: ${r.n} ${r.why} (0)${r.err ? " " + r.err : ""}`);
+  if (!r.err) report(r.ssCells > 0 && r.n2 > 0, `engine-lint-2d: a module with a SoundScript cell (${r.ssCells}) that takes a checker cell is a reader: a checkKey edit and back is checked on this thread: ${r.n2} ${r.why2} (more than 0)`);
 }
 async function recheckMark(page: Page) {
   // a committed cell the checker rejects: a checker edit rebuilds the editor's state with the same text
