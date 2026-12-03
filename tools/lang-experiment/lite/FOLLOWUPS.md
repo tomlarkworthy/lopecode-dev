@@ -57,18 +57,28 @@ Recorded 2026-12-02, with the commit that deleted the old lint worker.
   hold the module, and `summary` logs the message. Forced 5 times in 5 (`.scratch/mm/force.ts`); 0 in 5 in the control.
   It does no damage. The fix is one line in module-map's `summary` (skip a variable the Runtime no longer holds). That
   is a shared module; Tom decides.
-- The rows "lint engine: a fresh worker's first check" fail rarely, in two forms: "5 cells checked again" with all 46
-  entries found, and "took 0 of the 0 entries it found". Part of the cause found 2026-12-03: the rows read
-  `stats.lastHits` of the lint client, which every answer of every request sets and `restart()` does not clear. So a
-  row can report another request's figures. The figures of the first form (46 found, 46 primed, 5 checked) are those
-  of the tutorial's recompile plan. Forced: with tutorial checks sent while the row's request ran, the row printed the
-  tutorial's figures in 2 of 2 runs; 0 of 3 in the control. The page does not read `lastHits`, so the page was not
-  wrong. Not found: the order in the real failure. Either a recompile-plan answer arrives in the step of the checker's
-  answer, or the checker's request gets no answer. Fixed in batch L (2026-12-03): each answer carries its own figures
-  (`r.hits`, beside `r.epoch`), `stats.lastHits` is gone, and the two rows and `nb/memo.ts` read the answer of their
-  own request. The row prints `took`, the requests sent after the restart and their results, so if it fails again
-  the output tells whether the checker's request got no answer. `lite/stdlib/lint-client.ts` (the copy that
-  `engine-run.test.ts` reads) still has `lastHits`.
+- The row "lint engine: a fresh worker's first request took 0 of the 0 entries" fails rarely. Reproduced 2026-12-03:
+  4 of 8 runs, with the core tests switched on while the lint rows run (`.scratch/verify-lf.ts --lint-forced`,
+  `FORCE=1`). No fix yet. Since the rows read `hits` of their own request, the figures are the request's own.
+  - Seen in the Worker message log of a failing run: the request goes out with the whole memo (884 entries). The
+    instance answers that request twice, back to back: first with the right figures, then with 0 found and 0
+    checked. The page resolves the request with the second answer. Just before, the start of the lint's other lane
+    had forwarded the unchanged `lintEpoch` to every checker instance, also to the one still checking.
+  - Ruled out by logging in a failing run: the memo file was readable and the memo stamp did not move. The page reads
+    the memo file at load only, so a save or a test's clean-up does not change what the worker gets.
+  - Why the page takes the second answer, read from the code and not forced: `showLint` is
+    `on(lintOnEngine.lintAnswer, takeLint)`, and `takeLint` sets the state cell `lintNow`, which the client reads as a
+    variable. Two answers that arrive before that reader runs become one, the last. A probe that delivers both answers
+    in one task hung twice and gave no result.
+  - Not confirmed: that the forward of `lintEpoch` causes the second answer. With that forward forced alone, the first
+    answer resolved the request in 8 of 8 runs; answers per request were not counted there.
+  - Not compared: the diagnostics of the two answers. Until they are, wrong lint from the second answer is not ruled
+    out.
+  - Fixes proposed, not built: the lint client's start sends `lintEpoch` to its own lane's engine only (today the
+    forward goes to every engine that holds a checker instance; the forward has no per-engine target); the page takes
+    an answer per value, not the latest value of a state cell.
+  - The other form, "5 cells checked again" with 46 entries found, was a row reading another request's figures through
+    the shared `stats.lastHits`. That field is gone.
 - No browser evidence for the fix of the window race. The race: an edit makes a module `[engine-move]`, the cell that
   instantiates it is rejected, and the Worker's answer reaches the action before the old listener has ended. The fix is
   the wait in `defineAll` (`core.ojs`) before the edit goes to live instances. A browser probe that tried to force the
