@@ -1,11 +1,12 @@
 // cd lite && bun test toolchain/tc.test.ts: the notebook's tc cells hold no cast and only const cells and types, the
-// toolchain's test files pass with them (and fail with a broken cell), and tc-diff.ts finds no call where they and
-// today's functions differ.
+// toolchain's test files pass with them (and fail with a broken cell), and the erase repro gives the program without its types.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import * as acorn from "acorn";
 import { pageCells, CHECKER } from "../nb.ts";
 import { cells as rtCells } from "../rt.ts";
-const { checkSources, parse, splitCells } = await rtCells();
+const { checkSources, parse, splitCells, erase } = await rtCells();
 
 const LITE = join(import.meta.dir, "..");
 // the sections the tc cells take cells of: the acorn cells, and md-facts with the infer sections it is checked with
@@ -44,7 +45,8 @@ test("tc cells: no non-null assertion or cast, nothing at the top but const cell
   }
   expect(bad).toEqual([]);
   expect(eq).toBe(EQ_READ);
-});
+  // pageCells builds its cache in about 30 s after the notebook changes
+}, 120000);
 
 // the shipped test files, which take the cells from ../rt.ts; a control (tc-controls.ts) is put in place by SS_RT_CONTROL
 const runTest = (file: string, control: string | null) => {
@@ -62,23 +64,14 @@ for (const [file, control] of FILES) {
   }, 300000);
 }
 
-const counts = (out: string, prefix: string) => {
-  const l = out.split("\n").find((x) => x.startsWith(prefix)) ?? "";
-  const n = (k: string) => Number(l.split(`${k} `)[1]?.split(" ")[0] ?? NaN);
-  return { same: n("SAME"), different: n("DIFFERENT"), notCovered: n("NOT COVERED") };
-};
-test("tc-diff.ts on the toolchain sources: no call differs; every control differs", () => {
-  const p = Bun.spawnSync(["bun", join(import.meta.dir, "tc-diff.ts"), "--only", "toolchain", "--controls"], { cwd: join(LITE, "..") });
-  const out = p.stdout.toString() + p.stderr.toString();
-  const main = counts(out, "corpus calls, repro rows left out: ");
-  // the one known difference is today's erase bug (repro/erase-optional-comment.ts); nothing else in the repro rows
-  expect(counts(out, "all calls: ").different).toBe(1);
-  expect(counts(out, "  erase (repro) ").different).toBe(1);
-  expect(main.different).toBe(0);
-  expect(main.notCovered).toBe(0);
-  expect(main.same).toBeGreaterThan(10000);
-  const controls = out.split("\n").filter((l) => l.startsWith("control "));
-  expect(controls.length).toBe(9);
-  // tcOptionalCut is met only in lite/toolchain/repro on these sources; the full corpus has 18 (NOTES.md)
-  for (const l of controls.filter((l) => !l.includes("tcOptionalCut"))) expect(counts(l.slice(l.indexOf("): ") + 3), "").different).toBeGreaterThan(0);
-}, 900000);
+// Retired: tc-diff.ts compared the cells with a copy of the toolchain frozen on 2026-11-22; that copy went stale
+// (it predates the runtime cell variable), and the notebook's cells are the only source.
+
+// an optional parameter with a comment before its ?: the erase is the same program without the types, and the comment stays
+test("erase of repro/erase-optional-comment.ts: the program without its types, the comment kept", () => {
+  const src = readFileSync(join(import.meta.dir, "repro/erase-optional-comment.ts"), "utf8");
+  const shape = (s: string) => JSON.stringify(acorn.parse(s, { ecmaVersion: "latest", sourceType: "module" }).body, (k, v) => (k === "start" || k === "end" ? undefined : v));
+  const out = erase(src);
+  expect(shape(out)).toBe(shape("const f = (x) => x;"));
+  expect(out).toContain("/* ? */");
+});
