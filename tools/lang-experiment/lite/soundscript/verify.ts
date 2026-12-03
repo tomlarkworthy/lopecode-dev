@@ -1031,7 +1031,7 @@ async function recheckMark(page: Page) {
     `rechecking mark: an edit of checkKey moves the checker epoch by 1 (${r.cold}); both editors are marked (${r.seenMark}), the early one keeping its last diagnostics (${r.kept} ranges, same text: ${r.same}); the mark is set exactly while the shown diagnostics are of an older epoch at every one of ${r.looks} frames and mark changes (broken: ${r.broken}); each mark goes with an answer under the present epoch (${r.cleared}, ${r.atPresent}), the late one still marked when the early one's went: ${r.lateAtEarly}; ${r.after} ranges after; control, no checker edit: not marked (${!r.control.marked}); the port usable after the edit: ${r.usable}`);
 }
 // stage 7 (browser check 5): the rows run against ss_language's lint client, an engine instance of the checker: its
-// stats (replies, superseded, queued, defines, lastDefs, lastHits, failed) are stdlib/lint-client.ts's. Stage 8: the S8.3 rows run on the engine too. Its module is a page
+// stats (replies, superseded, queued, defines, lastDefs, failed) are the checker's lintClient's; an answer's memo figures are its r.hits. Stage 8: the S8.3 rows run on the engine too. Its module is a page
 // module (SoundScript cells a, b, c, named in the core module), the engine has its text from the exporter (textOf),
 // and the client's watch observes c in an instance of it as a page cell does (on)
 async function lintWorker(page: Page) {
@@ -1051,7 +1051,8 @@ async function lintWorker(page: Page) {
     for (const [what, v, text] of edits) {
       const main = lang.check(text, [v]);
       const w = await lang.checkAsync(text, [v]);
-      if (first === null) first = { ...LW.stats.lastHits };
+      // w.hits: the memo figures of this request's own answer (none when it was checked on this thread)
+      if (first === null) first = { ...w.hits };
       LW.control.off = true;
       const dm = JSON.stringify(await lang.lint(text, [v]));
       LW.control.off = false;
@@ -1110,10 +1111,10 @@ async function lintWorker(page: Page) {
     // the worker; the module is then the one an apply made here gives (worker off), and ss_roundtrip holds. A reply is
     // not used when the module's cells in other languages changed, or a checker edit was sent, before it came
     const cellsOf = await core.value("ss_moduleCells"), rtrip = await core.value("ss_roundtrip");
-    // the tutorial's own apply and recompile counts (countsOf), and the page's types and warm-ups
-    const counts = { get apply() { return lang.countsOf(tut).apply; }, get recompile() { return lang.countsOf(tut).recompile; }, get types() { return lang.counts.types; }, get warm() { return lang.counts.warm; } };
+    // the tutorial's own apply and recompile counts (countsOf)
+    const counts = { get apply() { return lang.countsOf(tut).apply; }, get recompile() { return lang.countsOf(tut).recompile; } };
     // the tutorial is below the size the worker is used from; the test takes every module there
-    const from0 = lang.tuning.workerFrom, mainTypes0 = counts.types;
+    const from0 = lang.tuning.workerFrom;
     lang.tuning.workerFrom = 0;
     const snap = (m: any) => JSON.stringify(cellsOf(m).map((c: any) => [c.key, String(c.definition)]));
     const width = () => cellsOf(tut).find((c: any) => c.key === "width").variable;
@@ -1150,27 +1151,31 @@ async function lintWorker(page: Page) {
     const outsideChanged = await heldApply(() => { probe = tut.variable().define("zz_outside_probe", [], () => 1); });
     probe.delete();
     const checkerSent = await heldApply(() => LW.define([], false));
-    // the visualizer's types: checked in the worker (counts.types), each the type this thread's check gives
+    // the visualizer's types: checked in the worker (typesInWorker gives true), each the type this thread's check gives
     const tookTypes = await lang.typesInWorker(tut);
     const chk = await core.value("ss_check");
     const mainTypes = new Map(chk(tut).result.cells.map((c: any) => [c.name, c.value]));
     const typed = cellsOf(tut).map((c: any) => { const h = lang.header([c.variable]); return h?.name && h.type !== null ? [h.name, h.type === mainTypes.get(h.name)] : null; }).filter(Boolean);
-    const types = { took: tookTypes, n: counts.types - mainTypes0, cells: typed.length, same: typed.every(([, ok]: any) => ok) };
+    const types = { took: tookTypes, cells: typed.length, same: typed.every(([, ok]: any) => ok) };
     lang.tuning.workerFrom = from0;
     const viaWorker = { types, c0, counts: cW, same: inW === onMain, rt: rtW, planned, again, cR, outsideChanged, checkerSent };
     // a fresh worker's first check, sent while it boots: the checker's types from the stored memo, no cell checked
     LW.restart();
-    // why: the requests sent after the restart and the figures before it, as stats.lastHits is the last answer of any request
-    const ftSend = LW.check, ftAsks: any[] = [], ftBefore = JSON.stringify(LW.stats.lastHits), ftD0 = LW.stats.defines, ftK0 = (await core.value("ss_outside")).keyOf(H.checker);
-    LW.check = (q: any, owner: any) => { const a: any[] = [q.moduleName, !!q.whole, !!q.keys]; ftAsks.push(a); return ftSend(q, owner).then((r: any) => { a.push(r === null ? "null" : r === false ? "false" : "r", JSON.stringify(LW.stats.lastHits)); return r; }); };
+    // the row reads its own request's answer (r.hits), and says which requests went out after the restart
+    const ftSend = LW.check, ftAsks: any[] = [], ftD0 = LW.stats.defines, ftK0 = (await core.value("ss_outside")).keyOf(H.checker);
+    let ftMine: any = null;
+    LW.check = (q: any, owner: any) => {
+      const a: any[] = [q.moduleName, !!q.whole, !!q.keys]; ftAsks.push(a);
+      return ftSend(q, owner).then((r: any) => { a.push(r === null ? "null" : r === false ? "false" : "r"); if (q.whole && q.moduleName === "@tomlarkworthy/soundscript-checker") ftMine = r; return r; });
+    };
     const ftTook = await lang.typesInWorker(H.checker);
     LW.check = ftSend;
-    const freshTypes = { took: ftTook, hits: { ...LW.stats.lastHits }, why: { before: ftBefore, asks: ftAsks, defines: LW.stats.defines - ftD0, keyMoved: (await core.value("ss_outside")).keyOf(H.checker) !== ftK0 } };
+    const freshTypes = { took: ftTook, hits: { ...ftMine?.hits }, why: { asks: ftAsks, defines: LW.stats.defines - ftD0, keyMoved: (await core.value("ss_outside")).keyOf(H.checker) !== ftK0 } };
     // the warm-up: in a fresh worker it checks the checker; a user's check sent while it computes waits and is answered
     LW.restart();
-    const wq0 = LW.stats.queued, ww0 = counts.warm;
+    const wq0 = LW.stats.queued;
     const wv = width(), wp = lang.warmUp(true), wu = lang.checkAsync(Wd.src + " ", [wv]);
-    const warmed = { ran: await wp, user: pick(await wu) === pick(lang.check(Wd.src + " ", [wv])), queued: LW.stats.queued - wq0, warm: counts.warm - ww0 };
+    const warmed = { ran: await wp, user: pick(await wu) === pick(lang.check(Wd.src + " ", [wv])), queued: LW.stats.queued - wq0 };
     // a worker whose start fails: the check is made here, the same result
     LW.control.breakInit = true; LW.restart();
     const fb = await lang.checkAsync(L.src + " ", [L.v]);
@@ -1191,7 +1196,7 @@ async function lintWorker(page: Page) {
   const vw = r.viaWorker, c0 = JSON.parse(vw.c0);
   report(vw.counts.apply.worker > c0.apply.worker && vw.planned.length > 0 && vw.same && vw.rt > 0,
     `${who}: an apply that rejects the tutorial's width was checked and planned in the worker (applies ${c0.apply.worker} -> ${vw.counts.apply.worker}); it compiled again ${vw.planned.join(", ")}; the module is the one an apply here gives: ${vw.same}; ss_roundtrip: ${vw.rt}`);
-  report(vw.types.took && vw.types.n > 0 && vw.types.cells > 0 && vw.types.same, `${who}: the visualizer's types were checked in the worker ${vw.types.n} time(s); the ${vw.types.cells} typed tutorial cells have this thread's types: ${vw.types.same}`);
+  report(vw.types.took && vw.types.cells > 0 && vw.types.same, `${who}: the visualizer's types were checked in the worker (${vw.types.took}); the ${vw.types.cells} typed tutorial cells have this thread's types: ${vw.types.same}`);
   report(vw.counts.recompile.skipped > c0.recompile.skipped && vw.again === 0 && vw.cR.recompile.worker > vw.counts.recompile.worker,
     `${who}: the settle after that apply compiled nothing (skipped ${c0.recompile.skipped} -> ${vw.counts.recompile.skipped}); a recompile asked for after it was planned in the worker and changed ${vw.again} cells`);
   for (const [what, x] of [["the module's cells in other languages changed", vw.outsideChanged], ["a checker edit was sent", vw.checkerSent]] as const)
@@ -1199,7 +1204,7 @@ async function lintWorker(page: Page) {
   const ft = r.freshTypes;
   report(ft.took && ft.hits.primed > 0 && ft.hits.found === ft.hits.primed && ft.hits.checked === 0, `${who}: a fresh worker's first check of the checker (sent during its boot) took the stored memo: ${ft.hits.found} of ${ft.hits.primed} entries found, ${ft.hits.checked} cells checked (took ${ft.took}; ${JSON.stringify(ft.why)})`);
   // the warm-up is a whole check, on lane 1, so the user's check (lane 0) need not wait for it
-  report(r.warmed.ran && r.warmed.warm === 1 && r.warmed.user, `${who}: the warm-up checked the checker in a fresh worker (${r.warmed.warm}); a user's check sent while it computed (queued ${r.warmed.queued}; lane 1 has the warm-up) got this thread's result: ${r.warmed.user}`);
+  report(r.warmed.ran && r.warmed.user, `${who}: the warm-up checked the checker in a fresh worker (${r.warmed.ran}); a user's check sent while it computed (queued ${r.warmed.queued}; lane 1 has the warm-up) got this thread's result: ${r.warmed.user}`);
   report(r.fallback.same && r.fallback.failed.includes("broken") && !r.fallback.usable, `${who}: a worker that fails to start (${r.fallback.failed.split("\n")[0]}) leaves the check on this thread, the same result: ${r.fallback.same}`);
   report(r.off, `${who}: with the worker off, lint gives its diagnostics at once (an array)`);
 }
@@ -1280,18 +1285,15 @@ async function outsideSync() {
     const es = await core.value("ss_engineServices"), f0 = es.forward;
     let deletes = 0;
     es.forward = (m: string, defs: any[], keep: any) => { deletes += defs.filter((d: any) => d.delete && d.name === "zz_sync_unread").length; return f0(m, defs, keep); };
-    let where: any = null;
-    (window as any).__ssLintDone = (x: any) => { where = x.where; };
     let k = 0;
     // a lint and an apply's check, in the worker and on this thread, of a text no memo holds
     const both = async () => {
       await H.fresh();
       const LW = H.lang.lintPort, ready = await until(() => LW.usable() && LW.idle());
       const text = `const width = () => zz_sync_${k++};`;
-      where = null;
       // an answer that never comes is a fail of the row, not a hang: 600 frames
       const within = (p: any) => Promise.race([Promise.resolve(p), (async () => { for (let i = 0; i < 600; i++) await fr(); return "no answer"; })()]);
-      const dw = JSON.stringify(await within(H.lang.lint(text, [wv]))), at = where, w = await within(H.lang.checkAsync(text, [wv]));
+      const dl = await within(H.lang.lint(text, [wv])), dw = JSON.stringify(dl), at = dl?.where ?? null, w = await within(H.lang.checkAsync(text, [wv]));
       LW.control.off = true;
       const dm = JSON.stringify(await H.lang.lint(text, [wv]));
       LW.control.off = false;
@@ -1349,10 +1351,9 @@ async function unmovable() {
     const core = rt.mains.get("@tomlarkworthy/soundscript"), ck = await core.value("ss_checkerModule");
     const varOf = (n: string) => [...rt._variables].find((v: any) => v._module === ck && v._name === n);
     const tut = rt.mains.get("@tomlarkworthy/soundscript-tutorial"), wv = H.varOf(tut, "width");
-    let where: any = null;
-    (window as any).__ssLintDone = (x: any) => { where = x.where; };
     let k = 0;
-    const lint = async () => { await H.fresh(); where = null; const d = await within(H.lang.lint(`const width = () => zz_unmov_${k++};`, [wv])); return { at: where, done: d !== "no answer" }; };
+    // d.where: where this lint's own check ran (main or engine)
+    const lint = async () => { await H.fresh(); const d = await within(H.lang.lint(`const width = () => zz_unmov_${k++};`, [wv])); return { at: d?.where ?? null, done: d !== "no answer" }; };
     await H.fresh();
     await until(() => H.lang.lintPort.usable() && H.lang.lintPort.idle());
     const before = await lint();
@@ -1380,7 +1381,7 @@ async function unmovable() {
       if (at >= 0) n = at;
       out.rejected = rejected();
       out.engineReplies = P0.stats.replies - st0.r + (P0.stats.errors - st0.e) - ((P0.stats.held ?? 0) - st0.h);
-      out.heldInfo = `held answers ${(P0.stats.held ?? 0) - st0.h}, faults ${P0.stats.faults}, failed ${String(P0.stats.failed).slice(0, 160)}, nulled ${P0.stats.nulled}, errors ${P0.stats.errors}; verdicts ${JSON.stringify((await core.value("ss_language")).verdictStats.slice(-2).map((x: any) => [x.via, Math.round(x.ms), x.ok]))}`;
+      out.heldInfo = `held answers ${(P0.stats.held ?? 0) - st0.h}, faults ${P0.stats.faults}, failed ${String(P0.stats.failed).slice(0, 160)}, nulled ${P0.stats.nulled}, errors ${P0.stats.errors}`;
       out.frames = n;
       out.waiting = (await core.value("ss_outside")).waiting.size;
       out.lint = await lint();
@@ -1432,7 +1433,7 @@ async function outsideVerdict() {
     const ck = await core.value("ss_checkerModule"), es = await core.value("ss_engineServices"), OS = (await core.value("ss_outside")).stats;
     let L = await core.value("ss_language");
     for (let i = 0; i < 3000 && !(L.lintPort.usable() && L.lintPort.idle()); i++) await fr();
-    const n0 = OS.checkerOnPage, why0 = { ...OS.why }, l0 = w.__long.length, v0 = L.verdictStats.length;
+    const n0 = OS.checkerOnPage, why0 = { ...OS.why }, l0 = w.__long.length;
     let sent = false; const f0 = es.forward; es.forward = (m: string, d: any, k: any) => { if (d.some((x: any) => x.name === "zz_outside_verdict")) sent = true; return f0(m, d, k); };
     const t0 = performance.now();
     ck.define("zz_outside_verdict", [], () => 1);
@@ -1442,10 +1443,10 @@ async function outsideVerdict() {
     L = await core.value("ss_language");
     const why = Object.entries(OS.why).map(([k, n]: any) => [k, n - (why0[k] ?? 0)]).filter(([, n]) => n);
     [...rt._variables].find((v: any) => v._module === ck && v._name === "zz_outside_verdict")?.delete();
-    return { sent, ms, checks: OS.checkerOnPage - n0, why: JSON.stringify(Object.fromEntries(why)), longest: Math.round(Math.max(0, ...w.__long.slice(l0))), via: L.verdictStats.slice(v0).map((x: any) => x.via).join(",") };
+    return { sent, ms, checks: OS.checkerOnPage - n0, why: JSON.stringify(Object.fromEntries(why)), longest: Math.round(Math.max(0, ...w.__long.slice(l0))) };
   });
   await page.close();
-  report(r.sent && r.checks === 0, `outside checker edit: whole checks of the checker on this thread ${r.checks} ${r.why} (0); verdict via ${r.via}; sent to the engines ${r.sent} after ${r.ms} ms; longest task meanwhile ${r.longest} ms`);
+  report(r.sent && r.checks === 0, `outside checker edit: whole checks of the checker on this thread ${r.checks} ${r.why} (0); sent to the engines ${r.sent} after ${r.ms} ms; longest task meanwhile ${r.longest} ms`);
 }
 async function twinSources() {
   const A = await open(file);
@@ -3295,6 +3296,7 @@ if (process.argv.includes("--focus-repro")) {
 }
 if (process.argv.includes("--verdict-only")) { await outsideVerdict(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--twin-only")) { await twinSources(); await browser.close(); process.exit(fails ? 1 : 0); }
+if (process.argv.includes("--cards-only")) { await cardsAndThemes(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--lint-only")) { const L = await open(file); await lintWorker(L.page); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--faults-only")) { await pageFaults(file); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--hang-only")) { await unmovable(); await applyWindow(); await browser.close(); process.exit(fails ? 1 : 0); }

@@ -32,8 +32,12 @@ try {
   const idleMs = Date.now() - t0;
   // the first worker check of the checker on this load
   const worker = await page.evaluate(async () => { const nb = (window as any).__nb, L = nb.ss_language, t = performance.now();
+    // the figures of this request's own answer (r.hits)
+    const send = L.lintPort.check; let mine: any = null;
+    L.lintPort.check = (q: any, owner: any) => send(q, owner).then((r: any) => { if (q.whole && q.moduleName === "@tomlarkworthy/soundscript-checker") mine = r; return r; });
     const ok = await L.typesInWorker(nb.ss_checkerModule);
-    return { ok, ms: Math.round(performance.now() - t), hits: { ...L.lintPort.stats.lastHits }, stored: !!nb.ss_memoStore("@tomlarkworthy/soundscript-checker") }; });
+    L.lintPort.check = send;
+    return { ok, ms: Math.round(performance.now() - t), hits: { ...mine?.hits }, stored: !!nb.ss_memoStore("@tomlarkworthy/soundscript-checker") }; });
   out(JSON.stringify({ idleMs, worker }));
   if (!probe) {
     const stamp = await page.evaluate(() => (window as any).__nb.ss_memoStamp.memo());

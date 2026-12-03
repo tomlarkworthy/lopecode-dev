@@ -64,8 +64,11 @@ Recorded 2026-12-02, with the commit that deleted the old lint worker.
   of the tutorial's recompile plan. Forced: with tutorial checks sent while the row's request ran, the row printed the
   tutorial's figures in 2 of 2 runs; 0 of 3 in the control. The page does not read `lastHits`, so the page was not
   wrong. Not found: the order in the real failure. Either a recompile-plan answer arrives in the step of the checker's
-  answer, or the checker's request gets no answer. The row now prints `took`, the requests sent after the restart and
-  their figures, so the next failure tells which. Fix planned: the figures go on each answer and `lastHits` goes.
+  answer, or the checker's request gets no answer. Fixed in batch L (2026-12-03): each answer carries its own figures
+  (`r.hits`, beside `r.epoch`), `stats.lastHits` is gone, and the two rows and `nb/memo.ts` read the answer of their
+  own request. The row prints `took`, the requests sent after the restart and their results, so if it fails again
+  the output tells whether the checker's request got no answer. `lite/stdlib/lint-client.ts` (the copy that
+  `engine-run.test.ts` reads) still has `lastHits`.
 - No browser evidence for the fix of the window race. The race: an edit makes a module `[engine-move]`, the cell that
   instantiates it is rejected, and the Worker's answer reaches the action before the old listener has ended. The fix is
   the wait in `defineAll` (`core.ojs`) before the edit goes to live instances. A browser probe that tried to force the
