@@ -3346,6 +3346,24 @@ if (process.argv.includes("--verdict-only")) { await outsideVerdict(); await bro
 if (process.argv.includes("--twin-only")) { await twinSources(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--cards-only")) { await cardsAndThemes(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--recheck-only")) { const L = await open(file); await recheckMark(L.page); await jsConsumer(L.page); await browser.close(); process.exit(fails ? 1 : 0); }
+// --broken-core: the phase before core-only (broken state) and core-only, both from the file; the core-only variant
+// is built from the file. The hang of 2026-12-03 showed only after the earlier phases
+if (process.argv.includes("--broken-core")) {
+  await brokenState(join(SCRATCH, "saved-broken.html"));
+  const variant = join(SCRATCH, "core-only-bc.html");
+  const built = Bun.spawnSync(["bun", join(HERE, "../../nb/variant.ts"), "core-only", variant, file], { stdout: "pipe", stderr: "pipe" });
+  report(built.exitCode === 0, `core-only: built ${variant}${built.exitCode ? ": " + built.stderr.toString().slice(-400) : ""}`);
+  const pagesOpen = () => browser.contexts().flatMap((c: any) => c.pages().map((p: any) => p.url().replace(/^.*\//, "").slice(0, 60)));
+  console.log("  BC pages before core-only:", JSON.stringify(pagesOpen()));
+  const C = await open(variant, undefined, true, true);
+  const t0 = Date.now();
+  const probe = setInterval(async () => { try { console.log(`  BC +${Date.now() - t0} ms pages ${pagesOpen().length}`, JSON.stringify(await C.page.evaluate(() => { const rt = (window as any).__ojs_runtime; const s = rt?.mains?.get("@tomlarkworthy/soundscript")?._scope; const o = s?.get("ss_outside")?._value; return { stats: o?.stats ?? null, workers: (window as any).__ssWorkers ?? null }; }))); } catch (e) { console.log("  BC probe", String(e).slice(0, 100)); } }, 5000);
+  await testsOn(C.page, "core-only"); await testsPass(C.page, "core-only", CORE, CORE_TESTS);
+  clearInterval(probe);
+  await browser.close(); process.exit(fails ? 1 : 0);
+}
+// a core-only variant built beforehand (nb/variant.ts core-only), as the file: its core tests only
+if (process.argv.includes("--core-only-only")) { const C = await open(file, undefined, true, true); await testsOn(C.page, "core-only"); await testsPass(C.page, "core-only", CORE, CORE_TESTS); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--lint-only")) { const L = await open(file); await lintWorker(L.page); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--faults-only")) { await pageFaults(file); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--hang-only")) { await unmovable(); await applyWindow(); await browser.close(); process.exit(fails ? 1 : 0); }

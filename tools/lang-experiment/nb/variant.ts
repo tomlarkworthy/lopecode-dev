@@ -1,4 +1,4 @@
-// bun tools/lang-experiment/nb/variant.ts <core-only|no-raw|core-not-main> <out.html>
+// bun tools/lang-experiment/nb/variant.ts <core-only|no-raw|core-not-main> <out.html> [source.html]
 // A test copy of the notebook with modules left out of the mains (bootconf.json) and their blocks removed:
 //   core-only      the core without the tutorial, the specification and the section modules
 //   no-raw         raw-cells not booted, so the polyglot module's raw cells have no loaded language
@@ -7,9 +7,9 @@ import { readFileSync, writeFileSync } from "fs";
 import { blockSpans, blockContent } from "../../lib/notebook-blocks.ts";
 import { NOTEBOOK, spliceBlocks } from "./common.ts";
 
-const [kind, out] = process.argv.slice(2);
+const [kind, out, source] = process.argv.slice(2);
 const CORE = "@tomlarkworthy/soundscript", TUTORIAL = "@tomlarkworthy/soundscript-tutorial", RAW = "@tomlarkworthy/raw-cells";
-let html = readFileSync(NOTEBOOK, "utf8");
+let html = readFileSync(source ?? NOTEBOOK, "utf8");
 const conf = JSON.parse(blockContent(html, "bootconf.json")!);
 // core-only drops every main named @tomlarkworthy/soundscript-<x> (the tutorial, the specification, the sections)
 const plan: Record<string, { drop: string[]; keepBlocks?: string[]; hash: string }> = {
