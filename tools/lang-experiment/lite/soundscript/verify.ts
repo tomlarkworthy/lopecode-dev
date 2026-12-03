@@ -164,7 +164,9 @@ if (process.env.SS_MEASURE_INCR === "0") {
 // part 4: the phase plan and the phases entered, outside the try so its catch can name them
 let PLAN: [string, boolean][] = [], PHASE = "static checks";
 const entered: string[] = [];
-const enter = (name: string) => { PHASE = name; entered.push(name); };
+// each phase's start, so a run's log gives what each phase costs
+const T0 = performance.now();
+const enter = (name: string) => { PHASE = name; entered.push(name); console.log(`== phase ${name} at ${Math.round((performance.now() - T0) / 1000)} s`); };
 const pageEvents = new WeakMap<Page, { destroyed: number; navigated: number; closed: boolean; crashed: boolean; name?: string }>();
 let LASTPAGE: Page | null = null;
 // part 4: what the last opened page shows after a stop. Playwright reports any CDP error of an evaluate that is not
@@ -3091,6 +3093,15 @@ async function cardsAndThemes() {
   page.on("pageerror", (e) => errors.push(String(e.message)));
   await page.goto(`file://${file}`);
   await page.waitForFunction(() => { const m = (window as any).__ojs_runtime?.mains?.get("@tomlarkworthy/soundscript-tutorial"); return m?._scope.get("benchmark")?._value && document.querySelectorAll(".lite-graph svg").length === 2; }, null, { timeout: 60000 });
+  // the language draws a function-like value only once the module's types are known (ss_language.inspect, typesLater);
+  // until then the Inspector's plain "ƒ(…)" shows. Wait until the language has drawn the five cells, then read them
+  const t0 = await page.evaluate(() => performance.now());
+  const drawnBy = await page.waitForFunction(() => {
+    const pane = document.querySelector('.lp2-pane[data-module="@tomlarkworthy/soundscript-tutorial"]');
+    const node = (k: string) => pane?.querySelector(`.observablehq[cell="${k}"]`) ?? pane?.querySelector(`.observablehq[cell="viewof ${k}"]`);
+    return ["increment", "setN", "scale", "Badge"].every((k) => !/ƒ\(…\)/.test(node(k)?.textContent ?? "ƒ(…)")) && !!node("app")?.querySelector(":scope .ss-view button") && performance.now();
+  }, null, { timeout: 60000, polling: "raf" }).then((h) => h.jsonValue() as Promise<number>, () => null);
+  const plainMs = drawnBy === null ? null : Math.round(drawnBy - t0);
   const c = await page.evaluate((T) => {
     const rt = (window as any).__ojs_runtime, mod = rt.mains.get(T);
     const ss = [...(window as any).__ojs_runtime._variables].find((x: any) => x._name === "soundscript" && x._value)._value;
@@ -3122,7 +3133,7 @@ async function cardsAndThemes() {
   }, TUTORIAL);
   report(c.n >= 31 && c.missing.length === 0 && c.hidden.length === 0 && c.rejected.length === 0, `cells: ${c.n} lesson cells each in one of ${c.listings} listings as its live source (missing ${JSON.stringify(c.missing)}) and on the page as its own cell in edit mode (not shown ${JSON.stringify(c.hidden)}); every one that does not check names its rule (${JSON.stringify(c.rejected)})`);
   report(c.nobar.length === 0, `cells: every lesson cell has a visible edit bar (without one: ${JSON.stringify(c.nobar)})`);
-  report(c.kinds.increment === "increment = ƒ action()" && c.kinds.setN === "setN = ƒ action(number)" && c.kinds.scale === "scale = ƒ (n: number, by: number) => number" && /^Badge = ƒ \(p: /.test(c.kinds.Badge) && c.kinds.app, `cells: values drawn by the language: ${JSON.stringify(c.kinds)}`);
+  report(c.kinds.increment === "increment = ƒ action()" && c.kinds.setN === "setN = ƒ action(number)" && c.kinds.scale === "scale = ƒ (n: number, by: number) => number" && /^Badge = ƒ \(p: /.test(c.kinds.Badge) && c.kinds.app, `cells: values drawn by the language: ${JSON.stringify(c.kinds)} (the language drew them ${plainMs} ms after the page was ready, ${drawnBy === null ? null : Math.round(drawnBy)} ms after navigation)`);
   report(/^\/\/ A cell is an exported function/.test(c.firstText) && c.firstTop > 0 && c.firstTop < 800, `cells: the first listing (${JSON.stringify(c.firstText.slice(0, 40))}) is at y ${c.firstTop} of an 800 px window`);
   // the Breakout board follows the column width after play has re-run its view cell
   const boardW = () => page.evaluate(() => Math.round(document.querySelector(".lite-game > div > div")!.getBoundingClientRect().width));
@@ -3333,6 +3344,7 @@ const variantOnly = process.argv.includes("--variant-only") || speedOnly || guar
 const ARG = (a: string) => process.argv.includes(a);
 const variantOn = !uiOnly && !speedOnly && !ARG("--no-variant"), laterOn = !QUICK;
 PLAN = [
+  ["cards", QUICK && !variantOnly],
   ["cards, themes, phone, touch, try-it", !QUICK && !variantOnly && !ARG("--no-try") && !ARG("--broken-only")],
   ["speed", (!uiOnly && !variantOnly || speedOnly) && !ARG("--no-speed") && !QUICK],
   ["original page", !uiOnly && !variantOnly],
@@ -3455,7 +3467,8 @@ await applyWindow();
 await twinSources();
 await outsideVerdict();
 await pageFaults(file);
-if (QUICK) throw new QuickDone();
+// --quick runs the cards rows too (about 6 s): the drawn-values row failed 5 of 6 unseen while only the full run had it
+if (QUICK) { enter("cards"); await cardsAndThemes(); throw new QuickDone(); }
 enter("reopened export");
 
 
@@ -3762,5 +3775,6 @@ for (const [name, on] of PLAN) if (on && !entered.includes(name)) report(false, 
 await browser.close().catch(() => {});
 console.log(`${passes} pass, ${fails} fail`);
 console.log(`measurements (printed, not judged):${measurements.map((m) => "\n  " + m).join("")}`);
-console.log(`${QUICK ? "QUICK (original page only); " : ""}power ${power}; functional ${counts.functional.pass} pass ${counts.functional.fail} fail; measurements ${measurements.length}`);
+console.log(`== end at ${Math.round((performance.now() - T0) / 1000)} s`);
+console.log(`${QUICK ? "QUICK (original page and cards); " : ""}power ${power}; functional ${counts.functional.pass} pass ${counts.functional.fail} fail; measurements ${measurements.length}`);
 process.exit(fails ? 1 : 0);

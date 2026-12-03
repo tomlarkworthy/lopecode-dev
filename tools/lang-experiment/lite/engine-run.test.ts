@@ -978,10 +978,10 @@ test("forwardEdit: an engine that holds no instance of the module keeps the edit
   expect(got.a.r.effect).toBe("BEFORE START");
 }, 120000);
 
-// ---- stage 7: one path. lintClient (stdlib/lint-client.ts) is the page's side of every lint request on the engine
+// ---- stage 7: one path. lintClient (the checker module's cell, read from the notebook) is the page's side of every lint request on the engine
 // instance: the editor's lint, apply's check and plan (q.keys), the types of a module and the warm-up (q.whole). The
 // session is the FIFO page cells (LINT_PAGE_SOURCE(engine, false)), as core.ojs ss_lintEngine makes them
-import { lintClient } from "./stdlib/lint-client.ts";
+const lintClient = await REF.ck.value("lintClient");
 const sessionOf = (p: any) => {
   let f = (_x: any) => {};
   // delta-3: each committed value of lintNow, read at the commit from its handle (viewof lintNow), as core.ojs does
@@ -1009,8 +1009,8 @@ for (const kind of ["here", "worker"] as EngineKind[]) describe(`engine ${kind},
     for (const [what, q] of EDITS) rows.push({ what, same: JSON.stringify(part(await c.check(q, {}))) === JSON.stringify(await refOf(q)) });
     for (const [what, q] of [["apply's check and plan (keys)", KEYS], ["the types of the tutorial (whole)", WHOLE], ["a recompile's plan (whole, keys)", WHOLE_KEYS]] as [string, any][]) {
       const got = await c.check(q, {});
-      // the client adds the epoch the answer was asked under (r.epoch), which this thread's check does not have
-      const { epoch, ...rest } = got ?? {};
+      // the client adds the epoch the answer was asked under (r.epoch) and its memo figures (r.hits), which this thread's check does not have
+      const { epoch, hits, ...rest } = got ?? {};
       rows.push({ what, same: epoch === 0 && jsonOf(got ? rest : got) === jsonOf(await runRef(q)), got: got ? Object.keys(got).sort().join(",") : got });
     }
     console.log(kind, "client rows", JSON.stringify(rows));
@@ -1029,34 +1029,33 @@ for (const kind of ["here", "worker"] as EngineKind[]) describe(`engine ${kind},
     const [wr, lr] = await Promise.all([w, l]);
     expect(order).toEqual(["lint", "whole"]);
     expect(JSON.stringify(part(lr))).toBe(JSON.stringify(await refOf(EDITS[1][1])));
-    const { epoch, ...rest } = wr;
+    const { epoch, hits, ...rest } = wr;
     expect(jsonOf(rest)).toBe(jsonOf(await runRef(HEAVY_C)));
     expect(c.stats.starts).toBe(2);
   }, 180000);
 
   test("the memo: the stored entries go in with a module's first request; each answer's new entries come back and are kept", async () => {
     const A = await clientOn(kind);
-    await A.c.check(WHOLE, {});
+    // r.hits: the memo figures of that request's own answer
+    const a1 = await A.c.check(WHOLE, {});
     const made = A.c.stats.freshEntries;
     expect(made).toBeGreaterThan(0);
-    expect(A.c.stats.lastHits.checked).toBe(made);
+    expect(a1.hits.checked).toBe(made);
     // a second request of the module: its own entries, kept in the instance
-    await A.c.check(WHOLE, {});
-    expect(A.c.stats.lastHits.checked).toBe(0);
+    expect((await A.c.check(WHOLE, {})).hits.checked).toBe(0);
     // a fresh instance given those entries as the module's stored ones checks nothing; the control, given none, checks all
     const raw = A.c.entriesOf(TUT);
     const B = await clientOn(kind, { memoRaw: (m) => (m === TUT ? raw : null) });
-    await B.c.check(WHOLE, {});
+    const b1 = await B.c.check(WHOLE, {});
     const N = await clientOn(kind);
-    await N.c.check(WHOLE, {});
-    console.log(kind, "client memo", JSON.stringify({ made, stored: B.c.stats.storedEntries, B: B.c.stats.lastHits, none: N.c.stats.lastHits }));
+    const n1 = await N.c.check(WHOLE, {});
+    console.log(kind, "client memo", JSON.stringify({ made, stored: B.c.stats.storedEntries, B: b1.hits, none: n1.hits }));
     expect(B.c.stats.storedEntries).toBe(made);
-    expect([B.c.stats.lastHits.checked, B.c.stats.lastHits.found > 0]).toEqual([0, true]);
-    expect(N.c.stats.lastHits.checked).toBe(made);
+    expect([b1.hits.checked, b1.hits.found > 0]).toEqual([0, true]);
+    expect(n1.hits.checked).toBe(made);
     // a second module's first request stores the record again; the first module's entries are in it and still hit
     await A.c.check(EDITS[4][1], {});
-    await A.c.check(WHOLE, {});
-    expect(A.c.stats.lastHits.checked).toBe(0);
+    expect((await A.c.check(WHOLE, {})).hits.checked).toBe(0);
   }, 180000);
 
   test("one request at a time; a newer request of the same owner replaces its queued one, and an answer whose owner has a newer one queued gives null", async () => {
@@ -1081,7 +1080,7 @@ for (const kind of ["here", "worker"] as EngineKind[]) describe(`engine ${kind},
     c.define(defs);
     const [ra, rb] = await Promise.all([a, b]);
     expect(ra).toBe(null);
-    expect([rb.effect, c.stats.nulled, c.stats.lastHits.before]).toEqual(["EDITED", 1, 0]);
+    expect([rb.effect, c.stats.nulled, rb.hits.before]).toEqual(["EDITED", 1, 0]);
     // the runtime module's edit moves the epoch too
     expect(c.editDefs(RTM).map((d: any) => d.definition)).toEqual(["() => 2"]);
     expect(c.editDefs("@me/other")).toEqual([]);
@@ -1227,7 +1226,7 @@ describe("the lint client over a test session", () => {
     F.c.define([], true, false, true);
     expect(F.c.epoch()).toBe(0);
     F.answer({ seq: F.asks[0].seq, a: JSON.stringify({ r: { v: "A" }, ms: 3 }), fresh: JSON.stringify([["@me/a", [["k", 1]]]]) });
-    expect(await a).toEqual({ v: "A", epoch: 0 });
+    expect(await a).toEqual({ v: "A", epoch: 0, hits: null });
     expect(F.c.entriesOf("@me/a")).toBe(JSON.stringify([["k", 1]]));
     expect([F.c.stats.ms, F.c.stats.rtt, F.c.stats.nulled]).toEqual([[3], [0], 0]);
     // drop true: a new epoch (its definition), an empty record
@@ -1251,7 +1250,7 @@ describe("the lint client over a test session", () => {
     expect(await a).toBe(null);
     await turns(() => F.asks.length === 2);
     F.answer({ seq: F.asks[1].seq, a: JSON.stringify({ r: { v: "B" } }), fresh: "[]" });
-    expect(await q).toEqual({ v: "B", epoch: 1 });
+    expect(await q).toEqual({ v: "B", epoch: 1, hits: null });
     // a drop with no new epoch (a module that is not the checker or the runtime) tells no one; the false listener is gone
     F.c.editDefs("@me/a", true);
     F.c.define([], true, true, true);
@@ -1577,7 +1576,7 @@ test("engine-lint-2: no engine cell of the core is downstream of the checker; ss
   expect(fromCk.sort()).toEqual(["soundscript", "ss_acorn"]);
   for (const n of ["ss_language", "ss_outside", "ss_lifecycle"]) expect(down.has(n)).toBe(true);
   for (const n of ["ss_lintEngine", "ss_engineServices", "ss_engineSessions", "ss_memoStore", "ss_memoStamp", "ss_sent"]) expect(down.has(n)).toBe(false);
-  expect(deps.get("ss_lintEngine")!.sort()).toEqual(["invalidation", "realize", "runtime", "ss_checkerModule", "ss_engineServices", "ss_memoStamp", "ss_memoStore", "ss_module", "ss_runtimeModule", "ss_sent"]);
+  expect(deps.get("ss_lintEngine")!.sort()).toEqual(["invalidation", "realize", "runtime", "ss_checkerModule", "ss_engineServices", "ss_memoStamp", "ss_memoStore", "ss_module", "ss_pageVars", "ss_runtimeModule", "ss_sent"]);
   console.log(`engine-lint-2: a checker edit makes again ${down.size - 1} core cells (${[...down].filter((n) => n !== "soundscript").sort().join(", ")}); ss_lintEngine reads ${deps.get("ss_lintEngine")!.join(", ")}`);
 });
 // engine-lint-2b: the stored exports of the checker (ss_memoStore) are given only under the stamp of the definitions
