@@ -1,4 +1,4 @@
-// bun lite/soundscript/verify.ts [notebook.html] [--shot file.png] [--no-variant] [--no-speed] [--ui-only | --variant-only | --speed-only]
+// bun lite/soundscript/verify.ts [notebook.html] [--shot file.png] [--no-variant] [--no-speed] [--quick | --rest | --export-only | --ui-only | --variant-only | --speed-only | --lint-only | --cards-only]
 // Headless Chromium, every non-file request aborted. Opens soundscript.html (default
 // lopebooks/notebooks/soundscript.html) with its own default layout, then:
 //  1. every test cell of the core, the tutorial and the four section modules, and editor-5's
@@ -13,7 +13,7 @@
 //     the state cell source; a typed refused edit and a typed applied edit of `width`; a cell added with the
 //     hotbar's add button; Save in place from the lopepage menu (showSaveFilePicker is stubbed to
 //     write .scratch/saved.html); the saved file reopened with the edits in it;
-//  6. the core without the tutorial (build.ts --no-tutorial into .scratch/): core tests, the editor
+//  6. the core without the tutorial (nb/variant.ts core-only into .scratch/): core tests, the editor
 //     on `bump`, a new cell, a state cell made plain and a state cell again, export, reopen.
 // No request to /@tomlarkworthy/ or api.observablehq.com may be made (a stripped module fetched).
 // The notebook file itself is never written.
@@ -3338,6 +3338,11 @@ const speedOnly = process.argv.includes("--speed-only");
 // --guard-only: only the core-not-main pass (the editor commands with no language registered)
 const guardOnly = process.argv.includes("--guard-only");
 const variantOnly = process.argv.includes("--variant-only") || speedOnly || guardOnly;
+// --export-only: a fresh page's export, its rows, and the reopened export (no edits made before the export, as the
+// full run makes them). --rest: every phase --quick leaves out, in one run (the reopened export as --export-only)
+const exportOnly = process.argv.includes("--export-only");
+const REST = process.argv.includes("--rest");
+if (REST && process.argv.slice(2).some((a) => a.startsWith("--") && a !== "--rest")) throw new Error("--rest takes no other flag");
 // part 4 (2026-11-25): the phases these flags select, planned before any runs. A phase not entered by the end is a FAIL
 // that names it and what stopped the run, and the stop itself is a FAIL counted in the functional total, so a run cut
 // short can never print "N pass 0 fail" (it did: .scratch/y1/ste-gates/verify-full.log, 631 pass 0 fail, exit 1)
@@ -3347,15 +3352,15 @@ PLAN = [
   ["cards", QUICK && !variantOnly],
   ["cards, themes, phone, touch, try-it", !QUICK && !variantOnly && !ARG("--no-try") && !ARG("--broken-only")],
   ["speed", (!uiOnly && !variantOnly || speedOnly) && !ARG("--no-speed") && !QUICK],
-  ["original page", !uiOnly && !variantOnly],
+  ["original page", !uiOnly && !variantOnly && !REST && !exportOnly],
   ["reopened export", !uiOnly && !variantOnly && laterOn],
   ["ui", !variantOnly && !tryOnly && laterOn],
   ["broken state", (!uiOnly && !variantOnly || ARG("--broken-only")) && !ARG("--no-broken") && laterOn],
   ["core-only", variantOn && !guardOnly && laterOn],
   ["no-raw", variantOn && laterOn],
   ["core-not-main", variantOn && laterOn],
-];
-if (!QUICK && !variantOnly && !process.argv.includes("--no-try") && !process.argv.includes("--broken-only")) {
+].map(([name, on]) => [name, on && (!exportOnly || name === "reopened export")] as [string, boolean]);
+if (!QUICK && !variantOnly && !exportOnly && !process.argv.includes("--no-try") && !process.argv.includes("--broken-only")) {
   enter("cards, themes, phone, touch, try-it");
   await cardsAndThemes();
   await phone();
@@ -3372,10 +3377,13 @@ if (!QUICK && !variantOnly && !process.argv.includes("--no-try") && !process.arg
   requests("try-it page", G);
   await G.page.close();
 }
-if ((!uiOnly && !variantOnly || speedOnly) && !process.argv.includes("--no-speed") && !QUICK) { enter("speed"); await speed(); }
-if (!uiOnly && !variantOnly) enter("original page");
+if ((!uiOnly && !variantOnly || speedOnly) && !process.argv.includes("--no-speed") && !QUICK && !exportOnly) { enter("speed"); await speed(); }
+// --rest and --export-only open a fresh page only for its export (phase "reopened export")
+const FRESH = REST || exportOnly;
+if (!uiOnly && !variantOnly) enter(FRESH ? "reopened export" : "original page");
 const A = uiOnly || variantOnly ? null as any : await open(file, undefined, true, true);
 if (!uiOnly && !variantOnly) {
+if (!FRESH) {
 // the counter tests press their buttons on copies: the page's counters keep what the reader set
 await A.page.waitForFunction(([c, t]: string[]) => { const rt = (window as any).__ojs_runtime; return rt?.mains?.get(t)?._scope.get("increment")?._value && rt.mains.get(c)?._scope.get("bump")?._value; }, [CORE, TUTORIAL], { timeout: 60000 });
 // the boot counts are read before the presses below run the counters' readers again
@@ -3434,6 +3442,7 @@ await recheckMark(A.page);
 await lintWorker(A.page);
 await treesDropped(A.page);
 await optionsSave(A.page);
+}
 
 // --- 4: export, reopen, export again
 const sourceA = await ssSource(A.page, TUTORIAL);
@@ -3453,10 +3462,13 @@ sameBlocks("export", orig, exp1);
   report(d.compared > 0 && !d.faults.length, `export: an export of the loaded, tested page has the variables and the definitions of our modules that the notebook has (${d.compared} modules compared${d.faults.length ? `; ${d.faults.join("; ")}` : ""})`);
 }
 const rawA = await rawExport(rawHelpers(), orig, exp1, A.page, null);
+if (!FRESH) {
 await instanceStops(A.page);
 await deleteStops(A.page);
-requests("original page", A);
+}
+requests(FRESH ? "fresh page" : "original page", A);
 await A.page.close();
+if (!FRESH) {
 enter("stored memo");
 await memoSaved();
 await memoNarrow();
@@ -3470,6 +3482,7 @@ await pageFaults(file);
 // --quick runs the cards rows too (about 6 s): the drawn-values row failed 5 of 6 unseen while only the full run had it
 if (QUICK) { enter("cards"); await cardsAndThemes(); throw new QuickDone(); }
 enter("reopened export");
+}
 
 
 const B = await open(exp1Path, undefined, true, true);
@@ -3495,7 +3508,7 @@ await B.page.close();
 }
 // --- real clicks and keys on a second copy of the page; Save in place writes .scratch/saved.html
 const savedPath = join(SCRATCH, "saved.html");
-if (!variantOnly && !tryOnly) {
+if (!variantOnly && !tryOnly && !exportOnly) {
 rmSync(savedPath, { force: true });
 enter("ui");
 const E = await open(file, savedPath, true, true);
@@ -3523,13 +3536,13 @@ if (existsSync(savedPath)) {
 }
 }
 // --- the broken state: rejected cells never run, an unparsable cell is stored, Breakout's step broken mid-game
-if ((!uiOnly && !variantOnly || process.argv.includes("--broken-only")) && !process.argv.includes("--no-broken")) { enter("broken state"); await brokenState(join(SCRATCH, "saved-broken.html")); }
+if ((!uiOnly && !variantOnly || process.argv.includes("--broken-only")) && !process.argv.includes("--no-broken") && !exportOnly) { enter("broken state"); await brokenState(join(SCRATCH, "saved-broken.html")); }
 // --- 5: the core without the tutorial
-if (!uiOnly && !speedOnly && !process.argv.includes("--no-variant")) {
+if (!uiOnly && !speedOnly && !exportOnly && !process.argv.includes("--no-variant")) {
   if (!guardOnly) {
   enter("core-only");
   const variant = join(SCRATCH, "core-only.html");
-  const built = Bun.spawnSync(["bun", join(HERE, "build.ts"), "--no-tutorial", "--force", "--out", variant], { stdout: "pipe", stderr: "pipe" });
+  const built = Bun.spawnSync(["bun", join(HERE, "../../nb/variant.ts"), "core-only", variant], { stdout: "pipe", stderr: "pipe" });
   report(built.exitCode === 0, `core-only: built ${variant}${built.exitCode ? ": " + built.stderr.toString().slice(-400) : ""}`);
   const vhtml = readFileSync(variant, "utf8");
   report(!ids(vhtml).has(TUTORIAL) && ![...ids(vhtml)].some((id) => id.startsWith(TUTORIAL + "/")), "core-only: no tutorial block or attachment in the file");
@@ -3667,11 +3680,11 @@ if (!uiOnly && !speedOnly && !process.argv.includes("--no-variant")) {
   // --- 6: the core only as the tutorial's import, so ss_registration never runs on its own. An
   // editor opened then shows the compiled text and must refuse to save it; once the language
   // registers, the same open editor shows the typed source.
-  // --- 7: raw-cells not booted (build.ts --no-raw): the polyglot module's raw cells have no language
+  // --- 7: raw-cells not booted (nb/variant.ts no-raw): the polyglot module's raw cells have no language
   {
     enter("no-raw");
     const noRaw = join(SCRATCH, "no-raw.html");
-    const built7 = Bun.spawnSync(["bun", join(HERE, "build.ts"), "--no-raw", "--force", "--out", noRaw], { stdout: "pipe", stderr: "pipe" });
+    const built7 = Bun.spawnSync(["bun", join(HERE, "../../nb/variant.ts"), "no-raw", noRaw], { stdout: "pipe", stderr: "pipe" });
     report(built7.exitCode === 0, `no-raw: built ${noRaw}${built7.exitCode ? ": " + built7.stderr.toString().slice(-400) : ""}`);
     const R = await open(noRaw);
     await R.page.waitForFunction((m) => (window as any).__ojs_runtime?.mains?.get(m), POLY, { timeout: 60000 });
@@ -3680,7 +3693,7 @@ if (!uiOnly && !speedOnly && !process.argv.includes("--no-variant")) {
   }
   enter("core-not-main");
   const unreg = join(SCRATCH, "core-not-main.html");
-  const built6 = Bun.spawnSync(["bun", join(HERE, "build.ts"), "--core-not-main", "--force", "--out", unreg], { stdout: "pipe", stderr: "pipe" });
+  const built6 = Bun.spawnSync(["bun", join(HERE, "../../nb/variant.ts"), "core-not-main", unreg], { stdout: "pipe", stderr: "pipe" });
   report(built6.exitCode === 0, `core-not-main: built ${unreg}${built6.exitCode ? ": " + built6.stderr.toString().slice(-400) : ""}`);
   const U = await open(unreg);
   await U.page.waitForFunction((tut) => (window as any).__ojs_runtime?.mains?.get(tut), TUTORIAL, { timeout: 60000 });
