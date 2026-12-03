@@ -21,6 +21,7 @@ import { RUNTIME, CHECKER, notebookFile } from "../nb.ts";
 import { cells } from "../rt.ts";
 const C = await cells();
 import { moduleJs } from "./module-js.ts";
+import { type V, norm, toOjs, same, firstDiff, variablesOf, cellsOf, tripOnce } from "./ojs-trip.ts";
 const { compileCell, compileCellText, contextFromCheck, decompileVariable, langOf, declaredName, STATE_VALUE, INPUTS, RUNTIME_CELLS, inputsIn, checkCells, ALLOWED_GLOBALS, tcOJS_INPUT_GLOBALS: OJS_INPUT_GLOBALS } = await cells();
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -31,14 +32,6 @@ console.log = () => {};
 const ojs = await loadOjs();
 console.log = log;
 
-type V = { name: string | null; inputs: string[]; definition: string };
-const norm = (vs: any[]): V[] => vs.map((v) => ({ name: v._name ?? v.name ?? null, inputs: v._inputs ?? v.inputs ?? [], definition: String(v._definition ?? v.definition) }));
-const toOjs = (vs: V[]) => vs.map((v) => ({ _name: v.name, _inputs: v.inputs, _definition: v.definition }));
-const same = (a: V[], b: V[]) => JSON.stringify(a) === JSON.stringify(b);
-const firstDiff = (a: V[], b: V[]) => {
-  for (let i = 0; i < Math.max(a.length, b.length); i++) if (JSON.stringify(a[i]) !== JSON.stringify(b[i])) return `want ${JSON.stringify(a[i])?.slice(0, 300)}\n     got  ${JSON.stringify(b[i])?.slice(0, 300)}`;
-  return "";
-};
 const counts = new Map<string, { cells: number; vars: number; fail: number }>();
 const failures: string[] = [];
 const fail = (group: string, label: string, why: string) => { counts.get(group)!.fail++; failures.push(`[${group}] ${label}: ${why}`); };
@@ -50,9 +43,8 @@ async function trip(group: string, label: string, vars: V[], source: string | nu
   c.cells++;
   c.vars += vars.length;
   const f0 = c.fail;
-  const text1: string = await ojs.decompile(toOjs(vars));
-  const back = norm(ojs.compile(text1));
-  if (!same(vars, back)) fail(group, label, `decompile -> compile differs\n     ${firstDiff(vars, back)}`);
+  const { text: text1, back, diff } = await tripOnce(ojs, vars);
+  if (diff) fail(group, label, `decompile -> compile differs\n     ${diff}`);
   if (ojsText !== undefined) {
     if (text1 !== ojsText) fail(group, label, `the standard decompile is not the text SoundScript emits:\n${text1}\n---\n${ojsText}`);
     const direct = norm(ojs.compile(ojsText));
@@ -86,25 +78,11 @@ for (const [label, text] of study) {
   tripped.push(...(back ?? vars));
 }
 
-// 2. the built notebook: each module block's variables, read from the parse of its $def calls
+// 2. the built notebook: each module block's variables (ojs-trip.ts)
 const defsOf = (module: string): V[] => {
   const src = blockContent(html, module);
   if (!src) throw new Error(`no ${module} block`);
-  return moduleJs(src).variables.map(({ name, inputs, definition }) => ({ name, inputs, definition }));
-};
-// a cell's variables: viewof x with x, mutable x with initial x and x
-const cellsOf = (vs: V[]): V[][] => {
-  const byName = new Map(vs.filter((v) => v.name).map((v) => [v.name!, v]));
-  const taken = new Set<V>(), out: V[][] = [];
-  for (const v of vs) {
-    if (taken.has(v)) continue;
-    const n = v.name ?? "";
-    const group = n.startsWith("viewof ") ? [v, byName.get(n.slice(7))] : n.startsWith("initial ") ? [v, byName.get(`mutable ${n.slice(8)}`), byName.get(n.slice(8))] : [v];
-    const g = group.filter((x): x is V => !!x && !taken.has(x));
-    g.forEach((x) => taken.add(x));
-    out.push(g);
-  }
-  return out;
+  return variablesOf(src);
 };
 // module blocks only, not their file attachments
 const modules = blocks(html).filter((b) => /^@tomlarkworthy\/soundscript(-[\w-]+)?$/.test(b.id) && b.attrs.includes('data-mime="application/javascript"')).map((b) => b.id);

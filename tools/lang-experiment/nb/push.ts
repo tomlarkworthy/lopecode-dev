@@ -1,5 +1,5 @@
 // bun tools/lang-experiment/nb/push.ts <module> [--no-verify]
-// The loop after an edit of modules/<module>.js (a lope-sync checkout): normalise -> a temp copy of the notebook with
+// The loop after an edit of modules/<module>.js (a lope-sync checkout): normalise -> jstrip -> a temp copy of the notebook with
 // the block -> the memo step on the copy (only when the checker or runtime block changed) -> bun-verify on the copy
 // -> sync-module into lopebooks/notebooks/soundscript.html (and the copy's memo blocks) -> the real file must equal
 // the tested copy -> lope-sync spec-sync for the sibling .json. Stops at the first failure; the notebook is written
@@ -34,6 +34,11 @@ out(`== ${mod}  notebook ${sha(NOTEBOOK)}  spec ${sha(SPEC)}`);
 const n = run([join(import.meta.dir, "normalise.ts"), js, "--module", mod, "--write"]);
 out(`normalise: ${last(n.text)}`);
 if (n.code) fail("normalise", n.text.split("\n").filter((l) => /^(REFUSED|SKIP)|rejected/.test(l)).join("\n  ") || `exit ${n.code}`);
+
+// 1b. every plain JavaScript cell survives the standard decompile then compile (nb/jstrip.ts), inputs in order
+const j = run([join(import.meta.dir, "jstrip.ts"), js]);
+out(`jstrip: ${last(j.text)}`);
+if (j.code) fail("jstrip", j.text.split("\n").filter((l) => l.startsWith("DIFFERS")).join("\n  ").slice(0, 2000) || `exit ${j.code}`);
 
 // 2. the copy with the block
 const html = readFileSync(NOTEBOOK, "utf8"), span = findSpan(html, mod)!;
