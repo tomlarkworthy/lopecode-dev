@@ -944,6 +944,28 @@ async function memoPerModule(page: Page) {
 // an older checker epoch than the present one, and goes when an answer under the present one comes for that editor.
 // Two editors after a checker edit: one lints at once (early), one only when its rebuild lints (late); the rule holds
 // for both at every frame and mark change, whatever the order of the answers. Control: no checker edit, no mark
+async function jsConsumer(page: Page) {
+  // a JavaScript module that imports one checker cell has no SoundScript cell to check again: a checker edit still goes to
+  // the worker (workerTakes); the count is ss_outside's checks of the whole checker on this thread, through an edit and back
+  const r = await page.evaluate(async (src) => {
+    await (0, eval)(src);
+    const H = (window as any).__MH, rt = (window as any).__ojs_runtime, core = rt.mains.get("@tomlarkworthy/soundscript");
+    const stats = async () => JSON.parse(JSON.stringify((await core.value("ss_outside")).stats));
+    const J = rt.module();
+    J.import("HELD", H.checker);
+    const v = J.variable(true).define("heldRows", ["HELD"], (h: any) => Object.keys(h).length);
+    const rows = await J.value("heldRows");
+    const K = H.varOf(H.checker, "checkKey"), ks = await H.lang.decompile([K]);
+    if (!ks.includes('(tsx ? "x" : "s")')) return { err: "checkKey has no key prefix to edit" };
+    const s0 = await stats();
+    try { await H.lang.apply(ks.replace('(tsx ? "x" : "s")', '(tsx ? "x3" : "s")'), [K]); } finally { await H.lang.apply(ks, [H.varOf(H.checker, "checkKey")]); }
+    const s1 = await stats();
+    v.delete();
+    const why = Object.fromEntries(Object.entries(s1.why).map(([k, n]: any) => [k, n - (s0.why[k] ?? 0)]).filter(([, n]) => n));
+    return { rows, n: s1.checkerOnPage - s0.checkerOnPage, why: JSON.stringify(why) };
+  }, MEMO_HELPERS);
+  report(!r.err && r.rows > 0 && r.n === 0, `engine-lint-2c: a JavaScript module that imports a checker cell (HELD, ${r.rows} rows) is no SoundScript reader: checks of the whole checker on this thread through a checkKey edit and back: ${r.n} ${r.why} (0)${r.err ? " " + r.err : ""}`);
+}
 async function recheckMark(page: Page) {
   // a committed cell the checker rejects: a checker edit rebuilds the editor's state with the same text
   // and an unsaved draft in another editor, which that rebuild keeps
@@ -3313,6 +3335,7 @@ if (process.argv.includes("--focus-repro")) {
 if (process.argv.includes("--verdict-only")) { await outsideVerdict(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--twin-only")) { await twinSources(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--cards-only")) { await cardsAndThemes(); await browser.close(); process.exit(fails ? 1 : 0); }
+if (process.argv.includes("--recheck-only")) { const L = await open(file); await recheckMark(L.page); await jsConsumer(L.page); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--lint-only")) { const L = await open(file); await lintWorker(L.page); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--faults-only")) { await pageFaults(file); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--hang-only")) { await unmovable(); await applyWindow(); await browser.close(); process.exit(fails ? 1 : 0); }
@@ -3443,6 +3466,7 @@ await mandelZoom(A.page);
 await memoStored(A.page, "original");
 await memoPerModule(A.page);
 await recheckMark(A.page);
+await jsConsumer(A.page);
 // browser check 5 (stage 7): the lint client's rows
 await lintWorker(A.page);
 await treesDropped(A.page);

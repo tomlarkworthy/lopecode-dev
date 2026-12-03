@@ -4,7 +4,7 @@
 import type { Sources } from "./core.ts";
 import type { Ty } from "./page-types.ts";
 import { cells as rtCells } from "./rt.ts";
-const { runCheck, mdRegistry, rgRecord: RG, parseTree, holdsWith, named, UNKNOWN, ixHidden, ixActionIn, owIter, mdCheckSources } = await rtCells();
+const { runCheck, mdRegistry, rgRecord: RG, parseTree, holdsWith, named, UNKNOWN, ixHidden, heldIn, HELD, owIter, mdCheckSources } = await rtCells();
 
 let pass = 0, fail = 0;
 const ok = (name: string, cond: boolean, detail: unknown = "") => {
@@ -36,7 +36,7 @@ if (!parsed.ok) throw new Error(parsed.message);
 G.loadUser(parsed.ast, false, []);
 const reg = G.R;
 const R = reg.core();
-const hidden = (s: Ty, t: Ty) => ixHidden({ R, opaque: null, find: (x: Ty) => ixActionIn(R, x) }, s, t, 0);
+const hidden = (s: Ty, t: Ty) => ixHidden({ R, opaque: null, find: (x: Ty) => heldIn(R, x, HELD.action) }, s, t, 0);
 const holds = holdsWith(reg.ops);
 const T = (n: string) => named(n);
 
