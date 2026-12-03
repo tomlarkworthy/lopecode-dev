@@ -108,3 +108,27 @@ Six suspected faults of the checker were probed. None accepts a wrong cell. One 
 - Not verified: a memo result that is a DOM element, shared across cells. The Bun tests have no DOM.
 
 The probe scripts are in `lite/soundscript/.scratch/probes/` (not committed).
+
+## 4. The spec's statement on the order of an outside edit is wrong
+
+Found 2026-12-03. The item `_ss426_0` in the spec's open questions says that the order of an edit and the check of
+the cells that instantiate the module is not specified, and that an `[engine-move]` edit can reach an instance before
+the instantiating cell is rejected. The six window tests assert the opposite, and the code agrees with the tests.
+
+Facts from `ss_sent`, for the new text, which belongs under S12.13:
+
+- An edit of a module is held until every cell that instantiates the module on this page has been checked against it.
+- If the edit makes such a cell rejected, the edit is sent only after that cell has computed as rejected.
+- The edit then reaches each engine in one message per module.
+- The checker module and the runtime module are different. An edit of either waits for the lint page's verdict when a
+  lint page is running, and is not held otherwise.
+- Not checked: whether "an instance never runs an edit that its instantiating cell is rejected for" holds for the
+  checker and the runtime module.
+
+Two drafts of the sentence were held because a clause was not exact. The comment of the one-step window test ("the
+spec puts neither first") changes with the statement.
+
+## 5. One recompile takes about 5 s under load
+
+Seen 2026-12-03 in the core-only phase: one `settle` step of the apply queue took 208 to 276 frames, every other step
+4 or fewer. Not looked into. It may be a cold worker.
