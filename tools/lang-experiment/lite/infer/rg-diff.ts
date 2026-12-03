@@ -252,6 +252,20 @@ function unitReport(us: Unit[], label: string, show = SHOW) {
   return c;
 }
 
+// sources the frozen checker is expected to check differently, with the reason: the run counts them apart
+const EXPECTED: Record<string, string> = {
+  "inline:@tomlarkworthy/soundscript-spec#ti914j48f7bf": "uses ReadonlyMap, added 2026-12-03 (test_spec_S9_8)",
+  "inline:@tomlarkworthy/soundscript-spec#3eejxztg25q99": "uses ReadonlyMap and ReadonlySet, added 2026-12-03 (test_spec_S11_3_map)",
+  "inline:@tomlarkworthy/soundscript-spec#2paxdi9abuq3u": "uses ReadonlySet, added 2026-12-03 (test_spec_S11_5_map)",
+};
+// the DIFFERENT sources not in EXPECTED; each expected one that differs is named, and one that no longer differs
+function unexpected(label: string, differ: string[]): number {
+  const keys = new Set(differ), off = [...keys].filter((k) => !(k in EXPECTED));
+  console.log(`${label}: unexpected ${off.length}; expected ${[...keys].filter((k) => k in EXPECTED).length} of ${Object.keys(EXPECTED).length}`);
+  for (const [k, why] of Object.entries(EXPECTED)) console.log(`  ${keys.has(k) ? "expected" : "EXPECTED BUT SAME"} ${k}: ${why}`);
+  return off.length;
+}
+
 // ---- (2) end to end ----
 type ModRec = { key: string; bucket: "SAME" | "DIFFERENT" | "NOT COVERED" | "BOTH THREW"; why?: string; real: string[]; port: string[]; realMs: number; portMs: number };
 function modLines(r: any, spans: { ch: string[]; chUnsup: string[] }[]): string[] {
@@ -422,4 +436,6 @@ if (process.argv.includes("--controls")) {
 mkdirSync(dirname(OUT), { recursive: true });
 if (process.argv.includes("--dump")) for (const u of units) console.log(u.bucket, u.what, JSON.stringify(u.neu).slice(0, 300));
 writeFileSync(OUT, JSON.stringify({ units: units.filter((u) => u.bucket !== "SAME"), recs: recs.filter((r) => r.bucket !== "SAME").map((r) => ({ key: r.key, bucket: r.bucket, why: r.why })) }, null, 1));
-if (uc.DIFFERENT > 0 || mc.DIFFERENT > 0) process.exitCode = 1;
+const offReg = unexpected("registry level", units.filter((u) => u.bucket === "DIFFERENT").map((u) => u.job));
+const offE2e = unexpected("end to end", recs.filter((r) => r.bucket === "DIFFERENT").map((r) => r.key));
+if (offReg > 0 || offE2e > 0) process.exitCode = 1;
