@@ -498,3 +498,7 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   copying the compiler's `$0` where a cell names `viewof x`. While fixing, a tab reload replayed old cell versions, and the next export
   saved them; caught by reading the saved file, not by any test.
 - 2026-12-02 `lopebooks/notebooks/@tomlarkworthy_stdlib-table.html`, module `@tomlarkworthy/stdlib-table` (after scroll loading, type picker, summary toggle, derived columns): BLOCK, 4 findings (3 confirmed, 1 plausible). 3 fixed with a new test (+ Filter stored "3750" as a string on the `other` column `mass` and matched 0 rows; an empty value became `eq 0`; prose missed `lte` on the last bin), import lines added for the 4th; its title suggestion declined (Tom chose the title). 107k subagent tokens, 4m00s.
+- 2026-12-03 `plan/retros/2026-12-03.md`, authored by the spawning session: FIX, 7 findings, all checked and taken.
+  125k subagent tokens, 4m35s. What the author had not seen: `--verify` without `--settings` covers the build check
+  that refused the owner but not `--set`'s binding check (a note added on the tracker, #57130), and the days at
+  `needs-owner` were days since the issue was opened (13.3 d where the label had been on 10.4 d).
