@@ -1,0 +1,12 @@
+<meta property="og:title" content="Lopefeed">
+<meta property="og:type" content="website">
+<link rel="site.standard.document" href="at://did:plc:j7nm3lrd5h7fm3sfhcv3lhfv/site.standard.document/3muc3dpupih2w">
+<link rel="author" href="https://lopecode.com/@larkworthy.bsky.social">
+<meta property="at:canonical" content="at://did:plc:j7nm3lrd5h7fm3sfhcv3lhfv/com.lopecode.bundle/lopefeed">
+<meta property="at:author" content="at://did:plc:j7nm3lrd5h7fm3sfhcv3lhfv">
+<meta property="at:me" content="at://did:plc:j7nm3lrd5h7fm3sfhcv3lhfv">
+<meta property="at:alternate" content="at://did:plc:j7nm3lrd5h7fm3sfhcv3lhfv/site.standard.document/3muc3dpupih2w">
+<meta property="at:standard.site:pub" content="at://did:plc:j7nm3lrd5h7fm3sfhcv3lhfv/site.standard.publication/3mndgo4hhre22">
+<meta property="og:title" content="${ attr(title) }">
+<meta property="og:type" content="website">
+<meta property="og:description" content="${ attr(description) }">

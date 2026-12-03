@@ -1,0 +1,105 @@
+### GET https://lopecode.com/
+HTTP/2 200 
+content-type: text/html; charset=utf-8
+access-control-allow-origin: *
+cache-control: public, max-age=0, must-revalidate
+server: cloudflare
+
+### GET https://lopecode.com/@larkworthy.bsky.social
+HTTP/2 200 
+content-type: text/html; charset=utf-8
+access-control-allow-origin: *
+cache-control: public, max-age=0, must-revalidate
+server: cloudflare
+
+### GET https://lopecode.com/oauth/callback
+HTTP/2 200 
+content-type: text/html
+cf-cache-status: HIT
+cache-control: public, max-age=0, must-revalidate
+server: cloudflare
+
+### GET https://lopecode.com/oauth/callback.html
+HTTP/2 307 
+content-length: 0
+location: /oauth/callback
+server: cloudflare
+
+### GET https://lopecode.com/spec
+HTTP/2 302 
+content-length: 0
+location: https://github.com/tomlarkworthy/lopecode-dev/blob/main/specs/atproto.md
+server: cloudflare
+
+### GET https://lopecode.com/nope
+HTTP/2 404 
+content-type: text/html
+cf-cache-status: HIT
+cache-control: public, max-age=0, must-revalidate
+server: cloudflare
+
+### GET https://did-plc-j7nm3lrd5h7fm3sfhcv3lhfv.lopecode.com/
+HTTP/2 200 
+content-type: text/html; charset=utf-8
+access-control-allow-origin: *
+cache-control: public, max-age=0, must-revalidate
+server: cloudflare
+
+### GET https://did-plc-j7nm3lrd5h7fm3sfhcv3lhfv.lopecode.com/r/lopefeed
+HTTP/2 200 
+content-type: text/html; charset=utf-8
+access-control-allow-origin: *
+cache-control: public, max-age=0, must-revalidate
+server: cloudflare
+
+### GET https://did-plc-j7nm3lrd5h7fm3sfhcv3lhfv.lopecode.com/r/lopefeed?file=bootconf.json
+HTTP/2 200 
+content-type: application/json
+content-length: 262
+access-control-allow-origin: *
+cache-control: public, max-age=0, must-revalidate
+content-disposition: attachment; filename="bootconf.json"
+etag: "bafkreieziucotlytnee22yfk5btgsuzpwtbjjepqbczzzruo2qf2gdql4e"
+server: cloudflare
+
+### GET https://did-plc-j7nm3lrd5h7fm3sfhcv3lhfv.lopecode.com/r/lopefeed?download
+HTTP/2 200 
+content-type: text/html; charset=utf-8
+access-control-allow-origin: *
+cache-control: public, max-age=0, must-revalidate
+content-disposition: attachment; filename="lopefeed.html"
+server: cloudflare
+
+### GET https://images.lopecode.com/did:plc:j7nm3lrd5h7fm3sfhcv3lhfv/bafkreifkoc2a2w62ogyetc3pi3qq7dqrh3o3rulm74nmckp2njyi2ujwye
+HTTP/2 200 
+content-type: image/png
+content-length: 347470
+cache-control: public, max-age=31536000, immutable
+content-disposition: inline
+etag: "bafkreifkoc2a2w62ogyetc3pi3qq7dqrh3o3rulm74nmckp2njyi2ujwye"
+x-content-type-options: nosniff
+server: cloudflare
+
+### GET https://images.lopecode.com/did:plc:j7nm3lrd5h7fm3sfhcv3lhfv/bafkreifkoc2a2w62ogyetc3pi3qq7dqrh3o3rulm74nmckp2njyi2ujwye/video
+HTTP/2 200 
+content-type: video/mp4
+content-length: 716714
+cache-control: public, max-age=86400
+content-disposition: inline
+etag: "bafkreidestasemhmdw7otk3bl4mdkskfgjmp7glgxhflrvq2f7sluhu5w4"
+x-content-type-options: nosniff
+server: cloudflare
+
+### GET https://contrail.lopecode.com/
+HTTP/2 200 
+content-type: application/json
+content-length: 15
+access-control-allow-origin: *
+server: cloudflare
+
+### GET https://lopecode.com/r/did:plc:j7nm3lrd5h7fm3sfhcv3lhfv/lopefeed
+HTTP/2 307 
+content-length: 0
+location: /r/did%3Aplc%3Aj7nm3lrd5h7fm3sfhcv3lhfv/lopefeed
+server: cloudflare
+

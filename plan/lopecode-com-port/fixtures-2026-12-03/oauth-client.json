@@ -1,0 +1,12 @@
+{
+  "client_id": "https://lopecode.com/oauth/client.json",
+  "client_name": "lopecode",
+  "client_uri": "https://lopecode.com",
+  "redirect_uris": ["https://lopecode.com/oauth/callback"],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "scope": "atproto repo:com.lopecode.bundle repo:com.lopecode.bundle.crossRef repo:com.lopecode.bundle.version repo:com.lopecode.media blob:*/* repo:app.bsky.feed.post repo:site.standard.publication repo:site.standard.document repo:social.colibri.message",
+  "application_type": "web",
+  "token_endpoint_auth_method": "none",
+  "dpop_bound_access_tokens": true
+}
