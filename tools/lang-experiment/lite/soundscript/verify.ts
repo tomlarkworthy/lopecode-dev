@@ -53,7 +53,8 @@ const measure = (what: string) => { console.log(`measure ${what}`); measurements
 const power = Bun.spawnSync(["pmset", "-g", "batt"], { stdout: "pipe" }).stdout.toString().match(/'([^']+)'/)?.[1] ?? "unknown";
 console.log(`power: ${power}`);
 
-const CORE_TESTS = ["test_ss_roundtrip", "test_ss_engine_recheck", "test_ss_example_checks", "test_ss_unchanged_source_checks", "test_ss_wrong_type_is_stored_and_rejected", "test_ss_breaking_edit_names_its_cells", "test_ss_copy_keeps_its_name", "test_ss_failed_apply_changes_nothing", "test_ss_instance_keeps_user_ids", "test_ss_deleted_state_is_not_inherited", "test_ss_ref_handle", "test_ss_typed_import", "test_ss_typed_import_plain", "test_ss_typed_import_saved", "test_ss_typed_import_cycle", "ss_registration"];
+// the core module's tests, by name, as the specification's: a static list missed the four added in batch N
+const CORE_TESTS = defsOf(nbModuleText(CORE)).map((d) => d.name).filter((n): n is string => !!n?.startsWith("test_"));
 const TUTORIAL_TESTS = ["test_shop_total", "test_ss_roundtrip", "test_ss_module_checks", "test_ss_counter", "test_half", "test_async_click",
   "test_examples_check_as_expected", "test_pool_matches_main", "test_breakout_listener", "test_breakout_memo"];
 
