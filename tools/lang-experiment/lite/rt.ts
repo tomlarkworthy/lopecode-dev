@@ -101,6 +101,8 @@ const guarded = (r: object): Record<string, any> =>
   new Proxy(r, {
     get(t, k) {
       if (typeof k === "symbol" || k === "then" || k in t) return (t as any)[k];
+      // the toolchain's functions are members of TOOLCHAIN, not cells (W1, 2026-12-03): C.compileCell still reads them
+      if (typeof k === "string" && "TOOLCHAIN" in t && k in (t as any).TOOLCHAIN) return (t as any).TOOLCHAIN[k];
       throw new Error(`rt.ts: ${String(k)} is not a cell of ${MODULES.map((m) => MODULE_NAME[m]).join(", ")}`);
     },
   });
