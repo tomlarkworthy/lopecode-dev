@@ -197,11 +197,15 @@ async function underGc<T>(page: Page, p: Promise<T>): Promise<T> {
   return out;
 }
 try {
-// every Worker the page constructs is counted in __workersMade (the core-only build must construct none)
+// every Worker the page constructs is counted in __workersMade, every terminate in __workersEnded
 const countWorkers = (page: Page) => page.addInitScript(() => {
   const w = window as any;
-  w.__workersMade = 0;
-  if (w.Worker) w.Worker = new Proxy(w.Worker, { construct(t, a, nt) { w.__workersMade++; return Reflect.construct(t, a, nt); } });
+  w.__workersMade = 0; w.__workersEnded = 0;
+  if (w.Worker) {
+    const end = w.Worker.prototype.terminate;
+    w.Worker.prototype.terminate = function () { w.__workersEnded++; return end.call(this); };
+    w.Worker = new Proxy(w.Worker, { construct(t, a, nt) { w.__workersMade++; return Reflect.construct(t, a, nt); } });
+  }
 });
 // count: the boot check (testsOn) reads how many times each cell ran; only then is the profiler on
 async function open(path: string, saveTo?: string, specWait = true, count = false) {
@@ -3553,11 +3557,11 @@ if (!uiOnly && !speedOnly && !exportOnly && !process.argv.includes("--no-variant
   await coreCards(C.page, "core-only README");
   await editorOn(C.page, "core-only", CORE, "bump", "tally: State<number>", "tally: State<string>", "inject-state");
   {
-    // no Worker made by the page but workerEngine's one: the core-only build has no cell on poolEngine; the lint and
-    // the core test test_ss_engine_recheck instantiate on workerEngine, which starts one Worker
-    const { made, engines } = await C.page.evaluate(async () => { const w = window as any, core = w.__ojs_runtime.mains.get("@tomlarkworthy/soundscript"); const rtm = await core.value("module @tomlarkworthy/soundscript-runtime"); return { made: w.__workersMade, engines: [...(await rtm.value("liveEngines"))].filter((e: any) => e.kind === "worker").length }; });
-    report(made === engines && engines <= 1,
-      `core-only: the page constructed ${made} Workers after the core tests and the editor: workerEngine's (${engines}, at most 1), none on a pool`);
+    // no Worker made by the page but two: workerEngine's (the lint's lane 0 and the core tests instantiate on it) and the
+    // engine of the lint's lane 1 for whole checks (ss_lintEngine startWhole); the core-only build has no cell on poolEngine
+    const { made, engines } = await C.page.evaluate(async () => { const w = window as any, core = w.__ojs_runtime.mains.get("@tomlarkworthy/soundscript"); const rtm = await core.value("module @tomlarkworthy/soundscript-runtime"); return { made: w.__workersMade - w.__workersEnded, engines: [...(await rtm.value("liveEngines"))].filter((e: any) => e.kind === "worker").length }; });
+    report(made === engines && engines <= 2,
+      `core-only: the page has ${made} Workers alive (made less terminated) after the core tests and the editor: workerEngine's and the whole-check lane's (${engines}, at most 2), none on a pool`);
   }
   // the editor commands on a SoundScript cell with the language registered; guard_probe is made for it, and deleted by it
   await addCell(C.page, CORE, "doubled", "const guard_probe = (tally: number) => tally * 2;", true);
