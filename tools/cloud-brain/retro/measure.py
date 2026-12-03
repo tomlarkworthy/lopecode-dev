@@ -14,6 +14,9 @@ except Exception: DEP=None
 args=sys.argv[1:]
 NOW=E[-1]["at"]
 if "--now" in args: NOW=int(datetime.datetime.fromisoformat(args[args.index("--now")+1].replace("Z","+00:00")).timestamp()*1000)
+# --now drops what came after it: until 2026-12-03 its "24h" dollars took in every later cost event too (the 12-01 and 12-02 retros subtracted by hand)
+E=[e for e in E if e["at"]<=NOW]
+if isinstance(DEP,dict) and "lines" in DEP: DEP["lines"]=[l for l in DEP["lines"] if l.get("t",0)<=NOW]
 H=3600000; D1=NOW-24*H; D7=NOW-7*24*H
 def iso(ms): return datetime.datetime.fromtimestamp(ms/1000,datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
 def who(e):
