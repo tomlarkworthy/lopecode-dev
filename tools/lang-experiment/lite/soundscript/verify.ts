@@ -1160,7 +1160,12 @@ async function lintWorker(page: Page) {
     const viaWorker = { types, c0, counts: cW, same: inW === onMain, rt: rtW, planned, again, cR, outsideChanged, checkerSent };
     // a fresh worker's first check, sent while it boots: the checker's types from the stored memo, no cell checked
     LW.restart();
-    const freshTypes = { took: await lang.typesInWorker(H.checker), hits: { ...LW.stats.lastHits } };
+    // why: the requests sent after the restart and the figures before it, as stats.lastHits is the last answer of any request
+    const ftSend = LW.check, ftAsks: any[] = [], ftBefore = JSON.stringify(LW.stats.lastHits), ftD0 = LW.stats.defines, ftK0 = (await core.value("ss_outside")).keyOf(H.checker);
+    LW.check = (q: any, owner: any) => { const a: any[] = [q.moduleName, !!q.whole, !!q.keys]; ftAsks.push(a); return ftSend(q, owner).then((r: any) => { a.push(r === null ? "null" : r === false ? "false" : "r", JSON.stringify(LW.stats.lastHits)); return r; }); };
+    const ftTook = await lang.typesInWorker(H.checker);
+    LW.check = ftSend;
+    const freshTypes = { took: ftTook, hits: { ...LW.stats.lastHits }, why: { before: ftBefore, asks: ftAsks, defines: LW.stats.defines - ftD0, keyMoved: (await core.value("ss_outside")).keyOf(H.checker) !== ftK0 } };
     // the warm-up: in a fresh worker it checks the checker; a user's check sent while it computes waits and is answered
     LW.restart();
     const wq0 = LW.stats.queued, ww0 = counts.warm;
@@ -1192,7 +1197,7 @@ async function lintWorker(page: Page) {
   for (const [what, x] of [["the module's cells in other languages changed", vw.outsideChanged], ["a checker edit was sent", vw.checkerSent]] as const)
     report(x.main === 1 && x.same && x.rt > 0, `${who}: a reply that came after ${what} was not used: the apply was made here (${x.main}), the same module: ${x.same}; ss_roundtrip: ${x.rt}`);
   const ft = r.freshTypes;
-  report(ft.took && ft.hits.primed > 0 && ft.hits.found === ft.hits.primed && ft.hits.checked === 0, `${who}: a fresh worker's first check of the checker (sent during its boot) took the stored memo: ${ft.hits.found} of ${ft.hits.primed} entries found, ${ft.hits.checked} cells checked`);
+  report(ft.took && ft.hits.primed > 0 && ft.hits.found === ft.hits.primed && ft.hits.checked === 0, `${who}: a fresh worker's first check of the checker (sent during its boot) took the stored memo: ${ft.hits.found} of ${ft.hits.primed} entries found, ${ft.hits.checked} cells checked (took ${ft.took}; ${JSON.stringify(ft.why)})`);
   // the warm-up is a whole check, on lane 1, so the user's check (lane 0) need not wait for it
   report(r.warmed.ran && r.warmed.warm === 1 && r.warmed.user, `${who}: the warm-up checked the checker in a fresh worker (${r.warmed.warm}); a user's check sent while it computed (queued ${r.warmed.queued}; lane 1 has the warm-up) got this thread's result: ${r.warmed.user}`);
   report(r.fallback.same && r.fallback.failed.includes("broken") && !r.fallback.usable, `${who}: a worker that fails to start (${r.fallback.failed.split("\n")[0]}) leaves the check on this thread, the same result: ${r.fallback.same}`);
@@ -3290,6 +3295,7 @@ if (process.argv.includes("--focus-repro")) {
 }
 if (process.argv.includes("--verdict-only")) { await outsideVerdict(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--twin-only")) { await twinSources(); await browser.close(); process.exit(fails ? 1 : 0); }
+if (process.argv.includes("--lint-only")) { const L = await open(file); await lintWorker(L.page); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--faults-only")) { await pageFaults(file); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--hang-only")) { await unmovable(); await applyWindow(); await browser.close(); process.exit(fails ? 1 : 0); }
 if (process.argv.includes("--broken-repro")) {

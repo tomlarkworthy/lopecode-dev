@@ -58,10 +58,14 @@ Recorded 2026-12-02, with the commit that deleted the old lint worker.
   It does no damage. The fix is one line in module-map's `summary` (skip a variable the Runtime no longer holds). That
   is a shared module; Tom decides.
 - The rows "lint engine: a fresh worker's first check" fail rarely, in two forms: "5 cells checked again" with all 46
-  entries found, and "took 0 of the 0 entries it found". Cause not found. Not seen in 4 runs made to catch it. Nothing
-  that is in the memo stamp changed during a load. Not checked: the `unknown` and `imp` entries of `ss_outside`, which
-  depend on timing, and whether the row reads the figures of an earlier request when a reply does not come. A copy of
-  `verify.ts` that prints the request's state on a fail is in `.scratch/refactor/verify.fw-evidence.ts`.
+  entries found, and "took 0 of the 0 entries it found". Part of the cause found 2026-12-03: the rows read
+  `stats.lastHits` of the lint client, which every answer of every request sets and `restart()` does not clear. So a
+  row can report another request's figures. The figures of the first form (46 found, 46 primed, 5 checked) are those
+  of the tutorial's recompile plan. Forced: with tutorial checks sent while the row's request ran, the row printed the
+  tutorial's figures in 2 of 2 runs; 0 of 3 in the control. The page does not read `lastHits`, so the page was not
+  wrong. Not found: the order in the real failure. Either a recompile-plan answer arrives in the step of the checker's
+  answer, or the checker's request gets no answer. The row now prints `took`, the requests sent after the restart and
+  their figures, so the next failure tells which. Fix planned: the figures go on each answer and `lastHits` goes.
 - No browser evidence for the fix of the window race. The race: an edit makes a module `[engine-move]`, the cell that
   instantiates it is rejected, and the Worker's answer reaches the action before the old listener has ended. The fix is
   the wait in `defineAll` (`core.ojs`) before the edit goes to live instances. A browser probe that tried to force the
