@@ -406,3 +406,15 @@ days=[(today-datetime.timedelta(days=n)).isoformat() for n in range(7,0,-1)]
 for pre in ("canary-","delve-scout-","digest-","retro-"):
     miss=[d for d in days if not any(i==pre+d or re.fullmatch(re.escape(pre+d)+r"(-?[a-z]|-\d)",i) for i in ISSUE)]
     P(f"  {pre}DATE: {7-len(miss)} of 7 | missing: {miss} | today: {any(i.startswith(pre+today.isoformat()) for i in ISSUE)}")
+# ---- the deployer's asks that reach no one (retro 2026-12-04: the first deploy.self.hold, 32 Workers after a cloudflare-iac
+# patch, opened no deployer-redistil issue: issue.open refused its 553-character title, and the only trace was deploy.issue.none)
+P("\n## the deployer's asks that reached no one, 7d: issue.open refused, a hold or put-back of itself with no issue, a DM not sent")
+if DEP:
+    for l in sorted(DEP["lines"],key=lambda l:l["t"]):
+        if l["t"]<D7: continue
+        a=l["at"]; h=(l.get("hash") or "")[:8]
+        if a=="deploy.issue.none" or a=="deploy.dm.none":
+            P(f"  {iso(l['t'])} {a} {l.get('target')} {h} | {(l.get('reason') or '')[:120]}")
+        elif a in("deploy.self.hold","deploy.self.put-back"):
+            i=("deployer-redistil-" if a=="deploy.self.hold" else "fix-tests-brain-deployer-")+h
+            P(f"  {iso(l['t'])} {a} {h} workers {len(l.get('workers') or [])} | issue {i}: {'labels '+str(sorted(ISSUE[i]['labels'])) if i in ISSUE else 'NOT OPENED'}")
