@@ -189,6 +189,10 @@ that were accepted. Tom decides whether it stays.
 - 2026-12-04 (f): the owner applied the rule to every name. `TYPE_PARAMS` in the checker gives the count of a name
   with no declaration. Bare `Array`, `ReadonlyArray`, `Action`, `Js<...>` and `T<...>` are `[type]` (pushed, notebook
   2dd9220f944c). The statement is still held: some names have no declaration (progress.txt section f).
+- 2026-12-04 (g-l): S1.12 states the rule (notebook 477664bfdf37). The 17 arity rows are under S1.12. S6.18's last
+  sentence and S8.8's `Promise` clause are cut. The dead lines in `mdValueType`, `mdValueRules`, `mdInjectHandle` and
+  `mdInjectBoundary` are deleted. Still open: `extends I1<...>` is unsupported at every count (the heritage clause is
+  not read); `new Map<string>()` says "expected 2 type arguments, got 1" (ixExplicit), not the S1.12 form.
 
 ## 9. Tests and old files, 2026-12-04
 

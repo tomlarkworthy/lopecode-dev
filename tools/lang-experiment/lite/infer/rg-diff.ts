@@ -269,31 +269,47 @@ const ARITY = /^\[type\] \d+-\d+ L\d+ (\S+) takes (no|one|\d+) type arguments?(,
 // the frozen side's own wording of the one-argument rule (registry.ts ONE_ARG) counts as its line
 const ARITY_OLD = /^\[(?:unsupported\] \d+-\d+ L\d+ generic type (\S+) used with \d+ arguments|unknown-type\] \d+-\d+ L\d+ unknown type (\S+)|type\] \d+-\d+ L\d+ (\S+) takes one type argument, as \S+<T>)$/;
 const FLAGS = /^(true|false)( (true|false))*$/;
+// 2026-12-04 (f): the rule applies to every name. The frozen side reads bare Action as Action<[]> with no report; in a
+// source where the notebook reports "Action takes 1 type argument", that reading counts as the notebook's err
+const bareAction = (t: any, bad: Map<string, number>) => bad.get("Action") === 1 && t.k === "named" && t.n === "Action" && t.args?.length === 1 && t.args[0]?.k === "tup" && t.args[0].els?.length === 0;
 function arityNames(us: Unit[]): Map<string, number> {
   const bad = new Map<string, number>();
   for (const u of us) for (const l of u.neu) { const m = ARITY.exec(l); if (m && !u.old.includes(l)) bad.set(m[1]!, m[2] === "no" ? 0 : m[2] === "one" ? 1 : Number(m[2])); }
   return bad;
 }
-function arityLine(l: string, bad: Map<string, number>): string {
+function arityLine(l: string, bad: Map<string, number>, read: Set<string> = new Set()): string {
   const toErr = (t: any): any => Array.isArray(t) ? t.map(toErr) : t && typeof t === "object"
-    ? (t.k === "named" && bad.has(t.n) && (t.args ?? []).length !== bad.get(t.n) ? { k: "err" } : Object.fromEntries(Object.entries(t).map(([k, v]) => [k, toErr(v)]))) : t;
+    ? ((t.k === "named" && bad.has(t.n) && (t.args ?? []).length !== bad.get(t.n)) || bareAction(t, bad) || read.has(JSON.stringify(t)) ? { k: "err" } : Object.fromEntries(Object.entries(t).map(([k, v]) => [k, toErr(v)]))) : t;
   const at = l.startsWith("{") ? 0 : l.startsWith("E ") && l.includes(" = {") ? l.indexOf(" = {") + 3 : -1;
   if (at < 0) return l;
   try { return l.slice(0, at) + JSON.stringify(toErr(JSON.parse(l.slice(at)))); } catch { return l; }
 }
-function arityExplains(u: Unit, bad: Map<string, number>): boolean {
+// the frozen side's reading of a reference the notebook reports (bare Array as unknown[], Js<number> as unknown, T<string>
+// as T): the old value of a "convert" unit whose span is the span of the notebook's diagnostic. Any equal subtree of
+// that source counts as the notebook's err; a legitimate equal subtree then differs, so the rule hides nothing
+function arityReads(us: Unit[]): Set<string> {
+  const read = new Set<string>();
+  for (const u of us) { const m = /^convert (\d+):(\d+):/.exec(u.what); if (m && u.old.length === 1 && u.neu.some((l) => ARITY.test(l) && l.includes(` ${m[1]}-${m[2]} `))) try { read.add(JSON.stringify(JSON.parse(u.old[0]!))); } catch { /* not a type */ } }
+  return read;
+}
+function arityExplains(u: Unit, bad: Map<string, number>, read: Set<string> = new Set()): boolean {
   if ([...u.old, ...u.neu].some((l) => l.startsWith("threw"))) return false;
-  const old = u.old.filter((l) => { const m = ARITY_OLD.exec(l); return !(m && bad.has(m[1] ?? m[2] ?? m[3]!)); }).map((l) => arityLine(l, bad));
+  const old0 = u.old.filter((l) => { const m = ARITY_OLD.exec(l); return !(m && bad.has(m[1] ?? m[2] ?? m[3]!)); }).map((l) => arityLine(l, bad, read));
   const neu = u.neu.filter((l) => !ARITY.test(l));
+  // a memo entry "E N<> = err" under the rule is not quiet, so its "Q N<>" line goes from the notebook side
+  const old = old0.filter((l) => !(l.startsWith("Q ") && !neu.includes(l) && old0.includes(`E ${l.slice(2)} = {"k":"err"}`)));
   if (old.length !== neu.length) return false;
-  return old.every((a, i) => { const b = neu[i]!; if (a === b) return true; if (!FLAGS.test(a) || !FLAGS.test(b)) return false; const x = a.split(" "), y = b.split(" "); return x.length === y.length && x.every((f, j) => f === y[j] || y[j] === "true"); });
+  // a subtype answer rises to true (err is assignable both ways); quiet (a "quiet" unit, the last flag of a "sub" unit)
+  // may also fall to false: err is not quiet
+  const quietAt = u.what.startsWith("quiet ") ? 0 : u.what.startsWith("sub #") ? 3 : -1;
+  return old.every((a, i) => { const b = neu[i]!; if (a === b) return true; if (!FLAGS.test(a) || !FLAGS.test(b)) return false; const x = a.split(" "), y = b.split(" "); return x.length === y.length && x.every((f, j) => f === y[j] || y[j] === "true" || (j === quietAt && y[j] === "false")); });
 }
 // the sources whose every registry-level difference the rule explains
 function arityExpected(us: Unit[]): Set<string> {
   const by = new Map<string, Unit[]>();
   for (const u of us) if (u.bucket === "DIFFERENT") by.set(u.job, [...(by.get(u.job) ?? []), u]);
   const out = new Set<string>();
-  for (const [k, xs] of by) { const bad = arityNames(xs); if (bad.size && xs.every((u) => arityExplains(u, bad))) out.add(k); }
+  for (const [k, xs] of by) { const bad = arityNames(xs), read = arityReads(xs); if (bad.size && xs.every((u) => arityExplains(u, bad, read))) out.add(k); }
   return out;
 }
 // the DIFFERENT sources not in EXPECTED nor under the arity rule; each expected one that differs is named, and one that no longer differs

@@ -34,8 +34,8 @@ test("registry.ts and the rg cells agree on the corpus, registry level and end t
   // git-ignored: a checkout without it lacks those two rows.
   const MAPNOARGS = ["ss:lite/soundscript/.scratch/checker-port/probes/mapnoargs.ss.ts", "ssx:lite/soundscript/.scratch/checker-port/probes/mapnoargs.ss.ts"];
   const FROZEN_CRASH: Record<string, string[]> = {
-    "registry level": [...MAPNOARGS, "reject:S1.10#21", "inline:@tomlarkworthy/soundscript-spec#1bjiy0vjc7m7q"],
-    "end to end": [...MAPNOARGS, "reject:S1.10#18", "reject:S1.10#21", "reject:S1.10#22", "inline:@tomlarkworthy/soundscript-spec#3j4w3ffrws41h", "inline:@tomlarkworthy/soundscript-spec#1bjiy0vjc7m7q", "inline:@tomlarkworthy/soundscript-spec#2eqnoksrgabtv"],
+    "registry level": [...MAPNOARGS, "reject:S1.12#21", "inline:@tomlarkworthy/soundscript-spec#1bjiy0vjc7m7q"],
+    "end to end": [...MAPNOARGS, "reject:S1.12#18", "reject:S1.12#21", "reject:S1.12#22", "inline:@tomlarkworthy/soundscript-spec#3j4w3ffrws41h", "inline:@tomlarkworthy/soundscript-spec#1bjiy0vjc7m7q", "inline:@tomlarkworthy/soundscript-spec#2eqnoksrgabtv"],
   };
   const lines = out.split("\n");
   const offOf = (label: string) => {
