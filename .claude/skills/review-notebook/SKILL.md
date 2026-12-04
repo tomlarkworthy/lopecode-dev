@@ -511,3 +511,10 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   module was let go only by a run under its old name, which nothing schedules, and `outside` looks a module up by
   its current name, so a module named then disposed was never let go. Its build explanation for the Chromium counts
   was wrong: every run here used build 1234, and the counts move with load.
+- 2026-12-04 `lopebooks/notebooks/soundscript-meta.html`, module `@tomlarkworthy/soundscript-meta` changes since
+  lopecode-dev `37b04095` (an install stops when its module is disposed inside the core's `defineAll`), the patch
+  `define-all-live.py` and two README sections (round 8): FIX, 4 findings (1 confirmed, 3 plausible), all taken.
+  100k subagent tokens, 5m37s; it ran Chromium at 180 s (558 / 7 / 26, S12 20 of 20). What the author had not seen:
+  a first install has no `R.snap`, so `gone()` missed a dispose there (control after the fix: 5 variables defined),
+  and the intro still called the S12 timeouts a race not yet found. The author's first test of that case disposed
+  the module before counting, so its control passed.

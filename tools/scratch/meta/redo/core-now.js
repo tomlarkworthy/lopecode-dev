@@ -1310,7 +1310,7 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
     // stage 7: the names an edit deletes (an old variable whose name no new definition takes), for the engines
     const goneOf = (bs) => { const now = new Set(bs.flatMap((b) => b.defs.map((d) => d.name))); return [...new Set(bs.flatMap((b) => [...(b.old ?? [])].map((v) => v._name)))].filter((n) => typeof n === "string" && !now.has(n)); };
     const gone = new Map([[module, goneOf(batches)], ...others.map((o) => [o.module, goneOf(o.batches)])]);
-    // tx.live(): asked after each await; false (the module was disposed or given a name meanwhile) defines nothing
+    // tx.live(): asked after each await that comes before a variable is made; false (the module was disposed or given a name meanwhile) defines nothing
     const stopped = () => !!tx?.live && !tx.live();
     await importInputs(module, batches.flatMap((b) => b.defs), tx);
     if (stopped()) return null;

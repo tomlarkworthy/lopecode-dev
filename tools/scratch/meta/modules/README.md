@@ -864,7 +864,7 @@ core applies one edit at a time for the whole page, so the tests whose applies a
 limit. The runner then closes the page, with an apply still running. Control: the same run with `--test-timeout 300000`
 passed S12 20 of 20 (S12 had timed out 14 to 20 of 20 at 60 s). `tools/scratch/meta/redo/integ2/stall-probe.ts`
 pauses a stalled page over CDP and prints its stack. Every sample was in `@tomlarkworthy/observablejs-toolchain`'s
-`roundtripped` (it decompiles 5,113 cells once; 1.1 s), so that is not the cause.
+`roundtripped` (it decompiles 5,113 cells once; 1.1 s). That is a one-time cost, not a loop, and it ends long before the 60 s limit, so it does not explain a test that runs out of time.
 
 The 24 core and tutorial tests that still time out at 300 s are gated (`ss_tests_on`, `tests_on`). A gate that is off
 gives `invalidation`, so such a test stays pending; bun-verify reports it as skipped.
@@ -885,9 +885,12 @@ not across its awaits (`importInputs`, `realize`).
 
 `tools/scratch/meta/redo/sweepfix/define-all-live.py` (core): `defineAll` and `importInputs` ask the transaction's
 `live()` after each await and before any variable is made. `defineAll` gives `null` when it says no. Meta supplies
-`live` (`!away() && !gone()`), deletes what was made before the first await, and lets the module go or reports it
+`live` (`!away() && !gone()`; `gone()` also holds for a module that had variables when the install started and has none now, so a dispose during a first install, before any `R.snap`, is seen too), deletes what was made before the first await, and lets the module go or reports it
 outside. `test_meta_dispose_inside_define_all_defines_nothing` disposes the module at the core's check point (hook
-`during`). Control (meta change, core without the patch): `the core did not ask the install's live()`. That control
+`during`), on a later install and on a first one. Review round 8 found the first-install case: `gone()` read `R.snap`, which a
+first install does not have yet. Control (the old `gone()`): `first install: 5 variables defined after the dispose:
+module @tomlarkworthy/soundscript-runtime, ss_state, ss_ref, viewof c, c`. A first version of the test disposed the
+module before it counted what was left, so that control passed; the count now comes first. Control (meta change, core without the patch): `the core did not ask the install's live()`. That control
 shows only that the check point exists; the S12 runs below are the evidence for the race.
 
 Results: Chromium at 300 s, S12 20 of 20 including cleanup (before: 6 failures, `5 variables left`). One

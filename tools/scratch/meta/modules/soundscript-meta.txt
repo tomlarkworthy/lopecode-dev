@@ -15,8 +15,9 @@ The core (\`@tomlarkworthy/soundscript\`) and runtime (\`@tomlarkworthy/soundscr
 - core: the kernel module imports \`forwardEdit\` in the compiled import shape, which cell-map attributes: \`tools/scratch/meta/redo/sweepfix/km-import-shape.py\`.
 - core: the lint engine's page-lived sessions are made of cells cell-map attributes: \`observeIn\` imports in the compiled shape, and the whole checks' session takes each import of the lint page as the value it has (the compiled shape there, a copy of lint-page variables that had computed, failed module-map; \`observeIn\`'s module variable in a module with no name passes): \`tools/scratch/meta/redo/sweepfix/lint-session-import-shape.py\`. Lane 1 observes each copied import, so an edit of a runtime cell reaches it: \`tools/scratch/meta/redo/sweepfix/lane1-follow.py\`.
 - core: \`importInputs\` checks again after its await which runtime imports are still missing; two overlapping calls on one module both defined \`ss_out\`: \`tools/scratch/meta/redo/sweepfix/import-inputs-recheck.py\`.
+- core: \`defineAll\` and \`importInputs\` ask the install's \`tx.live()\` after each await that comes before they make a variable, and make nothing when it says no (\`defineAll\` gives \`null\`): \`tools/scratch/meta/redo/sweepfix/define-all-live.py\`.
 
-Every test that failed here and passed in soundscript.html under bun-verify passes now, except \`@tomlarkworthy/modules#test_reflectsTitleUpdate\`, an elapsed-time check in a shared module that fails only in the full run (2026-12-04, full run: 503 pass, 10 fail, 1 timed out; the other failures are soundscript.html's too). In Chromium (lope-browser-runner, headless shell build 1234) the counts move with the machine's load: one file gave 555 pass, 4 fail, 26 timed out in the morning of 2026-12-04, and 538 / 7 / 40 that evening, its S12 spec tests timing out (14 of 20). That is a race not yet found. In the morning run every test that fails here also fails in soundscript.html, except \`test_ss_sweep_keeps_a_listener_until_its_variable_goes\`, which this fork added with \`ss_sweep\` (soundscript.html has no such test). It times out with the other runtime-sdk \`test_ss_*\` cells: \`ss_tests_on\` holds them until \`ss_run_tests\` is on. The two files' cores differ (see the fork note above), so the counts (590 tests here, 540 there) are not a like-for-like comparison. A new cell made beside another goes after it (\`insert\`); \`insert\` with after \`""\` puts a cell first, in \`program\` and in the Runtime. A disposed module leaves \`program\` (\`forget\`), and an edit still waiting for its install is rejected; a module given a name in \`runtime.mains\` is let go the same way (its edits are the core's) at its next change or edit, or the next install under its old name.`
+Every test that failed here and passed in soundscript.html under bun-verify passes now, except \`@tomlarkworthy/modules#test_reflectsTitleUpdate\`, an elapsed-time check in a shared module that fails only in the full run (2026-12-04, full run: 503 pass, 10 fail, 1 timed out; the other failures are soundscript.html's too). In Chromium (lope-browser-runner, headless shell build 1234) the counts move with the machine's load: one file gave 555 pass, 4 fail, 26 timed out in the morning of 2026-12-04, and 538 / 7 / 40 that evening, its S12 spec tests timing out (14 of 20). The cause is the runner, not a hang: it starts every test at once with one limit per test, and the core applies one edit at a time for the whole page. With a limit of 300 s, S12 passed 20 of 20. That run showed one real defect, now fixed: an install defined cells in a module disposed while \`defineAll\` waited (\`define-all-live.py\`, \`test_meta_dispose_inside_define_all_defines_nothing\`). In the morning run every test that fails here also fails in soundscript.html, except \`test_ss_sweep_keeps_a_listener_until_its_variable_goes\`, which this fork added with \`ss_sweep\` (soundscript.html has no such test). It times out with the other runtime-sdk \`test_ss_*\` cells: \`ss_tests_on\` holds them until \`ss_run_tests\` is on. The two files' cores differ (see the fork note above), so the counts (590 tests here, 540 there) are not a like-for-like comparison. A new cell made beside another goes after it (\`insert\`); \`insert\` with after \`""\` puts a cell first, in \`program\` and in the Runtime. A disposed module leaves \`program\` (\`forget\`), and an edit still waiting for its install is rejected; a module given a name in \`runtime.mains\` is let go the same way (its edits are the core's) at its next change or edit, or the next install under its old name.`
 
 // %% ojs
 meta_registry = ({
@@ -62,7 +63,9 @@ install = {
     // a module an install already wrote and whose variables are now all deleted (a test's dispose) is let go, not
     // written again: a recheck queued by the deletion of its imports ran after the dispose and defined every cell and
     // runtime import again in the dead module, which cell-map then found unattributed (2026-12-04)
-    const gone = () => R.snap.has(m.name) && ![...module._scope.values()].some((v) => v._type === 1);
+    // also a module that had variables when this install started and has none now: its first install has no R.snap yet
+    const has = () => [...module._scope.values()].some((v) => v._type === 1), had = has();
+    const gone = () => (R.snap.has(m.name) || had) && !has();
     // a module given a name since it was installed (runtime.mains) is the core's now: a recheck queued under its old
     // name wrote the old program over the core's edit, and the core's apply waiting beside it never returned (2026-12-04).
     // Checked before gone: outside, which gone calls, looks the module up by its new name and would let nothing go
@@ -138,7 +141,7 @@ install = {
     if (batches.length) {
       R.inflight.set(m.name, new Map(m.cells.map((c) => [c.key, c.text])));
       const saved = [...new Set([...batches, ...readers.flatMap((x) => x.batches)].flatMap((b) => [...b.old]))].map((v) => ({ v, name: v._name, inputs: v._inputs.map((i) => i._name), definition: v._definition }));
-      // live: the core asks it after each await of defineAll, before it makes a variable (tests: hook.during runs first)
+      // live: the core asks it after each await of defineAll that comes before it makes a variable (tests: hook.during runs first)
       const alive = () => !away() && !gone(), tx = { made: [], doomed: [], live: () => { R.hooks.get(module)?.during?.(m); return alive(); } };
       const before = R.hooks.get(module);
       if (before?.before) await before.before(m);
@@ -907,7 +910,17 @@ test_meta_dispose_inside_define_all_defines_nothing = {
     if (!asked) throw new Error("the core did not ask the install's live()");
     const left = [...E.m._scope.values()].filter((v) => v._type === 1).map((v) => String(v._name));
     if (left.length) throw new Error(`${left.length} variables defined after the dispose: ${left.join(", ")}; apply: ${r}`);
-    return `no variable defined after the dispose; the apply ended: ${r}`;
+    // the module's first install: no record of an earlier install (R.snap) to tell a dispose by
+    const F = meta_scratch();
+    let asked1 = 0;
+    meta_registry.hooks.set(F.m, { during: () => { if (asked1++ === 0) F.dispose(); } });
+    const r1 = await ss_language.apply("const c = (): StateCell<number> => state(0);", [], F.at).then(() => "installed", (e) => e.message);
+    meta_registry.hooks.delete(F.m);
+    const left1 = [...F.m._scope.values()].filter((v) => v._type === 1).map((v) => String(v._name));
+    F.dispose();
+    if (!asked1) throw new Error("first install: the core did not ask the install's live()");
+    if (left1.length) throw new Error(`first install: ${left1.length} variables defined after the dispose: ${left1.join(", ")}; apply: ${r1}`);
+    return `no variable defined after the dispose, on a later install (${r}) and on the first (${r1})`;
   } finally { meta_registry.hooks.delete(E.m); E.dispose(); }
 }
 
