@@ -764,8 +764,8 @@ Tried and dropped for `startWhole`: the compiled import shape with a `module ~fr
 renders for one hash change`); `WFAIL` logs showed the session failing (`module … is defined more than once`,
 `ss_out is not defined`). A computed compiled import has turned itself into a bare one, so a copy of the lint page's
 variables copies whichever state each is in. Kept: each import of the lint page becomes a cell holding the value it has
-(`await lp.value(name)`). Cost, not fixed: those values do not follow an edit of a runtime cell the page cells take;
-lane 1 keeps the cells of its start until it fails (review round 6, traced, not run). Lane 0 observes the lint page
+(`await lp.value(name)`). Those values did not follow an edit of a runtime cell the page cells take (review round 6); fixed
+later the same day, see "Lane 1 follows a runtime edit" below. Lane 0 observes the lint page
 itself and follows the edit. `observeIn` uses the compiled shape (a `module ~observed` variable); lp passed with that half alone.
 Patch: `tools/scratch/meta/redo/sweepfix/lint-session-import-shape.py`.
 
@@ -806,8 +806,7 @@ that point `ss_moduleCells` met a variable name `ss_keyOf` gives null for. Kept:
 does come before every held cell, by a scan for the module's first SoundScript variable (`ss_isSs`), with no key.
 
 **Name identity (2026-12-04).** After a dispose: a managed module's name is `~` plus a random id held in a `WeakMap`
-on the module object (`ss_moduleName`), and `managed` takes only `~` names, so no later module gets a disposed one's
-name. A first test of a reused name was wrong for this reason: it named both modules in `runtime.mains`, and the core's
+on the module object (`ss_moduleName`, core line 113), so no later module gets a disposed one's name. A first test of a reused name was wrong for this reason: it named both modules in `runtime.mains`, and the core's
 apply took them, not meta.
 
 A managed module that is then given a name (`runtime.mains.set`) is the core's from then: `route.of` answers null for
@@ -820,3 +819,38 @@ shared with the dispose branch: the state goes, a waiting edit is rejected, the 
 of 2: `a 5; "~p5jaygms" in program true, in meta_registry.modules true`. The hang is not shown fixed: the control did
 not hang. Boot adoption (`begin`) adopts by name only for modules `managed` accepts, so the same reasoning covers it;
 not tested.
+
+**Review round 7 (fresh agent, 2026-12-04): FIX, 6 findings; 5 taken, 1 measured below.** (1) A named module was let
+go only at a later run under its old name: `route.of`, which the core calls for every change and edit of a module, now
+lets go of a module meta holds under a name it no longer has. (2) Named then disposed: `installOne` checked `gone()`
+first, and `outside` looked the module up by its new name and let nothing go. `away()` is now checked first.
+`test_meta_named_then_disposed_leaves_program`; control (the module before this round): timed out at 30 s. (3)
+`runOne`'s outside check could adopt a named module under its new name: it lets go first, and `outside` adopts only a
+module `managed` accepts (traced, not tested). (5) The README gave the wrong reason names are not reused (fixed above).
+(6) A recheck that let its module go counted as a recheck. (4) The intro's Chromium counts: the reviewer ran Chromium
+build 1234 and got 588 tests, 516 / 8 / 64, and 586 / 507 / 9 / 70 on the notebook before this round; the intro's
+figures came from build 1200. Rerun recorded below.
+
+**Lane 1 follows a runtime edit (2026-12-04).** `lint-session-import-shape.py` made lane 1's copies of lint-page
+imports constants, which an edit of a runtime cell did not reach; the bare imports before it did, so the patch had
+made it worse. `tools/scratch/meta/redo/sweepfix/lane1-follow.py`: `startWhole` observes each copied import in the
+lint page (`observeIn`) and defines the session's constant again when the value changes. The cells stay constants,
+which cell-map attributes. `test_meta_lane1_follows_a_runtime_edit`, gated (`#meta_lane_tests`), since it redefines a
+lint-page import to a `Proxy` of its value (the same behaviour, a new identity) and so makes lane 0 again too. It starts
+lane 1 with one whole check (`ss_lintEngine.check({ whole: true, … })`). Control (core without the patch): `lane 1 kept
+ss_state as it was at its start`.
+
+Dead end on the way: the test first imported `ss_lintEngine` and `ss_engineServices`. A cell's inputs do not depend on
+its gate, so the gated test computed the lint engine at boot. That timed out 5 S12 tests and 5 lp tests, on the copy
+with the core patch and on the copy without it alike. Now the test reads both from the core module inside the gated
+branch: S12 20/20, lp 11/11, meta 19 + 1 skip.
+
+**Real notebook after round 7 and lane 1 (2026-12-04).** bun full: 503 pass, 10 fail, 1 timed out (the baseline, but
+`test_reflectsTitleUpdate` passed and `test_ui_button_by_text` failed: both elapsed-time checks). lp, ssviz and
+`meta_lane_tests` runs: no failure outside the baseline but `test_ui_button_by_text`. Two load-dependent failures, both
+also on the copy from before this round, so not made by it, and both races not yet found:
+- full run with `sse_tests`: 8 sse timeouts in the first run; 43 and 44 timeouts in two more runs, against 43 and 43 on
+  the copy before this round (load average 10.4 over 15 min, 4.1 after). sse alone: 33 + 1 skip, twice on each copy.
+- Chromium (build 1234; build 1200 was never what ran here, so review 7's build explanation does not hold): the
+  morning's 555 / 4 / 26 had S12 20 of 20 passing. In the evening the same file (`before-review6fix.html`) gave 538 /
+  7 / 40, S12 14 of 20 timed out; the current notebook gave 530 / 10 / 50, S12 20 of 20 timed out.

@@ -13,10 +13,10 @@ The core (\`@tomlarkworthy/soundscript\`) and runtime (\`@tomlarkworthy/soundscr
 - core and runtime: the placer gets each listener's cell and module, and places by name before the cell's value is stored (S7_7): \`tools/scratch/meta/redo/sweepfix/listener-place-by-cell.patch\`.
 - core: \`duplicate-cell\` counts only normal variables, not the Runtime's implicit placeholder for a name read before it is defined: \`tools/scratch/meta/redo/sweepfix/duplicate-implicit.patch\`.
 - core: the kernel module imports \`forwardEdit\` in the compiled import shape, which cell-map attributes: \`tools/scratch/meta/redo/sweepfix/km-import-shape.py\`.
-- core: the lint engine's page-lived sessions are made of cells cell-map attributes: \`observeIn\` imports in the compiled shape, and the whole checks' session takes each import of the lint page as the value it has (the compiled shape there, a copy of lint-page variables that had computed, failed module-map; \`observeIn\`'s module variable in a module with no name passes). Lane 1 keeps the runtime cells of its start: an edit of one does not reach it (not fixed): \`tools/scratch/meta/redo/sweepfix/lint-session-import-shape.py\`.
+- core: the lint engine's page-lived sessions are made of cells cell-map attributes: \`observeIn\` imports in the compiled shape, and the whole checks' session takes each import of the lint page as the value it has (the compiled shape there, a copy of lint-page variables that had computed, failed module-map; \`observeIn\`'s module variable in a module with no name passes): \`tools/scratch/meta/redo/sweepfix/lint-session-import-shape.py\`. Lane 1 observes each copied import, so an edit of a runtime cell reaches it: \`tools/scratch/meta/redo/sweepfix/lane1-follow.py\`.
 - core: \`importInputs\` checks again after its await which runtime imports are still missing; two overlapping calls on one module both defined \`ss_out\`: \`tools/scratch/meta/redo/sweepfix/import-inputs-recheck.py\`.
 
-Every test that failed here and passed in soundscript.html under bun-verify passes now, except \`@tomlarkworthy/modules#test_reflectsTitleUpdate\`, an elapsed-time check in a shared module that fails only in the full run (2026-12-04, full run: 499 pass, 10 fail, 1 timed out; the other failures are soundscript.html's too). In Chromium (lope-browser-runner, 2026-12-04): 555 pass, 4 fail, 26 timed out; every test that fails here also fails in soundscript.html, except \`test_ss_sweep_keeps_a_listener_until_its_variable_goes\`, which this fork added with \`ss_sweep\` (soundscript.html has no such test). It times out with the other runtime-sdk \`test_ss_*\` cells: \`ss_tests_on\` holds them until \`ss_run_tests\` is on. The two files' cores differ (see the fork note above), so the counts (580 tests here, 540 there) are not a like-for-like comparison. A new cell made beside another goes after it (\`insert\`); \`insert\` with after \`""\` puts a cell first, in \`program\` and in the Runtime. A disposed module leaves \`program\` (\`forget\`), and an edit still waiting for its install is rejected; a module given a name in \`runtime.mains\` is let go the same way, since the core takes its edits.`
+Every test that failed here and passed in soundscript.html under bun-verify passes now, except \`@tomlarkworthy/modules#test_reflectsTitleUpdate\`, an elapsed-time check in a shared module that fails only in the full run (2026-12-04, full run: 503 pass, 10 fail, 1 timed out; the other failures are soundscript.html's too). In Chromium (lope-browser-runner, headless shell build 1234) the counts move with the machine's load: one file gave 555 pass, 4 fail, 26 timed out in the morning of 2026-12-04, and 538 / 7 / 40 that evening, its S12 spec tests timing out (14 of 20). That is a race not yet found. In the morning run every test that fails here also fails in soundscript.html, except \`test_ss_sweep_keeps_a_listener_until_its_variable_goes\`, which this fork added with \`ss_sweep\` (soundscript.html has no such test). It times out with the other runtime-sdk \`test_ss_*\` cells: \`ss_tests_on\` holds them until \`ss_run_tests\` is on. The two files' cores differ (see the fork note above), so the counts (590 tests here, 540 there) are not a like-for-like comparison. A new cell made beside another goes after it (\`insert\`); \`insert\` with after \`""\` puts a cell first, in \`program\` and in the Runtime. A disposed module leaves \`program\` (\`forget\`), and an edit still waiting for its install is rejected; a module given a name in \`runtime.mains\` is let go the same way (its edits are the core's) at its next change or edit, or the next install under its old name.`
 
 // %% ojs
 meta_registry = ({
@@ -63,11 +63,12 @@ install = {
     // written again: a recheck queued by the deletion of its imports ran after the dispose and defined every cell and
     // runtime import again in the dead module, which cell-map then found unattributed (2026-12-04)
     const gone = () => R.snap.has(m.name) && ![...module._scope.values()].some((v) => v._type === 1);
-    if (gone()) { R.outside?.(module); return GONE; }
     // a module given a name since it was installed (runtime.mains) is the core's now: a recheck queued under its old
-    // name wrote the old program over the core's edit, and the core's apply waiting beside it never returned (2026-12-04)
+    // name wrote the old program over the core's edit, and the core's apply waiting beside it never returned (2026-12-04).
+    // Checked before gone: outside, which gone calls, looks the module up by its new name and would let nothing go
     const away = () => ss_moduleName(module) !== m.name;
     if (away()) { R.letGo?.(m.name, "was given a name"); return GONE; }
+    if (gone()) { R.outside?.(module); return GONE; }
     const texts = m.cells.map((c) => c.text), keys = new Set(m.cells.map((c) => c.key));
     const ctx = ss_context(texts, module, "meta install");
     const batches = [];
@@ -141,8 +142,8 @@ install = {
       const before = R.hooks.get(module);
       if (before?.before) await before.before(m);
       // disposed while this install waited: nothing is defined (dispose during the core's realize is not checked)
-      if (gone()) { R.inflight.delete(m.name); R.outside?.(module); return GONE; }
       if (away()) { R.letGo?.(m.name, "was given a name"); return GONE; }
+      if (gone()) { R.inflight.delete(m.name); R.outside?.(module); return GONE; }
       try {
         await defineAll(module, batches, tx, () => { if (ss_language.faults.afterEditDefine === module || R.faults.has(module)) throw new Error("injected fault after the edited cell was defined"); }, readers);
       } catch (e) {
@@ -177,6 +178,8 @@ install = {
     // starts the install; installed now, this run would define again what the write deleted (2026-12-04: a raw
     // delete of twice made while n = 5 was pending was undone by the install of n = 5)
     const mod0 = R.modules.get(name), snap = R.snap.get(name);
+    // named since: outside would adopt it under its new name, and meta and the core would both write it (review 7)
+    if (mod0 && ss_moduleName(mod0) !== name) { R.letGo?.(name, "was given a name"); return; }
     if (mod0 && snap && R.outside) {
       const now = ss_moduleCells(mod0);
       if (now.length !== snap.size || now.some((c) => snap.get(c.key) !== c.text)) {
@@ -222,7 +225,7 @@ install = {
       if (!m || (R.installed.get(name) ?? 0) < m.revision) return;
       const mod0 = R.modules.get(name);
       if (!mod0 || recs(mod0) === R.seen.get(name)) { R.recheckSkips++; return; }
-      try { await installOne(m); R.rechecks++; } catch (e) { console.error(e); }
+      try { if ((await installOne(m)) !== GONE) R.rechecks++; } catch (e) { console.error(e); }
       ss_sweep();
       soundscript.listenerOrderChanged();
       const mod = R.modules.get(name);
@@ -349,7 +352,7 @@ meta_route = {
       }
       if (prog && JSON.stringify(prog.cells.map((c) => ({ key: c.key, text: c.text }))) === JSON.stringify(cells)) return;
       if (!prog) {
-        if (!cells.length) return;
+        if (!cells.length || !managed(module)) return;
         R.modules.set(name, module);
         R.adopted++;
         adopt(name, cells);
@@ -374,7 +377,12 @@ meta_route = {
       R.snap.set(name, now);
     }
   };
-  ss_language.route.of = (module) => (managed(module) ? api : null);
+  // the core asks for every change of a module (its lifecycle) and every edit: a module meta holds under a name it no
+  // longer has (given one in runtime.mains) is let go then, not only at the next run under its old name (review 7)
+  ss_language.route.of = (module) => {
+    if (module) for (const [k, mod] of R.modules) if (mod === module) { if (k !== ss_moduleName(module)) letGo(k, "was given a name"); break; }
+    return managed(module) ? api : null;
+  };
   R.outside = api.outside;
   invalidation.then(() => { ss_language.route.of = null; R.outside = null; R.letGo = null; });
   return api;
@@ -766,6 +774,65 @@ test_meta_module_given_a_name_is_let_go = {
     const a = await E.read("a"), entry = (viewof program.value ?? []).some((x) => x.name === old);
     if (a !== 5 || entry || meta_registry.modules.has(old)) throw new Error(`a ${JSON.stringify(a)}; "${old}" in program ${entry}, in meta_registry.modules ${meta_registry.modules.has(old)}`);
     return `a is 5 after the module was named; "${old}" left program`;
+  } finally { E.dispose(); runtime.mains.delete(name); }
+}
+
+// %% ojs
+viewof meta_lane_tests = Inputs.toggle({
+  label: "run the lane 1 test (it redefines a lint page import)",
+  value: /[#&]meta_lane_tests\b/.test(window.location.hash)
+})
+
+// %% ojs
+test_meta_lane1_follows_a_runtime_edit = !meta_lane_tests ? "skipped: run with #meta_lane_tests in the hash" : (async () => {
+  // lane 1 (the whole checks' session) holds each lint page import as a constant; when the lint page's value changes
+  // (an edit of a runtime cell) the constant must follow. The edit is made as a Proxy of the value: the same behaviour,
+  // another identity. Gated: it redefines a lint page import, which makes lane 0 again too
+  // the lint engine is read here, not imported: an import makes this cell (gated or not) compute it at boot, which moved
+  // when lane 1 starts and timed out 5 S12 and 5 lp tests (2026-12-04)
+  const LP = "@tomlarkworthy/soundscript-lint-page", lp = ss_outside.moduleNamed(LP), core = ss_outside.moduleNamed("@tomlarkworthy/soundscript");
+  const ss_lintEngine = await core.value("ss_lintEngine"), ss_engineServices = await core.value("ss_engineServices");
+  const E = meta_scratch();
+  let lv = null, src = null;
+  try {
+    await ss_language.apply("const a = () => 1;", [], E.at);
+    const cells = ss_moduleCells(E.m);
+    await ss_lintEngine.check({ whole: true, before: cells.map((c) => c.text), outside: ss_outside(E.m), inputsRuntime: false, moduleName: ss_moduleName(E.m) });
+    const whole = [...ss_engineServices.sessions].find(([k]) => k.startsWith(LP + "~whole-"));
+    if (!whole) throw new Error(`no whole checks session after a whole check: ${JSON.stringify([...ss_engineServices.sessions.keys()])}`);
+    const m = whole[1].m;
+    const name = [...m._scope.keys()].find((n) => { const v = lp._scope.get(n); return v && v._inputs.length === 1 && v._inputs[0]._module !== lp && typeof m._scope.get(n)?._value === "function"; });
+    if (!name) throw new Error("no copied import with a function value in the session");
+    lv = lp._scope.get(name); src = lv._inputs[0];
+    const before = await m.value(name), P = new Proxy(before, {});
+    lv.define(name, [], () => P);
+    let now = before;
+    // each read waits for the Runtime's compute: the lint page's value, then the session's copy (two rounds)
+    for (let i = 0; i < 6 && now !== P; i++) now = await m.value(name);
+    if (now !== P) throw new Error(`lane 1 kept ${name} as it was at its start`);
+    return `lane 1's ${name} followed the lint page's new value`;
+  } finally {
+    if (lv) lv.import(src._name, lv._name, src._module);
+    E.dispose();
+  }
+})()
+
+// %% ojs
+test_meta_named_then_disposed_leaves_program = {
+  // a managed module given a name and then disposed, with no run under its old name between: its "~" entry leaves
+  // program (outside looked it up by the new name and let nothing go)
+  const E = meta_scratch(), old = ss_moduleName(E.m), name = "meta-test-named-gone-" + Math.random().toString(36).slice(2, 8);
+  try {
+    await ss_language.apply("const a = () => 1;", [], E.at);
+    const left = new Promise((resolve) => {
+      const on = () => { if (!(viewof program.value ?? []).some((x) => x.name === old)) { viewof program.removeEventListener("input", on); resolve(); } };
+      viewof program.addEventListener("input", on);
+    });
+    runtime.mains.set(name, E.m);
+    E.dispose();
+    await left;
+    if (meta_registry.modules.has(old)) throw new Error(`"${old}" is still in meta_registry.modules`);
+    return `"${old}" left program and meta_registry.modules`;
   } finally { E.dispose(); runtime.mains.delete(name); }
 }
 
