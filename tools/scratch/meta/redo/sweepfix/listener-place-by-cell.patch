@@ -1,0 +1,55 @@
+--- @tomlarkworthy/soundscript-runtime (soundscript-meta.html)
++++ @tomlarkworthy/soundscript-runtime (placer by cell)
+@@ -2355,12 +2355,12 @@
+       }
+       case "place":
+         try {
+-          const { out, complete } = orderKeyed(e.lids, placeOf([handleObjects.get(e.hid), ...e.lids.map((l) => listenerObjects.get(l))]));
++          const { out, complete } = orderKeyed(e.lids, placeOf([handleObjects.get(e.hid), ...e.lids.map((l) => listenerObjects.get(l))], [null, ...e.lids.map((l) => listenerObjects.cells?.get(l) ?? null)]));
+           return { t: "placed", hid: e.hid, order: out, complete };
+         } catch (err) { feed({ t: "placeFailed", hid: e.hid }); throw err; }
+       case "fail": return void console.error(`events ${e.name} threw; it yields nothing more until it runs again:`, e.error);
+       case "then": return e.ev;
+-      case "forgetListener": return void listenerObjects.delete(e.lid);
++      case "forgetListener": listenerObjects.cells?.delete(e.lid); return void listenerObjects.delete(e.lid);
+       case "forgetHandle": return void handleObjects.delete(e.hid);
+     }
+   }
+@@ -2470,6 +2470,9 @@
+   if (typeof l.action !== "function") throw new Error(`${cell}: on(...) needs an action`);
+   const key = `${cell} in ${module}`, lid = idFor(l), hid = idFor(l.events);
+   listenerObjects.set(lid, l); handleObjects.set(hid, l.events);
++  // the placer is given the cell too: a listener attaches while its cell runs, before the cell's value is the
++  // listener, so a value delivered in between could not be placed by value (S7.7: one value to the second cell first)
++  (listenerObjects.cells ??= new Map()).set(lid, { cell, module });
+   feed({ t: "listen", hid, lid, key, cell, aid: idFor(l.action), name: l.events.name });
+   invalidation?.then(() => feed({ t: "listenerInvalidated", hid, lid, key }));
+   return l;
+--- @tomlarkworthy/soundscript (soundscript-meta.html)
++++ @tomlarkworthy/soundscript (placer by cell)
+@@ -1052,14 +1052,21 @@
+   }
+   // where a listener's cell is, for the order listeners of one events cell run in: its module's name
+   // and its place among that module's variables, which is the order the module is saved in
+-  soundscript.setListenerOrder((values) => {
+-    const want = new Set(values), at = new Map(), seen = new Map();
++  // cells[i], when given, is {cell, module} of a listener: one whose cell has not stored it as its value yet (it attaches
++  // while the cell runs) is placed by that cell's name in that module
++  soundscript.setListenerOrder((values, cells = []) => {
++    const want = new Set(values), at = new Map(), seen = new Map(), named = new Map();
++    const wantName = new Set(cells.filter(Boolean).map((c) => `${c.module}\u0000${c.cell}`));
+     for (const v of runtime._variables) {
+       const n = (seen.get(v._module) ?? 0) + 1;
+       seen.set(v._module, n);
+       if (want.has(v._value) && !at.has(v._value)) at.set(v._value, [v._module, n]);
+-    }
+-    return values.map((x) => { const p = at.get(x); return p ? [ss_moduleName(p[0]), p[1]] : null; });
++      if (wantName.size && typeof v._name === "string") { const k = `${ss_moduleName(v._module)}\u0000${v._name}`; if (wantName.has(k) && !named.has(k)) named.set(k, [v._module, n]); }
++    }
++    return values.map((x, i) => {
++      const p = at.get(x) ?? (cells[i] ? named.get(`${cells[i].module}\u0000${cells[i].cell}`) : undefined);
++      return p ? [ss_moduleName(p[0]), p[1]] : null;
++    });
+   });
+   // the name an error report gives an action: the SoundScript cell whose value it is
+   soundscript.actionNamer.of = (a) => { for (const v of runtime._variables) if (v._value === a && isSs(v)) return ss_keyOf(v._name); return null; };

@@ -1,0 +1,6 @@
+--- core finish (duplicate-cell)
+-      if (there && !own.has(there)) { store = false; dups.push({ line: 1, rule: "duplicate-cell", msg: `${n} is already defined in this module, so this edit is not stored` }); }
++      // an implicit variable (_type 2) is the Runtime's placeholder for a name a cell reads before it is defined: the
++      // definition takes its readers, so it is not a duplicate (a JS cell reading viewof X ahead of state X refused X).
+      // The Runtime's duplicate marker (_type 3, two definitions of the name) is still refused
++      if (there && there._type !== 2 && !own.has(there)) { store = false; dups.push({ line: 1, rule: "duplicate-cell", msg: `${n} is already defined in this module, so this edit is not stored` }); }

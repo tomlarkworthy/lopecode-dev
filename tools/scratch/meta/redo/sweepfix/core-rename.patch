@@ -1,0 +1,18 @@
+--- core (soundscript-meta.html)
++++ core with rename reuse
+@@ -1376,9 +1376,14 @@
+   // entry: {name, entry} of a draft (ss_memo), kept on the new definitions of that cell
+   const defineNow = (module, defs, old, anchor, tx, fns, entry = null) => {
+     const fresh = [];
++    const byName = new Set(defs.map((d) => module._scope.get(d.name)).filter((v) => v && old.has(v)));
++    const spare = [...old].filter((v) => !byName.has(v) && v._type === 1);
+     const next = defs.map((d, i) => {
+       let v = module._scope.get(d.name);
+-      if (!v || !old.has(v)) {
++      // a definition with a new name takes an old variable of the cell that no definition took by name, in order:
++      // a renamed cell keeps its Variable and pid (an open editor and its saved options follow it)
++      if (!v || !old.has(v)) v = spare.shift();
++      if (!v) {
+         v = module.variable({});
+         v.pid = "_" + Math.random().toString(36).slice(2, 9);
+         fresh.push(v);

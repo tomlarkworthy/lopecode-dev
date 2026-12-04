@@ -1,0 +1,1149 @@
+// %% ojs
+title = md`# Visualizer: Own Cell Renderer
+
+Instead of cells being rendered into a \`div\` that is setup before the runtime is started, we invert, by rendering cells into a div hosted _inside_ the notebook. Through this inversion, it is possible to change radically how a notebook renders within userspace. For example, creating a minimap, grid or both at the same time. 
+
+\`\`\`js
+import {visualizer, lopeviz_handle_css} from '@tomlarkworthy/ss-visualizer'
+\`\`\`
+
+This module replaces [@tomlarkworthy/visualizer](https://observablehq.com/@tomlarkworthy/visualizer). It exports the same names and draws the same DOM, but takes each module's structure from [ss-graph](#view=S100(@tomlarkworthy/ss-graph)) (see *How panes are built*). In this notebook ss-lopepage and ss-editor import it; the old visualizer, editor-5 and lopepage-2 blocks are still in the file and nothing boots them.
+
+On its own this notebook is not very useful. It lays a foundation for total transformation of how notebooks can be rendered, but those new formats need to be developed.
+`
+
+// %% ojs
+lopeviz_handle_css = md`<style>
+  .lope-viz .observablehq {
+    position: relative;
+    min-height: 17px;
+  }
+
+  .lope-viz .observablehq:not(.observablehq--running):empty:after {
+    content: "<detached>";
+    font-style: oblique;
+    font-family: var(--code)
+  }
+
+</style>`
+
+// %% ojs
+md`### Example - Rendering _this notebook_'s runtime-sdk-dependancy`
+
+// %% ojs
+visualizer(runtime, {
+    invalidation,
+    module: runtimSdkModule,
+    classList: "runtimeSdk",
+    detachNodes: false
+  })
+
+// %% ojs
+htl.html`<style>
+.runtimeSdk {
+  background-color: yellow;
+}
+</style>`
+
+// %% ojs
+md`---`
+
+// %% ojs
+instructions = md`## Instructions
+The ordering of the cells is synced to the insertion of the runtime variable set, so there is a **single global ordering of cells** that all visualizers share. While it might make more sense for each visualizer to have its own ordering, the advantage of using the runtime ordering is that this is preserved when [single file exporting](https://observablehq.com/@tomlarkworthy/exporter). Thus, the global ordering changes are be preserved after export. 
+
+Usage
+\`\`\`js
+visualizer(runtime, { // kept for compatibility; not read: structure comes from ss-graph's Runtime
+  invalidation, // the visualizer need a reference to the invalidation promise  to tear down DOM state if being used dynamically
+  module, // default main,
+  filter: (cell_name, variables, cellIndex, scratch) => true, // which cells are drawn; scratch is a new object per sync
+  inspector: /* default */ Inspector.into, // factory for creating cells
+  detachNodes: false, // detach DOM nodes from their current parent when evaluating, so new visualizer can steal them
+  classList: "" // additional class string to add
+})
+\`\`\``
+
+// %% ojs
+md`## Customizing the visual representation
+
+The \`inspector\` variable defines a factory of variable observers, matching the signature of Observable's [\`Inspector.into\`](https://github.com/observablehq/inspector#Inspector_into) method. The visualizer uses this factory to build listeners to the runtime's variables. By default it is the default observable inspector, which renders cells in the way you are familiar, however, you can change this to anything. Each observer the factory returns must expose its element as \`_node\`. For example, the [minicell](https://observablehq.com/@tomlarkworthy/minicell) inspector renders just each variable's name, giving a minimap feel — but the possibilities are endless.`
+
+// %% ojs
+md`---
+
+---`
+
+// %% ojs
+md`## Runtime Tooling Compatible
+
+Visualizer uses the underlying runtime as the authoritative state, so it composes with the [single file exporter](https://observablehq.com/@tomlarkworthy/exporter) and [editor](https://observablehq.com/@tomlarkworthy/editor) (not shown), enabling editable, reordering and offline-first notebooks that (re)serialise to single files.`
+
+// %% ojs
+md`### Differences to other works
+
+- The Observable's [export cell renderer](https://observablehq.com/documentation/embeds/advanced#rendering-cells) describes a pattern to first create a \`div\`, a CSS style tag, and then use Inspector.into when starting the runtime,
+- [@asg017/v0-6-0-of-the-unofficial-observablehq-compiler](https://observablehq.com/@asg017/v0-6-0-of-the-unofficial-observablehq-compiler#cell-214) follows a similar pattern of setting up the framing and rendering of the runtime before starting a notebook using Inspector.into
+
+This approach here is very different. The problem with the above approaches is only one Inspector can be used, _**and**_ it has to be decided before running the notebook in a privileged context, and you have to select a CSS stylesheet all in advance. In contrast, the [visualizer](https://observablehq.com/@tomlarkworthy/visualizer) allows multiple Inspectors to be attached dynamically after the runtime is started, and they can be added from inside the notebook environment like any other notebook logic. The workhorse of the methodology is being able to attached Observers to variables dynamically, which is implemented [here](https://observablehq.com/@tomlarkworthy/runtime-sdk#cell-159).
+
+So this means you no longer need to choose a stylesheet upfront, or add a div, or even instantiate an Inspector before starting a runtime, as these decisions can be done inside the loaded notebook, allowing you to start the runtime _headless_, then add multiple views of the notebook as needed.
+
+\`\`\`html
+<!DOCTYPE html>
+<script type="module">
+import {Runtime} from "https://cdn.jsdelivr.net/npm/@observablehq/runtime@5/dist/runtime.js";
+import define from "https://api.observablehq.com/@jashkenas/my-neat-notebook.js?v=3";
+new Runtime().module(define, {}); // empty inspector
+</scr\ipt>
+\`\`\`
+
+`
+
+// %% ojs
+md`---
+
+## Implementation`
+
+// %% ojs
+why = md`## How panes are built
+
+A pane takes the structure of its module (which cells, their order, names, types and imports) from [ss-graph](#view=S100(@tomlarkworthy/ss-graph)) only. \`visualizer\` attaches one observer to \`vizFeed\`, which changes once per graph revision. A pane syncs when the cell array of its module is a new object; \`graphCellMap\` keeps the array of a module that did not change, so a change in another module does not sync the pane. \`vizFeed\` also keeps the array when ss-graph sends a module again with the same variable records (measured 2026-12-03: one revision during the test run re-sent 71 unchanged modules).
+
+A sync is one synchronous pass. The checked SoundScript cells \`vizPlan\`, \`vizPlacement\` and \`vizImportTokens\` compute what to draw, which nodes to remove and where to insert the others, and the text of an import header. The JS shell cells \`vizFeed\`, \`vizPane\`, \`vizCellNode\`, \`createImportCellHeader\` and \`renderImportCell\` apply that to the DOM.
+
+Values (pending, fulfilled, rejected) come from an observer on each drawn variable, attached with runtime-sdk's \`observe\`. Two choices depend on a value: a cell with a Notebook Kit display root is drawn from that root, and a cell whose value is a visualizer that detaches its nodes is not drawn. When a value changes either answer, the cell's observer asks its pane for one more sync.
+
+Other modules add nodes beside a cell's node through \`vizDecorators\`, a registry of functions keyed by name: \`vizDecorators.set(key, (variable, node, {cellOf}) => ({el, placed, dispose}))\`. A pane calls each one when it makes a cell's node, inserts \`el\` right after that node in the same sync, calls \`placed()\` once \`el\` is in the pane, and calls \`dispose()\` when the cell leaves. A change of the registry (\`set\`, \`delete\`) is a \`change\` event; each pane then removes every decorator element of its cells and makes them again. ss-editor puts each cell's editor there (added 2026-12-03, so that an editor is next to its cell at every sync).
+
+A cell defined by [js-toolchain](https://observablehq.com/@tomlarkworthy/js-toolchain)'s \`defineCell\` renders its Notebook Kit display root, attached once through js-toolchain's \`attachDisplay\`. Other cells render through the inspector.
+
+\`syncers\` is \`vizSynced\`, the count of pane syncs of all panes; editor-5 reads the old module's \`syncers\` as a trigger, and this one keeps the name for it. It now ticks only when a pane's own module changes. \`TRACE_CELL\` is runtime-sdk's \`trace_variable\` re-exported, as lopepage-2 imports it from here; the \`.cell-menu\` style cell sets the height of editor-5's cell menu. Each pane root carries \`vizSyncs\` (its own syncs) and \`vizRev\` (the last graph revision it was given).`
+
+// %% ojs
+import {graphCellMap, runtimeGraph, graph_door, thisVariable} from "@tomlarkworthy/ss-graph"
+
+// %% ss
+// A cell as vizPlan reads it. displayed is the index of the first variable with a display root, or -1.
+type VizCellIn = {
+  readonly type: string;
+  readonly name: string | null;
+  readonly importInfo: boolean;
+  readonly specifier: string | null;
+  readonly vars: number;
+  readonly displayed: number;
+};
+
+// %% ss
+// One thing a pane draws: the import header with key header, or variable v of the cell at index at.
+type VizItem = { readonly at: number; readonly header: string | null; readonly v: number };
+
+// %% ss
+// What a pane draws, in order. An import is one header, unless it has no import facts or is the builtin import.
+// Another cell draws its first variable with a display root; else a mutable draws its value (vars[2]); else vars[0].
+const vizPlan = () => (cells: readonly VizCellIn[]): readonly VizItem[] => {
+  const out: VizItem[] = [];
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i];
+    if (c === undefined) continue;
+    if (c.type === "import") {
+      if (!c.importInfo || c.specifier === "builtin") continue;
+      out.push({ at: i, header: (c.specifier ?? "") + "#" + (c.name ?? String(i)), v: -1 });
+      continue;
+    }
+    const v = c.displayed >= 0 ? c.displayed : c.type === "mutable" ? 2 : 0;
+    if (v < c.vars) out.push({ at: i, header: null, v });
+  }
+  return out;
+};
+
+// %% ss
+// A child of a pane root. managed is false for a node the pane did not make (an editor host, a note).
+type VizChild = { readonly id: string; readonly managed: boolean };
+
+// %% ss
+type VizMove = { readonly id: string; readonly before: string | null };
+
+// %% ss
+type VizPlacement = { readonly remove: readonly string[]; readonly moves: readonly VizMove[] };
+
+// %% ss
+// The DOM edits that put the desired nodes in order: managed children not desired are removed; each desired node
+// that is not at the cursor is inserted before it. Unmanaged children stay where they are.
+const vizPlacement = () => (children: readonly VizChild[], desired: readonly string[]): VizPlacement => {
+  const want = new Set(desired);
+  const remove: string[] = [];
+  const cur: VizChild[] = [];
+  for (const c of children) {
+    if (c.managed && !want.has(c.id)) remove.push(c.id);
+    else cur.push(c);
+  }
+  const moves: VizMove[] = [];
+  let at = 0;
+  for (const id of desired) {
+    while (at < cur.length && !(cur[at]?.managed ?? false)) at++;
+    const here = cur[at];
+    if (here !== undefined && here.id === id) {
+      at++;
+      continue;
+    }
+    moves.push({ id, before: here === undefined ? null : here.id });
+    const from = cur.findIndex((c) => c.id === id);
+    if (from >= 0) {
+      cur.splice(from, 1);
+      if (from < at) at--;
+    }
+    cur.splice(at, 0, { id, managed: true });
+    at++;
+  }
+  return { remove, moves };
+};
+
+// %% ss
+type VizSpec = { readonly imported: string | null; readonly local: string | null };
+
+// %% ss
+// An import cell's facts as renderImportCell reads them; valid is false when there are none.
+type VizImportIn = {
+  readonly valid: boolean;
+  readonly source: string | null;
+  readonly notebook: string | null;
+  readonly specifier: string | null;
+  readonly from: string | null;
+  readonly specifiers: readonly VizSpec[];
+};
+
+// %% ss
+// A piece of an import header: text (open null), a link to cell of module open, or a link to module open (cell null).
+type VizTok = { readonly text: string; readonly open: string | null; readonly cell: string | null };
+
+// %% ss
+// The header of an import: import {a, b as c} from "module".
+const vizImportTokens = () => (ii: VizImportIn): readonly VizTok[] => {
+  const text = (t: string): VizTok => ({ text: t, open: null, cell: null });
+  if (!ii.valid) return [text("invalid importInfo")];
+  if (ii.source !== null && ii.source.trim().startsWith("import")) return [text(ii.source.trim())];
+  const moduleId = (ii.notebook ?? ii.specifier ?? ii.from ?? "").trim();
+  const out: VizTok[] = [text("import {")];
+  let n = 0;
+  for (const s of ii.specifiers) {
+    const i0 = s.imported ?? "";
+    const l0 = s.local ?? "";
+    if (i0 === "" && l0 === "") continue;
+    if (n > 0) out.push(text(", "));
+    n++;
+    const imported = i0 !== "" ? i0 : l0;
+    const local = l0 !== "" ? l0 : i0;
+    out.push({ text: imported, open: moduleId, cell: imported });
+    if (imported !== local) out.push(text(" as " + local));
+  }
+  out.push(text("} from "));
+  if (moduleId === "") {
+    out.push(text('"' + (ii.from ?? ii.specifier ?? "") + '"'));
+    return out;
+  }
+  out.push({ text: '"' + (ii.from ?? ii.specifier ?? moduleId) + '"', open: moduleId, cell: null });
+  return out;
+};
+
+// %% ojs
+vizFeed = {
+  // One value per graph revision: graphCellMap, and from the same revision whether a module has a variable of a name
+  // (the old visualizer asked the module's _scope). A module the door sent again with the same variable records, in
+  // the same order, keeps its previous cell array: ss-graph gives it a new record, which would sync its panes.
+  const g = runtimeGraph;
+  const prev = this?.recs ?? new Map();
+  const recs = new Map();
+  const cells = new Map();
+  for (const key of g.order) {
+    const rec = g.mods.get(key);
+    const module = rec && graph_door.moduleOf(rec);
+    const list = module && graphCellMap.get(module);
+    if (!rec || !list) continue;
+    const old = prev.get(key);
+    const same = old && (old.rec === rec || (old.rec.name === rec.name && old.rec.vars.length === rec.vars.length && old.rec.vars.every((v, i) => v === rec.vars[i])));
+    const kept = same ? old : { rec, list };
+    recs.set(key, kept);
+    cells.set(module, kept.list);
+  }
+  const known = (key, name) => !!g.mods.get(key)?.vars.some((v) => v.name === name);
+  return { rev: g.rev, cells, known, recs };
+}
+
+// %% ojs
+visualizer = (
+  runtime,
+  {
+    invalidation,
+    module = vizMainModule,
+    filter = () => true,
+    inspector = Inspector.into,
+    detachNodes = false,
+    classList = ""
+  } = {}
+) => {
+  const root = document.createElement("div");
+  root.className = `observablehq-root lope-viz ${classList}`.trim();
+  root.style.cssText = "min-height: 2rem; min-width: 2rem;";
+  const visualizer = document.createElement("div");
+  visualizer.className = "lopecode-visualizer";
+  visualizer.appendChild(root);
+  visualizer.detachNodes = detachNodes;
+  Object.assign(root, { filter, module, inspector, detachNodes, visualizer });
+
+  const factory = inspector(root);
+  const vizInspector = (variable, ...args) => {
+    const observer = factory(variable, ...args);
+    observer._node.variable = variable;
+    if (variable._name) observer._node.setAttribute("cell", variable._name);
+    return observer;
+  };
+  const pane = vizPane({ root, module, filter, vizInspector, detachNodes });
+  root.pane = pane;
+  // one observer per pane on the feed; it adds no variable, so mounting a pane is not a graph revision
+  const unobserve = observe(vizFeedVariable, { fulfilled: (feed) => pane.receive(feed) });
+  invalidation?.then(() => {
+    unobserve?.();
+    pane.dispose();
+    root.remove();
+    visualizer.remove();
+  });
+  return visualizer;
+}
+
+// %% ojs
+vizFeedVariable = {
+  // the variable each pane observes, read once from the graph's cell map of this module (not a lookup that polls)
+  const map = await visualizerModule.value("graphCellMap");
+  const v = map.get(visualizerModule)?.find((c) => c.name === "vizFeed")?.variables[0];
+  if (!v) throw new Error("ss-visualizer: vizFeed is not in the graph's cells of this module");
+  return v;
+}
+
+// %% ojs
+vizPane = ({ root, module, filter, vizInspector, detachNodes }) => {
+  const EMPTY = Object.freeze([]);
+  const str = (x) => (x == null ? null : String(x));
+  const cells = new Map(); // Variable -> { node, release, nk, cell, decos }
+  const headers = new Map(); // header key -> node
+  let feed = null, last = null, disposed = false, recheckQueued = false;
+  root.vizSyncs = 0;
+  root.vizRev = -1;
+
+  const recheck = () => {
+    if (recheckQueued || disposed) return;
+    recheckQueued = true;
+    queueMicrotask(() => {
+      recheckQueued = false;
+      if (!disposed && feed) sync();
+    });
+  };
+
+  // the decorators' elements of a cell (an editor host) go right after its node and leave with it, in the same sync
+  const decorate = (entry, v) => {
+    entry.decos = [];
+    for (const d of vizDecorators.list()) {
+      let r = null;
+      try { r = d(v, entry.node, { cellOf: () => entry.cell }); } catch (e) { console.error(e); }
+      if (r?.el) { r.el.__vizDeco = true; entry.decos.push(r); }
+    }
+  };
+  const undecorate = (entry) => {
+    for (const r of entry.decos ?? []) { try { r.dispose?.(); } catch (e) { console.error(e); } r.el.remove(); }
+    entry.decos = [];
+  };
+  const placedNow = [];
+  const onDecorators = () => {
+    if (disposed) return;
+    for (const [v, entry] of cells) { undecorate(entry); decorate(entry, v); placedNow.push(...entry.decos); }
+    if (feed) sync();
+  };
+  vizDecorators.addEventListener("change", onDecorators);
+
+  const sync = () => {
+    const list = feed.cells.get(module) ?? EMPTY;
+    last = list;
+    const key = graph_door.keyOf(module);
+    const isKnown = (name) => feed.known(key, String(name));
+    const filterState = {};
+    const kept = list.filter((cell, i) => filter(cell?.name, cell?.variables, i, filterState));
+    const plan = vizPlan(kept.map((c) => ({
+      type: String(c.type),
+      name: str(c.name),
+      importInfo: c.importInfo?.type === "import",
+      specifier: str(c.importInfo?.specifier),
+      vars: c.variables.length,
+      displayed: c.variables.findIndex((v) => !!displayStateOf(v))
+    })));
+    const desired = [];
+    const seenVars = new Set();
+    const seenHeaders = new Set();
+    for (const item of plan) {
+      const cell = kept[item.at];
+      if (item.header !== null) {
+        seenHeaders.add(item.header);
+        let header = headers.get(item.header);
+        if (!header) headers.set(item.header, (header = createImportCellHeader(cell)));
+        header.__viz.cell = cell;
+        header.variable = cell.variables[0];
+        header.__viz.statement.replaceChildren(renderImportCell(cell, { isKnown }));
+        desired.push(header);
+        continue;
+      }
+      const v = cell.variables[item.v];
+      // a nested visualizer that detaches its nodes is not drawn again here
+      if (v._value?.classList?.contains?.("lopecode-visualizer") && v._value.detachNodes) continue;
+      seenVars.add(v);
+      let entry = cells.get(v);
+      const nk = !!displayStateOf(v);
+      if (entry && entry.nk !== nk) {
+        cells.delete(v);
+        undecorate(entry);
+        entry.release();
+        entry = undefined;
+      }
+      if (!entry) {
+        entry = { cell };
+        Object.assign(entry, vizCellNode(v, { vizInspector, detachNodes, recheck, cellOf: () => entry.cell }));
+        cells.set(v, entry);
+        decorate(entry, v);
+        placedNow.push(...entry.decos);
+      }
+      entry.cell = cell;
+      desired.push(entry.node);
+      for (const r of entry.decos) desired.push(r.el);
+    }
+    for (const [v, entry] of [...cells]) {
+      if (seenVars.has(v)) continue;
+      cells.delete(v);
+      undecorate(entry);
+      entry.release();
+      if (entry.node.parentNode === root) entry.node.remove();
+    }
+    for (const [k, header] of [...headers]) {
+      if (seenHeaders.has(k)) continue;
+      headers.delete(k);
+      header.remove();
+    }
+    const idOf = new Map(desired.map((n, i) => [n, "d" + i]));
+    const byId = new Map(desired.map((n, i) => ["d" + i, n]));
+    const children = [...root.childNodes].map((n, j) => {
+      const id = idOf.get(n) ?? "c" + j;
+      byId.set(id, n);
+      return { id, managed: !!(n.classList?.contains("observablehq") || n.__vizDeco) };
+    });
+    const { remove, moves } = vizPlacement(children, desired.map((_, i) => "d" + i));
+    for (const id of remove) byId.get(id).remove();
+    for (const m of moves) root.insertBefore(byId.get(m.id), m.before === null ? null : byId.get(m.before));
+    // a decorator's element is told once it is in the document (an editor host watches its scroll container)
+    for (const r of placedNow.splice(0)) { try { r.placed?.(); } catch (e) { console.error(e); } }
+    root.vizSyncs++;
+    vizSyncEvents.notify();
+    return desired.length;
+  };
+
+  return {
+    // one call per graph revision; a sync only when this module's cell array is a new object
+    receive(next) {
+      if (disposed) return;
+      feed = next;
+      root.vizRev = next.rev;
+      vizSyncEvents.dispatchEvent(new Event("revision"));
+      if ((next.cells.get(module) ?? EMPTY) === last) return;
+      sync();
+    },
+    recheck,
+    get syncs() { return root.vizSyncs; },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      vizDecorators.removeEventListener("change", onDecorators);
+      for (const entry of cells.values()) { undecorate(entry); entry.release(); }
+      cells.clear();
+      headers.clear();
+    }
+  };
+}
+
+// %% ojs
+vizCellNode = (variable, { vizInspector, detachNodes, recheck, cellOf }) => {
+  const state = displayStateOf(variable);
+  let node, release;
+  if (state) {
+    // The display root is the cell node, so a second pane takes it rather than copying it.
+    node = state.root;
+    node.classList.add("observablehq", "lope-viz-nk");
+    release = attachDisplay(variable, observe);
+  } else {
+    const base = vizInspector(variable);
+    node = base._node;
+    // fork in soundscript.html: a fulfilled value of a cell whose language (the cell map's tag) has
+    // inspect(variable, value, root) is drawn by it when it returns an element; errors and pending
+    // always take the normal path. A language registering later redraws the last value.
+    let last = null;
+    const lang = () => languageOf([variable], cellOf());
+    const show = (value, ...rest) => {
+      let el = null;
+      const l = lang();
+      if (l?.inspect) { try { el = l.inspect(variable, value, node, { redraw: () => relang() }) ?? null; } catch (e) { console.error(e); } }
+      return base.fulfilled(el ?? value, ...rest);
+    };
+    const observer = {
+      _node: node,
+      // a cell the language draws without a value (a type) is drawn while pending: its value never arrives
+      pending: (...a) => {
+        last = null;
+        let el = null;
+        const l = lang();
+        if (l?.inspect) { try { el = l.inspect(variable, undefined, node, { pending: true, redraw: () => relang() }) ?? null; } catch (e) { console.error(e); } }
+        if (el) { last = { value: undefined, rest: [variable._name], pending: true }; return base.fulfilled(el, variable._name); }
+        return base.pending?.(...a);
+      },
+      fulfilled: (value, ...rest) => {
+        last = { value, rest };
+        // the pane's two value-dependent choices: a display root appeared, or the value is a detaching visualizer
+        if (displayStateOf(variable) || (value?.classList?.contains?.("lopecode-visualizer") && value.detachNodes)) recheck();
+        return show(value, ...rest);
+      },
+      rejected: (...a) => { last = null; return base.rejected?.(...a); }
+    };
+    const relang = () => { if (last?.pending) observer.pending(); else if (last) show(last.value, ...last.rest); };
+    cellLanguagesRef?.listeners?.add(relang);
+    const unobserve = observe(variable, observer, { detachNodes });
+    release = () => {
+      cellLanguagesRef?.listeners?.delete(relang);
+      const value = variable._value;
+      if (value && value.nodeType && value.parentNode === node) node.removeChild(value);
+      unobserve?.();
+    };
+  }
+  node.variable = variable;
+  if (variable._name) node.setAttribute("cell", variable._name);
+  return { node, release, nk: !!state };
+}
+
+// %% ojs
+vizDecorators = {
+  // functions (variable, node, {cellOf}) => {el, placed?, dispose?} | null, by key. Each pane calls them when it makes
+  // a cell's node and puts el right after the node; el moves and leaves with the node in the same sync. set(key, fn)
+  // adds or replaces in one change, delete(key) removes; a change redecorates every pane's cells once
+  const fns = new Map();
+  const target = new EventTarget();
+  const changed = () => target.dispatchEvent(new Event("change"));
+  return Object.assign(target, {
+    list: () => [...fns.values()],
+    set(key, fn) { if (fns.get(key) === fn) return; fns.set(key, fn); changed(); },
+    delete(key) { if (fns.delete(key)) changed(); }
+  });
+}
+
+// %% ojs
+vizSyncEvents = {
+  // "sync" after a pane reorders its cell nodes (and their decorators' elements); "revision" when a pane is given a
+  // graph revision. Siblings the pane does not manage are left where they were.
+  const target = new EventTarget();
+  return Object.assign(target, { notify: () => target.dispatchEvent(new Event("sync")) });
+}
+
+// %% ojs
+vizSynced = Generators.observe((notify) => {
+  let syncs = 0;
+  const onSync = () => notify(++syncs);
+  vizSyncEvents.addEventListener("sync", onSync);
+  notify(syncs);
+  return () => vizSyncEvents.removeEventListener("sync", onSync);
+})
+
+// %% ojs
+TRACE_CELL = trace_variable
+
+// %% ojs
+htl.html`<style>
+  .cell-menu {
+    height: 17px;
+  }
+</style>`
+
+// %% ojs
+createImportCellHeader = (cell) => {
+  const header = document.createElement("div");
+  header.className = "observablehq lope-viz-import";
+  header.setAttribute("data-cell-type", "import");
+  header.setAttribute("data-cell-name", String(cell?.name ?? ""));
+  if (cell?.module_name)
+    header.setAttribute("data-module-name", String(cell.module_name));
+  header.setAttribute("cell", String(cell?.name ?? "import"));
+  const line = document.createElement("div");
+  line.className = "lope-viz-import-line";
+  const statement = document.createElement("div");
+  statement.className = "lope-viz-import-statement";
+  line.appendChild(statement);
+  header.appendChild(line);
+  header.__viz = { statement, cell };
+  return header;
+}
+
+// %% ojs
+renderImportCell = (cell, { isKnown = () => true } = {}) => {
+  const ii = cell?.importInfo ?? null;
+  const str = (x) => (x == null ? null : String(x));
+  const valid = !!ii && ii.type === "import";
+  const tokens = vizImportTokens({
+    valid,
+    source: valid && typeof ii.source === "string" ? ii.source : null,
+    notebook: valid ? str(ii.notebook) : null,
+    specifier: valid ? str(ii.specifier) : null,
+    from: valid ? str(ii.from) : null,
+    specifiers: valid && Array.isArray(ii.specifiers) ? ii.specifiers.map((s) => ({ imported: str(s?.imported), local: str(s?.local) })) : []
+  });
+  const span = document.createElement("span");
+  span.className = "observablehq--inspect observablehq--import";
+  for (const t of tokens) {
+    if (t.open === null) { span.appendChild(document.createTextNode(t.text)); continue; }
+    const a = document.createElement("a");
+    a.textContent = t.text;
+    if (t.cell === null) a.href = navHref({ open: t.open });
+    else if (isKnown(t.cell) && t.open) a.href = navHref({ open: t.open, cell: t.cell });
+    else a.className = "observablehq--unknown";
+    span.appendChild(a);
+  }
+  return span;
+}
+
+// %% ojs
+syncers = vizSynced
+
+// %% ojs
+md`### module handle`
+
+// %% ojs
+viewof visualizerSelf = thisVariable()
+
+// %% ojs
+visualizerModule = visualizerSelf.module
+
+// %% ojs
+md`## Tests
+
+Each \`test_ssviz_*\` cell makes a throwaway module with runtime-sdk's \`createModule\`, mounts \`visualizer(runtime, options)\` on it in an off-screen host, changes the module's variables, and waits for the DOM to follow. A wait checks its state after each DOM change under the test host and each pane sync or revision, bounded by a count of events; no timer is used; a check that nothing happened waits on the revision fence \`t.settled()\`: the door has nothing pending and every live pane was given the last revision. Everything a test creates is deleted in \`finally\`, except the off-screen host element, which all tests share.
+
+A fixture's first cell is a \`title\` string. \`@tomlarkworthy/modules\` computes a module's first cell to find its title, so without it the first cell under test would run before any visualizer observed it. Title cells, builtin variables (\`Generators\`, \`@variable\`) and the builtin import header are left out of the names the tests compare.
+
+The tests create and delete modules, so each resolves to a \`skipped:\` string until *Run visualizer tests* is on. Add \`&ssviz_tests\` to the hash to start with it on.`
+
+// %% ojs
+viewof ssviz_tests_enabled = Inputs.toggle({
+  label: "Run visualizer tests",
+  value: /(^#|&)ssviz_tests(=|&|$)/.test(location.hash)
+})
+
+// %% ojs
+vt = {
+  const skipped = "skipped: turn on 'Run visualizer tests' (or add &ssviz_tests to the hash) to run this scenario";
+  const host = () => {
+    let h = document.getElementById("ssviz-tests-host");
+    if (!h) {
+      h = Object.assign(document.createElement("div"), {id: "ssviz-tests-host"});
+      h.style.cssText = "position:absolute;left:-10000px;top:0;width:640px";
+      document.body.appendChild(h);
+    }
+    return h;
+  };
+  // waits for a state: checks it after each event (a DOM change under the host, a pane sync or revision), at most
+  // events times. No timer.
+  const nextEvent = () => new Promise((resolve) => {
+    const mo = new MutationObserver(done);
+    function done() { mo.disconnect(); vizSyncEvents.removeEventListener("sync", done); vizSyncEvents.removeEventListener("revision", done); resolve(); }
+    mo.observe(host(), {subtree: true, childList: true, characterData: true, attributes: true});
+    vizSyncEvents.addEventListener("sync", done);
+    vizSyncEvents.addEventListener("revision", done);
+  });
+  const until = async (fn, what = "condition", events = 2000) => {
+    for (let i = 0; ; i++) {
+      let ok = false;
+      try { ok = fn(); } catch {}
+      if (ok) return ok;
+      if (i >= events) throw new Error(`vt.until: ${what} not reached after ${events} events`);
+      await nextEvent();
+    }
+  };
+  const titles = new WeakSet();
+  const shown = (n) => n.classList.contains("observablehq") && !titles.has(n.variable) && n.variable?._type !== 2 && n.getAttribute("data-module-name") !== "builtin";
+  const nodes = (root) => [...root.children].filter(shown);
+  const label = (n) => n.classList.contains("lope-viz-import") ? `import ${n.getAttribute("data-module-name")}` : n.getAttribute("cell") ?? "<anon>";
+  const names = (root) => nodes(root).map(label);
+  const node = (root, name) => nodes(root).find((n) => n.getAttribute("cell") === name);
+  const text = (root, name) => node(root, name)?.textContent ?? null;
+  const own = (module) => [...runtime._variables].filter((v) => v._module === module && v._type === 1 && !titles.has(v));
+  let counter = 0;
+  const scenario = (fn, opts = {}) => !ssviz_tests_enabled ? Promise.resolve(skipped) : ui.scenario(async (t) => {
+    const made = [], mounted = [];
+    const fixture = () => {
+      const name = `@ssviz-tests/fixture-${Date.now().toString(36)}-${counter++}`;
+      made.push(name);
+      const module = createModule(name, runtime);
+      titles.add(module.variable().define("title", [], () => name));
+      return module;
+    };
+    const mount = (module, options = {}) => {
+      let invalidate;
+      const invalidation = new Promise((r) => (invalidate = r));
+      const el = visualizer(runtime, {invalidation, module, ...options});
+      host().appendChild(el);
+      const m = {el, root: el.firstElementChild, live: true, unmount: () => { m.live = false; invalidate(); el.remove(); }};
+      mounted.push(m);
+      return m;
+    };
+    // the revision fence: the door has nothing pending and every live pane was given its last flush. With no live
+    // pane, a probe pane on a module of its own is the reader.
+    let probe = null;
+    const settled = async () => {
+      if (!mounted.some((m) => m.live) && !probe) probe = mount(fixture());
+      await until(() => graph_door.quiet() && mounted.filter((m) => m.live).every((m) => m.root.vizRev === graph_door.flushes), "every pane at the last revision");
+      return graph_door.flushes;
+    };
+    try {
+      return await fn({...t, fixture, mount, until, settled, nodes, names, node, text, own});
+    } finally {
+      for (const m of mounted) m.unmount();
+      for (const name of made) { try { deleteModule(name, runtime); } catch {} }
+      await ui.settle();
+    }
+  }, {timeout: 30000, ...opts});
+  return {scenario, skipped, host, until, nodes, names, node, text, own};
+}
+
+// %% ojs
+test_ssviz_renders_cells_in_runtime_order = vt.scenario(async (t) => {
+  const module = t.fixture();
+  module.variable().define("a", [], () => 1);
+  module.variable().define("b", ["a"], (a) => a + 1);
+  module.variable().define(null, ["b"], (b) => b * 10);
+  const {root} = t.mount(module);
+  await t.until(() => t.nodes(root).length === 3 && t.nodes(root)[2].textContent.includes("20"), "3 rendered cells");
+  expect(t.names(root)).toEqual(["a", "b", "<anon>"]);
+  const vars = t.own(module);
+  expect(t.nodes(root).map((n, i) => n.variable === vars[i])).toEqual([true, true, true]);
+  expect(t.text(root, "a")).toContain("1");
+  expect(t.text(root, "b")).toContain("2");
+  return `rendered ${t.names(root).join(", ")} in runtime order`;
+})
+
+// %% ojs
+test_ssviz_an_unobserved_cell_computes_once_rendered = vt.scenario(async (t) => {
+  const module = t.fixture();
+  let runs = 0;
+  module.variable().define("lazy", [], () => ++runs);
+  await t.settled();
+  expect(runs).toBe(0);
+  const {root} = t.mount(module);
+  await t.until(() => t.text(root, "lazy")?.includes("1"), "lazy rendered");
+  await t.settled();
+  expect(runs).toBe(1);
+  return "a lazy cell ran once, when the visualizer observed it";
+})
+
+// %% ojs
+test_ssviz_redefinition_updates_the_same_node = vt.scenario(async (t) => {
+  const module = t.fixture();
+  const a = module.variable().define("a", [], () => 1);
+  module.variable().define("b", ["a"], (a) => a + 1);
+  const {root} = t.mount(module);
+  await t.until(() => t.text(root, "b")?.includes("2"), "b = 2");
+  const [na, nb] = [t.node(root, "a"), t.node(root, "b")];
+  a.define("a", [], () => 41);
+  await t.until(() => t.text(root, "b")?.includes("42"), "b = 42 after redefining a");
+  expect(t.node(root, "a") === na).toBe(true);
+  expect(t.node(root, "b") === nb).toBe(true);
+  expect(t.names(root)).toEqual(["a", "b"]);
+  return "redefining a updated a and b in their existing nodes";
+})
+
+// %% ojs
+test_ssviz_renamed_variable_keeps_its_node = vt.scenario(async (t) => {
+  // The node's cell= attribute is set when its inspector is made and is not updated on a rename
+  // (measured 2026-09-13: still "a" after renaming to z). Not asserted either way.
+  const module = t.fixture();
+  const a = module.variable().define("a", [], () => 1);
+  module.variable().define("b", [], () => 2);
+  const {root} = t.mount(module);
+  await t.until(() => t.names(root).join() === "a,b", "a and b");
+  const na = t.nodes(root)[0];
+  a.define("z", [], () => 26);
+  await t.until(() => t.nodes(root)[0]?.textContent.includes("26"), "renamed cell shows 26");
+  expect(t.nodes(root)[0] === na).toBe(true);
+  expect(t.nodes(root).length).toBe(2);
+  return "renaming a to z kept its node and position";
+})
+
+// %% ojs
+test_ssviz_delete_removes_only_that_node = vt.scenario(async (t) => {
+  const module = t.fixture();
+  module.variable().define("a", [], () => 1);
+  const b = module.variable().define("b", [], () => 2);
+  module.variable().define("c", [], () => 3);
+  const {root} = t.mount(module);
+  await t.until(() => t.names(root).join() === "a,b,c" && t.text(root, "c")?.includes("3"), "a, b, c");
+  const [na, nc] = [t.node(root, "a"), t.node(root, "c")];
+  b.delete();
+  await t.until(() => t.names(root).join() === "a,c", "b removed");
+  expect(t.node(root, "a") === na).toBe(true);
+  expect(t.node(root, "c") === nc).toBe(true);
+  return "deleting b removed its node and kept a and c";
+})
+
+// %% ojs
+test_ssviz_a_cell_leaving_the_map_releases_its_observer = vt.scenario(async (t) => {
+  // cell-map drops "dynamic …" variables, so renaming one takes it out of the map while it still exists
+  const module = t.fixture();
+  module.variable().define("a", [], () => 1);
+  const b = module.variable().define("b", [], () => 2);
+  const {root} = t.mount(module);
+  await t.until(() => t.names(root).join() === "a,b" && t.text(root, "b")?.includes("2"), "a, b");
+  expect(!!b._observer?.__observe_listeners__).toBe(true);
+  b.define("dynamic b", [], () => 3);
+  await t.until(() => t.names(root).join() === "a", "b's node removed");
+  await t.until(() => !b._observer?.__observe_listeners__, "b's observer released");
+  return "a variable that left the cell map lost both its node and its observer";
+})
+
+// %% ojs
+test_ssviz_new_and_moved_cells_follow_runtime_order = vt.scenario(async (t) => {
+  const module = t.fixture();
+  module.variable().define("a", [], () => 1);
+  const b = module.variable().define("b", [], () => 2);
+  const {root} = t.mount(module);
+  await t.until(() => t.names(root).join() === "a,b", "a, b");
+  const d = module.variable().define("d", [], () => 4);
+  await t.until(() => t.names(root).join() === "a,b,d" && t.text(root, "d")?.includes("4"), "d appended");
+  const nd = t.node(root, "d");
+  repositionSetElement(runtime._variables, d, [...runtime._variables].indexOf(b));
+  await t.until(() => t.names(root).join() === "a,d,b", "d moved before b");
+  expect(t.node(root, "d") === nd).toBe(true);
+  return "a new cell rendered last, and moving it in runtime._variables moved its node";
+})
+
+// %% ojs
+test_ssviz_viewof_renders_one_node_holding_the_view = vt.scenario(async (t) => {
+  const module = t.fixture();
+  const input = Object.assign(document.createElement("input"), {type: "range", min: 0, max: 10, step: 1});
+  input.value = "3";
+  module.variable().define("viewof x", [], () => input);
+  module.variable().define("x", ["Generators", "viewof x"], (G, _) => G.input(_));
+  module.variable().define("y", ["x"], (x) => x * 2);
+  const {root} = t.mount(module);
+  await t.until(() => t.text(root, "y")?.includes("6"), "y = 6");
+  expect(t.names(root)).toEqual(["viewof x", "y"]);
+  expect(t.node(root, "viewof x").contains(input)).toBe(true);
+  await t.set(input, 7);
+  await t.until(() => t.text(root, "y")?.includes("14"), "y = 14 after moving the range");
+  expect(t.node(root, "viewof x").contains(input)).toBe(true);
+  return "viewof x rendered once, holding its input; moving it updated y";
+})
+
+// %% ojs
+test_ssviz_mutable_renders_its_live_value = vt.scenario(async (t) => {
+  const module = t.fixture();
+  module.variable().define("initial m", [], () => 1);
+  module.variable().define("mutable m", ["Mutable", "initial m"], (M, v) => new M(v));
+  module.variable().define("m", ["mutable m"], (_) => _.generator);
+  module.variable().define("twice", ["m"], (m) => m * 2);
+  const {root} = t.mount(module);
+  await t.until(() => t.text(root, "twice")?.includes("2"), "twice = 2");
+  expect(t.names(root)).toEqual(["m", "twice"]);
+  (await module.value("mutable m")).value = 5;
+  await t.until(() => t.text(root, "m")?.includes("5") && t.text(root, "twice")?.includes("10"), "m = 5, twice = 10");
+  return "mutable m rendered as one node showing m, and followed an assignment";
+})
+
+// %% ojs
+test_ssviz_imports_render_one_header_per_module = vt.scenario(async (t) => {
+  const urls = [...runtime._variables].find((v) => v._name === "module @tomlarkworthy/lopepage-urls" && v._value)?._value;
+  expect(!!urls).toBe(true);
+  const module = t.fixture();
+  const a = module.variable().define("a", [], () => 1);
+  module.variable().define("module @tomlarkworthy/lopepage-urls", [], () => urls);
+  module.variable().define("linkTo", ["module @tomlarkworthy/lopepage-urls", "@variable"], (_, v) => v.import("linkTo", _));
+  module.variable().define("nh", ["module @tomlarkworthy/lopepage-urls", "@variable"], (_, v) => v.import("navHref", "nh", _));
+  const {root} = t.mount(module);
+  await t.until(() => root.querySelector(".lope-viz-import[data-module-name='@tomlarkworthy/lopepage-urls'] a"), "import header with links");
+  const headers = root.querySelectorAll(".lope-viz-import[data-module-name='@tomlarkworthy/lopepage-urls']");
+  expect(headers.length).toBe(1);
+  const header = headers[0];
+  expect(header.getAttribute("data-cell-type")).toBe("import");
+  expect(t.names(root)).toEqual(["a", "import @tomlarkworthy/lopepage-urls"]);
+  const statement = header.querySelector(".lope-viz-import-statement").textContent;
+  expect(statement).toContain("linkTo");
+  expect(statement).toContain("as nh");
+  expect(statement).toContain('"@tomlarkworthy/lopepage-urls"');
+  const link = [...header.querySelectorAll("a")].find((el) => el.textContent === "linkTo");
+  expect(link.getAttribute("href")).toContain("open=");
+  a.define("a", [], () => 2);
+  await t.until(() => t.text(root, "a")?.includes("2"), "a = 2");
+  expect(root.querySelector(".lope-viz-import[data-module-name='@tomlarkworthy/lopepage-urls']") === header).toBe(true);
+  return `one import header: ${statement}`;
+})
+
+// %% ojs
+test_ssviz_filter_sees_every_cell_with_its_index = vt.scenario(async (t) => {
+  const module = t.fixture();
+  module.variable().define("a", [], () => 1);
+  module.variable().define("b", [], () => 2);
+  module.variable().define("c", [], () => 3);
+  const calls = [];
+  const filter = (name, variables, i, state) => {
+    calls.push({name, i, state, variables});
+    return name !== "b";
+  };
+  const {root} = t.mount(module, {filter});
+  await t.until(() => t.names(root).join() === "a,c" && t.text(root, "c")?.includes("3"), "a and c rendered, b filtered out");
+  const passes = [];
+  for (const c of calls) {
+    if (c.i === 0) passes.push([]);
+    passes.at(-1).push(c);
+  }
+  for (const p of passes) {
+    expect(p.map((c) => c.i)).toEqual(p.map((_, k) => k));
+    expect(new Set(p.map((c) => c.state)).size).toBe(1);
+  }
+  expect(new Set(passes.map((p) => p[0].state)).size).toBe(passes.length);
+  const last = passes.at(-1);
+  expect(last.map((c) => c.name)).toEqual(["title", "a", "b", "c"]);
+  expect(last.every((c) => Array.isArray(c.variables) && c.variables[0]?._name === c.name)).toBe(true);
+  return `${passes.length} sync passes, each calling filter for every cell with i = 0.. and one fresh state object`;
+})
+
+// %% ojs
+test_ssviz_custom_inspector_nodes_carry_their_variable = vt.scenario(async (t) => {
+  const module = t.fixture();
+  module.variable().define("a", [], () => 1);
+  module.variable().define("b", ["a"], (a) => a + 1);
+  const roots = [];
+  const inspector = (root) => {
+    roots.push(root);
+    return (variable) => {
+      const node = document.createElement("div");
+      node.className = "observablehq viz-custom-probe";
+      return {
+        _node: node,
+        pending() { node.dataset.state = "pending"; },
+        fulfilled(value) { node.dataset.state = "fulfilled"; node.textContent = `${variable._name}=${value}`; },
+        rejected(error) { node.dataset.state = "rejected"; node.textContent = String(error); }
+      };
+    };
+  };
+  const {root} = t.mount(module, {inspector});
+  await t.until(() => t.nodes(root).map((n) => n.textContent).join() === "a=1,b=2", "custom nodes a=1, b=2");
+  expect(roots.length).toBe(1);
+  expect(roots[0] === root).toBe(true);
+  for (const n of t.nodes(root)) {
+    expect(n.classList.contains("viz-custom-probe")).toBe(true);
+    expect(n.variable._name).toBe(n.getAttribute("cell"));
+    expect(n.dataset.state).toBe("fulfilled");
+  }
+  return "the factory was called once with the root; its nodes carry .variable and cell=";
+})
+
+// %% ojs
+test_ssviz_error_and_pending_states = vt.scenario(async (t) => {
+  const module = t.fixture();
+  let release;
+  module.variable().define("boom", [], () => { throw new Error("boom"); });
+  module.variable().define("slow", [], () => new Promise((r) => (release = r)));
+  const {root} = t.mount(module);
+  await t.until(() => t.node(root, "boom")?.classList.contains("observablehq--error"), "boom shows an error");
+  expect(t.text(root, "boom")).toContain("boom");
+  await t.until(() => release && t.node(root, "slow")?.classList.contains("observablehq--running"), "slow shows running");
+  release(7);
+  await t.until(() => t.text(root, "slow")?.includes("7") && !t.node(root, "slow").classList.contains("observablehq--running"), "slow resolves to 7");
+  return "a throwing cell renders observablehq--error; a pending one observablehq--running until it resolves";
+})
+
+// %% ojs
+test_ssviz_two_visualizers_of_one_module_are_independent = vt.scenario(async (t) => {
+  const module = t.fixture();
+  const a = module.variable().define("a", [], () => 1);
+  const A = t.mount(module), B = t.mount(module);
+  await t.until(() => t.text(A.root, "a")?.includes("1") && t.text(B.root, "a")?.includes("1"), "a in both");
+  expect(t.node(A.root, "a") === t.node(B.root, "a")).toBe(false);
+  a.define("a", [], () => 2);
+  await t.until(() => t.text(A.root, "a")?.includes("2") && t.text(B.root, "a")?.includes("2"), "a = 2 in both");
+  A.unmount();
+  a.define("a", [], () => 3);
+  await t.until(() => t.text(B.root, "a")?.includes("3"), "a = 3 in B after A unmounted");
+  expect(A.root.isConnected).toBe(false);
+  return "two visualizers of one module each rendered a; unmounting one left the other live";
+})
+
+// %% ojs
+test_ssviz_unmount_hands_variables_back = vt.scenario(async (t) => {
+  // a disposed pane leaves its nodes in the detached root
+  const module = t.fixture();
+  const a = module.variable().define("a", [], () => 1);
+  const m = t.mount(module);
+  await t.until(() => t.text(m.root, "a")?.includes("1"), "a rendered");
+  expect(!!a._observer?.__observe_listeners__).toBe(true);
+  const before = t.nodes(m.root).length;
+  m.unmount();
+  module.variable().define("later", [], () => 0);
+  await t.settled();
+  expect(!a._observer?.__observe_listeners__).toBe(true);
+  a.define("a", [], () => 2);
+  await t.settled();
+  expect(m.root.isConnected).toBe(false);
+  expect(t.nodes(m.root).length).toBeLessThanOrEqual(before);
+  expect(t.text(m.root, "a") ?? "").not.toContain("2");
+  return "after invalidation: observer restored; later changes neither add nodes to the root nor update them";
+})
+
+// %% ojs
+test_ssviz_foreign_children_survive_a_sync = vt.scenario(async (t) => {
+  const module = t.fixture();
+  const a = module.variable().define("a", [], () => 1);
+  module.variable().define("b", [], () => 2);
+  const {root} = t.mount(module);
+  await t.until(() => t.names(root).join() === "a,b", "a, b");
+  const note = Object.assign(document.createElement("p"), {textContent: "not a cell"});
+  root.insertBefore(note, t.node(root, "b"));
+  a.define("a", [], () => 5);
+  module.variable().define("c", [], () => 3);
+  await t.until(() => t.names(root).join() === "a,b,c" && t.text(root, "a")?.includes("5"), "a = 5 and c added");
+  expect(note.parentNode === root).toBe(true);
+  return "a child without the observablehq class stayed in the root across syncs";
+})
+
+// %% ojs
+test_ssviz_detachNodes_takes_an_element_value = vt.scenario(async (t) => {
+  const module = t.fixture();
+  const probe = (text) => Object.assign(document.createElement("span"), {className: "viz-probe", textContent: text});
+  const el = module.variable().define("el", [], () => probe("one"));
+  const A = t.mount(module);
+  await t.until(() => A.root.querySelector(".viz-probe"), "element rendered in A");
+  const B = t.mount(module, {detachNodes: true});
+  await t.until(() => B.root.querySelector(".viz-probe"), "element taken by B");
+  expect(A.root.querySelector(".viz-probe")).toBe(null);
+  el.define("el", [], () => probe("two"));
+  await t.until(() => B.root.querySelector(".viz-probe")?.textContent === "two", "B holds the redefined element");
+  expect(A.root.querySelector(".viz-probe")).toBe(null);
+  return "a detachNodes visualizer took the element from the first, and kept the redefined one";
+})
+
+// %% ojs
+md`### Counts: one sync per revision of the pane's module
+
+These tests count syncs of one pane (\`root.vizSyncs\`) across the revision fence. Each fails if the pane syncs on a revision that did not change its module, or syncs more than once for one turn of writes.`
+
+// %% ojs
+test_ssviz_n_defines_in_one_turn_sync_once = vt.scenario(async (t) => {
+  const module = t.fixture();
+  module.variable().define("a", [], () => 0);
+  const {root} = t.mount(module);
+  await t.until(() => t.text(root, "a")?.includes("0"), "a rendered");
+  await t.settled();
+  const s0 = root.vizSyncs, r0 = root.vizRev;
+  const N = 8;
+  for (let i = 0; i < N; i++) module.variable().define("n" + i, [], () => i * 10);
+  await t.until(() => t.nodes(root).length === N + 1 && t.text(root, "n7")?.includes("70"), `${N + 1} cells rendered`);
+  await t.settled();
+  expect(t.names(root)).toEqual(["a", ...Array.from({length: N}, (_, i) => "n" + i)]);
+  expect(root.vizSyncs - s0).toBe(1);
+  return `${N} defines in one turn: ${root.vizSyncs - s0} sync over revisions ${r0}..${root.vizRev}; the DOM shows all ${N}`;
+})
+
+// %% ojs
+test_ssviz_a_change_in_another_module_syncs_nothing = vt.scenario(async (t) => {
+  const A = t.fixture(), B = t.fixture();
+  A.variable().define("a", [], () => 1);
+  const {root} = t.mount(A);
+  await t.until(() => t.text(root, "a")?.includes("1"), "a rendered");
+  await t.settled();
+  const s0 = root.vizSyncs, r0 = root.vizRev;
+  for (let i = 0; i < 3; i++) B.variable().define("b" + i, [], () => i);
+  B.variable().define("c", [], () => 3);
+  await t.settled();
+  expect(root.vizRev > r0).toBe(true);
+  expect(root.vizSyncs - s0).toBe(0);
+  return `the pane of A was given revisions ${r0}..${root.vizRev} for writes to B and synced ${root.vizSyncs - s0} times`;
+})
+
+// %% ojs
+test_ssviz_redefine_syncs_once_and_keeps_the_node = vt.scenario(async (t) => {
+  const module = t.fixture();
+  const a = module.variable().define("a", [], () => 1);
+  module.variable().define("b", ["a"], (a) => a + 1);
+  const {root} = t.mount(module);
+  await t.until(() => t.text(root, "b")?.includes("2"), "b = 2");
+  await t.settled();
+  const s0 = root.vizSyncs, [na, nb] = [t.node(root, "a"), t.node(root, "b")];
+  a.define("a", [], () => 10);
+  await t.until(() => t.text(root, "b")?.includes("11"), "b = 11");
+  await t.settled();
+  expect(root.vizSyncs - s0).toBe(1);
+  expect(t.node(root, "a") === na && t.node(root, "b") === nb).toBe(true);
+  return `a redefined: ${root.vizSyncs - s0} sync, a and b kept their nodes`;
+})
+
+// %% ojs
+test_ssviz_mounting_a_pane_adds_no_revision = vt.scenario(async (t) => {
+  const module = t.fixture();
+  module.variable().define("a", [], () => 1);
+  const first = t.mount(module);
+  await t.until(() => t.text(first.root, "a")?.includes("1"), "a rendered");
+  const f0 = await t.settled();
+  const {root} = t.mount(module);
+  // a pane mounted while the graph is quiet syncs from the current revision
+  await t.until(() => root.vizSyncs === 1 && t.names(root).join() === "a", "the second pane synced once");
+  expect(graph_door.flushes).toBe(f0);
+  return `a second pane synced ${root.vizSyncs} time at revision ${root.vizRev}; the door flushed ${graph_door.flushes - f0} times`;
+})
+
+// %% ojs
+test_ssviz_a_detaching_visualizer_value_is_not_drawn = vt.scenario(async (t) => {
+  // the value is known only after the first sync drew the cell; its observer asks for one more sync
+  const outer = t.fixture(), inner = t.fixture();
+  inner.variable().define("x", [], () => 5);
+  let invalidate;
+  const invalidation = new Promise((r) => (invalidate = r));
+  outer.variable().define("a", [], () => 1);
+  outer.variable().define("nested", [], () => visualizer(runtime, {module: inner, detachNodes: true, invalidation}));
+  const {root} = t.mount(outer);
+  try {
+    // the revision at which nested was drawn, and the one at which it left: equal, so its value, not a later
+    // revision of the graph, removed it
+    let drawnAt = null, goneAt = null;
+    await t.until(() => {
+      const names = t.names(root).join();
+      if (names === "a,nested" && drawnAt === null) drawnAt = root.vizRev;
+      if (names === "a" && drawnAt !== null) goneAt = root.vizRev;
+      return goneAt !== null;
+    }, "nested drawn, then left out once its value is known");
+    await t.settled();
+    expect(t.names(root)).toEqual(["a"]);
+    expect(goneAt).toBe(drawnAt);
+    return `a cell whose value is a detaching visualizer was drawn at revision ${drawnAt} and left out at ${goneAt}, after its value arrived`;
+  } finally { invalidate(); }
+})
+
+// %% ojs
+md`### imports`
+
+// %% ojs
+import {Inspector} from "@tomlarkworthy/inspector"
+
+// %% ojs
+import {myModule as runtimSdkModule, repositionSetElement, runtime, main as vizMainModule, observe, trace_variable, createModule, deleteModule} from "@tomlarkworthy/runtime-sdk"
+
+// %% ojs
+import {languageOf, cellLanguagesRef} from "@tomlarkworthy/cell-map"
+
+// %% ojs
+import {navHref} from "@tomlarkworthy/lopepage-urls"
+
+// %% ojs
+import {ui} from "@tomlarkworthy/ui-testing"
+
+// %% ojs
+import {expect} from "@tomlarkworthy/jest-expect-standalone"
+
+// %% ojs
+import {displayStateOf, attachDisplay} from "@tomlarkworthy/js-toolchain"

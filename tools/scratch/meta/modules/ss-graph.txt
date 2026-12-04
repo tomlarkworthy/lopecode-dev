@@ -1,0 +1,1123 @@
+// %% ojs
+md`# The Runtime as state
+
+The ss-* modules of this notebook read the Runtime's program from one SoundScript state cell, \`graph\`: ss-lopepage (the module list and titles), ss-visualizer (the panes), ss-editor (cell lookup) and soundscript-meta (outside writes). Modules not rewritten yet read cell-map instead: the command palette's search and exporter-3.
+
+One unchecked cell, \`graph_door\`, sees every change to the Runtime's variable set (a define, a redefine, a delete, an import resolving, a reorder) and sends it to the action \`commit\` as a \`Delta\`. Writes in one turn commit once ([SoundScript spec](#view=S100(@tomlarkworthy/soundscript-spec)) S6.14), so every reader sees each revision whole, and sees it once. A revision's number is the door's flush count.
+
+\`graph\` keeps a module's record, and each variable's record, when they did not change, so a reader of an unchanged module gets the same values back.`
+
+// %% ojs
+md`## What a reader imports
+
+\`\`\`js
+import {runtimeGraph, graphCellMap, graphModules, moduleList, graph_door} from "@tomlarkworthy/ss-graph"
+
+runtimeGraph            // {rev, order, mods: Map<key, ModRec>}: the graph, one value per revision
+graphCellMap            // Map<Module, cell[]> in cell-map's liveCellMap shape, from the same revision
+graphModules            // Map<Module, {name, module, key}> in the modules module's currentModules shape
+moduleList              // readonly {key, name, cells}[], checked; a SoundScript cell can take it
+graphReaders(key, name)  // VarRec[] of the variables reading variable name of module key (imports included), this revision
+readersIn(g, key, name)  // the same on a revision you hold
+graphCaughtUp()          // Promise<Graph>: a revision with every Runtime write made before the call
+graphCaughtUp.next()     // Promise<Graph>: the next revision
+graphCaughtUp.latest()   // the last revision, read without becoming an input (null before the first)
+thisVariable()           // viewof self = thisVariable(): self = {variable, module, key, name} of the cell's own variable
+graph_door.variableOf(r)   // the Variable of a VarRec of the revision you hold
+graph_door.moduleOf(m)     // the Module of a ModRec of the revision you hold
+graph_door.keyOf(module)   // a module's key in the graph
+\`\`\`
+
+A module with no variables is in the graph when a \`module …\` variable loads it or \`mains\` lists it.
+
+Look records up with \`variableOf\` and \`moduleOf\`, not \`graph_door.variable(id)\`: a reader gets a revision after the door has moved on, and the door's latest state has dropped what that revision still lists.
+
+When an input of \`graph\` is redefined (an edit to \`applyDelta\`, say), the store is made again from \`graph_seed\`, a snapshot of every module the Runtime holds at that moment.`
+
+// %% ojs
+import {runtime, createModule, deleteModule, repositionSetElement} from "@tomlarkworthy/runtime-sdk"
+
+// %% ss
+// An input of a variable: its name, the key of the module that holds it, and whether it is a built-in.
+type In = { readonly name: string | null; readonly mod: string; readonly builtin: boolean };
+
+// %% ss
+// A variable of the Runtime as data. id is the variable's own, def changes on every define, loaded is the key of the
+// module that the variable's value is (an import's module), when it is one.
+type VarRec = {
+  readonly id: number;
+  readonly name: string | null;
+  readonly kind: number;
+  readonly inputs: readonly In[];
+  readonly def: number;
+  readonly text: string;
+  readonly loaded: string | null;
+};
+
+// %% ss
+type Spec = { readonly imported: string; readonly local: string };
+
+// %% ss
+type ImportInfo = { readonly from: string | null; readonly specifier: string | null; readonly notebook: string | null; readonly specifiers: readonly Spec[] };
+
+// %% ss
+// A cell: the variables that one piece of source made, in Runtime order. key is stable across redefinitions.
+type CellRec = {
+  readonly key: string;
+  readonly name: string | null;
+  readonly type: string;
+  readonly lang: readonly string[];
+  readonly head: number;
+  readonly vars: readonly number[];
+  readonly importInfo: ImportInfo | null;
+};
+
+// %% ss
+// What a definition's text says about its cell, read once per definition.
+type DefFacts = {
+  readonly importCell: boolean;
+  readonly aliasOf: string | null;
+  readonly pairs: readonly Spec[];
+  readonly specifier: string | null;
+  readonly notebook: string | null;
+  readonly locals: readonly string[];
+  readonly lang: string | null;
+};
+
+// %% ss
+type ModRec = {
+  readonly key: string;
+  readonly name: string | null;
+  readonly rev: number;
+  readonly vars: readonly VarRec[];
+  readonly facts: Map<string, DefFacts>;
+  readonly cells: readonly CellRec[];
+  readonly unresolved: readonly string[];
+  // the variables of this module that read each input, keyed "<module key> <name>" of the input
+  readonly reads: Map<string, readonly VarRec[]>;
+};
+
+// %% ss
+type Graph = { readonly rev: number; readonly order: readonly string[]; readonly mods: Map<string, ModRec> };
+
+// %% ss
+// One flush of the door: the modules that changed, each with all its variables in Runtime order, the modules that
+// have no variables left, and the order of every module.
+type ModDelta = { readonly key: string; readonly name: string | null; readonly vars: readonly VarRec[] };
+
+// %% ss
+type Delta = { readonly rev: number; readonly mods: readonly ModDelta[]; readonly gone: readonly string[]; readonly order: readonly string[] };
+
+// %% ss
+// The notebook a loader's specifier names: @user/slug, d/<hash> or the Notebook Kit /api/import/ form.
+const specifierName = () => (specifier: string | null): string | null => {
+  if (specifier === null) return null;
+  let p = "";
+  try {
+    p = new URL(specifier, "https://api.observablehq.com/").pathname;
+  } catch (e) {
+    return null;
+  }
+  const a = p.match(/^\/api\/import\/(.+?)(?:\.js)?$/);
+  if (a !== null) return a[1] ?? null;
+  const b = p.match(/\/(@[^/]+\/[^/]+)\.js$/);
+  if (b !== null) return b[1] ?? null;
+  const c = p.match(/\/(d\/[0-9a-f]+(?:@\d+)?)\.js$/);
+  if (c !== null) return c[1] ?? null;
+  return null;
+};
+
+// %% ss
+// The id in a definition's first comment when that comment is /*{lang:"id"}*/. Strings and templates are skipped.
+const langTag = () => (s: string): string | null => {
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '"' || c === "'" || c === "`") {
+      for (i++; i < s.length && s[i] !== c; i++) if (s[i] === "\\") i++;
+    } else if (c === "/" && s[i + 1] === "/") return null;
+    else if (c === "/" && s[i + 1] === "*") {
+      const end = s.indexOf("*/", i + 2);
+      const m = s.slice(i + 2, end < 0 ? s.length : end).match(/^\{lang:"([\w-]+)"\}$/);
+      return m === null ? null : m[1] ?? null;
+    }
+  }
+  return null;
+};
+
+// %% ss
+// cell-map's defInfo: string literals are blanked before the markers are matched, so a cell that only quotes import
+// source is not an import. A compiled alias, (_, v) => v.import("x", _), is not an import cell; it names its remote end.
+const defFacts = (specifierName, langTag) => (raw: string): DefFacts => {
+  const src = raw.replace(/\s+/g, " ");
+  // each outputs.get("<local>")?.import("<imported>", …) of a Notebook Kit loader, left to right
+  const viaCalls: string[] = [];
+  let rest = src;
+  for (let m = rest.match(/outputs\.get\((["'])(.*?)\1\)\s*\?\.import\(/); m !== null; m = rest.match(/outputs\.get\((["'])(.*?)\1\)\s*\?\.import\(/)) {
+    viaCalls.push(m[2] ?? "");
+    rest = rest.slice((m.index ?? 0) + (m[0] ?? "").length);
+  }
+  const pairs: Spec[] = [];
+  rest = src;
+  for (let m = rest.match(/outputs\.get\((["'])(.*?)\1\)\s*\?\.import\(\s*(["'])(.*?)\3/); m !== null; m = rest.match(/outputs\.get\((["'])(.*?)\1\)\s*\?\.import\(\s*(["'])(.*?)\3/)) {
+    pairs.push({ local: m[2] ?? "", imported: m[4] ?? "" });
+    rest = rest.slice((m.index ?? 0) + (m[0] ?? "").length);
+  }
+  const dm = viaCalls.length ? null : src.match(/const\s*\{([^}]*)\}\s*=/);
+  const destructure = dm === null ? "" : dm[1] ?? "";
+  const code = src.replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""');
+  const aliasForm = /^\s*(async\s+)?\(\s*\w+\s*,\s*\w+\s*\)\s*=>\s*\w+\.import\(/.test(code);
+  const aliasMatch = src.match(/^\s*(?:async\s+)?\(\s*\w+\s*,\s*\w+\s*\)\s*=>\s*\w+\.import\(\s*(["'])(.*?)\1/);
+  const loaderForm = /_?runtime\.module\(/.test(code) && /\bimport(Shim)?\(/.test(code);
+  const legacyImport = /\w\.import\(/.test(code);
+  const enumeration = /outputs\.get\(.*?\)\s*\?\.import\(/.test(code);
+  const sm = src.match(/\bimport(?:Shim)?\(\s*(?:new URL\(\s*)?(["'])(.*?)\1/);
+  const specifier = sm === null ? null : sm[2] ?? null;
+  const locals: string[] = [];
+  if (viaCalls.length) for (const l of viaCalls) locals.push(l);
+  else
+    for (const part of destructure.split(",")) {
+      const bits = part.split(":");
+      const l = (bits[bits.length - 1] ?? "").trim();
+      if (l !== "") locals.push(l);
+    }
+  return {
+    importCell: !aliasForm && (loaderForm || legacyImport || enumeration),
+    aliasOf: aliasMatch === null ? null : aliasMatch[2] ?? null,
+    pairs,
+    specifier,
+    notebook: specifierName(specifier),
+    locals,
+    lang: langTag(raw),
+  };
+};
+
+// %% ss
+// cell-map's roleOf, on records: the part a variable plays in its cell.
+const roleOf = () => (v: VarRec, mod: string, named: (n: string) => VarRec | undefined): string => {
+  const holder = (n: string | null) => n !== null && /^cell \d+$/.test(n);
+  const n = v.name;
+  const ins = v.inputs;
+  const one = ins.length === 1 ? ins[0] ?? null : null;
+  if (one !== null && one.builtin && one.name === n) return "builtin";
+  if (v.kind === 2) return n === null ? "shadow" : ins.length === 0 ? "constant" : "implicit";
+  if (ins.some((i) => !i.builtin && i.mod !== mod)) return "import-alias";
+  if (n === null) return "body";
+  if (ins.some((i) => i.name === "viewof$" + n)) return "view-input";
+  if (ins.some((i) => i.name === "viewof " + n)) return "view-getter";
+  if (holder(n)) return one !== null && /^(mutable|initial) /.test(String(one.name)) ? "mutator" : "body";
+  if (one !== null && holder(one.name)) {
+    if (n.startsWith("mutable$")) return "mutable-accessor";
+    const h = one.name === null ? undefined : named(one.name);
+    return h !== undefined && h.inputs.some((i) => i.name === "mutable " + n) ? "mutable-getter" : "projection";
+  }
+  const base = n.replace(/^(mutable|mutator) /, "");
+  if (base !== n && ins.some((i) => i.name === "initial " + base)) return "mutator";
+  if (one !== null && one.name === "mutator " + base) return base !== n ? "mutable-accessor" : "mutable-getter";
+  if (one !== null && one.name === "mutable " + n) return "mutable-getter";
+  return "body";
+};
+
+// %% ss
+// cell-map's groupCells for one module, on records. A variable joins the cell of the variable it is glue for
+// (a viewof's value, a mutable's parts, an import's symbols); what is left is a cell of its own.
+const groupCells = (roleOf) => (mod: string, all: readonly VarRec[], facts: (v: VarRec) => DefFacts): { readonly cells: readonly CellRec[]; readonly unresolved: readonly string[] } => {
+  const notACell = (v: VarRec) => v.kind === 2 || (v.name !== null && (v.name.startsWith("@") || v.name.startsWith("dynamic ")));
+  const isHolder = (n: string) => /^cell \d+$/.test(n);
+  const vs = all.filter((v) => !notACell(v));
+  const orderM = new Map<number, number>();
+  const keyOfM = new Map<number, string>();
+  const namedM = new Map<string, VarRec>();
+  for (let i = 0; i < vs.length; i++) {
+    const v = vs[i];
+    if (v === undefined) continue;
+    orderM.set(v.id, i);
+    keyOfM.set(v.id, v.name === null ? "@anon#" + i : v.name);
+    if (v.name !== null) namedM.set(v.name, v);
+  }
+  const order: Map<number, number> = orderM;
+  const keyOf: Map<number, string> = keyOfM;
+  const named: Map<string, VarRec> = namedM;
+  const key = (v: VarRec) => keyOf.get(v.id) ?? "";
+  const parent = new Map<string, string>();
+  for (const v of vs) parent.set(key(v), key(v));
+  const find = (x: string): string => {
+    let r = x;
+    for (let p = parent.get(r); p !== undefined && p !== r; p = parent.get(r)) r = p;
+    return r;
+  };
+  const union = (x: string, y: string) => {
+    const rx = find(x), ry = find(y);
+    if (rx !== ry) parent.set(rx, ry);
+  };
+  const skip = new Set<string>();
+  const bridges = new Set<string>();
+  for (const v of vs) {
+    const one = v.inputs.length === 1 ? v.inputs[0] ?? null : null;
+    if (one !== null && one.builtin && one.name === v.name && v.name !== null) {
+      skip.add(key(v));
+      bridges.add(v.name);
+    }
+  }
+  const isModuleVar = (n: string | null) => n !== null && n.startsWith("module ");
+  const importShaped = (n: string | null) => n === null || isHolder(n);
+  const importCells = vs.filter((v) => isModuleVar(v.name) || (importShaped(v.name) && facts(v).importCell));
+  const importIds = new Set(importCells.map((v) => v.id));
+  const ownerOfOutput = new Map<string, VarRec>();
+  const ownerOfModule = new Map<string, VarRec>();
+  for (const ic of importCells) {
+    for (const l of facts(ic).locals) ownerOfOutput.set(l, ic);
+    if (ic.loaded !== null && !ownerOfModule.has(ic.loaded)) ownerOfModule.set(ic.loaded, ic);
+  }
+  const lookup = (n: string) => named.get(n);
+  const unresolved: string[] = [];
+  for (const v of vs) {
+    const k = key(v);
+    if (skip.has(k) || importIds.has(v.id)) continue;
+    const pendingOwner = facts(v).aliasOf !== null
+      ? v.inputs.map((i) => (!i.builtin && i.mod === mod && i.name !== null ? named.get(i.name) : undefined)).find((x) => x !== undefined && importIds.has(x.id))
+      : undefined;
+    if (pendingOwner !== undefined) {
+      union(k, key(pendingOwner));
+      continue;
+    }
+    if (roleOf(v, mod, lookup) === "body") continue;
+    const foreign = v.inputs.find((i) => !i.builtin && i.mod !== mod);
+    if (foreign !== undefined) {
+      const owner = (v.name !== null ? ownerOfOutput.get(v.name) : undefined) ?? ownerOfModule.get(foreign.mod);
+      if (owner !== undefined) union(k, key(owner));
+      else {
+        skip.add(k);
+        unresolved.push("unattributed import output: " + String(v.name));
+      }
+      continue;
+    }
+    const tgt = v.inputs.find((i) => !i.builtin && i.mod === mod && i.name !== null && !i.name.startsWith("@") && !bridges.has(i.name) && named.has(i.name));
+    if (tgt !== undefined && tgt.name !== null) union(k, tgt.name);
+    else unresolved.push("glue with no in-module target: " + String(v.name));
+  }
+  const groupsM = new Map<string, readonly VarRec[]>();
+  const roots: string[] = [];
+  for (const v of vs) {
+    const k = key(v);
+    if (skip.has(k)) continue;
+    const r = find(k);
+    const g = groupsM.get(r);
+    if (g === undefined) roots.push(r);
+    groupsM.set(r, g === undefined ? [v] : [...g, v]);
+  }
+  const groups: Map<string, readonly VarRec[]> = groupsM;
+  const at = (v: VarRec) => order.get(v.id) ?? 0;
+  const made = roots.map((root) => {
+    const members = [...(groups.get(root) ?? [])].sort((x, y) => at(x) - at(y));
+    const first = members[0];
+    const seedOf = root.startsWith("initial ") ? root.slice(8) : null;
+    const name = root.startsWith("@anon#")
+      ? null
+      : seedOf !== null && members.some((v) => v.name === "mutable " + seedOf)
+      ? "mutable " + seedOf
+      : root;
+    const roles = new Set(members.map((v) => roleOf(v, mod, lookup)));
+    const isImport = members.some((v) => importIds.has(v.id));
+    const type = isImport
+      ? "import"
+      : roles.has("view-input") || roles.has("view-getter")
+      ? "viewof"
+      : roles.has("mutator") || roles.has("mutable-accessor") || roles.has("mutable-getter")
+      ? "mutable"
+      : roles.has("projection")
+      ? "multi"
+      : "simple";
+    const tags: string[] = [];
+    for (const v of members) {
+      const t = facts(v).lang;
+      if (t !== null && !tags.includes(t)) tags.push(t);
+    }
+    const lang = tags.length
+      ? tags
+      : type === "multi"
+      ? ["js"]
+      : type === "simple" && name !== null && (name !== root || isHolder(root))
+      ? ["ojs", "js"]
+      : ["ojs"];
+    const headVar = type === "mutable"
+      ? members.find((v) => v.name !== null && /^mutable[$ ]/.test(v.name)) ?? members[1] ?? first
+      : first;
+    let importInfo: ImportInfo | null = null;
+    if (isImport) {
+      const ic = members.find((v) => importIds.has(v.id));
+      const info = ic === undefined ? null : facts(ic);
+      const byLocal = new Map((info === null ? [] : info.pairs).map((p) => [p.local, p.imported]));
+      const specifiers: Spec[] = [];
+      for (const v of members) {
+        if ((ic !== undefined && v.id === ic.id) || v.name === null) continue;
+        const local = v.name;
+        let imported = byLocal.get(local);
+        if (imported === undefined) {
+          const am = v.text.replace(/\s+/g, " ").match(/\.import\(\s*(["'])(.*?)\1/);
+          const remote = v.inputs.find((i) => !i.builtin && i.mod !== mod);
+          imported = am !== null ? am[2] ?? local : remote !== undefined && remote.name !== null ? remote.name : local;
+        }
+        specifiers.push({ imported, local });
+      }
+      for (const p of info === null ? [] : info.pairs)
+        if (!specifiers.some((s) => s.local === p.local)) specifiers.push({ imported: p.imported, local: p.local });
+      if (ic !== undefined)
+        for (const v of vs) {
+          const ao = facts(v).aliasOf;
+          if (ao === null) continue;
+          if (!v.inputs.some((i) => i.name === ic.name)) continue;
+          const local = v.name === null ? ao : v.name;
+          if (!specifiers.some((s) => s.local === local)) specifiers.push({ imported: ao, local });
+        }
+      const moduleVar = members.map((v) => v.name ?? "").find((n) => n.startsWith("module "));
+      const notebook = info === null ? null : info.notebook;
+      const specifier = info === null ? null : info.specifier;
+      importInfo = {
+        specifier: notebook ?? specifier,
+        notebook,
+        from: notebook ?? (moduleVar === undefined ? null : moduleVar.slice(7)) ?? specifier,
+        specifiers,
+      };
+    }
+    const sortAt = isImport ? members.find((v) => !importIds.has(v.id)) ?? first : first;
+    return {
+      cell: {
+        key: name === null ? "@anon:" + String(first === undefined ? 0 : first.id) : name,
+        name,
+        type,
+        lang,
+        head: headVar === undefined ? 0 : headVar.id,
+        vars: members.map((v) => v.id),
+        importInfo,
+      },
+      at: sortAt === undefined ? 0 : at(sortAt),
+      label: name ?? "",
+    };
+  });
+  const cells = [...made]
+    .sort((x, y) => (x.at !== y.at ? x.at - y.at : x.label.localeCompare(y.label)))
+    .map((m) => m.cell);
+  return { cells, unresolved };
+};
+
+// %% ss
+// One module's record from its variables: the facts of each definition seen before are kept, the others read.
+const modRec = (defFacts, groupCells) => (d: ModDelta, prev: ModRec | undefined, rev: number): ModRec => {
+  const made = new Map<string, DefFacts>();
+  for (const v of d.vars) {
+    const k = String(v.def);
+    const old = prev === undefined ? undefined : prev.facts.get(k);
+    made.set(k, old ?? defFacts(v.text));
+  }
+  const facts: Map<string, DefFacts> = made;
+  const factsOf = (v: VarRec): DefFacts => facts.get(String(v.def)) ?? defFacts(v.text);
+  const g = groupCells(d.key, d.vars, factsOf);
+  const made2 = new Map<string, VarRec[]>();
+  for (const v of d.vars) for (const i of v.inputs) {
+    if (i.name === null) continue;
+    const k = i.mod + " " + i.name;
+    const l = made2.get(k);
+    made2.set(k, l === undefined ? [v] : [...l, v]);
+  }
+  const reads: Map<string, readonly VarRec[]> = made2;
+  return { key: d.key, name: d.name, rev, vars: d.vars, facts, cells: g.cells, unresolved: g.unresolved, reads };
+};
+
+// %% ss
+// The graph after one flush of the door. A module not in the delta keeps its record.
+const applyDelta = (modRec) => (g: Graph, d: Delta): Graph => {
+  // the revision is the flush count of the door; a delta the graph already has (queued before a snapshot) changes nothing
+  if (d.rev <= g.rev) return g;
+  const rev = d.rev;
+  const made = new Map<string, ModRec>();
+  const gone = new Set(d.gone);
+  const changed = new Map<string, ModDelta>();
+  for (const m of d.mods) changed.set(m.key, m);
+  for (const k of d.order) {
+    if (gone.has(k)) continue;
+    const c = changed.get(k);
+    const old = g.mods.get(k);
+    if (c !== undefined) made.set(k, modRec(c, old, rev));
+    else if (old !== undefined) made.set(k, old);
+  }
+  const mods: Map<string, ModRec> = made;
+  return { rev, order: d.order.filter((k) => mods.has(k)), mods };
+};
+
+// %% ss
+const emptyGraph = () => (): Graph => ({ rev: 0, order: [], mods: new Map() });
+
+// %% ojs
+graph_door = {
+  // The one unchecked cell of this module. It wraps add, delete and clear of the Runtime's variable set, which every
+  // define, redefine, import and delete calls (variable.js variable_defineImpl), and the mains map. A microtask after
+  // the first change it sends every changed module whole, as a Delta, to commit. Records of variables that did not
+  // change are the same objects as last time. A module variable's value (the imported module) arrives without a
+  // define, so the door waits on each unresolved one and flushes again when it resolves.
+  const set = runtime._variables;
+  const ids = new WeakMap(), modKeys = new WeakMap(), defIds = new WeakMap();
+  const byId = new Map(), byKey = new Map(), recs = new WeakMap(), waited = new WeakMap();
+  // a record's own Variable and a sent record list's own Module: a reader resolves the revision it holds, not the door's
+  // latest (byId and byKey drop a variable or module at the flush that removes it, before readers get that revision)
+  const varOf = new WeakMap(), modOf = new WeakMap();
+  let nextId = 1, nextMod = 1, nextDef = 1;
+  const idOf = (v) => { let i = ids.get(v); if (!i) { i = nextId++; ids.set(v, i); } byId.set(i, v); return i; };
+  const keyOf = (m) => { let k = modKeys.get(m); if (!k) { k = "m" + nextMod++; modKeys.set(m, k); } byKey.set(k, m); return k; };
+  const defOf = (f) => { if (typeof f !== "function") return 0; let i = defIds.get(f); if (!i) { i = nextDef++; defIds.set(f, i); } return i; };
+  const isModule = (x) => !!x && typeof x === "object" && x._scope instanceof Map && typeof x.variable === "function";
+  const nameOf = (m) => {
+    if (m === runtime._builtin) return "builtin";
+    if (m === runtime.bootloader) return "bootloader";
+    for (const [n, x] of runtime.mains ?? []) if (x === m) return n;
+    for (const v of set) if (v._value === m && typeof v._name === "string" && v._name.startsWith("module ")) return v._name.slice(7);
+    if (typeof m._name === "string") return m._name;
+    // as modules names it: a module with variables that no loader imported is a main
+    for (const x of (runtime._modules ?? new Map()).values()) if (x === m) return null;
+    return "main";
+  };
+  let pending = new Set(), all = false, scheduled = false, sink = null;
+  const queue = [];
+  const sent = new Map();
+  const recOf = (v) => {
+    const def = defOf(v._definition);
+    const loaded = isModule(v._value) ? keyOf(v._value) : null;
+    // once per definition: a module variable whose value is not a module (a value-defined module) is not waited on again
+    if (!loaded && typeof v._name === "string" && v._name.startsWith("module ") && waited.get(v) !== def && v._promise?.then) {
+      waited.set(v, def);
+      const p = v._promise;
+      p.then(() => { if (v._promise === p && isModule(v._value)) touch(v); }, () => {});
+    }
+    const inputs = v._inputs.map((i) => ({ name: i._name ?? null, mod: keyOf(i._module), builtin: i._module === runtime._builtin }));
+    const old = recs.get(v);
+    if (old && old.def === def && old.name === (v._name ?? null) && old.loaded === loaded && old.inputs.length === inputs.length
+        && old.inputs.every((x, j) => x.name === inputs[j].name && x.mod === inputs[j].mod && x.builtin === inputs[j].builtin)) { byId.set(old.id, v); return old; }
+    const r = Object.freeze({ id: idOf(v), name: v._name ?? null, kind: v._type, inputs: Object.freeze(inputs.map(Object.freeze)), def,
+      text: typeof v._definition === "function" ? String(v._definition) : "", loaded });
+    recs.set(v, r);
+    varOf.set(r, v);
+    return r;
+  };
+  // A module that a "module …" variable loads, or that mains lists, is in the graph with no variables: it is part of the
+  // program before (or without) holding a variable. Found in the pass a flush makes over the set anyway.
+  const emptyModules = (has) => {
+    const out = new Set(), add = (m) => { if (isModule(m) && !has(keyOf(m))) out.add(m); };
+    for (const v of set) if (typeof v._name === "string" && v._name.startsWith("module ")) add(v._value);
+    for (const m of runtime.mains?.values() ?? []) add(m);
+    return out;
+  };
+  // thisVariable: a variable that reads it (directly, or through an import under any name) is given its own record when
+  // the Runtime assigns its value, before any reader of it runs. Only such variables are hooked, so the Runtime's other
+  // assignments pay nothing.
+  const TAG = Symbol("ss-graph thisVariable");
+  const hooked = new Set();
+  let tvHome = null;
+  const isTV = (x) => !!x && x._module === tvHome && x._name === "thisVariable";
+  const hookIfSelf = (v) => {
+    if (hooked.has(v) || !v._inputs.some((i) => isTV(i) || i._inputs?.some?.(isTV))) return;
+    hooked.add(v);
+    const proto = Object.getPrototypeOf(v)._fulfilled;
+    v._fulfilled = function (value) { claim(value, v); return proto.call(this, value); };
+    claim(v._value, v);
+  };
+  const claim = (value, v) => { if (value && typeof value === "object" && typeof value[TAG] === "function") value[TAG]({ variable: v, module: v._module, key: keyOf(v._module), name: nameOf(v._module) }); };
+  let known = new Set();
+  const flush = () => {
+    const t0 = performance.now();
+    scheduled = false;
+    const touched = new Set();
+    if (all) for (const v of set) touched.add(v._module);
+    for (const v of pending) if (v) touched.add(v._module);
+    pending = new Set(); all = false;
+    const vars = new Map(), order = [];
+    for (const v of set) {
+      const m = v._module, k = keyOf(m);
+      if (!vars.has(k)) { vars.set(k, []); order.push(k); }
+      if (touched.has(m)) { vars.get(k).push(recOf(v)); if (tvHome) hookIfSelf(v); }
+    }
+    const empties = emptyModules((k) => vars.has(k));
+    for (const m of empties) { const k = keyOf(m); vars.set(k, []); order.push(k); }
+    // a module is sent only if its name or its list of records (the same objects when unchanged) differs from what was
+    // last sent: clear() (repositionSetElement) touches every module, and a reorder of one must not resend the others
+    const mods = [];
+    for (const m of new Set([...touched, ...empties])) {
+      const k = keyOf(m);
+      if (!vars.has(k)) continue;
+      const name = nameOf(m), vs = vars.get(k), prev = sent.get(k);
+      if (prev && prev.name === name && prev.vars.length === vs.length && prev.vars.every((r, i) => r === vs[i])) continue;
+      sent.set(k, { name, vars: vs });
+      modOf.set(vs, m);
+      mods.push({ key: k, name, vars: vs });
+    }
+    const gone = [...known].filter((k) => !vars.has(k));
+    for (const k of gone) { byKey.delete(k); sent.delete(k); }
+    for (const [i, v] of byId) if (!set.has(v)) byId.delete(i);
+    for (const v of hooked) if (!set.has(v)) { delete v._fulfilled; hooked.delete(v); }
+    known = new Set(order);
+    door.flushes++;
+    const delta = { rev: door.flushes, mods, gone, order };
+    door.ms += performance.now() - t0;
+    door.records += mods.reduce((n, m) => n + m.vars.length, 0);
+    if (sink) sink(delta); else queue.push(delta);
+  };
+  const touch = (v) => {
+    pending.add(v);
+    if (!scheduled) { scheduled = true; queueMicrotask(flush); }
+  };
+  const add = set.add, del = set.delete, clear = set.clear;
+  set.add = function (v) { const r = add.call(this, v); touch(v); return r; };
+  set.delete = function (v) { const r = del.call(this, v); if (r) touch(v); return r; };
+  set.clear = function () { all = true; if (!scheduled) { scheduled = true; queueMicrotask(flush); } return clear.call(this); };
+  const mains = runtime.mains;
+  const mset = mains?.set, mdel = mains?.delete;
+  if (mains) {
+    // a module with no variables has none to touch; a flush still adds or drops its empty record
+    const kick = (m) => { for (const v of set) if (v._module === m) return touch(v); if (!scheduled) { scheduled = true; queueMicrotask(flush); } };
+    mains.set = function (n, m) { const r = mset.call(this, n, m); kick(m); return r; };
+    mains.delete = function (n) { const m = this.get(n); const r = mdel.call(this, n); kick(m); return r; };
+  }
+  all = true;
+  const door = {
+    flushes: 0,
+    ms: 0,
+    records: 0,
+    quiet: () => !scheduled && pending.size === 0,
+    variable: (id) => byId.get(id),
+    module: (key) => byKey.get(key),
+    // the graph store starts from snapshot(): every module as the Runtime holds it now, at the current flush count. It is
+    // read again whenever the store is made again (an input of \`graph\` redefined), so the store never falls back to boot
+    snapshot: () => snapshot(false),
+    seed: () => snapshot(true),
+    // a snapshot reaches the graph through a checked input, which copies it: a copy of one of its records resolves by id
+    // and definition (the variable is the same while both match), a copy of its module records by key
+    variableOf: (rec) => { if (!rec) return undefined; const v = varOf.get(rec); if (v) return v; const f = snapVar.get(rec.id); return f && f.def === rec.def ? f.v : undefined; },
+    moduleOf: (modRec) => modOf.get(modRec.vars) ?? (modRec.rev === snapRev ? snapMod.get(modRec.key) : undefined),
+    keyOf,
+    idOf: (v) => ids.get(v),
+    // this module (ss-graph), found by the door's own variable, so it works under any name
+    home: () => { for (const v of set) if (v._name === "graph_door" && v._value === door) return v._module; return undefined; },
+    // a view for thisVariable: its value is set, and an input event sent, when the variable holding it is assigned
+    tagView: () => {
+      const view = new EventTarget();
+      let value;
+      Object.defineProperty(view, "value", { get: () => value, set: (x) => { value = x; } });
+      view[TAG] = (x) => { if (value?.variable === x.variable) return; value = Object.freeze(x); view.dispatchEvent(new Event("input")); };
+      return view;
+    },
+    // thisVariable registers itself, so the door knows which variables read it
+    selfCell: (home) => { if (tvHome === home) return; tvHome = home; all = true; if (!scheduled) { scheduled = true; queueMicrotask(flush); } },
+    connect: (commit) => { sink = commit; for (const d of queue.splice(0)) commit(d); return true; },
+  };
+  // the latest snapshot's Variables and Modules, held until the next snapshot (a variable deleted since stays reachable)
+  let snapVar = new Map(), snapMod = new Map(), snapRev = -1;
+  // seed: the snapshot a store starts from, whose copies the lookups below resolve; a plain snapshot changes nothing
+  function snapshot(seed) {
+    const vars = new Map(), order = [];
+    for (const v of set) {
+      const k = keyOf(v._module);
+      if (!vars.has(k)) { vars.set(k, { m: v._module, vs: [] }); order.push(k); }
+      vars.get(k).vs.push(recOf(v));
+    }
+    for (const m of emptyModules((k) => vars.has(k))) { const k = keyOf(m); vars.set(k, { m, vs: [] }); order.push(k); }
+    const mods = [];
+    if (seed) { snapVar = new Map(); snapMod = new Map(); snapRev = door.flushes; }
+    for (const k of order) {
+      const { m, vs } = vars.get(k);
+      modOf.set(vs, m);
+      if (seed) { snapMod.set(k, m); for (const r of vs) snapVar.set(r.id, { def: r.def, v: varOf.get(r) }); }
+      mods.push({ key: k, name: nameOf(m), vars: vs });
+    }
+    return { rev: door.flushes, mods, gone: [], order };
+  }
+  flush();
+  // the boot flush's delta is in the snapshot the store starts from
+  invalidation.then(() => { set.add = add; set.delete = del; set.clear = clear; if (mains) { mains.set = mset; mains.delete = mdel; } sink = null; for (const v of hooked) delete v._fulfilled; hooked.clear(); });
+  return door;
+}
+
+// %% ojs
+graph_seed = {
+  // the Delta the graph store starts from: every module the Runtime holds now. It reads graph's other inputs, so it is
+  // taken again in the same compute whenever one of them is redefined and the store is made again
+  applyDelta;
+  emptyGraph;
+  return graph_door.seed();
+}
+
+// %% ss
+// The Runtime's program, as data. Made from the door's first flush, then changed only by commit.
+const graph = (graph_seed: Delta, applyDelta, emptyGraph): StateCell<Graph> => state(applyDelta(emptyGraph(), graph_seed));
+
+// %% ss
+// The door's flushes, each one call: writes in one turn commit together (S6.14).
+const commit = (graph: State<Graph>, applyDelta) => action((d: Delta) => graph.update((g) => applyDelta(g, d)));
+
+// %% ojs
+graph_link = graph_door.connect(commit)
+
+// %% ss
+// What readers take: graph, once the door sends to commit.
+const runtimeGraph = (graph, graph_link: boolean): Graph => graph;
+
+// %% ss
+// The modules in Runtime order, with their names.
+const moduleList = (runtimeGraph): readonly { readonly key: string; readonly name: string | null; readonly cells: number }[] =>
+  runtimeGraph.order.map((k) => {
+    const m = runtimeGraph.mods.get(k);
+    return { key: k, name: m === undefined ? null : m.name, cells: m === undefined ? 0 : m.cells.length };
+  });
+
+// %% ss
+// The variables that read the variable name of module mod, in every module of g (an import reads across modules).
+const readersIn = () => (g: Graph, mod: string, name: string): readonly VarRec[] => {
+  const k = mod + " " + name;
+  const out: VarRec[] = [];
+  for (const key of g.order) {
+    const m = g.mods.get(key);
+    if (m === undefined) continue;
+    const r = m.reads.get(k);
+    if (r !== undefined) for (const v of r) out.push(v);
+  }
+  return out;
+};
+
+// %% ss
+// readersIn on the current revision.
+const graphReaders = (runtimeGraph, readersIn) => (mod: string, name: string): readonly VarRec[] => readersIn(runtimeGraph, mod, name);
+
+// %% ojs
+graphCaughtUp = {
+  // () => Promise<Graph>: the first revision a reader holds in which the door has nothing pending and has sent every
+  // flush, so the graph has every Runtime write made before the call. Checked on each revision a reader is given; no timer.
+  // .next(): Promise<Graph> of the next revision a reader is given, caught up or not.
+  // .latest(): the last revision a reader was given (null before the first), for code that must not rerun on each one.
+  const home = graph_door.home();
+  let latest = null, m = null;
+  const waiters = [], nexts = [];
+  const current = (g) => !!g && g.rev === graph_door.flushes && graph_door.quiet();
+  const start = () => {
+    if (m) return;
+    m = runtime.module();
+    // the compiled import shape (a module variable, then the import), which cell-map attributes; a bare
+    // variable.import() left runtimeGraph as an unattributed import (cell-map tests, 2026-12-04)
+    m.define("module @tomlarkworthy/ss-graph", [], () => home);
+    m.define("runtimeGraph", ["module @tomlarkworthy/ss-graph", "@variable"], (_, v) => v.import("runtimeGraph", _));
+    m.variable({ fulfilled(g) { latest = g; for (const w of nexts.splice(0)) w(g); if (current(g)) for (const w of waiters.splice(0)) w(g); } }).define("caught_up", ["runtimeGraph"], (g) => g);
+  };
+  invalidation.then(() => { if (m) for (const v of [...runtime._variables]) if (v._module === m) v.delete(); });
+  const caughtUp = () => { start(); return current(latest) ? Promise.resolve(latest) : new Promise((r) => waiters.push(r)); };
+  caughtUp.next = () => { start(); return new Promise((r) => nexts.push(r)); };
+  caughtUp.latest = () => { start(); return latest; };
+  return caughtUp;
+}
+
+// %% ojs
+thisVariable = {
+  // viewof self = thisVariable(): self is {variable, module, key, name} of the cell's own variable (viewof self). The door
+  // sets it when the Runtime assigns the view, before self runs, so self's first value is the record.
+  graph_door.selfCell(graph_door.home());
+  return () => graph_door.tagView();
+}
+
+// %% ojs
+import {cellMap} from "@tomlarkworthy/cell-map"
+
+// %% ojs
+graph_probe = {
+  // A reader of runtimeGraph in a module of its own, as any importing module reads it: it records every value it is
+  // given, so a test counts what a reader saw, not what the door sent.
+  const ssGraph = runtime.mains.get("@tomlarkworthy/ss-graph") ?? [...runtime._variables].find((v) => v._name === "runtimeGraph" && v._type === 1)?._module;
+  return (name) => {
+    const m = createModule(name, runtime);
+    const seen = [];
+    // a waiter is checked against the latest value now and on each value the probe is given; no timer
+    const waiters = new Set();
+    const check = (x) => { for (const w of [...waiters]) { try { if (w.pred(x)) { waiters.delete(w); w.resolve(x); } } catch (e) { waiters.delete(w); w.reject(e); } } };
+    const g = m.variable({}).import("runtimeGraph", ssGraph);
+    m.variable({ fulfilled(x) { check(seen.at(-1)); } }).define("probe", ["runtimeGraph"], (x) => (seen.push(x), x.rev));
+    const at = (pred) => new Promise((resolve, reject) => {
+      const w = { pred, resolve, reject };
+      waiters.add(w);
+      if (seen.length) check(seen.at(-1));
+    });
+    return { m, seen, at, key: () => graph_door.keyOf(m), dispose: () => deleteModule(name, runtime) };
+  };
+}
+
+// %% ojs
+test_graph_one_revision_per_turn = {
+  // five variables defined in one turn reach a reader as one revision, in which all five are present
+  const P = graph_probe("@probe/one-turn-" + Math.random().toString(36).slice(2));
+  try {
+    await P.at((g) => g.mods.has(P.key()));
+    const before = P.seen.length;
+    for (let i = 0; i < 5; i++) P.m.variable({}).define("v" + i, [], () => i);
+    const g = await P.at((g) => (g.mods.get(P.key())?.vars.length ?? 0) >= 7);
+    const mine = P.seen.slice(before).map((x) => x.mods.get(P.key())?.vars.filter((v) => /^v\d$/.test(v.name ?? "")).length ?? 0);
+    if (mine.some((n) => n !== 0 && n !== 5)) throw new Error(`a reader saw part of the turn: ${mine.join(",")}`);
+    return `five defines in one turn: the reader saw counts ${mine.join(",")} (rev ${g.rev})`;
+  } finally { P.dispose(); }
+}
+
+// %% ojs
+test_graph_untouched_module_keeps_its_record = {
+  const P = graph_probe("@probe/keep-" + Math.random().toString(36).slice(2));
+  try {
+    const g0 = await P.at((g) => g.mods.has(P.key()));
+    const other = [...g0.mods.keys()].find((k) => k !== P.key() && g0.mods.get(k).cells.length > 3);
+    P.m.variable({}).define("x", [], () => 1);
+    const g1 = await P.at((g) => g.mods.get(P.key())?.vars.some((v) => v.name === "x"));
+    if (g1.mods.get(other) !== g0.mods.get(other)) throw new Error(`module ${other} got a new record`);
+    if (g1.mods.get(P.key()) === g0.mods.get(P.key())) throw new Error("the changed module kept its old record");
+    return `rev ${g0.rev} -> ${g1.rev}: ${other} kept its record, the probe module got a new one`;
+  } finally { P.dispose(); }
+}
+
+// %% ojs
+test_graph_reorder_resends_one_module = {
+  // repositionSetElement clears the whole variable set and adds every variable back: only the module whose order
+  // changed may get a new record
+  const P = graph_probe("@probe/move-" + Math.random().toString(36).slice(2));
+  try {
+    await P.at((g) => g.mods.has(P.key()));
+    const a = P.m.variable({}).define("a", [], () => 1);
+    P.m.variable({}).define("b", [], () => 2);
+    const g0 = await P.at((g) => g.mods.get(P.key())?.vars.some((v) => v.name === "b"));
+    const f0 = graph_door.flushes, r0 = graph_door.records;
+    repositionSetElement(runtime._variables, a, [...runtime._variables].indexOf(a) + 1);
+    const g1 = await P.at((g) => g.rev > g0.rev);
+    const sentNote = `door: ${graph_door.flushes - f0} flushes, ${graph_door.records - r0} records sent, revs ${g0.rev}->${g1.rev}`;
+    // boot may still be changing other modules: a new record is wrong only when every variable record is the same
+    const same = (x, y) => !!x && !!y && x.name === y.name && x.vars.length === y.vars.length && x.vars.every((r, i) => r === y.vars[i]);
+    const renewed = g1.order.filter((k) => k !== P.key() && g1.mods.get(k) !== g0.mods.get(k) && same(g1.mods.get(k), g0.mods.get(k)));
+    if (renewed.length) throw new Error(`${renewed.length} other modules got a new record (${sentNote}): ${renewed.slice(0, 5).map((k) => g1.mods.get(k).name).join(", ")}`);
+    return `a reorder in one module: rev ${g0.rev} -> ${g1.rev}, ${g1.order.length - 1} other modules kept their records`;
+  } finally { P.dispose(); }
+}
+
+// %% ojs
+test_graph_define_redefine_rename_delete_reorder = {
+  const P = graph_probe("@probe/life-" + Math.random().toString(36).slice(2));
+  const cellsOf = (g) => g.mods.get(P.key())?.cells.map((c) => c.name).filter((n) => n !== "probe" && n !== "runtimeGraph") ?? [];
+  try {
+    await P.at((g) => g.mods.has(P.key()));
+    const a = P.m.variable({}).define("a", [], () => 1);
+    const b = P.m.variable({}).define("b", ["a"], (a) => a + 1);
+    let g = await P.at((g) => cellsOf(g).join() === "a,b");
+    const def0 = g.mods.get(P.key()).vars.find((v) => v.name === "a").def;
+    a.define("a", [], () => 2);
+    g = await P.at((g) => g.mods.get(P.key()).vars.find((v) => v.name === "a")?.def !== def0);
+    b.define("c", ["a"], (a) => a + 1);
+    g = await P.at((g) => cellsOf(g).join() === "a,c");
+    repositionSetElement(runtime._variables, b, 0);
+    g = await P.at((g) => cellsOf(g).join() === "c,a");
+    b.delete();
+    g = await P.at((g) => cellsOf(g).join() === "a");
+    return "define a,b; redefine a (new def id); rename b to c; move c first; delete c: each seen";
+  } finally { P.dispose(); }
+}
+
+// %% ojs
+test_graph_module_disappears_when_deleted = {
+  const P = graph_probe("@probe/gone-" + Math.random().toString(36).slice(2));
+  const key = P.key();
+  await P.at((g) => g.mods.has(key));
+  const watcher = graph_probe("@probe/watch-" + Math.random().toString(36).slice(2));
+  try {
+    P.dispose();
+    await watcher.at((g) => !g.mods.has(key));
+    return `deleteModule removed ${key} from the graph`;
+  } finally { watcher.dispose(); }
+}
+
+// %% ojs
+graph_vs_cell_map = {
+  // The old cell map (cell-map's cellMap, read straight from the Runtime) against the graph's cells, module by module:
+  // same cells in the same order, same type, same variables. Compared at one cut: in the fulfilled call of a probe
+  // reader of runtimeGraph whose revision is every flush the door made with nothing pending, the Runtime is read in the
+  // same synchronous step. Read through a probe module, not as an input: an input changing on every revision would
+  // run this whole comparison again on each one.
+  const self = runtime.mains.get("@tomlarkworthy/ss-graph");
+  const pname = "@probe/vs-" + Math.random().toString(36).slice(2);
+  const P = createModule(pname, runtime);
+  let g, old;
+  try {
+    [g, old] = await new Promise((resolve, reject) => {
+      P.variable({}).import("runtimeGraph", self);
+      P.variable({
+        fulfilled(x) { try { if (x.rev === graph_door.flushes && graph_door.quiet()) resolve([x, cellMap()]); } catch (e) { reject(e); } },
+        rejected: reject,
+      }).define("vs_cut", ["runtimeGraph"], (x) => x);
+    });
+  } finally { deleteModule(pname, runtime); }
+  const diffs = [];
+  let modules = 0, cells = 0;
+  for (const [mod, oldCells] of old) {
+    const key = graph_door.keyOf(mod);
+    const rec = g.mods.get(key);
+    if (rec?.name?.startsWith("@probe/")) continue;
+    if (!rec) { if (oldCells.length) diffs.push(`${key}: not in the graph`); continue; }
+    modules++;
+    const want = oldCells.map((c) => `${c.type}:${typeof c.name === "number" ? "#" : c.name}:${c.variables.map((v) => graph_door.idOf(v)).join("+")}`);
+    const got = rec.cells.map((c) => `${c.type}:${c.name === null ? "#" : c.name}:${c.vars.join("+")}`);
+    cells += got.length;
+    if (want.join("|") !== got.join("|")) {
+      const i = want.findIndex((w, j) => w !== got[j]);
+      diffs.push(`${rec.name ?? key} at ${i}: old ${want[i]} new ${got[i]} (${want.length} vs ${got.length} cells)`);
+      diffs.push(`   old ${want.slice(Math.max(0, i - 1), i + 3).join(" ")}\n   new ${got.slice(Math.max(0, i - 1), i + 3).join(" ")}`);
+    }
+  }
+  return { modules, cells, diffs };
+}
+
+// %% ojs
+test_graph_cells_match_the_old_cell_map = {
+  const { modules, cells, diffs } = graph_vs_cell_map;
+  if (diffs.length) throw new Error(`${diffs.length / 2} of ${modules} modules differ:\n${diffs.join("\n")}`);
+  return `${modules} modules, ${cells} cells, the same as cell-map's`;
+}
+
+// %% ojs
+graphCellMap = {
+  // runtimeGraph in the shape of cell-map's liveCellMap (Map<Module, cell[]>, each cell with its Variables), for the
+  // visualizer, editor and page. Built from the graph alone; a module whose record did not change keeps its array.
+  const g = runtimeGraph;
+  const cache = this?.cache ?? new WeakMap();
+  const out = new Map();
+  for (const key of g.order) {
+    const rec = g.mods.get(key);
+    const module = rec && graph_door.moduleOf(rec);
+    if (!rec || !module) continue;
+    let cells = cache.get(rec);
+    if (!cells) {
+      const name = rec.name ?? "<unknown module>";
+      let anon = 0;
+      const recOf = new Map(rec.vars.map((r) => [r.id, r]));
+      const variable = (id) => graph_door.variableOf(recOf.get(id));
+      const vars = (ids) => ids.map(variable).filter(Boolean);
+      cells = rec.cells.map((c) => {
+        const variables = vars(c.vars);
+        const info = c.importInfo ? { type: "import", specifier: c.importInfo.specifier, notebook: c.importInfo.notebook, from: c.importInfo.from,
+          specifiers: c.importInfo.specifiers.map((x) => ({ imported: x.imported, local: x.local })), meta: { variables } } : null;
+        return { name: c.name === null ? anon++ : c.name, module: name, module_name: c.type === "import" && info?.from ? info.from : name,
+          type: c.type, lang: [...c.lang], head: variable(c.head) ?? variables[0], importInfo: info, variables, key: c.key };
+      });
+      if (rec.unresolved.length) cells.unresolved = [...rec.unresolved];
+      cache.set(rec, cells);
+    }
+    out.set(module, cells);
+  }
+  out.cache = cache;
+  out.rev = g.rev;
+  return out;
+}
+
+// %% ojs
+graphModules = {
+  // runtimeGraph in the shape of modules' currentModules: Map<Module, {name, module}>, in Runtime order.
+  const g = runtimeGraph;
+  const out = new Map();
+  for (const key of g.order) {
+    const rec = g.mods.get(key);
+    const module = rec && graph_door.moduleOf(rec);
+    if (rec && module && rec.name) out.set(module, { name: rec.name, module, key });
+  }
+  out.rev = g.rev;
+  return out;
+}
+
+// %% ojs
+test_graph_cell_map_shape = {
+  // compared at one cut: in the fulfilled call of a reader of graphCellMap and graphModules whose revision is every flush
+  // the door made, with nothing pending, the live cell map is read in the same synchronous step
+  const self = runtime.mains.get("@tomlarkworthy/ss-graph");
+  const name = "@probe/shape-" + Math.random().toString(36).slice(2);
+  const P = createModule(name, runtime);
+  const sig = (cs) => cs.map((c) => `${c.name}|${c.type}|${c.module_name}|${c.head?._name}|${c.variables.length}|${c.importInfo?.from ?? ""}|${(c.importInfo?.specifiers ?? []).map((s) => s.imported + ">" + s.local).join(",")}`).join("\n");
+  const compare = (m, mods) => {
+    const old = cellMap(undefined, mods);
+    let same = 0, checked = 0;
+    const diffs = [];
+    for (const [mod, cells] of m) {
+      const o = old.get(mod);
+      if (!o || mods.get(mod)?.name?.startsWith("@probe/")) continue;
+      checked++;
+      if (sig(cells) === sig(o)) { same++; continue; }
+      const a = sig(cells).split("\n"), b = sig(o).split("\n"), i = a.findIndex((x, j) => x !== b[j]);
+      diffs.push(`${mods.get(mod)?.name} at ${i}: new ${a[i]} old ${b[i]}`);
+    }
+    // a module cell-map has with cells, and the graph's cell map lacks, is a difference too
+    for (const [mod, o] of old) if (o.length && !m.has(mod) && !mods.get(mod)?.name?.startsWith("@probe/")) diffs.push(`${mods.get(mod)?.name ?? "?"}: in cell-map (${o.length} cells), not in graphCellMap`);
+    return { rev: m.rev, same, checked, diffs };
+  };
+  try {
+    const r = await new Promise((resolve, reject) => {
+      P.variable({}).import("graphCellMap", self);
+      P.variable({}).import("graphModules", self);
+      P.variable({
+        fulfilled(x) {
+          if (!Array.isArray(x)) return;
+          const [m, mods] = x;
+          try { if (m.rev === graph_door.flushes && mods.rev === m.rev && graph_door.quiet()) resolve(compare(m, mods)); } catch (e) { reject(e); }
+        },
+        rejected: reject,
+      }).define("shape_cut", ["graphCellMap", "graphModules"], (m, mods) => [m, mods]);
+    });
+    if (r.diffs.length) throw new Error(`${r.diffs.length} of ${r.checked} modules differ from cell-map in shape at rev ${r.rev}:\n${r.diffs.slice(0, 10).join("\n")}`);
+    return `${r.same} of ${r.checked} modules have cell-map's shape exactly at rev ${r.rev}`;
+  } finally { deleteModule(name, runtime); }
+}
+
+// %% ojs
+test_graph_reader_resolves_the_revision_it_holds = {
+  // a door flush drops a deleted variable from byId before readers get the new revision; a reader holding the previous
+  // revision still resolves its records to their Variables
+  const P = graph_probe("@probe/held-" + Math.random().toString(36).slice(2));
+  try {
+    await P.at((g) => g.mods.has(P.key()));
+    const v = P.m.variable({}).define("doomed", [], () => 1);
+    const g0 = await P.at((g) => g.mods.get(P.key())?.vars.some((r) => r.name === "doomed"));
+    const rec = g0.mods.get(P.key()), vr = rec.vars.find((r) => r.name === "doomed");
+    const f0 = graph_door.flushes;
+    v.delete();
+    await Promise.resolve();
+    if (graph_door.flushes === f0) throw new Error("the door did not flush the delete");
+    if (graph_door.variableOf(vr) !== v) throw new Error(`rev ${g0.rev}'s record of doomed no longer resolves after flush ${graph_door.flushes}`);
+    if (graph_door.moduleOf(rec) !== P.m) throw new Error(`rev ${g0.rev}'s module record no longer resolves`);
+    return `rev ${g0.rev} held across flush ${graph_door.flushes}: its records still resolve`;
+  } finally { P.dispose(); }
+}
+
+// %% ojs
+test_graph_readded_variable_resolves = {
+  // deleted, then defined again with the same function and inputs: the door gives back its old record, and its id
+  // must resolve again
+  const P = graph_probe("@probe/readd-" + Math.random().toString(36).slice(2));
+  try {
+    await P.at((g) => g.mods.has(P.key()));
+    const f = () => 1;
+    const v = P.m.variable({}).define("back", [], f);
+    const g0 = await P.at((g) => g.mods.get(P.key())?.vars.some((r) => r.name === "back"));
+    const id = g0.mods.get(P.key()).vars.find((r) => r.name === "back").id;
+    v.delete();
+    await P.at((g) => !g.mods.get(P.key())?.vars.some((r) => r.name === "back"));
+    v.define("back", [], f);
+    const g1 = await P.at((g) => g.mods.get(P.key())?.vars.some((r) => r.name === "back"));
+    if (graph_door.variable(id) !== v) throw new Error(`id ${id} is in rev ${g1.rev} but graph_door.variable(${id}) is ${graph_door.variable(id)}`);
+    return `deleted and defined again: id ${id} resolves at rev ${g1.rev}`;
+  } finally { P.dispose(); }
+}
+
+// %% ojs
+test_graph_seed_is_the_runtime_now = {
+  // the store starts from a snapshot of the Runtime now, at the flush count, so a store made again (an input of graph
+  // redefined) holds every module, not those of boot. Checked on a plain snapshot: remaking the live store here would
+  // give every module a new record under the other tests.
+  const P = graph_probe("@probe/seed-" + Math.random().toString(36).slice(2));
+  try {
+    await P.at((g) => g.mods.has(P.key()) && g.rev === graph_door.flushes && graph_door.quiet());
+    const snap = graph_door.snapshot();
+    const live = new Set([...runtime._variables].map((x) => graph_door.keyOf(x._module)));
+    const have = new Set(snap.mods.map((m) => m.key));
+    const missing = [...live].filter((k) => !have.has(k));
+    if (missing.length) throw new Error(`the snapshot lacks ${missing.length} of ${live.size} modules`);
+    if (snap.rev !== graph_door.flushes) throw new Error(`snapshot rev ${snap.rev}, door at flush ${graph_door.flushes}`);
+    const n = snap.mods.reduce((s, m) => s + m.vars.length, 0);
+    if (n !== runtime._variables.size) throw new Error(`snapshot holds ${n} variables, the Runtime ${runtime._variables.size}`);
+    return `snapshot at flush ${snap.rev}: ${live.size} modules, ${n} variables, as the Runtime`;
+  } finally { P.dispose(); }
+}
+
+// %% ojs
+test_graph_readers_follow_edits = {
+  // the reverse edges: rb and rc read ra, and an import of ra in another module reads it too; after rc stops reading
+  // ra, two readers are left
+  const P = graph_probe("@probe/readers-" + Math.random().toString(36).slice(2));
+  const Q = graph_probe("@probe/readers-q-" + Math.random().toString(36).slice(2));
+  const names = (g) => readersIn(g, P.key(), "ra").map((r) => r.name).sort().join(",");
+  try {
+    await P.at((g) => g.mods.has(P.key()));
+    P.m.variable({}).define("ra", [], () => 1);
+    P.m.variable({}).define("rb", ["ra"], (a) => a + 1);
+    const c = P.m.variable({}).define("rc", ["ra"], (a) => a * 2);
+    Q.m.variable({}).import("ra", P.m);
+    const g1 = await P.at((g) => names(g) === "ra,rb,rc");
+    c.define("rc", [], () => 3);
+    const g2 = await P.at((g) => names(g) === "ra,rb");
+    return `rev ${g1.rev}: ra read by rb, rc and the import in ${Q.m === P.m ? "?" : "the other module"}; rev ${g2.rev}: rc no longer reads it`;
+  } catch (e) { throw new Error(`${e.message}; readers now ${names(P.seen.at(-1))}`); }
+  finally { Q.dispose(); P.dispose(); }
+}
+
+// %% ojs
+test_graph_holds_a_module_with_no_variables = {
+  // a module loaded by a module variable is in the graph before it holds a variable, and goes when nothing loads it
+  const P = graph_probe("@probe/empty-" + Math.random().toString(36).slice(2));
+  try {
+    await P.at((g) => g.mods.has(P.key()));
+    const empty = runtime.module();
+    const mv = P.m.variable({}).define("module @probe/an-empty-one", [], () => empty);
+    const k = graph_door.keyOf(empty);
+    const g1 = await P.at((g) => g.mods.has(k));
+    const rec = g1.mods.get(k);
+    if (rec.vars.length !== 0 || rec.name !== "@probe/an-empty-one") throw new Error(`record ${rec.name} with ${rec.vars.length} variables`);
+    mv.delete();
+    const g2 = await P.at((g) => !g.mods.has(k));
+    // the mains path: set and delete with no other write
+    const other = runtime.module(), mk = graph_door.keyOf(other), mn = "@probe/main-empty-" + Math.random().toString(36).slice(2);
+    if (!runtime.mains) return `module variable path only (no runtime.mains): in at rev ${g1.rev}, out at rev ${g2.rev}`;
+    runtime.mains.set(mn, other);
+    const g3 = await P.at((g) => g.mods.has(mk));
+    runtime.mains.delete(mn);
+    const g4 = await P.at((g) => !g.mods.has(mk));
+    return `loaded with no variables: in the graph at rev ${g1.rev} as ${rec.name}, out at rev ${g2.rev} when its module variable was deleted; set in mains: in at rev ${g3.rev}, out at rev ${g4.rev}`;
+  } finally { P.dispose(); }
+}
+
+// %% ojs
+test_graph_this_variable_names_its_cell = {
+  // viewof self = thisVariable(), with thisVariable imported under another name: self's first value is its own variable,
+  // module, key and name
+  const name = "@probe/self-" + Math.random().toString(36).slice(2);
+  const m = createModule(name, runtime);
+  try {
+    m.variable({}).import("thisVariable", "me", graph_door.home());
+    const view = m.variable({}).define("viewof self", ["me"], (tv) => tv());
+    const first = await new Promise((resolve, reject) => {
+      m.variable({ fulfilled: resolve, rejected: reject }).define("self", ["Generators", "viewof self"], (G, v) => G.input(v));
+    });
+    const bad = !first ? "no value" : first.variable !== view ? "another variable" : first.module !== m ? "another module"
+      : first.key !== graph_door.keyOf(m) ? `key ${first.key}` : first.name !== name ? `name ${first.name}` : null;
+    if (bad) throw new Error(`self's first value: ${bad}`);
+    return `self is ${first.variable._name} of ${first.name} (${first.key}), on its first value`;
+  } finally { deleteModule(name, runtime); }
+}
+
+// %% ojs
+test_graph_caught_up_has_the_last_write = {
+  // a write made just before the call is in the revision graphCaughtUp resolves with
+  const P = graph_probe("@probe/caught-" + Math.random().toString(36).slice(2));
+  try {
+    await P.at((g) => g.mods.has(P.key()));
+    P.m.variable({}).define("late", [], () => 1);
+    const g = await graphCaughtUp();
+    if (!g.mods.get(P.key())?.vars.some((r) => r.name === "late")) throw new Error(`caught up at rev ${g.rev} without the write`);
+    if (g.rev !== graph_door.flushes) throw new Error(`caught up at rev ${g.rev}, door at flush ${graph_door.flushes}`);
+    return `defined late, then graphCaughtUp(): rev ${g.rev} has it, at the door's flush count`;
+  } finally { P.dispose(); }
+}
+
+// %% ojs
+graph_cost = {
+  // Printed measurements, not a check. One edit of one cell in a module of n variables: the door's flush, and the
+  // SoundScript fold (applyDelta: the module's record and its cells again, every other module kept).
+  const g = await runtime.mains.get("@tomlarkworthy/ss-graph").value("runtimeGraph");
+  const big = [...g.mods.values()].sort((a, b) => b.vars.length - a.vars.length)[0];
+  const d = { mods: [{ key: big.key, name: big.name, vars: big.vars.map((v, i) => (i === 0 ? { ...v, def: v.def + 1e9 } : v)) }], gone: [], order: g.order };
+  const t0 = performance.now();
+  const n = 20;
+  for (let i = 0; i < n; i++) applyDelta(g, d);
+  const fold = (performance.now() - t0) / n;
+  const vars = [...g.mods.values()].reduce((s, m) => s + m.vars.length, 0);
+  return { modules: g.order.length, variables: vars, biggestModule: big.name, biggestVars: big.vars.length, foldMsForOneEditInIt: +fold.toFixed(2),
+    doorFlushes: graph_door.flushes, doorMsPerFlush: +(graph_door.ms / graph_door.flushes).toFixed(3), recordsPerFlush: Math.round(graph_door.records / graph_door.flushes) };
+}

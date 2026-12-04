@@ -1,0 +1,19 @@
+--- rt.orig.js	2026-12-03 09:29:50
++++ rt.js	2026-12-03 09:32:41
+@@ -2404,11 +2404,14 @@
+   const listenerOrderChanged = () => feed({ t: "orderChanged", placer: placeOf !== null });
+   // Detaches listeners and stops generators that no live variable holds. One made since the last
+   // sweep is spared once: it may be a value the runtime has not assigned yet; a parked one was a value.
+-  function sweep(values) {
++  // liveKeys: "<cell> in <module>" of every variable that exists. A cell's current listener is held while its variable
++  // exists: the runtime assigns the value some microtasks after the run that attached it, and sweeps can fall between.
++  function sweep(values, liveKeys = null) {
+     const c = sweepCandidates(delivery);
+     // a member handle (engines) is held while the instance that owns it is a value
+     const held = (h) => !!h && (values.has(h) || values.has(owners.get(h)));
+-    feed({ t: "sweep", heldListeners: c.lids.filter((i) => values.has(listenerObjects.get(i))), heldHandles: c.hids.filter((i) => held(handleObjects.get(i))) });
++    const live = (i) => liveKeys !== null && liveKeys.has(delivery.listeners.get(i)?.key);
++    feed({ t: "sweep", heldListeners: c.lids.filter((i) => live(i) || values.has(listenerObjects.get(i))), heldHandles: c.hids.filter((i) => held(handleObjects.get(i))) });
+   }
+   function memberIdle(evs) {
+     if (idleOf.size === 0) return;

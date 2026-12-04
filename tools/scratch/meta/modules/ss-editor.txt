@@ -1,0 +1,3615 @@
+// %% ojs
+import {acorn} from "@tomlarkworthy/acorn-8-11-3"
+
+// %% ojs
+import {plugins} from "@tomlarkworthy/plugin-registry"
+
+// %% ojs
+title = md`# ss-editor: Reactive Userspace Cell Mutator
+
+[YouTube explainer](https://www.youtube.com/shorts/6FjeJRBC2iw)
+
+A cell that edits the source of other cells. It is implemented in userspace as a normal cell, so it follows exported notebooks, so exported notebooks become editable! It pairs particularly well with the [single file export](https://observablehq.com/@tomlarkworthy/exporter-3), because edits are also exported, so you can permanently save your works in a format that continues to be editable and exportable indefinitely. It works offline too!
+
+
+The editor is able to edit _any_ cell in the runtime, including those in dependancies. Import \`auto_attach\` and run that cell. You can also make an editor component on any variable reference.
+
+\`\`\`js
+import {auto_attach, cellEditor} from '@tomlarkworthy/ss-editor'
+\`\`\`
+
+
+#### Use cases
+- Edit notebooks offline
+- Try things out without committing to them
+- Improved debugging workflow, as you can insert \`debugger\` expressions to dependancies on-demand.`
+
+// %% ojs
+md`## What ss-editor changes from editor-5
+
+ss-editor draws the same DOM as [editor-5](https://observablehq.com/@tomlarkworthy/editor-5). Three things differ:
+- **Structure comes from [ss-graph](#view=S100(@tomlarkworthy/ss-graph)).** \`findCell\` reads \`editorGraph\`, and editors are placed by ss-visualizer's \`vizDecorators\` in the pane's own sync, which ss-graph updates once per turn. There are no timers and no rescans.
+- **Cells in a registered language go to that language.** A language comes from cell-map's \`cellLanguagesRef\`. ss-editor checks it before the Notebook Kit and classic routes.
+- **The hotbar has a language picker.** It translates a cell between its language and plain JavaScript where the language allows.
+
+A language entry has this shape; SoundScript registers one. The arguments are those the editor passes:
+\`\`\`js
+{
+  id: "ss",                                          // shown in the picker and in lint messages
+  claimsSource: (source, cell) => boolean,           // send this source to the language
+  apply: async (source, variables, cell) => text,    // compile and define; undefined refuses the save
+  toBuiltin: (text, variables, cell, lang) => {text},      // optional: to plain JavaScript, for the picker
+  fromBuiltin: (text, variables, cell, options) => {text}, // optional: from plain JavaScript
+  lint: (source, variables, cell) => diagnostics,    // optional; may return a promise carrying an epoch
+  epoch: () => number,                               // optional: marks lint as stale when it moves on
+  complete: (source, pos, variables, cell) => result, // optional: CodeMirror completion
+  hosts: (module) => boolean                         // a new cell with no anchor in this module takes this language
+}
+\`\`\``
+
+// %% ojs
+md`## Notebook Kit cells
+
+- \`cellLanguage\` routes a cell to [js-toolchain](https://observablehq.com/@tomlarkworthy/js-toolchain) when a variable has a Notebook Kit display state from a plain JavaScript definition, or its \`lang\` is exactly \`["js"]\`. A new cell follows its module: js if any existing cell is.
+- \`sourceLanguage\` keeps a module with no Notebook Kit cell classic. Source only Notebook Kit parses (\`const x = 1;\`) goes to observablejs-toolchain there and reports its syntax error.
+- js cells compile with \`transpileJavaScript\` and apply through \`defineCell\`, which installs the \`display\` and \`view\` shadows. They edit in CodeMirror's JavaScript language; the linter reports that language's syntax-tree errors.
+- A Notebook Kit \`viewof x = …\` or \`mutable x = …\` cell routes to observablejs-toolchain: js-toolchain has no ojs dialect.`
+
+// %% ojs
+md`## Example`
+
+// %% ojs
+title_variable = lookupVariable("title", editorModule)
+
+// %% ojs
+cellEditor(title_variable, { pinned: true })
+
+// %% ojs
+md`## TODO
+- SyntaxErrors (see Runtime, they are cells)
+- Load cell from hash, will need the main module named properly in moduleMap
+- Import node support (maybe this is a different concern)`
+
+// %% ojs
+md`## Sync editors`
+
+// %% ojs
+import {visualizer, vizSyncEvents, vizDecorators} from "@tomlarkworthy/ss-visualizer"
+
+// %% ojs
+import {graphCellMap, graphModules, runtimeGraph, graph_door, readersIn, graphCaughtUp, thisVariable} from "@tomlarkworthy/ss-graph"
+
+// %% ojs
+editors = new Map()
+
+// %% ojs
+auto_attach = {
+  // while attach is on, each pane of ss-visualizer gives every cell it draws an editor host, placed right after the
+  // cell's node in the pane's own sync and disposed when the cell leaves (vizDecorators). No scan of the document.
+  // cellEditor gets a new closure whenever one of its inputs reruns; only a change of its source builds every attached
+  // editor again (as the scan did), otherwise the latest closure is used for the editors made from now on
+  keepalive(editorModule, "editor_jobs");
+  const h = attachHolder;
+  h.factory = cellEditor;
+  if (!attachContextManu) { h.src = null; h.reg?.delete("ss-editor"); vizDecorators.delete("ss-editor"); h.reg = null; return "attach off"; }
+  const src = String(cellEditor);
+  // registered again when the factory's source changes or the registry is a new one (vizDecorators or editors redefined)
+  if (h.src === src && h.reg === vizDecorators && h.editors === editors) return "attach on";
+  if (h.reg && h.reg !== vizDecorators) h.reg.delete("ss-editor");
+  h.src = src; h.reg = vizDecorators; h.editors = editors;
+  vizDecorators.set("ss-editor", (variable) => {
+    const host = h.factory(variable);
+    if (!editors.has(variable)) editors.set(variable, host);
+    return {
+      el: host,
+      placed: () => host.placed?.(),
+      dispose: () => { host.dispose?.(); if (editors.get(variable) === host) editors.delete(variable); }
+    };
+  });
+  return "attach on";
+}
+
+// %% ojs
+attachHolder = ({ factory: null, src: null, reg: null, editors: null })
+
+// %% ojs
+attach_events = {
+  // after each pane sync: the one-shot hooks that wait for nodes and editors to be placed (a hook returns true when
+  // done), then an "attach" event for the editor's waits
+  const run = () => {
+    for (const hook of attachHooks.splice(0)) { let done = true; try { done = hook(); } catch (e) { console.error(e); } if (!done) attachHooks.push(hook); }
+    editorEvents.dispatchEvent(new Event("attach"));
+  };
+  vizSyncEvents.addEventListener("sync", run);
+  invalidation.then(() => vizSyncEvents.removeEventListener("sync", run));
+  return "attach events";
+}
+
+// %% ojs
+divToVar = function divToVar(runtime, div) {
+  if (!div) return undefined;
+  if (div.variable) return div.variable;
+  // the visualizer sets div.variable; otherwise the variable among the graph's cells whose observer node is div
+  for (const cells of editorGraph.cells.values())
+    for (const c of cells) for (const v of c.variables) if (v._observer?._node === div) return v;
+}
+
+// %% ojs
+viewof attachContextManu = Inputs.toggle({
+  label: 'attach menu',
+  value: (await optionsFile.json())?.__attachMenu ?? !isOnObservableCom()
+})
+
+// %% ojs
+md`## \`cellEditor\` component
+
+Using Dataflow templating to create reusable Hotbar Component builder`
+
+// %% ojs
+hotbarTemplate = lookupVariable(
+  [
+    ...[
+      "editedCell",
+      "edit",
+      "select",
+      "up",
+      "down",
+      "remove",
+      "apply",
+      "addCells",
+      "copy",
+      "paste"
+    ].flatMap((name) => ["viewof " + name, name]),
+    "code_editor",
+    "hotbar",
+    "code_editor_view",
+    "editor_manager",
+    "toolbar",
+    "selectVariable",
+    "compile_and_update",
+    "decompiled",
+    "editor_refresh"
+  ],
+  editorModule
+)
+
+// %% ojs
+cellEditor = (variable, {
+    pinned = undefined
+} = {}) => {
+    const host = document.createElement('div');
+    let shellDispose = null;
+    let heavyDispose = null;
+    let editView = null;
+    let shellEl = null;
+    let body = null;
+    const clearBody = () => {
+        if (body)
+            body.replaceChildren();
+    };
+    const closeHeavy = () => {
+        if (heavyDispose) {
+            heavyDispose();
+            heavyDispose = null;
+        }
+        clearBody();
+    };
+    const openHeavy = () => {
+        if (heavyDispose)
+            return;
+        if (!body)
+            return;
+        heavyDispose = cloneViaSandbox(editorTemplate, name => {
+            if (name === 'editor_panel') {
+                return {
+                    fulfilled: element => {
+                        if (!element)
+                            return;
+                        if (!body)
+                            return;
+                        if (body.firstChild !== element || body.childNodes.length !== 1) {
+                            body.replaceChildren(element);
+                        }
+                        if (element.__refocus && element.isConnected) {
+                            element.__refocus = false;
+                            element.querySelector('.cm-content')?.focus({ preventScroll: true });
+                        }
+                        editorEvents.dispatchEvent(new Event('panel'));
+                    }
+                };
+            }
+            if (name === 'selectVariable') {
+                return {
+                    fulfilled: selectVariable => {
+                        if (typeof selectVariable !== 'function')
+                            return;
+                        selectVariable(variable);
+                    }
+                };
+            }
+            return {};
+        });
+    };
+    const syncOpen = () => {
+        const open = !!(editView && editView.value);
+        if (open)
+            openHeavy();
+        else
+            closeHeavy();
+        if (shellEl) {
+            const bodyEl = shellEl.querySelector('.cell-editor-body');
+            if (bodyEl)
+                bodyEl.style.display = open ? 'block' : 'none';
+        }
+    };
+    // the shell (hotbar, add, drag) is made when the cell comes within a pane's height of its pane's view, or on
+    // mount(); a page of a thousand cells does not make a thousand shells at load. Until then the host keeps the
+    // height of the last shell made, so the cells below do not move when it is made
+    let mounted = false;
+    const mount = () => {
+        if (mounted)
+            return;
+        mounted = true;
+        lazyShells.forget(host);
+        host.style.minHeight = '';
+        shellDispose = cloneViaSandbox(shellTemplate, shellObserver);
+    };
+    const shellObserver = name => {
+        if (name === 'hotbar_shell') {
+            return {
+                fulfilled: element => {
+                    if (!element)
+                        return;
+                    shellEl = element;
+                    host.replaceChildren(element);
+                    body = element.querySelector('.cell-editor-body');
+                    // Lightweight "add cell below" on the always-present shell,
+                    // so a cell can be inserted without opening the heavy editor.
+                    const hotbar = element.querySelector('.hotbar');
+                    if (hotbar && !hotbar.querySelector('.add-cell-btn')) {
+                        const add = document.createElement('span');
+                        add.className = 'add-cell-btn';
+                        add.textContent = '➕';
+                        add.title = 'Add cell below';
+                        add.style.cssText = 'cursor: pointer; margin-right: 6px;';
+                        add.tabIndex = -1;
+                        add.addEventListener('mousedown', e => e.preventDefault());
+                        add.addEventListener('click', e => {
+                            e.stopPropagation();
+                            createCell({ cell: findCell(variable) });
+                        });
+                        hotbar.prepend(add);
+                    }
+                    // Drag the whole hotbar to reorder this cell (alternative to up/down arrows).
+                    if (hotbar && !hotbar.dataset.reorderable) {
+                        hotbar.dataset.reorderable = '1';
+                        hotbar.style.cursor = 'grab';
+                        const grip = document.createElement('span');
+                        grip.className = 'reorder-grip';
+                        grip.textContent = '⠿'; // ⠿ drag handle
+                        grip.title = 'Drag to reorder cell';
+                        // Float left so the grip sits at the far edge of the full-width
+                        // bar, while ➕/edit stay right-aligned via the shell's text-align.
+                        grip.style.cssText = 'float: left; margin-left: 4px; opacity: 0.55;';
+                        hotbar.prepend(grip);
+                        dragReorder(variable, hotbar);
+                    }
+                    if (body)
+                        syncOpen();
+                    lazyShells.measured(element);
+                    editorEvents.dispatchEvent(new Event('shell'));
+                }
+            };
+        }
+        if (name === 'selectVariable') {
+            return {
+                fulfilled: selectVariable => {
+                    if (typeof selectVariable !== 'function')
+                        return;
+                    selectVariable(variable);
+                }
+            };
+        }
+        if (name === 'viewof edit') {
+            return {
+                fulfilled: view => {
+                    if (!view)
+                        return;
+                    editView = view;
+                    const forceOpen = !!(variable?.pid && pinOnCreate.has(variable.pid));
+                    if (forceOpen)
+                        pinOnCreate.delete(variable.pid);
+                    const resolved_pinned = forceOpen || !!getOption(variable, 'pinned', pinned);
+                    view.value = resolved_pinned;
+                    view.dispatchEvent(new Event('input'));
+                    syncOpen();
+                    view.addEventListener('input', () => {
+                        const next = !!view.value;
+                        // the editor re-reads its text from the runtime when it opens, so a language picked for unsaved text goes with it
+                        if (!next) languageChoice.dropIf(languageKey(variable), 'picker');
+                        setOption(variable, 'pinned', next);
+                        syncOpen();
+                    });
+                }
+            };
+        }
+        return {};
+    };
+    host.mount = mount;
+    host.placed = () => { if (!mounted) lazyShells.watch(host, mount); };
+    host.dispose = () => {
+        lazyShells.forget(host);
+        closeHeavy();
+        if (shellDispose) {
+            shellDispose();
+            shellDispose = null;
+        }
+    };
+    return host;
+}
+
+// %% ojs
+lazyShells = {
+  // where each editor host waits for its shell: one IntersectionObserver per scroll container (a lopepage pane), with
+  // a margin of one container height, so a shell is made before its cell scrolls into view
+  const observers = new Map(), rootOf = new WeakMap(), mounts = new WeakMap();
+  let height = '';
+  const scrollRoot = (el) => {
+    const parent = el.parentElement;
+    if (!parent) return null;
+    if (rootOf.has(parent)) return rootOf.get(parent);
+    let root = null;
+    for (let a = parent; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+      const o = getComputedStyle(a).overflowY;
+      if (o === 'auto' || o === 'scroll') { root = a; break; }
+    }
+    rootOf.set(parent, root);
+    return root;
+  };
+  const observerFor = (root) => {
+    if (!observers.has(root)) observers.set(root, new IntersectionObserver((entries) => {
+      for (const e of entries) if (e.isIntersecting) mounts.get(e.target)?.mount();
+    }, { root, rootMargin: '100% 0px' }));
+    return observers.get(root);
+  };
+  invalidation.then(() => { for (const io of observers.values()) io.disconnect(); });
+  return {
+    watch(host, mount) {
+      if (!host.isConnected) return;
+      const io = observerFor(scrollRoot(host)), had = mounts.get(host);
+      if (had?.io === io) return;
+      had?.io.unobserve(host);
+      mounts.set(host, { mount, io });
+      if (height && !host.style.minHeight) host.style.minHeight = height;
+      io.observe(host);
+    },
+    forget(host) {
+      const had = mounts.get(host);
+      if (had) { had.io.unobserve(host); mounts.delete(host); }
+    },
+    // the height a host keeps before its shell is made: that of the first closed shell
+    measured(element) {
+      if (height || element.querySelector('.cell-editor-body')?.style.display === 'block') return;
+      const h = element.getBoundingClientRect().height;
+      if (h > 0) height = `${h}px`;
+    }
+  };
+}
+
+// %% ojs
+hotbar_shell = {
+  const toggle = () => {
+    viewof edit.value = !viewof edit.value;
+    viewof edit.dispatchEvent(new Event("input"));
+  };
+
+  const el = htl.html`<div class="cell-editor"
+    style="display: flex;
+           flex-direction: column;
+           background: var(--theme-background-alt);">
+    <style>
+      .cell-editor .cm-editor {
+        height: fit-content;
+        background-color: var(--theme-background);
+      }
+      .cell-editor .hotbar {
+        margin-left: auto;
+        text-align: right;
+        font-family: var(--monospace);
+        font-size: 12px;
+        height: 17px;
+        outline: 1px solid var(--theme-background-alt);
+        user-select: none;
+      }
+    </style>
+
+    <div style="width:100%; cursor: pointer;" onclick=${toggle}>
+      <div class="hotbar">${edit ? "close" : "edit"}</div>
+    </div>
+
+    <div class="cell-editor-body" style="display: ${
+      edit ? "block" : "none"
+    };"></div>
+  </div>`;
+
+  el.addEventListener("click", (evt) => evt.stopPropagation());
+  return el;
+}
+
+// %% ojs
+editor_panel = {
+  const cell = viewof editedCell.value;
+  const navEl = cell ? nav(cell) : null;
+  // the panel reruns when the edited cell or the toolbar changes; moving the editor into a new panel would blur it,
+  // so the panel built last time is kept and only its toolbar and nav are swapped
+  const prev = this;
+  if (combine && prev?.__editor === code_editor && code_editor.parentElement === prev.__editorSlot) {
+    if (prev.__toolbarSlot.firstChild !== toolbar) prev.__toolbarSlot.replaceChildren(toolbar);
+    // a focused language picker is not swapped, so a key pressed on it is not lost (the readers in it follow the graph)
+    if (!prev.__navSlot.querySelector("select.e5-cell-language:focus")) prev.__navSlot.replaceChildren(...(navEl ? [navEl] : []));
+    return prev;
+  }
+  const hadFocus = code_editor.contains(document.activeElement);
+  const panel = htl.html`<div style="display: flex; flex-direction: column;">
+    <div style="display: contents;">${toolbar}</div>
+    <div style="display: contents;">${navEl}</div>
+    <div style="flex-grow: 1; padding-bottom: 1rem;">
+      ${reversibleAttach(combine, code_editor)}
+    </div>
+  </div>`;
+  [panel.__toolbarSlot, panel.__navSlot, panel.__editorSlot] = panel.children;
+  panel.__editor = code_editor;
+  // the editor had focus: cellEditor gives it back when it places this panel
+  panel.__refocus = hadFocus;
+  return panel;
+}
+
+// %% ojs
+shellTemplate = {
+    // Force reactive deps on every looked-up variable so the cached lookup
+    // refreshes when any template cell is redefined. Without these, redefining
+    // e.g. `hotbar_shell` leaves clones holding stale variable handles.
+    [
+        viewof editedCell,
+        editedCell,
+        selectVariable,
+        viewof edit,
+        edit,
+        hotbar_shell
+    ];
+    return lookupVariable([
+        'editedCell',
+        'viewof editedCell',
+        'selectVariable',
+        'viewof edit',
+        'edit',
+        'hotbar_shell'
+    ], editorModule);
+}
+
+// %% ojs
+editorTemplate = {
+    // Force reactive deps on every looked-up variable so the cached lookup
+    // refreshes when any template cell is redefined. Without these, redefining
+    // e.g. `viewof apply` leaves heavies cloning against stale variable handles.
+    [
+        viewof editedCell,
+        editedCell,
+        selectVariable,
+        viewof select,
+        viewof up,
+        viewof down,
+        viewof remove,
+        viewof addCells,
+        viewof apply,
+        viewof copy,
+        viewof paste,
+        toolbar,
+        nav,
+        cellLinks,
+        variableLink,
+        decompiled,
+        code_editor_view,
+        code_editor,
+        editor_manager,
+        editor_refresh,
+        editor_panel
+    ];
+    return lookupVariable([
+        'editedCell',
+        'viewof editedCell',
+        'selectVariable',
+        'viewof select',
+        'viewof up',
+        'viewof down',
+        'viewof remove',
+        'viewof addCells',
+        'viewof apply',
+        'viewof copy',
+        'viewof paste',
+        'toolbar',
+        'nav',
+        'cellLinks',
+        'variableLink',
+        'decompiled',
+        'code_editor_view',
+        'code_editor',
+        'editor_manager',
+        'editor_refresh',
+        'editor_panel'
+    ], editorModule);
+}
+
+// %% ojs
+md`## Hotbar Prototype`
+
+// %% ojs
+viewof editedCell = Inputs.input(null)
+
+// %% ojs
+findCell = (variable, dom = undefined) => {
+  if (variable) {
+    // the graph's cell, read from editorGraph (set once per revision); variables is a copy, which callers may change
+    const cells = editorGraph.cells.get(variable._module) || [];
+    const cell = editorGraph.cellOf(variable);
+    if (!cell) {
+      console.warn("Could not find cell for ", variable);
+      return;
+    }
+    return {
+      dom,
+      name: cell.name,
+      type: cell.type,
+      lang: cell.lang,
+      module: {
+        cells: cells,
+        ...editorGraph.modules.get(variable._module)
+      },
+      variables: [...cell.variables]
+    };
+  }
+}
+
+// %% ojs
+selectVariable = async function selectVariable(variable, dom = undefined) {
+  const cell = findCell(variable, dom);
+  // Dispatch only when the selected cell's identity actually changes. `cell`
+  // embeds live Variable/Module objects that mutate every reactive tick, so the
+  // old `_.isEqual` compare was almost never true and re-dispatched editedCell
+  // forever — an infinite loop when an editor-5 cell is imported into a module
+  // shown alongside editor-5. persistentId lazily mints a stable content-hash pid,
+  // so keying on it guarantees a non-empty id and converges after one dispatch.
+  const cellId = (c) => `${c?.name ?? ""}|${c?.type ?? ""}|` + (c?.variables || []).filter(Boolean).map(persistentId).join(",");
+  const changed = cellId(cell) !== cellId(viewof editedCell.value);
+  // never undefined: editedCell is Generators.input, which, made again over an undefined value, waits for the next input
+  // event, and every editor factory waits on it through editorTemplate
+  viewof editedCell.value = cell ?? null;
+  if (changed) viewof editedCell.dispatchEvent(new Event("input"));
+  return cell;
+}
+
+// %% ojs
+selectVariable(hotbarTemplate[5])
+
+// %% ojs
+hotbar = {
+  const toggle = () => {
+    viewof edit.value = !viewof edit.value;
+    viewof edit.dispatchEvent(new Event("input"));
+    setOption(
+      viewof editedCell.value.variables[0],
+      "pinned",
+      viewof edit.value
+    );
+  };
+
+  const combined = htl.html`<div class="cell-editor" 
+    style="display: flex;
+           flex-direction: column;
+           background: var(--theme-background-alt);">
+  <style>
+    .picked {
+      outline: 1px dashed #999;
+    }
+    .cm-editor {
+      height: fit-content;
+      background-color: var(--theme-background);
+    }
+    .hotbar {
+      margin-left: auto;
+      text-align: right;
+      font-family: var(--monospace);
+      font-size: 12px;
+      height: 17px;
+      outline: 1px solid var(--theme-background-alt);
+    }
+  </style>
+  <div style="width:100%; cursor: pointer;" onclick=${toggle}>
+    <div class="hotbar">
+      ${edit ? "close" : "edit"}
+    </div>
+  </div>
+  <div style="display: ${edit ? "block" : "none"};">
+    ${toolbar}
+    ${nav(viewof editedCell.value)}
+    <div style="flex-grow: 1; padding-bottom: 1rem;">
+      ${reversibleAttach(combine, code_editor)}
+    </div>
+  </div>
+    
+</div>`;
+
+  combined.addEventListener("mouseup", (event) => {});
+  combined.addEventListener("click", (evt) => {
+    evt.stopPropagation();
+  });
+  return combined;
+}
+
+// %% ojs
+viewof editedCell.value
+
+// %% ojs
+nav(editedCell)
+
+// %% ojs
+nav = function nav(editedCell) {
+  // a registered language names the cell's own inputs and outputs (a compiled cell has hidden ones)
+  let h = null;
+  try { h = languageOf(editedCell.variables, editedCell)?.header?.(editedCell.variables) ?? null; } catch (e) { console.error(e); }
+  const inputs = h?.inputs ?? editedCell.variables[0]._inputs;
+  // the inferred type, when the language knows one, leads the line: name : type
+  const typed = h?.type ? html`<code class="e5-cell-type">${h.name ?? editedCell.name} : ${h.type}</code> ` : "";
+  return html`<div>
+${languagePicker(editedCell)} ${typed}<span>${cellLinks("inputs", inputs)}</span>
+${h?.outputs ? html`<span>${cellLinks("outputs", h.outputs)}</span>` : readersLeaf(editedCell)}
+</div>`;
+}
+
+// %% ojs
+readersLeaf = (editedCell) => {
+  // the readers of the cell's first variable, from the graph's reverse edges. The span follows each graph revision
+  // itself, so the line around it (and the language picker in it) is built once; it is replaced only when the list of
+  // readers changes. A span out of the document (its pane detached) is updated too. The loop holds the span weakly
+  // and ends once it is collected or the variable has been deleted
+  const span = document.createElement("span");
+  const v0 = editedCell?.variables?.[0];
+  if (!v0 || typeof v0._name !== "string") return span;
+  const key = graph_door.keyOf(v0._module), name = v0._name;
+  const show = (el, g) => {
+    const rs = g ? readersIn(g, key, name).map(graph_door.variableOf).filter(Boolean) : [...v0._outputs];
+    const sig = rs.map((v) => graph_door.idOf(v)).join();
+    if (sig === el.__readers) return;
+    el.__readers = sig;
+    el.replaceChildren(...[].concat(cellLinks("outputs", rs)));
+  };
+  show(span, graphCaughtUp.latest());
+  const ref = new WeakRef(span);
+  (async () => {
+    for (;;) {
+      const g = await graphCaughtUp.next(), el = ref.deref();
+      if (!el || v0._type === undefined || v0._module._scope.get(name) !== v0) return;
+      show(el, g);
+    }
+  })();
+  return span;
+}
+
+// %% ojs
+languagePicker = (editedCell) => {
+  const key = languageKey(editedCell?.variables?.[0]);
+  // the language the current text would be stored in: a pick, the tag, a claim, else a new cell's default
+  const vars = editedCell?.variables ?? [];
+  const languageNow = (doc) => (doc != null && doc.trim() !== "{}" ? routeLanguage(doc, vars, editedCell).id : null) ?? languageChoice.get(key)?.lang ?? cellLanguage(vars, editedCell);
+  const current = languageNow(states.get(vars[0])?.doc?.toString());
+  const options = [...cellLanguagesRef.current.map((l) => [l.id, l.label ?? l.id]), ["ojs", "Observable JavaScript"], ["js", "JavaScript"]];
+  if (!options.some(([id]) => id === current)) options.push([current, `${current} (not loaded)`]);
+  const select = document.createElement("select");
+  select.className = "e5-cell-language";
+  select.setAttribute("aria-label", "cell language");
+  select.title = "the language Shift-Enter reads this cell's text as; picking one rewrites the text in it";
+  select.style.cssText = "font: inherit; font-size: 11px; margin-right: 6px;";
+  for (const [id, label] of options) {
+    const o = document.createElement("option");
+    o.value = id;
+    o.textContent = label;
+    if (id === current && !cellLanguagesRef.current.some((l) => l.id === id) && id !== "ojs" && id !== "js") o.disabled = true;
+    select.append(o);
+  }
+  select.value = current;
+  // why the last pick did not change the language
+  const reason = document.createElement("span");
+  reason.className = "e5-cell-language-reason";
+  reason.setAttribute("role", "status");
+  reason.setAttribute("aria-live", "polite");
+  reason.style.cssText = "font-size: 11px; color: var(--theme-foreground-faint, #a00); margin-right: 6px;";
+  const held = languageRefusal.get(key);
+  if (held && held.text === (states.get(vars[0])?.doc?.toString() ?? "")) reason.textContent = held.message;
+  const builtin = (id) => id === "ojs" || id === "js";
+  const registered = (id) => cellLanguagesRef.current.find((l) => l.id === id) ?? null;
+  // The text in language from, rewritten in language to: {text}, {reason}, or {} to keep the text as it is
+  // (the {} a new cell is made with, ojs <-> js, or text of a language not loaded, which the editor shows as the
+  // built-in decompilation). A loaded language without toBuiltin/fromBuiltin gives a reason.
+  // Registered languages translate through Observable JavaScript.
+  const translate = (text, from, to) => {
+    if (from === to || text.trim() === "{}" || (builtin(from) && builtin(to))) return {};
+    const src = registered(from), dst = registered(to);
+    const label = (id) => select.querySelector(`option[value="${id}"]`)?.textContent ?? id;
+    if (!builtin(from) && !src) return {};
+    if (!builtin(from) && !src.toBuiltin) return { reason: `${label(from)} text has no translation to another language` };
+    if (!builtin(to) && !dst?.fromBuiltin) return { reason: `no other language translates to ${label(to)}` };
+    const ask = (f) => { try { return f() ?? { reason: "no answer" }; } catch (e) { console.error(e); return { reason: String(e?.message ?? e) }; } };
+    let mid = { text }, lang = from;
+    if (!builtin(from)) {
+      lang = builtin(to) ? to : "ojs";
+      mid = ask(() => src.toBuiltin(text, vars, editedCell, lang));
+      if (mid.reason !== undefined || builtin(to)) return mid;
+    }
+    let compiled = null, expression;
+    if (lang === "ojs") {
+      // the compiler turns a text that does not parse into a definition that throws, so the parser is asked first;
+      // it also tells `x = y` from `x = { return (y); }`, which the compiler writes alike
+      try { expression = parser.parseCell(mid.text).body?.type !== "BlockStatement"; }
+      catch (e) { return { reason: `the text does not parse as Observable JavaScript: ${e?.message ?? e}` }; }
+      try { compiled = compile(mid.text).map((v) => ({ name: v._name ?? null, inputs: v._inputs ?? [], definition: String(v._definition) })); }
+      catch (e) { return { reason: `the text does not compile as Observable JavaScript: ${e?.message ?? e}` }; }
+    }
+    return ask(() => dst.fromBuiltin(mid.text, vars, editedCell, { lang, compiled, expression }));
+  };
+  // a pick rewrites the text in the language picked when it can; the next Shift-Enter stores it in that language.
+  // A text that does not translate is left as it was, with the language, and the reason is shown.
+  select.addEventListener("change", () => {
+    if (!key) return;
+    const to = select.value;
+    let n = select.parentElement;
+    while (n && !n.querySelector(".cm-editor")) n = n.parentElement;
+    const ed = n?.querySelector(".cm-editor");
+    const view = ed ? EditorView.findFromDOM(ed) : null;
+    const text = view ? view.state.doc.toString() : states.get(vars[0])?.doc?.toString() ?? "";
+    const from = languageNow(text);
+    const out = translate(text, from, to);
+    if (out.reason !== undefined) {
+      select.value = from;
+      reason.textContent = `not switched to ${select.querySelector(`option[value="${to}"]`)?.textContent ?? to}: ${out.reason}`;
+      if (key) languageRefusal.set(key, { text, message: reason.textContent });
+      return;
+    }
+    reason.textContent = "";
+    languageRefusal.delete(key);
+    languageChoice.set(key, { lang: to, from: "picker" });
+    if (!view) return;
+    // the editor's own listener moves its highlighting to the language picked
+    view.dispatch({ ...(typeof out.text === "string" && out.text !== text ? { changes: { from: 0, to: view.state.doc.length, insert: out.text } } : {}), userEvent: "e5.language" });
+    codemirror.forceLinting?.(view);
+  });
+  const wrap = document.createElement("span");
+  wrap.append(select, reason);
+  return wrap;
+}
+
+// %% ojs
+languageKey = (v) => {
+  // a pid alone is not unique: persistentId gives contentHash(name + definition), so a cell with the same name and source
+  // in another module has the same pid (seen 2026-12-03: a "js" pick in one test module routed other modules' Shift-Enter
+  // to JavaScript). The module's graph key goes with it
+  if (!v?.pid || !v._module) return null;
+  return graph_door.keyOf(v._module) + "|" + v.pid;
+}
+
+// %% ojs
+languageRefusal = {return(
+// the reason the last pick of a cell was refused, with the text it was refused for: languageKey -> {text, message}. The nav,
+// and the picker in it, is built again whenever a module changes; a new picker shows the reason while the text is the same
+new Map()
+)}
+
+// %% ss
+// A cell's language as picked in its editor's header (from "picker"), or given to a new cell from the cell it was
+// added after (from "new"); key is languageKey (module and first pid).
+type LangPick = { readonly key: string; readonly lang: string; readonly from: string };
+
+// %% ss
+// The language picks, one per key. Written only by ed_pickLanguage and ed_dropLanguage; its handle (viewof
+// ed_langPicks) is what the JavaScript cells read. An array: this notebook's forked core has no Map type.
+const ed_langPicks = (): StateCell<readonly LangPick[]> => state<readonly LangPick[]>([]);
+
+// %% ss
+const ed_pickLanguage = (ed_langPicks: State<readonly LangPick[]>) =>
+  action((key: string, lang: string, from: string) =>
+    ed_langPicks.update((ps) => [...ps.filter((p) => p.key !== key), { key, lang, from }]));
+
+// %% ss
+// Drops the pick of key; only one from that source when from is not "" (an unpinned editor drops a "picker" pick only).
+const ed_dropLanguage = (ed_langPicks: State<readonly LangPick[]>) =>
+  action((key: string, from: string) =>
+    ed_langPicks.update((ps) => (ps.some((p) => p.key === key && (from === "" || p.from === from)) ? ps.filter((p) => p.key !== key) : ps)));
+
+// %% ojs
+languageChoice = ({
+  // ed_langPicks as the JavaScript cells use it. get reads the committed picks; set and delete call the actions, whose
+  // writes commit after the call returns (S6.14). An open editor follows a commit through the handle's input event
+  // (editor_manager), so no reader depends on reading its own write at once
+  get: (k) => (k == null ? undefined : viewof ed_langPicks.value?.find((p) => p.key === k)),
+  set: (k, e) => { if (k != null) ed_pickLanguage(k, e.lang, e.from); },
+  delete: (k) => { if (k != null) ed_dropLanguage(k, ""); },
+  dropIf: (k, from) => { if (k != null) ed_dropLanguage(k, from); }
+})
+
+// %% ojs
+claimedLanguage = {return(
+// the registered language that typed text switches an untagged cell to: only when exactly one registered
+// language claims the text and the built-in parser of the cell's own language rejects it, so `x = 1` stays
+// Observable JavaScript. (Also requiring the rejection keeps `define(...)`, a valid expression, Observable JavaScript.)
+(source, variables = [], cell) => {
+  const ask = (f) => { try { return !!f(); } catch (e) { console.error(e); return false; } };
+  const claims = cellLanguagesRef.current.filter((l) => l.claimsSource && ask(() => l.claimsSource(source, cell)));
+  if (claims.length !== 1) return null;
+  const builtin = cellLanguage(variables, cell) === "js" ? () => transpileJavaScript(source) : () => parser.parseCell(source);
+  try { builtin(); return null; } catch { return claims[0]; }
+}
+)}
+
+// %% ojs
+routeLanguage = {return(
+// which language an edit is read as: the picked one (or chosen, passed in), else the cell's tag, else a claim, else
+// a new cell's default (the language of the cell it was added after); {id: null} leaves it to the built-in
+// Observable JavaScript / JavaScript choice. registered is null for a built-in or unloaded id.
+(source, variables = [], cell, chosen) => {
+  const entry = languageChoice.get(languageKey(variables[0]));
+  const byId = (id) => ({ id, registered: cellLanguagesRef.current.find((l) => l.id === id) ?? null, chosen: true });
+  const picked = chosen ?? (entry?.from === "picker" ? entry.lang : undefined);
+  if (picked) return byId(picked);
+  const tagged = languageOf(variables, cell);
+  if (tagged) return { id: tagged.id, registered: tagged };
+  const claimed = typeof source === "string" ? claimedLanguage(source, variables, cell) : null;
+  if (claimed) return { id: claimed.id, registered: claimed };
+  // the "{}" a new cell is made with is not read as the default language, so an untouched new cell shows no error
+  return entry?.from === "new" && typeof source === "string" && source.trim() !== "{}" ? byId(entry.lang) : { id: null, registered: null };
+}
+)}
+
+// %% ojs
+newCellLanguage = {return(
+// a new cell's language: that of the cell it is added after, else the first registered language its module
+// can host (the language's hosts(module)), else the most common in its module
+(anchor) => {
+  if (anchor?.variables?.length) return cellLanguage(anchor.variables, anchor);
+  const module = anchor?.module?.module;
+  const ask = (l) => { try { return !!l.hosts?.(module); } catch (e) { console.error(e); return false; } };
+  const hosting = module ? cellLanguagesRef.current.find(ask) : null;
+  if (hosting) return hosting.id;
+  return mostCommon((anchor?.module?.cells ?? []).filter((c) => c.variables?.length).map((c) => cellLanguage(c.variables, c)));
+}
+)}
+
+// %% ojs
+cellLinks = function cellLinks(label, variables) {
+  if (variables.length == 0) return [];
+  return html`${label}: ${variables.map(
+    (v, index) =>
+      html`${index > 0 ? ", " : ""}<a href="${variableLink(v)}">${
+        v._name || "anon"
+      }</a>`
+  )} `;
+}
+
+// %% ojs
+identity = (await lookupVariable("lookupVariable", editorModule))._definition
+
+// %% ojs
+variableLink = v => {
+        if (v._type === 2 && v._inputs.length == 1) {
+            // Implicit variable created on reference, go up one
+            v = v._inputs[0];
+        }
+        // Follow import chain to the defining module
+        const idStr = identity?.toString();
+        if (idStr) {
+            while (v._inputs?.length === 1 && v._definition?.toString() === idStr) {
+                v = v._inputs[0];
+            }
+        }
+        // A module the registry never saw — a cloned dataflow, a module minted at runtime,
+        // any module on observablehq.com — has no page to link to. Link to the cell alone
+        // rather than throwing, which used to take the whole editor panel down with it.
+        const entry = editorGraph.modules.get(v._module);
+        return navHref(`${ entry ? entry.name : '' }${ typeof v._name == 'string' ? `#${ v._name }` : '' }`);
+    }
+
+// %% ojs
+md`Save edits by exporting to a single file`
+
+// %% ojs
+md`### Editor UI Components`
+
+// %% ojs
+viewof combine = Inputs.toggle({
+  label: "untick to destructure",
+  value: true
+})
+
+// %% ojs
+viewof edit = Inputs.toggle({ label: "edit" })
+
+// %% ojs
+toolbar = htl.html`<div
+    class="toolbar"
+    style="display: flex; gap: 4px;"
+>
+    <style>
+      .toolbar form { width: auto; }
+      .toolbar label { user-select: none; }
+    </style>
+    ${reversibleAttach(combine, viewof select)}
+    ${reversibleAttach(combine, viewof up)}
+    ${reversibleAttach(combine, viewof down)}
+    ${reversibleAttach(combine, viewof remove)}
+    ${reversibleAttach(combine, viewof addCells)}
+    ${reversibleAttach(combine, viewof apply)}
+    ${reversibleAttach(combine, viewof copy)}
+    ${reversibleAttach(combine, viewof paste)}
+    <span style="flex-grow: 1;"></span>
+</div>`
+
+// %% ojs
+viewof addCells = Inputs.button("➕", {
+  reduce: async () => {
+    await createCell({ cell: viewof editedCell.value });
+  }
+})
+
+// %% ojs
+viewof remove = Inputs.button("🗑️", {
+  reduce: () => deleteCell({ cell: viewof editedCell.value })
+})
+
+// %% ojs
+viewof apply = {
+    const button = Inputs.button('\u25B6️', {
+        reduce: async () => {
+            // #166: Read source directly from the live CodeMirror view rather than from
+            // `states.get(editedCell.variables[0])`. After a kind-changing recompile
+            // (regular -> import, etc.), `editedCell.variables[0]` is a freshly-defined
+            // variable that the `cellIdFacet` map was never keyed by, so a `states.get`
+            // lookup returns undefined and `.doc.toString()` throws.
+            // After compile, push the decompiled (canonical) source back into
+            // the editor so the user sees what the runtime actually has.
+            const canonical = await compile_and_update(code_editor_view.state.doc.toString(), ...ownCopy(editedCell));
+            if (typeof canonical === 'string') {
+                replaceCodeMirrorDoc(code_editor_view, canonical, { preserveCursor: true });
+            }
+        }
+    });
+    // supress gaining focus
+    // doesn't work on observable iframe
+    // https://issues.chromium.org/issues/40654608
+    button.tabIndex = '-1';
+    button.onmousedown = e => e.preventDefault();
+    return button;
+}
+
+// %% ojs
+viewof up = Inputs.button("⬆", {
+  reduce: () => moveCell(viewof editedCell.value, -1)
+})
+
+// %% ojs
+viewof paste = Inputs.button("📋", {
+  reduce: async () => {
+    // the selection at the click, as the other buttons read it: a button built before the selection
+    // reached this cell would otherwise paste into nothing
+    const cells = await readObservableClipboardCells();
+    return pasteObservableCellsIntoModule({ cells, editedCell: viewof editedCell.value });
+  }
+})
+
+// %% ojs
+viewof down = Inputs.button("⬇", {
+  reduce: () => moveCell(viewof editedCell.value, 1)
+})
+
+// %% ojs
+viewof copy = Inputs.button(
+  html`<span style="font-size: .875em; margin-right: .125em; position: relative; top: -.25em; left: -.125em">
+  📄<span style="position: absolute; top: .25em; left: .25em">📄</span>
+</span>`,
+  {
+    reduce: async () => {
+      const current = viewof editedCell.value;
+      if (!current?.variables?.length) return;
+
+      const seen = new Set();
+      const cells = [];
+
+      const refused = [];
+      const add = async (variables, cell) => {
+        const key = variables?.[0];
+        if (!key || seen.has(key)) return;
+        seen.add(key);
+        // a cell of a language that is not loaded has only its compiled text, which is not its source
+        const unloaded = unloadedLanguage(variables, cell);
+        if (unloaded) { refused.push(`${key._name ?? "a cell"} (${unloaded})`); return; }
+        cells.push(await decompile(variables));
+      };
+
+      await add(current.variables, current);
+
+      const live = editorGraph.cells;
+      if (live?.entries) {
+        for (const [, moduleCells] of live.entries()) {
+          for (const c of moduleCells || []) {
+            const v0 = c?.variables?.[0];
+            if (!v0) continue;
+            if (v0 === current.variables[0]) continue;
+            if (getOption(v0, "selected", false)) {
+              await add(c.variables, c);
+            }
+          }
+        }
+      }
+
+      if (refused.length) { console.warn(new Error(`not copied: ${refused.join(", ")}: that language is not loaded, so the source is not known`)); return; }
+      await cellsToClipboard(cells);
+    }
+  }
+)
+
+// %% ojs
+module = editedCell.module.module
+
+// %% ojs
+code_editor_view = new EditorView()
+
+// %% ojs
+code_editor = {
+  code_editor_view.dom.addEventListener("click", (evt) => {
+    evt.stopPropagation();
+  });
+  return code_editor_view.dom;
+}
+
+// %% ojs
+md`## API`
+
+// %% ojs
+moveCell = async (cell, amount) =>
+  viewof command.send({
+    command: "moveCell",
+    args: {
+      cell,
+      amount
+    }
+  })
+
+// %% ojs
+createCell = async ({cell, source = "{}" } = {}) =>
+  viewof command.send({
+    command: "createCell",
+    args: {
+      source,
+      cell
+    }
+  })
+
+// %% ojs
+deleteCell = async ({cell}) =>
+  viewof command.send({
+    command: "deleteCell",
+    args: {
+      cell
+    }
+  })
+
+// %% ojs
+md`## API handler`
+
+// %% ojs
+viewof command = {
+  // one command at a time; each is ended by command_processor's resolve or reject, never by a timer
+  const ui = htl.html`<code>command()</code>`;
+  const q = [];
+  let running;
+  const run = () => {
+    const entry = q.shift();
+    running = entry.resolvers;
+    ui.value = entry.task;
+    ui.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const end = (settle) => {
+    if (!running) throw new Error("No command executing");
+    const resolvers = running;
+    running = undefined;
+    if (q.length > 0) run();
+    return settle(resolvers);
+  };
+  ui.send = (task) => new Promise((resolve, reject) => {
+    q.push({ task, resolvers: [{ resolve, reject }] });
+    if (running === undefined) run();
+  });
+  ui.reject = async (err) => end((rs) => { for (const r of rs) r.reject(err); });
+  ui.resolve = async (value) => end(async (rs) => {
+    try { value = await value; for (const r of rs) r.resolve(value); }
+    catch (err) { for (const r of rs) r.reject(err); }
+  });
+  ui.respond = ui.resolve;
+  return ui;
+}
+
+// %% ojs
+command
+
+// %% ojs
+command_processor = {
+    if (!command || command.processed)
+        return;
+    // marked before the first await, so a rerun of this cell does not run the command twice
+    command.processed = true;
+    let result = undefined;
+    try {
+    if (command.command == 'createCell') {
+        viewof edit.value = true;
+        // Mark the new variable's pid (identity-stable, no cell-map lookup) so its
+        // cellEditor opens pinned as soon as auto_attach mounts the shell. Keyed by
+        // pid because findCell() lags one reactive tick behind creation here.
+        const newVars = [];
+        result = await compile_and_update('{}', newVars, command.args.cell);
+        const nv = newVars[0];
+        if (nv?.pid) pinOnCreate.add(nv.pid);
+        // the new cell is read as the language of the cell it was added after until its language is picked
+        const lang = newCellLanguage(command.args.cell);
+        if (languageKey(nv) && lang !== cellLanguage(newVars)) languageChoice.set(languageKey(nv), { lang, from: "new" });
+        // the new cell is selected once the graph has it
+        if (nv) { await editorGraph.caughtUp(); await selectVariable(nv); }
+    } else if (command.command == 'deleteCell') {
+        const gone = command.args.cell;
+        remove_variables(gone.variables);
+        // the deleted cell's options and picked language go with it, so a cell added later under its name starts
+        // with none (a delete by another writer leaves them, as it may be one half of a rename)
+        clearOptions(gone);
+        for (const v of gone.variables ?? []) if (languageKey(v)) languageChoice.delete(languageKey(v));
+        result = true;
+    } else if (command.command == 'moveCell') {
+        // the module's cells in the graph's order, once the graph has every write made before this command
+        await editorGraph.caughtUp();
+        const cell = command.args.cell;
+        const cellList = editorGraph.cells.get(cell.module.module) ?? [];
+        const j = stepTarget(cellList.map(c => graph_door.idOf(c.variables[0]) ?? -1), graph_door.idOf(cell.variables[0]) ?? -2, command.args.amount);
+        const targetCell = j === null ? undefined : cellList[j];
+        if (targetCell) {
+            const dom = cell.dom;
+            const preY = dom?.getBoundingClientRect?.().top;
+            // the cell's variables go before the target cell's first (up) or after its last (down), so a target
+            // of several variables (viewof x and x) is passed whole, not split
+            placeBeside(cell.variables, targetCell.variables, command.args.amount > 0);
+            await selectVariable(cell.variables[0], cell.dom);
+            // Keep the moved cell at the same screen position so its neighbours shift around it (#163). Measured
+            // after an editor attach in which the cell's node has moved, at most 5 attaches later.
+            if (preY != null && dom?.isConnected) {
+                let left = 5;
+                afterAttach(() => {
+                    if (!dom.isConnected) return true;
+                    const delta = dom.getBoundingClientRect().top - preY;
+                    if (delta === 0) return --left <= 0;
+                    const scroller = dom.closest('.lm_content') || document.scrollingElement;
+                    scroller?.scrollBy?.({ top: delta, behavior: 'instant' });
+                    return true;
+                });
+            }
+        }
+        result = true;
+    } else if (command.command == 'moveCellBeside') {
+        // Drag-drop reorder: place cell's variables immediately before (or, with
+        // placeAfter, after) the anchor cell that `target` belongs to. Repositions by
+        // variable identity, not cell index, so hidden/import/template variables
+        // between visible cells don't skew the destination. The anchor is resolved to
+        // its whole cell so multi-variable cells (viewof/mutable) aren't split, and a
+        // drop past the last visible cell anchors to it (placeAfter) rather than to the
+        // module's far-off last dynamic variable.
+        await editorGraph.caughtUp();
+        const { cell, target, placeAfter } = command.args;
+        const anchorCell = findCell(target);
+        if (anchorCell?.variables?.length && placeBeside(cell.variables, anchorCell.variables, placeAfter))
+            await selectVariable(cell.variables[0], cell.dom);
+        result = true;
+    }
+    } catch (e) {
+        viewof command.reject(e);
+        return;
+    }
+    viewof command.resolve(result);
+}
+
+// %% ojs
+md`### UI Action`
+
+// %% ojs
+states = new WeakMap()
+
+// %% ojs
+cellIdFacet = codemirror.Facet.define({ combine: (v) => v[0] })
+
+// %% ojs
+md`## LSP Integration
+
+Observable JS lezer parser, runtime-aware autocomplete, parse-error squiggles. Plumbed into the cell editor below.`
+
+// %% ojs
+observableJS_language = codemirror.LRLanguage.define({
+    name: 'observable-javascript',
+    parser: observable_lezer_parser.configure({
+        props: [
+            codemirror.indentNodeProp.add({
+                Block: codemirror.delimitedIndent({ closing: '}' }),
+                ArrowFunction: codemirror.continuedIndent({ except: /^\s*({|case|default)/ })
+            }),
+            codemirror.foldNodeProp.add({ 'Block ObjectExpression ArrayExpression': codemirror.foldInside })
+        ]
+    }),
+    languageData: {
+        commentTokens: {
+            line: '//',
+            block: {
+                open: '/*',
+                close: '*/'
+            }
+        },
+        indentOnInput: /^\s*[)\]}]$/,
+        closeBrackets: {
+            brackets: [
+                '(',
+                '[',
+                '{',
+                '\'',
+                '"',
+                '`'
+            ]
+        },
+        wordChars: '$_'
+    }
+})
+
+// %% ojs
+observableJS_highlightStyle = codemirror.HighlightStyle.define([
+    {
+        tag: lezerhighlight.tags.keyword,
+        color: 'var(--syntax-keyword)'
+    },
+    {
+        tag: [
+            lezerhighlight.tags.bool,
+            lezerhighlight.tags.null,
+            lezerhighlight.tags.atom
+        ],
+        color: 'var(--syntax-atom)'
+    },
+    {
+        tag: lezerhighlight.tags.string,
+        color: 'var(--syntax-string)'
+    },
+    {
+        tag: [
+            lezerhighlight.tags.number,
+            lezerhighlight.tags.regexp
+        ],
+        color: 'var(--syntax-literal)'
+    },
+    {
+        tag: lezerhighlight.tags.comment,
+        color: 'var(--syntax-comment)',
+        fontStyle: 'italic'
+    },
+    {
+        tag: lezerhighlight.tags.function(lezerhighlight.tags.variableName),
+        color: 'var(--syntax-definition)'
+    },
+    {
+        tag: lezerhighlight.tags.definition(lezerhighlight.tags.variableName),
+        color: 'var(--syntax-definition)'
+    },
+    {
+        tag: lezerhighlight.tags.variableName,
+        color: 'var(--syntax-variable)'
+    },
+    {
+        tag: lezerhighlight.tags.propertyName,
+        color: 'var(--syntax-variable)'
+    },
+    {
+        tag: lezerhighlight.tags.operator,
+        color: 'var(--syntax-keyword)'
+    }
+])
+
+// %% ojs
+editor_manager = {
+  if (!editedCell?.variables?.length)
+    return;
+  const variable = editedCell.variables[0];
+  const key = variable;
+  const mod = variable && variable._module;
+  const builtin = mod?._runtime?._builtin?._scope;
+  const isInternal = n => n.startsWith('module @') || n.startsWith('@variable') || n.startsWith('__ojs_');
+  const isPrivate = n => n.startsWith('_') || /^(webkit|moz|ms)[A-Z]/.test(n);
+  const valueOf = v => {
+    try {
+      return v?._value;
+    } catch {
+      return undefined;
+    }
+  };
+  const lookup = n => {
+    if (mod?._scope?.has(n))
+      return valueOf(mod._scope.get(n));
+    if (builtin?.has(n))
+      return valueOf(builtin.get(n));
+    try {
+      return globalThis[n];
+    } catch {
+      return undefined;
+    }
+  };
+  // names from the graph's records of the module and of the builtins; values are read from the variables
+  const graphNames = m => (m ? editorGraph.graph?.mods.get(graph_door.keyOf(m))?.vars ?? [] : []).map(r => r.name).filter(n => typeof n === 'string');
+  const allNames = () => {
+    const out = new Set();
+    for (const n of graphNames(mod))
+      if (!isInternal(n))
+        out.add(n);
+    for (const n of graphNames(mod?._runtime?._builtin))
+      if (!isInternal(n))
+        out.add(n);
+    for (const n of Object.getOwnPropertyNames(globalThis))
+      if (!isPrivate(n))
+        out.add(n);
+    return out;
+  };
+  const isNoise = n => n.startsWith('_') || [
+    'prototype',
+    'constructor',
+    'caller',
+    'callee',
+    'arguments',
+    'name',
+    'length'
+  ].includes(n);
+  const stopAt = new Set([
+    Object.prototype,
+    Function.prototype
+  ]);
+  const propsOf = obj => {
+    const out = [];
+    const seen = new Set();
+    for (let o = Object(obj), d = 0; o && d < 4; o = Object.getPrototypeOf(o), d++) {
+      if (d > 0 && stopAt.has(o))
+        break;
+      for (const n of Object.getOwnPropertyNames(o)) {
+        if (seen.has(n) || isNoise(n))
+          continue;
+        seen.add(n);
+        const desc = Object.getOwnPropertyDescriptor(o, n);
+        out.push({
+          label: n,
+          type: typeof desc?.value === 'function' ? 'function' : 'property'
+        });
+      }
+    }
+    return out;
+  };
+  const classify = v => {
+    if (typeof v === 'function')
+      return /^\s*class\b/.test(Function.prototype.toString.call(v)) ? 'class' : 'function';
+    return v === null ? 'null' : typeof v === 'object' ? 'variable' : typeof v;
+  };
+  const completionSource = cx => {
+    for (let n = codemirror.syntaxTree(cx.state).resolve(cx.pos, -1); n; n = n.parent) {
+      if (/String|Template|Comment/.test(n.name))
+        return null;
+    }
+    // Member access on a non-identifier literal base ("".|, [].|, (5).|) — shared with the test_* cells.
+    const lit = literalCompletions(cx.state, cx.pos);
+    if (lit)
+      return lit;
+    const before = cx.state.sliceDoc(cx.state.doc.lineAt(cx.pos).from, cx.pos);
+    const m = before.match(/([A-Za-z_$][\w$]*(?:\.[A-Za-z_$\d]*)*)$/);
+    if (!m)
+      return null;
+    const chain = m[1].split('.');
+    const prefix = chain[chain.length - 1] ?? '';
+    const from = cx.pos - prefix.length;
+    if (!cx.explicit && prefix.length === 0 && chain.length === 1)
+      return null;
+    let options;
+    if (chain.length > 1) {
+      let base = lookup(chain[0]);
+      for (let i = 1; i < chain.length - 1; i++) {
+        try {
+          base = base?.[chain[i]];
+        } catch {
+          return null;
+        }
+        if (base == null)
+          return null;
+      }
+      if (base == null)
+        return null;
+      options = propsOf(base);
+    } else {
+      options = [];
+      for (const n of allNames()) {
+        if (!n.startsWith(prefix) || isNoise(n))
+          continue;
+        options.push({
+          label: n,
+          type: classify(lookup(n))
+        });
+      }
+    }
+    options = [...rankCompletions(options, prefix)];
+    return options.length ? {
+      from,
+      to: cx.pos,
+      options
+    } : null;
+  };
+  const claimed = cx => !!(unloaded || (cx.view ? languageNow(cx.view) : registered));
+  const languageCompletions = cx => {
+    const lang = cx.view ? languageNow(cx.view) : registered;
+    if (!lang?.complete) return null;
+    let r;
+    try { r = lang.complete(cx.state.doc.toString(), cx.pos, editedCell.variables, editedCell); } catch (e) { console.error(e); return null; }
+    if (!r || !r.options?.length) return null;
+    // a name-mode list waits for a typed character or an explicit request; members show after the dot
+    if (!cx.explicit && r.mode === 'name' && r.from === cx.pos) return null;
+    return { from: r.from, to: r.to ?? cx.pos, options: r.options, validFor: /^[\w$]*$/ };
+  };
+  const lintSource = view => {
+    const seen = new Set();
+    const diags = [];
+    codemirror.syntaxTree(view.state).iterate({
+      enter: ({type, from, to}) => {
+        if (!type.isError)
+          return;
+        const end = to > from ? to : Math.min(from + 1, view.state.doc.length);
+        const k = from + ':' + end;
+        if (seen.has(k))
+          return;
+        seen.add(k);
+        diags.push({
+          from,
+          to: end,
+          severity: 'error',
+          message: 'Syntax error'
+        });
+      }
+    });
+    return diags;
+  };
+  const isJs = cellLanguage(editedCell?.variables ?? [], editedCell) === 'js';
+  const registered = languageOf(editedCell?.variables ?? [], editedCell);
+  // asked on every lint, so a cell whose language is picked, or a new cell typed as a registered language's
+  // source, is linted as that language
+  const languageNow = view => routeLanguage(view.state.doc.toString(), editedCell?.variables ?? [], editedCell).registered;
+  const unloaded = unloadedLanguage(editedCell?.variables ?? []);
+  let extensionError = null;
+  const anyLint = view => {
+    const lang = languageNow(view);
+    const head = Math.min(1, view.state.doc.length);
+    if (extensionError) return [{ from: 0, to: head, severity: 'error', message: `The ${registered.id} editor support failed, so this is the plain editor: ${extensionError?.message ?? extensionError}` }, ...(lang?.lint ? [] : lintSource(view))];
+    if (unloaded && !lang) return [{ from: 0, to: head, severity: 'error', message: `This is a "${unloaded}" cell and that language is not loaded yet, so its typed source is not shown and Shift-Enter does not save it.` }];
+    if (!lang?.lint) return lintSource(view);
+    try {
+      // a language may answer with a Promise (SoundScript's lint worker); its failure is shown as a throw is
+      const r = lang.lint(view.state.doc.toString(), editedCell.variables, editedCell) ?? [];
+      // the rechecking mark: the diagnostics shown were computed under an older checker epoch than the language's
+      // present one (a checker edit); set when the epoch moves, gone when an answer under the present one comes
+      if (lang.epoch) {
+        view.__e5Mark = () => { if (view.__e5Epoch !== undefined && lang.epoch() > view.__e5Epoch) view.dom.setAttribute("data-e5-lint", "rechecking"); else view.dom.removeAttribute("data-e5-lint"); };
+        if (!view.__e5EpochWatch) { const ref = new WeakRef(view); view.__e5EpochWatch = true; lang.onEpoch?.(() => { const v = ref.deref(); if (!v) return false; v.__e5Mark?.(); }); }
+        Promise.resolve(r).then((d) => { if (typeof d?.epoch === "number") view.__e5Epoch = d.epoch; view.__e5Mark(); }, () => {});
+      }
+      return typeof r?.then === "function" ? r.then((d) => d ?? [], (e) => [{ from: 0, to: Math.min(1, view.state.doc.length), severity: 'error', message: String(e?.message ?? e) }]) : r;
+    } catch (e) {
+      return [{ from: 0, to: Math.min(1, view.state.doc.length), severity: 'error', message: String(e?.message ?? e) }];
+    }
+  };
+  // a language plugin that throws leaves the plain editor, with the error as a diagnostic
+  let language;
+  try { language = registered?.extension ? registered.extension(codemirror) : isJs ? codemirror.javascript() : observableJS_language; }
+  catch (e) { console.error(e); extensionError = e; language = isJs ? codemirror.javascript() : observableJS_language; }
+  // the syntax highlighting follows the language the text would be stored in (the picker's), before it is stored
+  const languageSlot = new codemirror.Compartment();
+  let languageId = registered?.id ?? (isJs ? 'js' : 'ojs');
+  const extensionFor = id => {
+    if (id === 'ojs') return observableJS_language;
+    if (id === 'js') return codemirror.javascript();
+    const l = cellLanguagesRef.current.find(x => x.id === id);
+    if (!l) return null;
+    try { return l.extension ? l.extension(codemirror) : codemirror.javascript(); } catch (e) { console.error(e); return null; }
+  };
+  const followLanguage = (view, id) => {
+    if (!id || id === languageId || view.destroyed) return;
+    const ext = extensionFor(id);
+    if (!ext) return;
+    languageId = id;
+    view.dispatch({ effects: languageSlot.reconfigure(ext) });
+  };
+  // a rebuild for the same cell keeps a draft: text that differs from what was last stored here (a rename by another
+  // writer, a language's checker edited). Text equal to what was stored is not a draft and takes the new source
+  const was = code_editor_view.__e5Stored, draft = code_editor_view.state.doc.toString();
+  const keep = was?.key === key && draft !== was.text && draft !== decompiled;
+  code_editor_view.__e5Stored = { key, text: decompiled };
+  const state = EditorState.create({
+    doc: keep ? draft : decompiled,
+    ...(keep ? { selection: code_editor_view.state.selection } : {}),
+    extensions: [
+      cellIdFacet.of(key),
+      EditorView.updateListener.of(u => states.set(u.state.facet(cellIdFacet), u.state)),
+      // the header's picker follows the text: typing a claimed source shows the language it will be stored in
+      EditorView.updateListener.of(u => {
+        // a pick in the header (the picker dispatches a userEvent e5.language) or typed text that changes the route
+        const picked = u.transactions.some(t => t.isUserEvent('e5.language'));
+        if (!u.docChanged && !picked) return;
+        const text = u.state.doc.toString();
+        const vars = editedCell?.variables ?? [];
+        const id = routeLanguage(text, vars, editedCell).id ?? cellLanguage(vars, editedCell);
+        // an update listener may not dispatch, so the reconfigure runs just after this update
+        if (id !== languageId) queueMicrotask(() => followLanguage(u.view, id));
+        if (!u.docChanged || text.trim() === '{}') return;
+        let n = u.view.dom.parentElement;
+        while (n && !n.querySelector('select.e5-cell-language')) n = n.parentElement;
+        const sel = n?.querySelector('select.e5-cell-language');
+        if (!sel || sel === document.activeElement) return;
+        if ([...sel.options].some(o => o.value === id)) sel.value = id;
+      }),
+      codemirror.keymap.of([
+        // in a cell a registered language claims, Tab takes the selected completion before it indents
+        { key: 'Tab', run: view => !!(unloaded || languageNow(view)) && codemirror.completionStatus?.(view.state) === 'active' && !!codemirror.acceptCompletion?.(view) },
+        codemirror.indentWithTab,
+        {
+          key: 'Shift-Enter',
+          run: () => {
+            // Mirror viewof apply: push the canonical decompiled
+            // source back into CodeMirror after compile.
+            (async () => {
+              const canonical = await compile_and_update(code_editor_view.state.doc.toString(), ...ownCopy(editedCell));
+              if (typeof canonical === 'string') {
+                replaceCodeMirrorDoc(code_editor_view, canonical, { preserveCursor: true });
+              } else if (languageNow(code_editor_view)) {
+                codemirror.forceLinting?.(code_editor_view);
+              }
+            })();
+            return true;
+          }
+        }
+      ]),
+      codemirror.EditorView.lineWrapping,
+      languageSlot.of(language),
+      codemirror.syntaxHighlighting(observableJS_highlightStyle),
+      codemirror.autocompletion({
+        // a cell a registered language claims completes only from that language; runtime values and
+        // the JS syntax tree's names are not its names
+        override: [
+          cx => claimed(cx) ? languageCompletions(cx) : codemirror.localCompletionSource(cx),
+          cx => claimed(cx) ? null : completionSource(cx)
+        ]
+      }),
+      codemirror.lintGutter(),
+      codemirror.linter(anyLint, { delay: 75 }),
+      codemirror.EditorView.baseTheme({
+        '.cm-lintRange.cm-lintRange-error': {
+          textDecoration: 'underline wavy #e11',
+          textUnderlineOffset: '3px'
+        },
+        '&[data-e5-lint=rechecking] .cm-lintRange': { opacity: '0.5' },
+        '&[data-e5-lint=rechecking]::after': {
+          content: '"rechecking: the checker was edited"', position: 'absolute', right: '6px', top: '2px',
+          fontSize: '11px', color: 'var(--theme-foreground-faint, #a60)', pointerEvents: 'none', zIndex: '5'
+        }
+      }),
+      codemirror.basicSetup,
+      myDefaultTheme
+    ]
+  });
+  // a rebuild with the same text (the language's checker was edited) keeps the last diagnostics until its next lint
+  const last = [];
+  if (code_editor_view.state.doc.toString() === state.doc.toString()) codemirror.forEachDiagnostic?.(code_editor_view.state, (d, from, to) => last.push({ ...d, from, to }));
+  code_editor_view.setState(state);
+  if (last.length) code_editor_view.dispatch(codemirror.setDiagnostics(code_editor_view.state, last));
+  states.set(key, state);
+  // a pick commits after the call that made it returns: the highlighting follows each commit of ed_langPicks
+  const onPicks = () => {
+    const vars = editedCell?.variables ?? [];
+    followLanguage(code_editor_view, routeLanguage(code_editor_view.state.doc.toString(), vars, editedCell).id ?? cellLanguage(vars, editedCell));
+  };
+  viewof ed_langPicks.addEventListener("input", onPicks);
+  invalidation.then(() => viewof ed_langPicks.removeEventListener("input", onPicks));
+  editorEvents.dispatchEvent(new Event("state"));
+}
+
+// %% ojs
+md`## Reacting to runtime changes
+
+Other editors (an agent, a paste, the Runtime itself) change definitions underfoot. The editor reads the program from \`@tomlarkworthy/ss-graph\`: \`editor_graph_feed\` runs once per graph revision, finds the cells whose record changed (a define of one of their variables, a variable added, removed or renamed), and calls \`editor_refresh\` of the open editors of those cells, and of no other. An editor whose text was not edited takes the new source; an edited one keeps its text.`
+
+// %% ss
+// The part of an ss-graph variable record a cell's editor follows.
+type GVar = { readonly id: number; readonly name: string | null; readonly def: number };
+
+// %% ss
+type GCell = { readonly key: string; readonly type: string; readonly vars: readonly number[] };
+
+// %% ss
+// The part of an ss-graph module record the editor reads.
+type GMod = { readonly vars: readonly GVar[]; readonly cells: readonly GCell[] };
+
+// %% ss
+// The variables whose cell changed between two records of a module: a cell changed when its type, its variables, or
+// a variable's name or definition did. A cell that only moved did not change. Every variable of a removed cell is in.
+const cellChanges = () => (prev: GMod | null, next: GMod): readonly number[] => {
+  const sig = (m: GMod): Map<number, string> => {
+    const defsM = new Map<number, string>();
+    for (const v of m.vars) defsM.set(v.id, String(v.def) + ":" + String(v.name));
+    const defs: Map<number, string> = defsM;
+    const out = new Map<number, string>();
+    for (const c of m.cells) {
+      const s = c.type + "|" + c.vars.map((id) => String(id) + "=" + (defs.get(id) ?? "")).join(",");
+      for (const id of c.vars) out.set(id, s);
+    }
+    return out;
+  };
+  const b = sig(next);
+  const a = prev === null ? new Map<number, string>() : sig(prev);
+  const ids: number[] = [];
+  for (const [id, s] of b) if (a.get(id) !== s) ids.push(id);
+  for (const [id] of a) if (!b.has(id)) ids.push(id);
+  return ids;
+};
+
+// %% ss
+// The order of n positions after the group's positions move, in their order, before the anchor's first position
+// (after = false) or after its last. null when the anchor is empty, inside the group, or the group is empty.
+const moveGroup = () => (n: number, group: readonly number[], anchor: readonly number[], after: boolean): readonly number[] | null => {
+  const inGroup = new Set(group);
+  const rest: number[] = [];
+  for (let i = 0; i < n; i++) if (!inGroup.has(i)) rest.push(i);
+  let lo = -1;
+  let hi = -1;
+  for (const a of anchor) {
+    const i = rest.indexOf(a);
+    if (i < 0) continue;
+    if (lo < 0 || i < lo) lo = i;
+    if (i > hi) hi = i;
+  }
+  if (lo < 0 || group.length === 0) return null;
+  const at = after ? hi + 1 : lo;
+  const moved = [...group].sort((x, y) => x - y);
+  return [...rest.slice(0, at), ...moved, ...rest.slice(at)];
+};
+
+// %% ss
+// The index of the cell amount steps from the cell whose head is head, in a list of cell heads; null off either end.
+const stepTarget = () => (heads: readonly number[], head: number, amount: number): number | null => {
+  const i = heads.indexOf(head);
+  if (i < 0) return null;
+  const j = i + amount;
+  return j >= 0 && j < heads.length ? j : null;
+};
+
+// %% ojs
+editorEvents = new EventTarget()
+
+// %% ojs
+editorWhen = (pred, what, max = 2000) => new Promise((resolve, reject) => {
+  // pred() checked now and after each editor event (a graph revision fed, an attach, a shell made, a refresh, a CodeMirror
+  // state, a panel placed, the source handlers changed); resolves with its first truthy answer. Bounded by a count of events, not by time.
+  const types = ["revision", "attach", "shell", "refresh", "state", "panel", "handlers", "saved"];
+  let seen = 0, busy = false, again = false, done = false;
+  const finish = (f, x) => { done = true; for (const t of types) editorEvents.removeEventListener(t, check); f(x); };
+  const check = async () => {
+    if (done) return;
+    if (busy) { again = true; return; }
+    busy = true;
+    try {
+      do {
+        again = false;
+        const got = await pred();
+        if (got) return finish(resolve, got);
+      } while (again);
+      if (++seen > max) finish(reject, new Error(`${what} not reached after ${max} editor events`));
+    } catch (e) { finish(reject, e); } finally { busy = false; }
+  };
+  for (const t of types) editorEvents.addEventListener(t, check);
+  check();
+})
+
+// %% ojs
+editorGraph = {
+  // The graph as the editor reads it: set once per revision by editor_graph_feed, read by findCell and the commands.
+  // A holder, so a revision does not rerun every cell that reads structure; the feed calls what must follow it.
+  keepalive(editorModule, "editor_graph_feed");
+  const index = new WeakMap();
+  const H = {
+    rev: -1, graph: null, cells: new Map(), modules: new Map(),
+    feeds: 0, watchers: new Map(), waiters: [], refreshes: new WeakMap(),
+    // the graph's cell holding a variable
+    cellOf(variable) {
+      const cells = H.cells.get(variable?._module);
+      if (!cells) return undefined;
+      let at = index.get(cells);
+      if (!at) {
+        at = new Map();
+        for (const c of cells) for (const v of c.variables) at.set(v, c);
+        index.set(cells, at);
+      }
+      return at.get(variable);
+    },
+    // fn() runs in each revision in which the cell holding variable changed
+    watch(variable, fn) {
+      let fns = H.watchers.get(variable);
+      if (!fns) H.watchers.set(variable, (fns = new Set()));
+      fns.add(fn);
+      return () => { fns.delete(fn); if (!fns.size && H.watchers.get(variable) === fns) H.watchers.delete(variable); };
+    },
+    // the graph has every write made so far: the door has nothing pending and the feed saw each of its flushes
+    current: () => graph_door.quiet() && H.rev === graph_door.flushes,
+    caughtUp: () => (H.current() ? Promise.resolve(H.rev) : new Promise((r) => H.waiters.push(r))),
+    refreshCount: (variable) => H.refreshes.get(variable) ?? 0
+  };
+  return H;
+}
+
+// %% ojs
+editor_graph_feed = {
+  // One run per graph revision (graphCellMap and graphModules are made from runtimeGraph in the same compute).
+  const H = editorGraph, g = runtimeGraph, prev = H.graph;
+  H.graph = g;
+  H.cells = graphCellMap;
+  H.modules = graphModules;
+  H.rev = g.rev;
+  H.feeds++;
+  const changed = new Set();
+  for (const key of g.order) {
+    const rec = g.mods.get(key), old = prev?.mods.get(key);
+    if (rec !== old) for (const id of cellChanges(old ?? null, rec)) changed.add(id);
+  }
+  if (prev) for (const [key, old] of prev.mods) if (!g.mods.has(key)) for (const r of old.vars) changed.add(r.id);
+  let called = 0;
+  for (const [variable, fns] of [...H.watchers]) {
+    const id = graph_door.idOf(variable);
+    if (id === undefined || !changed.has(id)) continue;
+    for (const fn of [...fns]) { called++; try { fn(); } catch (e) { console.error(e); } }
+  }
+  if (H.current()) for (const r of H.waiters.splice(0)) r(g.rev);
+  editorEvents.dispatchEvent(new Event("revision"));
+  return { rev: g.rev, changed: changed.size, called };
+}
+
+// %% ojs
+editor_refresh = {
+  // the open editor's cell, followed through the graph: editor_graph_feed calls refresh once per revision in which
+  // this cell's record changed. A change of the cell's variables or name selects it again (editor_manager rebuilds);
+  // a change of definitions puts the new source in the editor unless its text was edited since the last sync.
+  const v0 = editedCell?.variables?.[0];
+  if (!v0) return null;
+  const state = { refreshes: 0, stale: false, synced: decompiled };
+  const same = (a, b) => a.name === b.name && a.type === b.type && a.variables.length === b.variables.length && a.variables.every((v, i) => v === b.variables[i]);
+  const refresh = () => sync().finally(() => editorEvents.dispatchEvent(new Event("refresh")));
+  const sync = async () => {
+    state.refreshes++;
+    editorGraph.refreshes.set(v0, editorGraph.refreshCount(v0) + 1);
+    const cell = findCell(v0);
+    if (!cell) return;
+    if (!same(cell, editedCell)) return void (await selectVariable(v0));
+    const text = await decompile(cell.variables);
+    const now = code_editor_view.state.doc.toString();
+    if (text === now) return void Object.assign(state, { synced: text, stale: false });
+    if (now !== state.synced) return void (state.stale = true);
+    replaceCodeMirrorDoc(code_editor_view, text, { preserveCursor: true });
+    Object.assign(state, { synced: text, stale: false });
+  };
+  invalidation.then(editorGraph.watch(v0, refresh));
+  return state;
+}
+
+// %% ojs
+ownCopy = (cell) => {
+  // the arguments for compile_and_update(source, variables, cell) on a copy of an editor's cell: the write may change
+  // the array it is given, and the editor learns the new variables from the graph, not from that array
+  const variables = [...(cell?.variables ?? [])];
+  return [variables, { ...cell, variables }];
+}
+
+// %% ojs
+placeBeside = (variables, anchor, after) => {
+  // a Runtime write: the variables move, in their order, before the anchor's first variable or after its last
+  const arr = [...runtime._variables];
+  const at = new Map(arr.map((v, i) => [v, i]));
+  const pos = (vs) => vs.map((v) => at.get(v)).filter((i) => i !== undefined);
+  const order = moveGroup(arr.length, pos(variables), pos(anchor), !!after);
+  if (!order) return false;
+  runtime._variables.clear();
+  for (const i of order) runtime._variables.add(arr[i]);
+  return true;
+}
+
+// %% ojs
+attachHooks = []
+
+// %% ojs
+afterAttach = (fn) => { attachHooks.push(fn); }
+
+// %% ojs
+replaceCodeMirrorDoc = (view, nextText, {preserveCursor = true} = {}) => {
+  if (!view?.state) return false;
+  const prev = view.state.doc.toString();
+  const next = String(nextText ?? "");
+  if (prev === next) return false;
+
+  const head = view.state.selection?.main?.head ?? 0;
+  const anchor = view.state.selection?.main?.anchor ?? head;
+  const nextPos = (p) => Math.max(0, Math.min(p, next.length));
+
+  view.dispatch({
+    changes: {from: 0, to: view.state.doc.length, insert: next},
+    ...(preserveCursor
+      ? {selection: {anchor: nextPos(anchor), head: nextPos(head)}}
+      : null)
+  });
+
+  return true;
+}
+
+// %% ojs
+md`### Selection`
+
+// %% ojs
+viewof select = (() => {
+  const v0 = editedCell?.variables?.[0] ?? null;
+  const el = Inputs.toggle({
+    value: v0 ? getOption(v0, "selected", false) : false
+  });
+
+  el.style.margin = "0";
+
+  el.addEventListener("input", () => {
+    const v = editedCell?.variables?.[0] ?? null;
+    if (!v) return;
+    setOption(v, "selected", el.value);
+  });
+
+  return el;
+})()
+
+// %% ojs
+md`## Pinning`
+
+// %% ojs
+FileAttachment("cell_options.json")
+
+// %% ojs
+optionsFile = getFileAttachment("cell_options.json", editorModule)
+
+// %% ojs
+ed_savedOptions = {
+  // the saved file (nested: module -> cell key -> option -> value; a top-level value such as __attachMenu has module and
+  // key "") as rows; a value that is not a string, number, boolean or null is not kept
+  const prim = (x) => x === null || ["string", "number", "boolean"].includes(typeof x);
+  const rows = [];
+  for (const [module, m] of Object.entries((await optionsFile.json()) ?? {})) {
+    if (prim(m)) { rows.push({ module: "", key: "", option: module, value: m }); continue; }
+    if (!m || typeof m !== "object") continue;
+    for (const [key, o] of Object.entries(m)) {
+      if (!o || typeof o !== "object") continue;
+      for (const [option, value] of Object.entries(o)) if (prim(value)) rows.push({ module, key, option, value });
+    }
+  }
+  return rows;
+}
+
+// %% ss
+// One saved option of one cell: module name, the cell's option key (optionKey, or its name), the option and its value.
+type CellOpt = { readonly module: string; readonly key: string; readonly option: string; readonly value: string | number | boolean | null };
+
+// %% ss
+// The editor's saved cell options, from the saved file; written only by the ed_*Option* actions. Its handle
+// (viewof ed_options) is what the JavaScript cells read; save_options writes each commit to the attachment.
+const ed_options = (ed_savedOptions: readonly CellOpt[]): StateCell<readonly CellOpt[]> => state<readonly CellOpt[]>(ed_savedOptions);
+
+// %% ss
+const ed_setOption = (ed_options: State<readonly CellOpt[]>) =>
+  action((module: string, key: string, option: string, value: string | number | boolean | null) =>
+    ed_options.update((os) => [...os.filter((o) => !(o.module === module && o.key === key && o.option === option)), { module, key, option, value }]));
+
+// %% ss
+// Every option of the cell keys given, in one module.
+const ed_clearCellOptions = (ed_options: State<readonly CellOpt[]>) =>
+  action((module: string, keys: readonly string[]) =>
+    ed_options.update((os) => (os.some((o) => o.module === module && keys.includes(o.key)) ? os.filter((o) => !(o.module === module && keys.includes(o.key))) : os)));
+
+// %% ss
+// Every option of one module (a test module removed).
+const ed_clearModuleOptions = (ed_options: State<readonly CellOpt[]>) =>
+  action((module: string) => ed_options.update((os) => (os.some((o) => o.module === module) ? os.filter((o) => o.module !== module) : os)));
+
+// %% ojs
+optionOf = (module, key, option) => viewof ed_options.value?.find((o) => o.module === module && o.key === key && o.option === option)
+
+// %% ojs
+setOption = (variable, option, value) => {
+  // keyed by the cell's pid, which a rename, a move and the cells around it do not change (an anonymous cell's name
+  // is its index, so options keyed by name passed to its neighbour when a cell was added before it)
+  const cell = findCell(variable);
+  if (!cell) return;
+  // committed after this call returns (S6.14), with any other write of this turn
+  ed_setOption(cell.module.name, optionKey(cell), option, value);
+  // a named cell also under its name: a push or a jumpgate gives every cell a new pid, and the name survives those
+  if (typeof cell.name === "string") ed_setOption(cell.module.name, cell.name, option, value);
+}
+
+// %% ojs
+clearOptions = (cell) => {
+  // every option of the cell, under its pid key and its name key
+  if (!cell?.module?.name) return;
+  ed_clearCellOptions(cell.module.name, [optionKey(cell), ...(typeof cell.name === "string" ? [cell.name] : [])]);
+}
+
+// %% ojs
+optionKey = (cell) => {
+  // a cell another writer defined may have no pid yet; it is given one here, else its key would be its index (an
+  // anonymous cell's name), which a cell added before it changes (seen 2026-12-03: 1 pass in 6 of the options test). Random,
+  // as the core gives a new cell: persistentId's contentHash(name + definition) is the same for two anonymous cells of
+  // equal source in one module
+  const v = cell?.variables?.[0];
+  if (v && !v.pid) v.pid = "_" + Math.random().toString(36).slice(2, 9);
+  return v?.pid ? "pid:" + v.pid : String(cell?.name);
+}
+
+// %% ojs
+getOption = (variable, option, defaultValue) => {
+  const cell = findCell(variable);
+  // a cell the graph does not have yet (editors can attach before the revision that adds it) has no options
+  if (!cell) return defaultValue;
+
+  // a named cell's options are also under its name (kept across a push or a jumpgate, which give new pids); an
+  // anonymous cell's name is its index, which may now be another cell, so it is not read
+  return optionOf(cell.module.name, optionKey(cell), option)?.value ??
+    (typeof cell.name === "string" ? optionOf(cell.module.name, cell.name, option)?.value : undefined) ??
+    defaultValue;
+}
+
+// %% ojs
+save_options = {
+  // the options go in this module's attachment map, which an export reads; setFileAttachment would redefine this
+  // module's FileAttachment, and an editor's open or close would run about 80 variables again
+  const nested = {};
+  for (const o of ed_options) {
+    if (o.module === "" && o.key === "") nested[o.option] = o.value;
+    else ((nested[o.module] ??= {})[o.key] ??= {})[o.option] = o.value;
+  }
+  const url = URL.createObjectURL(new Blob([JSON.stringify(nested)], { type: "application/json;charset=utf-8" }));
+  getFileAttachmentsMap(FileAttachment).set("cell_options.json", { url, mimeType: "application/json" });
+  if (this?.url) URL.revokeObjectURL(this.url);
+  editorEvents.dispatchEvent(new Event("saved"));
+  return { url };
+}
+
+// %% ojs
+md`## Pasting`
+
+// %% ss
+// Text placed inside a template literal: backslashes and backticks escaped.
+const escapeTemplateLiteral = () => (s: string): string => s.replace(/\\/g, "\\\\").replace(/`/g, "\\`");
+
+// %% ss
+type ClipCell = { readonly mode: string; readonly name: string | null; readonly source: string };
+
+// %% ss
+// A cell from Observable's clipboard as source: md and html text wrapped in their template, named when the clipboard
+// names it; other text as it is, named by what its source declares (inferred), else by the clipboard's name.
+const clipboardCell = (escapeTemplateLiteral) => (mode: string, value: string, explicitName: string | null, inferred: string | null): ClipCell => {
+  if (mode === "md" || mode === "html") {
+    const expr = (mode === "md" ? "md`" : "htl.html`") + escapeTemplateLiteral(value) + "`";
+    return { mode, name: explicitName, source: explicitName !== null ? explicitName + " = " + expr : expr };
+  }
+  return { mode, name: inferred ?? explicitName, source: value };
+};
+
+// %% ss
+// The most common of a list of languages; the first seen wins a tie; ojs for none.
+const mostCommon = () => (langs: readonly string[]): string => {
+  const counts = new Map<string, number>();
+  const order: string[] = [];
+  for (const l of langs) {
+    const n = counts.get(l);
+    if (n === undefined) order.push(l);
+    counts.set(l, (n ?? 0) + 1);
+  }
+  let best = "ojs";
+  let most = 0;
+  for (const l of order) {
+    const n = counts.get(l) ?? 0;
+    if (n > most) { best = l; most = n; }
+  }
+  return best;
+};
+
+// %% ss
+// The language typed text is stored in when no registered language takes it. A classic module stays ojs; else the
+// one parser that accepts the text; else (both or neither) the cell's current language.
+const sourceDecision = () => (classic: boolean, ojs: boolean, js: boolean, current: string): string => {
+  if (classic) return "ojs";
+  if (js !== ojs) return js ? "js" : "ojs";
+  return current;
+};
+
+// %% ss
+type Completion = { readonly label: string; readonly type: string };
+
+// %% ss
+// Completion options that start with prefix, sorted by label.
+const rankCompletions = () => (options: readonly Completion[], prefix: string): readonly Completion[] =>
+  options.filter((o) => o.label.startsWith(prefix)).sort((a, b) => a.label.localeCompare(b.label));
+
+// %% ojs
+inferCellGroupNameFromOJS = (source) => {
+  let cell;
+  try {
+    cell = parser.parseCell(String(source ?? ""));
+  } catch {
+    return null;
+  }
+  if (!cell) return null;
+
+  if (cell.id) {
+    if (cell.id.type === "Identifier") return cell.id.name;
+    if (cell.id.type === "ViewExpression") return `viewof ${cell.id.id.name}`;
+    if (cell.id.type === "MutableExpression") return `mutable ${cell.id.id.name}`;
+  }
+
+  if (cell.body?.type === "ImportDeclaration") {
+    const mod = cell.body.source?.value;
+    if (typeof mod === "string" && mod.length) return `module ${mod}`;
+  }
+
+  return null;
+}
+
+// %% ojs
+normalizeObservableClipboardCell = (cell) => {
+  // the parser is JavaScript; the rest is clipboardCell
+  const mode = String(cell?.mode ?? "js");
+  const value = String(cell?.value ?? "");
+  const explicitName = typeof cell?.name === "string" && cell.name.length ? cell.name : null;
+  const inferred = mode === "md" || mode === "html" ? null : inferCellGroupNameFromOJS(value);
+  return { ...clipboardCell(mode, value, explicitName, inferred) };
+}
+
+// %% ojs
+readObservableClipboardCells = async () => {
+  const mime = "application/vnd.observablehq+json";
+
+  if (globalThis.navigator?.clipboard?.read) {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      if (item.types?.includes?.(mime)) {
+        const blob = await item.getType(mime);
+        const text = await blob.text();
+        const json = JSON.parse(text);
+        if (Array.isArray(json)) return json;
+      }
+    }
+  }
+
+  if (globalThis.navigator?.clipboard?.readText) {
+    const text = await navigator.clipboard.readText();
+    if (text == null) throw new Error("Clipboard readText returned null/undefined.");
+    return [{ mode: "js", value: String(text), name: null }];
+  }
+
+  throw new Error("Clipboard API unavailable (need navigator.clipboard.read or readText).");
+}
+
+// %% ojs
+pasteObservableCellsIntoModule = async ({ cells, editedCell }) => {
+  if (!editedCell?.module?.module) throw new Error("No selected cell/module to paste into.");
+  if (!Array.isArray(cells) || cells.length === 0) return { total: 0, matched: 0, replacedCurrent: false, inserted: 0 };
+
+  const moduleRuntime = editedCell.module.module;
+  const moduleCells = editorGraph.cells.get(moduleRuntime) || [];
+  const byName = new Map(
+    moduleCells
+      .filter((c) => typeof c?.name === "string" && c.name.length)
+      .map((c) => [c.name, c])
+  );
+
+  const normalized = cells.map((c) => normalizeObservableClipboardCell(c)).filter((c) => typeof c?.source === "string" && c.source.length);
+
+  const matched = [];
+  const unmatched = [];
+
+  for (const entry of normalized) {
+    if (entry.name && byName.has(entry.name)) {
+      const target = byName.get(entry.name);
+      const ctx = findCell(target.variables[0]);
+      if (ctx) matched.push({ entry, ctx });
+      else unmatched.push(entry);
+    } else {
+      unmatched.push(entry);
+    }
+  }
+
+  for (const { entry, ctx } of matched) {
+    await compile_and_update(entry.source, ctx.variables, ctx);
+  }
+
+  let replacedCurrent = false;
+  let inserted = 0;
+
+  if (unmatched.length > 0) {
+    replacedCurrent = true;
+    await compile_and_update(unmatched[0].source, ...ownCopy(editedCell));
+
+    let anchor = editedCell;
+    for (let i = 1; i < unmatched.length; i++) {
+      const vars = [];
+      await compile_and_update(unmatched[i].source, vars, anchor);
+      anchor = { ...anchor, variables: vars, name: unmatched[i].name ?? anchor.name, dom: undefined };
+      inserted++;
+    }
+  }
+
+  return { total: normalized.length, matched: matched.length, replacedCurrent, inserted };
+}
+
+// %% ojs
+md`## Decompiler`
+
+// %% ojs
+decompiled = {
+    void cellLanguagesVersion; // rerun when a language registers after boot
+    if (!editedCell?.variables?.length)
+        return '';
+    return decompile(editedCell.variables);
+}
+
+// %% ojs
+viewof editorSelf = thisVariable()
+
+// %% ojs
+editorModule = editorSelf.module
+
+// %% ojs
+editor_jobs = {
+  //editedCell;
+  command_processor;
+  editor_graph_feed;
+  save_options;
+  persist_attach_menu;
+  attach_events;
+  return 'editor_jobs';
+}
+
+// %% ojs
+cellLanguage = (variables = [], cell) => {
+  const registered = languageOf(variables, cell);
+  if (registered) return registered.id;
+  // a cell the cell map tags with a language is that language, loaded or not; it is never ojs
+  const tag = variables.length ? languageTagOf(variables, cell) : null;
+  if (tag) return tag;
+  const onlyJs = (lang) => Array.isArray(lang) && lang.length === 1 && lang[0] === "js";
+  // autoview/automutable definitions are the ojs dialect, which js-toolchain does not decompile yet
+  const plainJs = (v) => {
+    const state = displayStateOf(v);
+    return !!state && !state.definition?.autoview && !state.definition?.automutable;
+  };
+  if (variables.length) return variables.some(plainJs) || onlyJs(cell?.lang) ? "js" : "ojs";
+  const cells = cell?.module?.cells ?? [];
+  return cells.some((c) => onlyJs(c.lang) || (c.variables ?? []).some(plainJs)) ? "js" : "ojs";
+}
+
+// %% ojs
+sourceLanguage = (source, variables = [], cell) => {
+  const registered = languageOf(variables, cell) ?? claimedLanguage(source, variables, cell);
+  if (registered) return registered.id;
+  // a module with no Notebook Kit cell stays classic, syntax errors included
+  const classic = cellLanguage(variables, cell) !== "js" && cellLanguage([], cell) !== "js";
+  if (classic) return sourceDecision(true, false, false, "ojs");
+  let ojs = false, js = false;
+  try { parser.parseCell(source); ojs = true; } catch {}
+  // Notebook Kit's parser rejects `viewof x = …`, `mutable x = …` and `x = …` (assignment to external variable)
+  try { transpileJavaScript(source); js = true; } catch {}
+  // both (`1 + 2`, `{}`) or neither: the cell's current language, or the module's for a new cell
+  return sourceDecision(false, ojs, js, cellLanguage(variables, cell));
+}
+
+// %% ojs
+decompile = async (variables) => {
+  const registered = languageOf(variables);
+  if (registered) return registered.decompile(variables);
+  if (cellLanguage(variables) !== "js") return decompileOjs(variables);
+  // defineCell's head reads display/view through unnamed shadow variables, so its input names come
+  // from the recorded definition, not from _inputs
+  return decompileJs(variables.map((v) => ({
+    _name: v._name,
+    _inputs: displayStateOf(v)?.definition?.inputs ?? v._inputs.map((i) => i._name),
+    _definition: v._definition
+  })));
+}
+
+// %% ojs
+defineJsCell = async (source, variables, cell) => {
+  const module = cell.module.module;
+  // `cell N` names a multi-output holder: keep a cell's id across edits, else take the next free one
+  let id = variables.length ? displayStateOf(variables[0])?.definition?.id : undefined;
+  if (id == null) {
+    let max = 0;
+    await editorGraph.caughtUp();
+    for (const v of (editorGraph.cells.get(module) ?? []).flatMap((c) => c.variables)) {
+      const held = /^cell (\d+)$/.exec(v._name ?? "");
+      if (held) max = Math.max(max, Number(held[1]));
+      const defined = displayStateOf(v)?.definition?.id;
+      if (typeof defined === "number") max = Math.max(max, defined);
+    }
+    id = max + 1;
+  }
+  const t = transpileJavaScript(source);
+  const [body] = await realize([t.body], runtime);
+  const before = new Set(variables);
+  const anchor = cell.variables?.at(-1);
+  const next = defineCell(module, { ...t, id, body }, { variables });
+  const fresh = next.filter((v) => !before.has(v));
+  // a random pid up front, as compile_and_update does, so identical new cells do not collide (lopecode#144)
+  for (const v of fresh) if (!v.pid) v.pid = "_" + Math.random().toString(36).slice(2, 9);
+  if (fresh.length && anchor) {
+    let at = [...runtime._variables].indexOf(anchor) + 1;
+    for (const v of fresh) repositionSetElement(runtime._variables, v, at++);
+  }
+  // callers read the cell's variables back from the array they passed (command_processor's newVars)
+  variables.splice(0, variables.length, ...next);
+  return decompile(next);
+}
+
+// %% ojs
+test_sse_language_hook = {
+  const saved = cellLanguagesRef.current;
+  // the cell map's tag comes from the definition's first comment
+  const marked = { _name: "x", _definition: new Function('return () => /*{lang:"qq"}*/ "qq"')() };
+  const def0 = marked._definition;
+  const applied = [];
+  const qq = {
+    id: "qq",
+    claimsSource: (src) => /^qq /.test(src),
+    decompile: async (vs) => "qq " + vs.length,
+    apply: async (src, vs) => { applied.push(src); return src === "qq bad" ? undefined : src; }
+  };
+  try {
+    // unloaded: the cell keeps its language, and neither its own edit nor a marked compiled text is saved
+    cellLanguagesRef.current = [];
+    expect(cellLanguage([marked])).toBe("qq");
+    expect(await compile_and_update("x = 1", [marked], { variables: [marked], lang: ["qq"] })).toBe(undefined);
+    expect(marked._definition).toBe(def0);
+    expect(await compile_and_update('y = $q$.cell(/*{lang:"qq"}*/ 1)', [], {})).toBe(undefined);
+    cellLanguagesRef.current = [qq];
+    expect(languageOf([marked])?.id).toBe("qq");
+    expect(cellLanguage([marked])).toBe("qq");
+    expect(sourceLanguage("qq new", [], {})).toBe("qq");
+    expect(await decompile([marked])).toBe("qq 1");
+    expect(await compile_and_update("qq new", [], {})).toBe("qq new");
+    expect(await compile_and_update("qq bad", [marked], {})).toBe(undefined);
+    expect(applied).toEqual(["qq new", "qq bad"]);
+    // registered, a marked compiled text typed as Observable JS is still not saved: only its language writes marked cells
+    expect(await compile_and_update('y = $q$.cell(/*{lang:"qq"}*/ 1)', [], {})).toBe(undefined);
+    cellLanguagesRef.current = [];
+    expect(languageOf([marked])).toBe(null);
+    return "tagged cells and claimed sources route to the registered language; an unloaded tag or a marked compiled text is never saved";
+  } finally {
+    cellLanguagesRef.current = saved;
+  }
+}
+
+// %% ojs
+md`### Apply Update`
+
+// %% ojs
+compile_and_update = {
+  // Typed source that does not parse may be claimed by a "cell_source_handlers" plugin, which supplies
+  // the source to compile instead. chosen is a language id from the editor's picker (see routeLanguage).
+  const update = async (source, variables = [], cell, chosen) => {
+    const lkey = languageKey(variables[0]);
+    const route = routeLanguage(source, variables, cell, chosen);
+    let out;
+    // a registered language takes its source as typed; cell_source_handlers are not asked
+    if (route.id && route.id !== "ojs" && route.id !== "js") out = await apply(source, variables, cell, route);
+    else {
+      const claim = await claimCellSource(source, variables, cell);
+      out = await apply(claim.source, variables, cell, route);
+      if (claim.handler?.applied) {
+        try { claim.handler.applied({ source: claim.source, original: source, variables, module: cell?.module?.name, cell }); }
+        catch (e) { console.error(e); }
+      }
+    }
+    // once stored, the cell's tag says its language
+    if (out !== undefined && lkey) languageChoice.delete(lkey);
+    return out;
+  };
+  // a language marker in a comment of the text means it is a compiled definition, which is never typed
+  // source: acorn's tokenizer collects every block comment (up to the first token it cannot read, as typed
+  // text may not parse), and each is read as langTag reads a definition's first comment
+  const markerIn = (source) => {
+    const comments = [];
+    try { for (const _ of acorn.tokenizer(source, { ecmaVersion: "latest", allowHashBang: true, onComment: comments })); } catch {}
+    for (const c of comments) if (c.type === "Block") { const lang = langTag(`/*${c.value}*/`); if (lang) return lang; }
+    return null;
+  };
+  const apply = async (source, variables = [], cell, route = routeLanguage(source, variables, cell)) => {
+    try {
+      const pasted = markerIn(source);
+      if (pasted) { console.warn(new Error(`not saved: this text carries a /*{lang:"${pasted}"}*/ marker, so it is a compiled cell, not source; to edit the cell, pick ${pasted} in its header. The cell is unchanged`)); return undefined; }
+      // saving a tagged cell through the js/ojs path would replace it with its compiled text; checked
+      // before the picked language, so the picker cannot write over a cell of a language not loaded
+      const unloaded = unloadedLanguage(variables, cell);
+      if (unloaded) { console.warn(new Error(`not saved: this is a "${unloaded}" cell and that language is not loaded yet`)); return undefined; }
+      if (route.registered) return await route.registered.apply(source, variables, cell);
+      if (route.id && route.id !== "ojs" && route.id !== "js") { console.warn(new Error(`not saved: the "${route.id}" language is not loaded`)); return undefined; }
+      const language = route.id ?? sourceLanguage(source, variables, cell);
+      // only a registered language writes a definition that carries a language marker; checked before
+      // switchLanguage or a surplus variable is deleted, so a refusal leaves the cell as it was
+      let marked = null;
+      try {
+        const defs = language === 'js' ? [transpileJavaScript(source).body] : compile(source).map((v) => v._definition);
+        marked = defs.map((d) => langTag(String(d))).find(Boolean) ?? null;
+      } catch {}
+      if (marked) { console.warn(new Error(`not saved: the compiled cell carries a /*{lang:"${marked}"}*/ marker, and only that language's editor support may write it`)); return undefined; }
+      if (variables.length && language !== cellLanguage(variables, cell)) return await switchLanguage(source, variables, cell, language);
+      if (language === 'js') return await defineJsCell(source, variables, cell);
+      const newVariables = compile(source);
+      // Skip emitting `module @X` if one already exists in the target
+      // module's scope and isn't one of OUR old variables. Without this,
+      // the second define() collides on the shared name and Observable
+      // rewrites BOTH the new and pre-existing module variables to a
+      // "defined more than once" thrower, breaking every pre-existing
+      // consumer of `@X` in the module. The new import-name bindings
+      // reference `module @X` by name and resolve to whatever module
+      // variable is currently in scope.
+      const targetScope = cell.module.module._scope;
+      const ourOldNames = new Set(variables.map(v => v._name));
+      const isModuleImport = nv => nv._name?.startsWith('module @') && nv._inputs.length === 0;
+      const shouldSkip = nv => isModuleImport(nv) && targetScope.has(nv._name) && !ourOldNames.has(nv._name);
+      const allocation = newVariables.map(nv => shouldSkip(nv) ? { reuse: targetScope.get(nv._name) } : { fresh: nv });
+      const freshNewVariables = allocation.filter(a => a.fresh).map(a => a.fresh);
+      // compiled before any variable is made, so the new variables are made, defined and placed in one turn
+      const fns = await realize(freshNewVariables.map(v => v._definition), runtime);
+      let reposition = false, insertionIndex = -1;
+      if (!variables || variables.length !== freshNewVariables.length) {
+        reposition = true;
+        // Reuse existing variable slots where we can. Preserves the first slot's
+        // observer/inspector/editor-row binding so a 1→N compile (viewof = 2,
+        // mutable = 3, import = 1+N bindings) keeps the user's cell visible
+        // and re-editable. Only the surplus old vars are deleted; only the
+        // surplus new vars are freshly created.
+        const overlap = Math.min(variables.length, freshNewVariables.length);
+        for (let i = overlap; i < variables.length; i++)
+          variables[i].delete();
+        variables.length = overlap;
+        for (let i = overlap; i < freshNewVariables.length; i++) {
+          const newVariable = cell.module.module.variable({});
+          // Assign a random pid up-front so blank/identical new cells don't
+          // collide via persistentId's contentHash. See lopecode#144.
+          newVariable.pid = '_' + Math.random().toString(36).slice(2, 9);
+          variables.push(newVariable);
+        }
+      }
+      if (reposition) {
+        insertionIndex = [...runtime._variables].findIndex(v => v == cell.variables.at(-1)) + 1;
+      }
+      freshNewVariables.forEach((v, i) => {
+        const variable = variables[i];
+        const _fn = fns[i];
+        if (v._name) {
+          variable.define(v._name, v._inputs, _fn);
+        } else {
+          variable.define(v._inputs, _fn);
+        }
+        if (reposition)
+          repositionSetElement(runtime._variables, variable, insertionIndex + i);
+      });
+      // Build the full variable set for decompile, mixing reused module-import
+      // variables with the freshly-defined runtime variables, in the same order
+      // as `allocation`.
+      let freshIdx = 0;
+      const decompileVars = allocation.map(a => a.reuse ? a.reuse : variables[freshIdx++]);
+      return await decompile(decompileVars);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+  // A cell changing language keeps its place and its first pid, not its variables: a Notebook Kit head
+  // carries display/view shadows and a display state that a classic redefinition would leave behind.
+  const switchLanguage = async (source, variables, cell, chosen) => {
+    const own = new Set(variables.flatMap((v) => [v, ...(v._shadow?.values() ?? [])]));
+    await editorGraph.caughtUp();
+    const order = (editorGraph.graph?.mods.get(graph_door.keyOf(variables[0]._module))?.vars ?? []).map((r) => graph_door.variableOf(r)).filter(Boolean);
+    // shadows are defined before their head, so the anchor is the nearest earlier variable of the module not in this cell
+    const previous = order.slice(0, order.indexOf(variables[0])).reverse().find((v) => !own.has(v));
+    const pid = variables[0].pid;
+    for (const v of own) v.delete();
+    const next = [];
+    const decompiled = await update(source, next, { ...cell, variables: previous ? [previous] : [] }, chosen ?? undefined);
+    if (next[0] && pid) {
+      next[0].pid = pid;
+      pinOnCreate.add(pid);
+    }
+    variables.length = 0;
+    variables.push(...next);
+    return decompiled;
+  };
+  return update;
+}
+
+// %% ojs
+cellSourceHandlersRef = {
+  // A holder compile_and_update reads: depending on the set would rebuild every open editor on each
+  // registration. It follows the set itself, because editor-5 is usually not a main and a separate sync
+  // cell that nothing depends on would never run.
+  const ref = { current: [], all() { return [...this.current].sort((a, b) => (a.order || 0) - (b.order || 0)); } };
+  const gen = plugins.get("cell_source_handlers");
+  let live = true;
+  invalidation.then(() => { live = false; gen.return?.(); });
+  (async () => {
+    while (live) {
+      const step = await gen.next();
+      if (step.done) break;
+      const handlers = await step.value;
+      if (live) { ref.current = [...handlers]; editorEvents.dispatchEvent(new Event("handlers")); }
+    }
+  })();
+  return ref;
+}
+
+// %% ojs
+claimCellSource = {return(
+// {source, handler}: the source unchanged when it parses as Observable JS or Notebook Kit JS or no
+// handler claims it, else the first claiming handler's rewrite.
+async (source, variables = [], cell) => {
+  const handlers = cellSourceHandlersRef.all();
+  if (!handlers.length || typeof source !== "string") return { source };
+  let error;
+  try { parser.parseCell(source); return { source }; } catch (e) { error = e; }
+  try { transpileJavaScript(source); return { source }; } catch {}
+  const ctx = { error, module: cell?.module?.name, cell, variables };
+  for (const handler of handlers) {
+    let mine = false;
+    try { mine = !!handler.claim?.(source, ctx); } catch (e) { console.error(e); }
+    if (!mine) continue;
+    const next = await handler.rewrite(source, ctx);
+    if (typeof next === "string") return { source: next, handler };
+  }
+  return { source };
+}
+)}
+
+// %% ojs
+test_sse_nav_lists_readers_with_one_argument = {
+  // one nav line, built once and put in the document: its outputs part names the readers from the graph (an import in
+  // another module included), and a reader added later appears in the same line, which is not built again
+  const id = Math.random().toString(36).slice(2), a = createModule("@probe/nav-a-" + id, runtime), b = createModule("@probe/nav-b-" + id, runtime);
+  const holder = document.createElement("div");
+  document.body.append(holder);
+  try {
+    const na = a.variable({}).define("na", [], () => 1);
+    a.variable({}).define("nb", ["na"], (x) => x + 1);
+    b.variable({}).import("na", "nc", a);
+    await graphCaughtUp();
+    const line = nav({ name: "na", variables: [na] });
+    holder.append(line);
+    const text = () => line.textContent.replace(/\s+/g, " ");
+    const t1 = text();
+    if (!/outputs: .*nb/.test(t1) || !/nc/.test(t1)) throw new Error(`outputs line: ${t1}`);
+    const picker = line.querySelector("select");
+    a.variable({}).define("nd", ["na"], (x) => x);
+    await graphCaughtUp();
+    const t2 = text();
+    if (!/outputs: .*nd/.test(t2)) throw new Error(`after a new reader, same line: ${t2}`);
+    if (line.querySelector("select") !== picker) throw new Error("the language picker was replaced");
+    return t2.trim();
+  } finally { holder.remove(); deleteModule("@probe/nav-a-" + id, runtime); deleteModule("@probe/nav-b-" + id, runtime); }
+}
+
+// %% ojs
+sseRevisionsOf = (module) => {
+  // counts the graph revisions in which module's record changed, from now until stop()
+  const key = graph_door.keyOf(module);
+  let last = graphCaughtUp.latest()?.mods.get(key), n = 0, on = true;
+  (async () => { while (on) { const g = await graphCaughtUp.next(); const r = g.mods.get(key); if (on && r !== last) { n++; last = r; } } })();
+  return { count: () => n, stop: () => { on = false; return n; } };
+}
+
+// %% ojs
+test_sse_inv_options_follow_the_cell = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : (async () => {
+  // a cell's saved options (pinned, selected) stay with the cell when a cell is added before it, it moves, or a
+  // neighbour is deleted; each of those editor commands is one graph revision of the module
+  const name = "@sse-inv/opts-" + Math.random().toString(36).slice(2, 7), m = createModule(name, runtime);
+  try {
+    const fs = await realize(["function _(){return(\n10\n)}", "function _(){return(\n11\n)}", "function _(){return(\n12\n)}"], runtime);
+    const [c0, c1, c2] = fs.map((f) => m.variable(true).define([], f));
+    await editorGraph.caughtUp();
+    // as a cell no code has given a pid yet (in Chromium persistentId had often not run by here: 1 pass in 6)
+    delete c1.pid;
+    setOption(c1, "e5_probe", "c1");
+    const revs = {}, opt = (v) => getOption(v, "e5_probe", "-");
+    let r = sseRevisionsOf(m);
+    await createCell({ cell: findCell(c0) });
+    await graphCaughtUp();
+    revs.add = r.stop();
+    const added = editorGraph.cells.get(m).map((c) => c.variables[0]).find((v) => ![c0, c1, c2].includes(v));
+    const afterAdd = { c1: opt(c1), added: added ? opt(added) : "no cell" };
+    r = sseRevisionsOf(m);
+    await moveCell(findCell(c1), -1);
+    await graphCaughtUp();
+    revs.move = r.stop();
+    const afterMove = { c1: opt(c1), c0: opt(c0) };
+    r = sseRevisionsOf(m);
+    await deleteCell({ cell: findCell(c0) });
+    await graphCaughtUp();
+    revs.del = r.stop();
+    const afterDelete = { c1: opt(c1), c2: opt(c2) };
+    const got = { afterAdd, afterMove, afterDelete, revs };
+    expect(got).toEqual({ afterAdd: { c1: "c1", added: "-" }, afterMove: { c1: "c1", c0: "-" }, afterDelete: { c1: "c1", c2: "-" }, revs: { add: 1, move: 1, del: 1 } });
+    return JSON.stringify(got);
+  } finally {
+    deleteModule(name, runtime);
+    ed_clearModuleOptions(name);
+  }
+})()
+
+// %% ojs
+test_sse_inv_rename_is_followed = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : sseGlitchFixture(async ({ v, view, text, until, refreshes, define }) => {
+  // another writer renames beta: its open editor shows the new name, refreshed once
+  // (a rename rebuilds the editor's state in the same CodeMirror view, so it is counted as a view kept, not a transaction)
+  const r0 = refreshes(), cm0 = view("beta");
+  (await define(v.beta, "beta2", ["alpha"], "function _beta2(alpha){return(\nalpha + 1\n)}"))();
+  await editorGraph.caughtUp();
+  await until(() => text("beta") === "beta2 = alpha + 1", "beta's editor showing beta2");
+  const got = { refreshes: refreshes().beta - r0.beta, sameView: view("beta") === cm0 };
+  expect(got).toEqual({ refreshes: 1, sameView: true });
+  return "rename followed: " + JSON.stringify(got);
+})
+
+// %% ojs
+test_sse_inv_rename_keeps_a_draft = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : sseGlitchFixture(async ({ v, view, text, until, refreshes, define }) => {
+  // an unsaved draft in beta's editor survives another writer renaming beta
+  const draft = "beta = alpha * 100 // not saved";
+  view("beta").dispatch({ changes: { from: 0, to: view("beta").state.doc.length, insert: draft } });
+  const r0 = refreshes();
+  (await define(v.beta, "beta2", ["alpha"], "function _beta2(alpha){return(\nalpha + 1\n)}"))();
+  await editorGraph.caughtUp();
+  await until(() => refreshes().beta - r0.beta >= 1, "beta's editor told of the rename");
+  expect(text("beta")).toBe(draft);
+  return "draft kept across a rename";
+})
+
+// %% ojs
+test_sse_claimCellSource = {
+  const saved = cellSourceHandlersRef.current;
+  const seen = [];
+  cellSourceHandlersRef.current = [
+    { id: "late", order: 20, claim: () => true, rewrite: async () => "late" },
+    { id: "zz", order: 10, claim: (src, { error }) => { seen.push([src, typeof error?.pos]); return /^zz /.test(src); }, rewrite: async (src) => "1 + 1" }
+  ];
+  try {
+    expect((await claimCellSource("zz a b")).source).toBe("1 + 1");
+    expect((await claimCellSource("zz a b")).handler.id).toBe("zz");
+    // parses: no handler is asked
+    expect((await claimCellSource("x = 1")).source).toBe("x = 1");
+    expect((await claimCellSource("const y = 2;")).source).toBe("const y = 2;");
+    // unparseable and unclaimed by zz: the next handler in order gets it
+    expect((await claimCellSource("x = foo(")).handler.id).toBe("late");
+    expect(seen.map((s) => s[0])).toEqual(["zz a b", "zz a b", "x = foo("]);
+    expect(seen[0][1]).toBe("number");
+    cellSourceHandlersRef.current = [];
+    expect(await claimCellSource("zz a b")).toEqual({ source: "zz a b" });
+    return "parseable source untouched, handlers in order, error passed, none registered = unchanged";
+  } finally {
+    cellSourceHandlersRef.current = saved;
+  }
+}
+
+// %% ojs
+test_sse_unparseable_source_goes_to_a_handler = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : ui.scenario((t) => sseFixture(t, async ({module, v, host, until}) => {
+  const rewrites = [];
+  const off = plugins.add("cell_source_handlers", {
+    id: "sse-test-zz", order: 10,
+    claim: (src) => /^zz /.test(src),
+    rewrite: async (src, ctx) => { rewrites.push([src, ctx.module]); return "1 + 1"; }
+  });
+  try {
+    await until(() => cellSourceHandlersRef.current.some((h) => h.id === "sse-test-zz"), "the handler registered");
+    const type = async (x, src) => {
+      const h = host(x);
+      h.querySelector(".hotbar").click();
+      const cm = await until(() => h.querySelector(".cm-editor"), "CodeMirror");
+      await until(() => (cm.querySelector(".cm-content")?.textContent ?? "").trim(), "decompiled source");
+      const view = EditorView.findFromDOM(cm);
+      view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: src}});
+      view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", code: "Enter", keyCode: 13, shiftKey: true, bubbles: true, cancelable: true}));
+    };
+    const pid = v.gamma.pid;
+    await type(v.gamma, "zz a b");
+    await valueWhen(v.gamma, (x) => x === 2, "the claimed cell computing 2");
+    expect(v.gamma.pid).toBe(pid);
+    expect(rewrites.length).toBe(1);
+    expect(rewrites[0][0]).toBe("zz a b");
+    expect([...runtime._variables].filter((x) => x._module === module).length).toBe(3);
+    const rb = editorGraph.refreshCount(v.beta);
+    await type(v.beta, "beta = foo(");
+    // the editor is told of its cell's new definition: the source was applied without the handler
+    await until(() => editorGraph.refreshCount(v.beta) > rb, "beta's editor told of its new definition");
+    expect(rewrites.length).toBe(1);
+    return "ok";
+  } finally { off(); }
+}), {timeout: 60000})
+
+// %% ojs
+md`### Remove Cells`
+
+// %% ojs
+remove_variables = (variables) => {
+  variables.forEach((v) => v.delete());
+}
+
+// %% ojs
+md`### Runtime Representation`
+
+// %% ojs
+viewof variable = Inputs.radio(editedCell.variables, {
+  label: "variable in cell group",
+  format: (v) => v._name,
+  value: editedCell.variables[0]
+})
+
+// %% ojs
+name = variable._name
+
+// %% ojs
+inputs = variable._inputs.map((v) => v._name)
+
+// %% ojs
+viewof definition = Inputs.textarea({
+  label: "variable._definition",
+  value: variable._definition.toString(),
+  rows: 10
+})
+
+// %% ojs
+Inputs.button("update variable", {
+  disabled: definition === variable._definition.toString(),
+  reduce: async () => {
+    const [_fn] = await realize([definition], runtime);
+    variable.define(variable._name, inputs, _fn);
+  }
+})
+
+// %% ojs
+md`### Libraries`
+
+// %% ojs
+import {reversibleAttach} from "@tomlarkworthy/reversible-attachment"
+
+// %% ojs
+import {cellLanguagesRef, languageOf, cellLanguagesVersion, unloadedLanguage, languageTagOf, langTag} from "@tomlarkworthy/cell-map"
+
+// %% ojs
+import {navHref} from "@tomlarkworthy/lopepage-urls"
+
+// %% ojs
+import {cellsToClipboard} from "@tomlarkworthy/cells-to-clipboard"
+
+// %% ojs
+import {observable_lezer_parser, lezerhighlight} from "@tomlarkworthy/observablehq-lezer"
+
+// %% ojs
+import {cloneViaSandbox, lookupVariable} from "@tomlarkworthy/dataflow-templating"
+
+// %% ojs
+import {getFileAttachment, getFileAttachmentsMap} from "@tomlarkworthy/fileattachments"
+
+// %% ojs
+import {realize, runtime, main, isOnObservableCom, keepalive, repositionSetElement, persistentId, observe, createModule, deleteModule} from "@tomlarkworthy/runtime-sdk"
+
+// %% ojs
+import {EditorState, EditorView, codemirror, myDefaultTheme} from "@tomlarkworthy/codemirror-6-v2"
+
+// %% ojs
+import {compile, parser, decompile as decompileOjs} from "@tomlarkworthy/observablejs-toolchain"
+
+// %% ojs
+import {ui} from "@tomlarkworthy/ui-testing"
+
+// %% ojs
+import {expect} from "@tomlarkworthy/jest-expect-standalone"
+
+// %% ojs
+import {transpileJavaScript, defineCell, displayStateOf, decompile as decompileJs} from "@tomlarkworthy/js-toolchain"
+
+// %% ojs
+literalCompletions = {
+  // Pure extract of editor_manager's literal-base completion, for the test_* cells.
+  const isNoise = n => n.startsWith('_') || [
+    'prototype',
+    'constructor',
+    'caller',
+    'callee',
+    'arguments',
+    'name',
+    'length'
+  ].includes(n);
+  const stopAt = new Set([
+    Object.prototype,
+    Function.prototype
+  ]);
+  const propsOf = obj => {
+    const out = [], seen = new Set();
+    for (let o = Object(obj), d = 0; o && d < 4; o = Object.getPrototypeOf(o), d++) {
+      if (d > 0 && stopAt.has(o))
+        break;
+      for (const n of Object.getOwnPropertyNames(o)) {
+        if (seen.has(n) || isNoise(n))
+          continue;
+        seen.add(n);
+        const desc = Object.getOwnPropertyDescriptor(o, n);
+        out.push({
+          label: n,
+          type: typeof desc?.value === 'function' ? 'function' : 'property'
+        });
+      }
+    }
+    return out;
+  };
+  const literalProto = name => {
+    switch (name) {
+    case 'String':
+    case 'TemplateString':
+      return '';
+    case 'Number':
+      return 0;
+    case 'BooleanLiteral':
+      return false;
+    case 'ArrayExpression':
+      return [];
+    case 'ObjectExpression':
+      return {};
+    case 'RegExp':
+      return /(?:)/;
+    default:
+      return undefined;
+    }
+  };
+  return (state, pos) => {
+    const before = state.sliceDoc(state.doc.lineAt(pos).from, pos);
+    const dm = before.match(/\.([A-Za-z_$][\w$]*)?$/);
+    if (!dm)
+      return null;
+    const prefix = dm[1] ?? '';
+    const dotPos = pos - prefix.length - 1;
+    let mem = null;
+    for (let n = codemirror.syntaxTree(state).resolveInner(dotPos, -1); n; n = n.parent) {
+      if (n.name === 'MemberExpression') {
+        mem = n;
+        break;
+      }
+    }
+    if (!mem)
+      return null;
+    let obj = mem.firstChild;
+    while (obj && obj.name === 'ParenthesizedExpression')
+      obj = obj.firstChild?.nextSibling ?? null;
+    const base = obj && literalProto(obj.name);
+    if (base === undefined)
+      return null;
+    const options = [...rankCompletions(propsOf(base), prefix)];
+    return options.length ? {
+      from: pos - prefix.length,
+      to: pos,
+      options
+    } : null;
+  };
+}
+
+// %% ojs
+completionFixture = doc => {
+    // Headless EditorState so the syntax tree parses; return labels at end of `doc`.
+    const state = EditorState.create({
+      doc,
+      extensions: [observableJS_language]
+    });
+    const r = literalCompletions(state, doc.length);
+    return r ? r.options.map(o => o.label) : [];
+  }
+
+// %% ojs
+test_sse_completion_string_literal = {
+  const labels = completionFixture('"".');
+  for (const method of [
+      'charAt',
+      'slice',
+      'split',
+      'toUpperCase'
+    ]) {
+    if (!labels.includes(method))
+      throw new Error(`"". missing String method '${ method }'; got ${ labels.slice(0, 8) }`);
+  }
+  return `"". → ${ labels.length } String.prototype methods`;
+}
+
+// %% ojs
+test_sse_completion_string_prefix = {
+  const labels = completionFixture('"".sl');
+  if (labels.join() !== 'slice')
+    throw new Error(`"".sl expected ['slice'], got ${ labels }`);
+  return `"".sl → slice (prefix filtered)`;
+}
+
+// %% ojs
+test_sse_completion_array_literal = {
+  const labels = completionFixture('[].');
+  for (const method of [
+      'map',
+      'filter',
+      'forEach',
+      'find',
+      'reduce'
+    ]) {
+    if (!labels.includes(method))
+      throw new Error(`[]. missing Array method '${ method }'; got ${ labels.slice(0, 8) }`);
+  }
+  return `[]. → ${ labels.length } Array.prototype methods`;
+}
+
+// %% ojs
+test_sse_completion_number_literal = {
+  const labels = completionFixture('(5).');
+  for (const method of [
+      'toFixed',
+      'toExponential',
+      'toPrecision'
+    ]) {
+    if (!labels.includes(method))
+      throw new Error(`(5). missing Number method '${ method }'; got ${ labels }`);
+  }
+  return `(5). → ${ labels.length } Number.prototype methods`;
+}
+
+// %% ojs
+test_sse_completion_bool_template_regexp = {
+  if (!completionFixture('true.').includes('valueOf'))
+    throw new Error('true. should expose Boolean.prototype (valueOf)');
+  if (!completionFixture('`x`.').includes('charAt'))
+    throw new Error('`x`. should expose String.prototype (charAt)');
+  if (!completionFixture('/a/.').includes('test'))
+    throw new Error('/a/. should expose RegExp.prototype (test)');
+  return 'true. / `x`. / /a/. expose Boolean / String / RegExp methods';
+}
+
+// %% ojs
+test_sse_completion_parenthesised_unwrap = {
+  if (!completionFixture('("hi").').includes('slice'))
+    throw new Error('("hi"). should unwrap to a String');
+  if (!completionFixture('(([])).').includes('map'))
+    throw new Error('(([])). should unwrap nested parens to an Array');
+  return 'parenthesised (and nested) literals unwrap to their inner type';
+}
+
+// %% ojs
+test_sse_completion_never_evaluates = {
+  // Undefined ref inside the array still yields Array methods — type-based, never executed.
+  if (!completionFixture('[neverDefinedRef].').includes('map')) {
+    throw new Error('array literal should offer Array methods by type, without evaluation');
+  }
+  // Non-literal bases (calls, arithmetic, scope refs) offer nothing.
+  for (const doc of [
+      'foo().',
+      '(1 + 2).',
+      '(x + y).'
+    ]) {
+    const labels = completionFixture(doc);
+    if (labels.length)
+      throw new Error(`${ doc } should yield no literal completions, got ${ labels.slice(0, 5) }`);
+  }
+  return 'completions are type-based \u2014 literals are never evaluated';
+}
+
+// %% ojs
+test_sse_completion_identifier_deferred = {
+  // Identifier (foo.) and bare-word (ht) bases defer to the identifier-chain path.
+  if (completionFixture('foo.').length)
+    throw new Error('identifier base must defer to the identifier-chain path');
+  if (completionFixture('ht').length)
+    throw new Error('bare identifier (no dot) must defer');
+  return 'identifier / no-dot bases deferred to the identifier-chain path';
+}
+
+// %% ojs
+pinOnCreate = {
+  return new Set()  // variable pids to open (pin) their editor as soon as the cell mounts
+;
+}
+
+// %% ojs
+persist_attach_menu = {
+  // Bake the global edit-mode flag into cell_options.json so it survives export/fork.
+  // Depends on the action ed_setOption, not on ed_options (the value), so this write does not run it again;
+  // save_options then persists the attachment.
+  ed_setOption("", "", "__attachMenu", attachContextManu);
+  return 'persist_attach_menu';
+}
+
+// %% ojs
+moveCellBeside = async (cell, target, placeAfter = false) =>
+  viewof command.send({
+    command: "moveCellBeside",
+    args: {
+      cell,
+      target,
+      placeAfter
+    }
+  })
+
+// %% ojs
+dragReorder = (variable, handle) => {
+  if (!document.getElementById('lope-reorder-style')) {
+    const s = document.createElement('style');
+    s.id = 'lope-reorder-style';
+    s.textContent =
+      'body.lope-reordering, body.lope-reordering * { user-select: none !important; cursor: grabbing !important; }';
+    document.head.appendChild(s);
+  }
+
+  const THRESH = 5;
+  let pointerId = null, dragging = false, startX = 0, startY = 0;
+  let cells = null, ownIndex = -1, scroller = null, indicator = null;
+  const blockSelect = (ev) => ev.preventDefault();
+
+  // Same-module visible cells in DOM order; one entry per rendered .observablehq div.
+  const getModuleCells = () => {
+    const mod = variable._module;
+    const out = [];
+    for (const div of document.querySelectorAll('.observablehq')) {
+      const v = divToVar(runtime, div);
+      if (v && v._module === mod) out.push({ div, v });
+    }
+    return out;
+  };
+
+  const ensureIndicator = () => {
+    if (indicator) return indicator;
+    indicator = document.createElement('div');
+    indicator.style.cssText =
+      'position: fixed; height: 0; z-index: 2147483646; pointer-events: none;' +
+      'border-top: 2px solid var(--theme-foreground-focus, #3b5bdb);';
+    document.body.appendChild(indicator);
+    return indicator;
+  };
+  const removeIndicator = () => { if (indicator) { indicator.remove(); indicator = null; } };
+
+  // gap 0..N: how many cells sit above pointer Y (by their vertical midpoint).
+  const gapAt = (y) => {
+    for (let i = 0; i < cells.length; i++) {
+      const r = cells[i].div.getBoundingClientRect();
+      if (y < r.top + r.height / 2) return i;
+    }
+    return cells.length;
+  };
+
+  const drawIndicator = (g) => {
+    const ind = ensureIndicator();
+    const ref = cells[Math.min(ownIndex, cells.length - 1)].div.getBoundingClientRect();
+    const y = g < cells.length
+      ? cells[g].div.getBoundingClientRect().top
+      : cells[cells.length - 1].div.getBoundingClientRect().bottom;
+    ind.style.left = ref.left + 'px';
+    ind.style.width = ref.width + 'px';
+    ind.style.top = (y - 1) + 'px';
+  };
+
+  const autoScroll = (y) => {
+    if (!scroller) return;
+    const r = scroller.getBoundingClientRect
+      ? scroller.getBoundingClientRect()
+      : { top: 0, bottom: window.innerHeight };
+    const M = 36;
+    let dy = 0;
+    if (y < r.top + M) dy = -Math.ceil((r.top + M - y) / 3);
+    else if (y > r.bottom - M) dy = Math.ceil((y - (r.bottom - M)) / 3);
+    if (dy && scroller.scrollBy) scroller.scrollBy({ top: dy });
+  };
+
+  const beginDrag = () => {
+    cells = getModuleCells();
+    ownIndex = cells.findIndex(c => c.v === variable);
+    if (ownIndex < 0) return false;
+    dragging = true;
+    scroller = cells[ownIndex].div.closest('.lm_content')
+      || document.scrollingElement || document.documentElement;
+    document.body.classList.add('lope-reordering');
+    handle.style.cursor = 'grabbing';
+    // Drop any selection the gesture already started and block new ones for the drag.
+    const sel = window.getSelection && window.getSelection();
+    if (sel && sel.removeAllRanges) sel.removeAllRanges();
+    document.addEventListener('selectstart', blockSelect, true);
+    return true;
+  };
+
+  const onMove = (e) => {
+    if (pointerId == null) return;
+    if (!dragging) {
+      if (Math.abs(e.clientX - startX) < THRESH && Math.abs(e.clientY - startY) < THRESH) return;
+      if (!beginDrag()) return;
+    }
+    e.preventDefault();
+    drawIndicator(gapAt(e.clientY));
+    autoScroll(e.clientY);
+  };
+
+  const teardown = () => {
+    if (pointerId != null && handle.releasePointerCapture) {
+      try { handle.releasePointerCapture(pointerId); } catch (_) {}
+    }
+    handle.removeEventListener('pointermove', onMove);
+    handle.removeEventListener('pointerup', onUp);
+    handle.removeEventListener('pointercancel', onCancel);
+    document.removeEventListener('selectstart', blockSelect, true);
+    handle.style.cursor = '';
+    document.body.classList.remove('lope-reordering');
+    removeIndicator();
+  };
+
+  const onUp = (e) => {
+    const wasDragging = dragging;
+    let target, placeAfter = false, ownDiv = null, doMove = false;
+    if (wasDragging) {
+      ownDiv = cells[ownIndex].div;
+      const g = gapAt(e.clientY);
+      // Drop in own slot (just above or below self) is a no-op.
+      if (g !== ownIndex && g !== ownIndex + 1) {
+        doMove = true;
+        if (g < cells.length) {
+          target = cells[g].v;         // insert before the cell now at the gap
+        } else {
+          target = cells[cells.length - 1].v;  // dropped past the last visible cell
+          placeAfter = true;
+        }
+      }
+    }
+    teardown();
+    pointerId = null; dragging = false; cells = null; ownIndex = -1; scroller = null;
+    if (wasDragging) {
+      // Suppress the click that would otherwise toggle the editor open/closed.
+      // the stopper takes the click that follows this pointerup; one left unused goes at the next pointerdown
+      const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); pendingStop = null; };
+      pendingStop = stop;
+      handle.addEventListener('click', stop, { capture: true, once: true });
+      if (doMove) moveCellBeside(findCell(variable, ownDiv), target, placeAfter);
+    }
+  };
+
+  const onCancel = () => {
+    teardown();
+    pointerId = null; dragging = false; cells = null; ownIndex = -1; scroller = null;
+  };
+
+  let pendingStop = null;
+  const onDown = (e) => {
+    if (pendingStop) { handle.removeEventListener('click', pendingStop, { capture: true }); pendingStop = null; }
+    if (e.button != null && e.button !== 0) return;
+    if (e.target && e.target.closest && e.target.closest('.add-cell-btn')) return;
+    pointerId = e.pointerId;
+    startX = e.clientX; startY = e.clientY;
+    dragging = false;
+    if (handle.setPointerCapture) { try { handle.setPointerCapture(e.pointerId); } catch (_) {} }
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onCancel);
+  };
+
+  handle.addEventListener('pointerdown', onDown);
+  // Suppress the native text-selection drag that would otherwise start on press.
+  // mousedown-preventDefault leaves `click` intact (same trick as the add button).
+  handle.addEventListener('mousedown', e => {
+    if (!(e.target && e.target.closest && e.target.closest('.add-cell-btn'))) e.preventDefault();
+  });
+  handle.addEventListener('selectstart', blockSelect);
+  handle.style.touchAction = 'none';
+  handle.style.userSelect = 'none';
+  return () => handle.removeEventListener('pointerdown', onDown);
+}
+
+// %% ojs
+viewof sse_tests_enabled = Inputs.toggle({
+  label: "run ss-editor tests",
+  value: /[#&]sse_tests\b/.test(window.location.hash)
+})
+
+// %% ojs
+test_sse_factory_change_reaches_attached_editors = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : ui.scenario((t) => sseFixture(t, async ({v, until}) => {
+  // The reviewer's report (LIVE 2026, #8C): a change to the editor reached only editors
+  // created after it. Everything attached is memoised in `editors`, so a redefined
+  // `cellEditor` must evict and rebuild them.
+  expect(editors.size).toBeGreaterThan(0);
+  const cv = t.findVariable("cellEditor", {module: editorModule});
+  const inputs = cv._inputs.map((i) => i._name);
+  const definition = cv._definition;
+  const original = await editorModule.value("cellEditor");
+  const marked = (variable, opts) => {
+    const host = original(variable, opts);
+    host.dataset.sseprobe = "1";
+    return host;
+  };
+  // the fixture's three cells: a pane that is not shown (a lopepage pane kept detached) also has editors, out of the document
+  const all = (pred) => () => { const now = Object.values(v).map((x) => editors.get(x)); return now.every((h) => h && pred(h)) && now; };
+  try {
+    cv.define("cellEditor", [], () => marked);
+    const now = await until(all((h) => h.dataset.sseprobe === "1"), "every attached editor rebuilt by the new factory");
+    expect(now.filter((h) => window.document.contains(h)).length).toBe(now.length);
+    return `${now.length}/${now.length} attached editors rebuilt by the new factory`;
+  } finally {
+    cv.define("cellEditor", inputs, definition);
+    await until(all((h) => h.dataset.sseprobe !== "1"), "the editors rebuilt by the old factory");
+  }
+}), {timeout: 60000})
+
+// %% ojs
+test_sse_factory_change_keeps_an_open_editor_open = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : ui.scenario((t) => sseFixture(t, async ({v, host, until}) => {
+  // Rebuilding on a factory change must not close an editor the reader had open.
+  // Open state is persisted per cell via getOption/setOption("pinned"), so a rebuilt
+  // host should come back open.
+  const isOpen = (h) => {
+    const b = h && h.querySelector(".cell-editor-body");
+    return !!b && b.childNodes.length > 0;
+  };
+  const h0 = host(v.beta);
+  const cv = t.findVariable("cellEditor", {module: editorModule});
+  const inputs = cv._inputs.map((i) => i._name);
+  const definition = cv._definition;
+  const original = await editorModule.value("cellEditor");
+  try {
+    h0.querySelector(".hotbar").click();
+    await until(() => isOpen(h0), "beta's editor open");
+    cv.define("cellEditor", [], () => (vr, opts) => original(vr, opts));
+    const rebuilt = await until(() => { const h = editors.get(v.beta); if (h && h !== h0) h.mount?.(); return h && h !== h0 && isOpen(h) && h; }, "beta's rebuilt editor open");
+    expect(rebuilt === h0).toBe(false);
+    return "an open editor stayed open across the factory swap";
+  } finally {
+    cv.define("cellEditor", inputs, definition);
+    await until(() => { const h = editors.get(v.beta); h?.mount?.(); return h && isOpen(h); }, "beta's editor back on the old factory");
+    const back = editors.get(v.beta);
+    if (isOpen(back)) back.querySelector(".hotbar").click();
+  }
+}), {timeout: 60000})
+
+// %% ojs
+md`## Editor behaviour tests
+
+Each test adds a throwaway module with runtime-sdk's \`createModule\` holding three classic cells, \`alpha = 1\`, \`beta = alpha + 1\` and \`gamma = 3\`, opens it in a pane, waits for an editor beside every cell, and then drives the editor through its hotbar, CodeMirror, the add button, the delete button and a hotbar drag. The module is closed and deleted in \`finally\`, and any options the test wrote for it are removed.
+
+Gated by *run ss-editor tests* (\`&sse_tests\`), like the tests above.`
+
+// %% ojs
+valueWhen = (variable, pred, what = "a value") => new Promise((resolve, reject) => {
+  // the variable's value, as its observer receives it, once pred holds; the value it holds now counts
+  if (variable._value !== undefined && pred(variable._value)) return resolve(variable._value);
+  const cancel = observe(variable, {
+    fulfilled: (x) => { if (pred(x)) { cancel(); resolve(x); } },
+    rejected: (e) => { cancel(); reject(new Error(`${what}: ${e?.message ?? e}`)); }
+  });
+})
+
+// %% ojs
+sseFixture = {
+  let serial = 0;
+  const cellNode = (variable) => [...document.querySelectorAll(".observablehq")].find((div) => divToVar(runtime, div) === variable);
+  const moduleNodes = (module) => [...document.querySelectorAll(".observablehq")].filter((div) => divToVar(runtime, div)?._module === module);
+  const until = editorWhen;
+  return async (t, fn) => {
+    const name = `@sse-test/m-${Date.now().toString(36)}${serial++}`;
+    const module = createModule(name, runtime);
+    // the module is drawn by its own visualizer, as a lopepage pane draws it (a headless page lays out no panes)
+    let close = () => {};
+    const draw = () => {
+      const gone = new Promise((r) => (close = r));
+      const el = visualizer(runtime, { invalidation: gone, module, filter: (n, vs) => vs?.[0]?._type === 1 && !(typeof n === "string" && n.startsWith("dynamic ")) });
+      el.className += " sse-fixture";
+      document.body.append(el);
+      gone.then(() => el.remove());
+    };
+    try {
+      const [alpha, beta, gamma] = await realize([
+        "function _alpha(){return(\n1\n)}",
+        "function _beta(alpha){return(\nalpha + 1\n)}",
+        "function _gamma(){return(\n3\n)}"
+      ], runtime);
+      const v = {
+        alpha: module.variable(true).define("alpha", [], alpha),
+        beta: module.variable(true).define("beta", ["alpha"], beta),
+        gamma: module.variable(true).define("gamma", [], gamma)
+      };
+      draw();
+      // each host is mounted as scrolling it into view would (a headless IntersectionObserver never reports)
+      await until(() => { for (const x of Object.values(v)) editors.get(x)?.mount?.(); return Object.values(v).every((x) => editors.get(x)?.querySelector(".hotbar") && cellNode(x)?.nextSibling === editors.get(x)); }, `an editor beside each cell of ${name}`);
+      return await fn({module, name, v, cellNode, moduleNodes, until, valueWhen, host: (x) => editors.get(x)});
+    } finally {
+      close();
+      deleteModule(name, runtime);
+      ed_clearModuleOptions(name);
+    }
+  };
+}
+
+// %% ojs
+test_sse_hotbar_opens_the_decompiled_source = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : ui.scenario((t) => sseFixture(t, async ({v, host, until}) => {
+  const h = host(v.beta);
+  h.querySelector(".hotbar").click();
+  const content = await until(() => h.querySelector(".cm-content"), "CodeMirror in beta's editor");
+  const text = await until(() => (content.textContent ?? "").trim(), "decompiled source in the editor");
+  expect(text).toBe("beta = alpha + 1");
+  return "ok";
+}), {timeout: 60000})
+
+// %% ojs
+test_sse_shift_enter_recompiles_the_cell_in_place = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : ui.scenario((t) => sseFixture(t, async ({module, v, host, cellNode, until}) => {
+  const h = host(v.beta);
+  h.querySelector(".hotbar").click();
+  const cm = await until(() => h.querySelector(".cm-editor"), "CodeMirror in beta's editor");
+  await until(() => (cm.querySelector(".cm-content")?.textContent ?? "").trim(), "decompiled source in the editor");
+  const view = EditorView.findFromDOM(cm);
+  view.dispatch({changes: {from: 0, to: view.state.doc.length, insert: "beta = alpha + 100"}});
+  view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", code: "Enter", keyCode: 13, shiftKey: true, bubbles: true, cancelable: true}));
+  await valueWhen(v.beta, (x) => x === 101, "beta computing 101");
+  const betas = [...runtime._variables].filter((x) => x._module === module && x._name === "beta");
+  expect(betas).toEqual([v.beta]);
+  expect(cellNode(v.beta)?.nextSibling).toBe(host(v.beta));
+  expect(view.state.doc.toString()).toBe("beta = alpha + 100");
+  return "ok";
+}), {timeout: 60000})
+
+// %% ojs
+test_sse_add_button_places_the_new_cell_after_its_anchor = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : ui.scenario((t) => sseFixture(t, async ({module, v, host, cellNode, moduleNodes, until}) => {
+  const before = new Set(runtime._variables);
+  host(v.alpha).querySelector(".add-cell-btn").click();
+  const [added] = await until(() => {
+    const fresh = [...runtime._variables].filter((x) => x._module === module && !before.has(x));
+    return fresh.length ? fresh : null;
+  }, "a new variable in the module");
+  const order = [...runtime._variables].filter((x) => x._module === module);
+  expect(order.indexOf(added)).toBe(order.indexOf(v.alpha) + 1);
+  const node = await until(() => cellNode(added), "a node for the new cell");
+  const nodes = moduleNodes(module);
+  expect(nodes.indexOf(node)).toBe(nodes.indexOf(cellNode(v.alpha)) + 1);
+  return "ok";
+}), {timeout: 60000})
+
+// %% ojs
+test_sse_delete_button_removes_the_cell = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : ui.scenario((t) => sseFixture(t, async ({v, host, cellNode, until}) => {
+  const h = host(v.gamma);
+  h.querySelector(".hotbar").click();
+  const bin = await until(() => [...h.querySelectorAll("button")].find((b) => b.textContent.trim() === "🗑️"), "the delete button in gamma's editor");
+  bin.click();
+  await until(() => !editorGraph.cellOf(v.gamma), "gamma leaving the graph");
+  expect([...runtime._variables].includes(v.gamma)).toBe(false);
+  await until(() => !cellNode(v.gamma), "gamma's node leaving the page");
+  await until(() => !editors.has(v.gamma), "gamma's editor being released");
+  expect(cellNode(v.alpha)?.nextSibling).toBe(host(v.alpha));
+  return "ok";
+}), {timeout: 60000})
+
+// %% ojs
+test_sse_hotbar_drag_reorders_and_the_editor_follows = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : ui.scenario((t) => sseFixture(t, async ({module, v, host, cellNode, moduleNodes, until}) => {
+  const grip = host(v.gamma).querySelector(".hotbar");
+  grip.scrollIntoView({block: "center"});
+  const g = grip.getBoundingClientRect();
+  const a = cellNode(v.alpha).getBoundingClientRect();
+  const x = g.left + 10, y = g.top + g.height / 2, ty = a.top + 2;
+  const fire = (type, clientY) => grip.dispatchEvent(new PointerEvent(type, {pointerId: 71, button: 0, clientX: x, clientY, bubbles: true, cancelable: true}));
+  fire("pointerdown", y);
+  for (let i = 1; i <= 10; i++) fire("pointermove", y + ((ty - y) * i) / 10);
+  fire("pointerup", ty);
+  await until(() => {
+    const order = [...runtime._variables].filter((x) => x._module === module);
+    return order.indexOf(v.gamma) < order.indexOf(v.alpha);
+  }, "gamma before alpha in the runtime");
+  await until(() => {
+    const nodes = moduleNodes(module);
+    return nodes.indexOf(cellNode(v.gamma)) === 0 && Object.values(v).every((x) => cellNode(x)?.nextSibling === host(x));
+  }, "gamma's node first, every editor beside its cell");
+  return "ok";
+}), {timeout: 60000, requires: ["layout", "pointer"]})
+
+// %% ojs
+test_sse_reorder_by_buttons_and_beside = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : ui.scenario((t) => sseFixture(t, async ({module, v, host, cellNode, moduleNodes, until}) => {
+  // ⬆ twice in a row, then a drop of gamma after beta through moveCellBeside: the graph's order follows each write,
+  // every editor stays beside its cell, and no open editor is refreshed (a move changes no cell)
+  const isOpen = (h) => !!h?.querySelector(".cell-editor-body .cm-editor");
+  for (const x of Object.values(v)) host(x).querySelector(".hotbar").click();
+  await until(() => Object.values(v).every((x) => isOpen(host(x))), "the three editors open");
+  const r0 = Object.values(v).map((x) => editorGraph.refreshCount(x));
+  const names = () => (editorGraph.cells.get(module) ?? []).map((c) => c.name).join(",");
+  const beside = () => Object.values(v).every((x) => cellNode(x)?.nextSibling === host(x));
+  const nodeOrder = () => moduleNodes(module).map((n) => n.variable?._name).join(",");
+  // at each pane sync, in the same step, every open editor is already beside its cell (none is placed a compute later)
+  let syncs = 0, apart = 0, firstApart = null;
+  const snap = () => Object.fromEntries(Object.entries(v).map(([k, x]) => { const c = cellNode(x), n = c?.nextSibling; return [k, !c ? "no node" : n === host(x) ? "host" : n ? (n.className || n.nodeName) + (n.__vizDeco ? " deco" : "") + (n.variable ? " of " + n.variable._name : "") : "none"]; }));
+  const onSync = () => { syncs++; if (!beside()) { apart++; firstApart ??= { at: syncs, ...snap() }; } };
+  vizSyncEvents.addEventListener("sync", onSync);
+  const up = [...host(v.gamma).querySelectorAll("button")].find((b) => b.textContent.trim() === "⬆");
+  up.click();
+  up.click();
+  await until(() => names() === "gamma,alpha,beta" && nodeOrder() === "gamma,alpha,beta" && beside(), "gamma first in the graph and on the page");
+  await moveCellBeside(findCell(v.gamma), v.beta, true);
+  await until(() => names() === "alpha,beta,gamma" && nodeOrder() === "alpha,beta,gamma" && beside(), "gamma after beta in the graph and on the page");
+  vizSyncEvents.removeEventListener("sync", onSync);
+  const r1 = Object.values(v).map((x) => editorGraph.refreshCount(x));
+  const after = Object.fromEntries(Object.entries(v).map(([k, x]) => { const n = cellNode(x)?.nextSibling; return [k, n === host(x) ? "host" : n ? (n.className || n.nodeName) + (n.__vizDeco ? " deco" : "") : "none"]; }));
+  expect({ refreshes: r1.map((n, i) => n - r0[i]), apart, firstApart, syncs, decorators: vizDecorators.list().length, after }).toEqual({ refreshes: [0, 0, 0], apart: 0, firstApart: null, syncs, decorators: 1, after: { alpha: "host", beta: "host", gamma: "host" } });
+  return `⬆⬆ then beside: order followed, editors beside their cells at all ${syncs} pane syncs, 0 refreshes`;
+}), {timeout: 60000})
+
+// %% ojs
+test_sse_cell_options_round_trip = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : ui.scenario((t) => sseFixture(t, async ({name, v, until}) => {
+  // read at call time: findCell (and so setOption/getOption) is redefined when the fixture adds a module,
+  // and a test cell depending on them would restart part way through
+  const setOption = await t.value("setOption", {module: editorModule}), getOption = await t.value("getOption", {module: editorModule});
+  // findCell reads the graph, which has the module once its revision is fed
+  let last;
+  await until(() => {
+    try { last = getOption(v.alpha, "e5_probe", "absent"); } catch (e) { last = String(e); }
+    return last === "absent";
+  }, "alpha in the cell map").catch((e) => { throw new Error(`${e.message}; last getOption: ${JSON.stringify(last)}`); });
+  setOption(v.alpha, "e5_probe", 7);
+  // a write commits after the call returns: not read at once, then read once the handle has committed it
+  expect(getOption(v.alpha, "e5_probe", 0)).toBe(0);
+  await new Promise((resolve) => { const check = () => { if (optionOf(name, optionKey(findCell(v.alpha)), "e5_probe")) { viewof ed_options.removeEventListener("input", check); resolve(); } }; viewof ed_options.addEventListener("input", check); check(); });
+  expect(getOption(v.alpha, "e5_probe", 0)).toBe(7);
+  expect(getOption(v.beta, "e5_probe", 0)).toBe(0);
+  // and the saved file (what an export writes) has it, in the file's nested form
+  const saved = async () => {
+    const e = getFileAttachmentsMap(FileAttachment).get("cell_options.json");
+    return e ? (await (await fetch(e.url)).json())?.[name]?.[optionKey(findCell(v.alpha))]?.e5_probe === 7 : false;
+  };
+  await editorWhen(saved, "the option in cell_options.json");
+  return "ok";
+}), {timeout: 60000})
+
+// %% ojs
+md`## Glitch tests
+
+Each opens an editor on each cell of a throwaway module (\`alpha = 1\`, \`beta = alpha + 1\`, \`gamma = 3\`) with \`cellEditor\`, outside any page, and counts per editor: \`refreshes\`, the calls \`editor_graph_feed\` made to the editor's \`editor_refresh\`, and \`dispatches\`, the CodeMirror transactions that change its text. Every wait is on an editor event (\`editorWhen\`) or on an observer (\`valueWhen\`); none is on a timer. Gated by *run ss-editor tests*.`
+
+// %% ojs
+sseGlitchFixture = {
+  let serial = 0;
+  const until = editorWhen;
+  return async (fn) => {
+    const name = `@sse-glitch/m-${serial++}-${Math.random().toString(36).slice(2, 7)}`;
+    const module = createModule(name, runtime);
+    const hosts = [];
+    try {
+      const [alpha, beta, gamma] = await realize([
+        "function _alpha(){return(\n1\n)}",
+        "function _beta(alpha){return(\nalpha + 1\n)}",
+        "function _gamma(){return(\n3\n)}"
+      ], runtime);
+      const v = {
+        alpha: module.variable(true).define("alpha", [], alpha),
+        beta: module.variable(true).define("beta", ["alpha"], beta),
+        gamma: module.variable(true).define("gamma", [], gamma)
+      };
+      await editorGraph.caughtUp();
+      const open = {};
+      for (const [k, x] of Object.entries(v)) {
+        const h = cellEditor(x, { pinned: true });
+        document.body.append(h);
+        h.mount();
+        hosts.push(h);
+        open[k] = h;
+      }
+      const view = (k) => { const cm = open[k].querySelector(".cm-editor"); return cm ? EditorView.findFromDOM(cm) : null; };
+      const text = (k) => view(k)?.state.doc.toString();
+      const want = { alpha: "alpha = 1", beta: "beta = alpha + 1", gamma: "gamma = 3" };
+      await until(() => Object.keys(want).every((k) => text(k) === want[k]), "each editor showing its cell's source");
+      // count the transactions on each view from here on
+      const dispatches = {};
+      for (const k of Object.keys(v)) {
+        const cm = view(k), orig = cm.dispatch;
+        dispatches[k] = 0;
+        // only transactions that change the text; the linter dispatches diagnostics on its own timer
+        const docTx = (x) => !!x && (x.docChanged === true || (x.docChanged === undefined && x.changes != null));
+        cm.dispatch = function (...a) { if (a.some(docTx)) dispatches[k]++; return orig.apply(this, a); };
+      }
+      const refreshes = () => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, editorGraph.refreshCount(x)]));
+      const define = async (variable, name, inputs, src) => {
+        const [f] = await realize([src], runtime);
+        return () => variable.define(name, inputs, f);
+      };
+      return await fn({ module, name, v, open, view, text, until, dispatches, refreshes, define });
+    } finally {
+      for (const h of hosts) { h.dispose(); h.remove(); }
+      deleteModule(name, runtime);
+      ed_clearModuleOptions(name);
+    }
+  };
+}
+
+// %% ojs
+test_sse_glitch_an_edit_refreshes_only_that_cells_editor = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : sseGlitchFixture(async ({ v, text, until, dispatches, refreshes, define }) => {
+  const r0 = refreshes();
+  const put = await define(v.beta, "beta", ["alpha"], "function _beta(alpha){return(\nalpha + 10\n)}");
+  put();
+  await editorGraph.caughtUp();
+  await until(() => text("beta") === "beta = alpha + 10", "beta's editor showing the new source");
+  const r1 = refreshes();
+  const got = { refreshes: { alpha: r1.alpha - r0.alpha, beta: r1.beta - r0.beta, gamma: r1.gamma - r0.gamma }, dispatches: { ...dispatches } };
+  expect(got).toEqual({ refreshes: { alpha: 0, beta: 1, gamma: 0 }, dispatches: { alpha: 0, beta: 1, gamma: 0 } });
+  return JSON.stringify(got);
+})
+
+// %% ojs
+test_sse_glitch_n_defines_in_one_turn_refresh_once = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : sseGlitchFixture(async ({ v, text, until, dispatches, refreshes, define }) => {
+  const r0 = refreshes();
+  const puts = [];
+  for (let i = 1; i <= 5; i++) puts.push(await define(v.beta, "beta", ["alpha"], `function _beta(alpha){return(\nalpha + ${100 + i}\n)}`));
+  puts.push(await define(v.gamma, "gamma", [], "function _gamma(){return(\n30\n)}"));
+  for (const put of puts) put();
+  await editorGraph.caughtUp();
+  await until(() => text("beta") === "beta = alpha + 105" && text("gamma") === "gamma = 30", "the last definitions in beta's and gamma's editors");
+  const r1 = refreshes();
+  const got = { refreshes: { alpha: r1.alpha - r0.alpha, beta: r1.beta - r0.beta, gamma: r1.gamma - r0.gamma }, dispatches: { ...dispatches } };
+  expect(got).toEqual({ refreshes: { alpha: 0, beta: 1, gamma: 1 }, dispatches: { alpha: 0, beta: 1, gamma: 1 } });
+  return "6 defines in one turn: " + JSON.stringify(got);
+})
+
+// %% ojs
+test_sse_glitch_unsaved_text_survives_other_changes = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : sseGlitchFixture(async ({ v, view, text, until, dispatches, refreshes, define }) => {
+  // alpha is observed so its value arrives
+  v.alpha._module.variable({ fulfilled() {} }).define(["alpha"], (x) => x);
+  const draft = "alpha = 999 // not saved";
+  view("alpha").dispatch({ changes: { from: 0, to: view("alpha").state.doc.length, insert: draft } });
+  const r0 = refreshes(), d0 = { ...dispatches };
+  // unrelated: the other two cells, in two turns
+  (await define(v.gamma, "gamma", [], "function _gamma(){return(\n4\n)}"))();
+  await editorGraph.caughtUp();
+  (await define(v.beta, "beta", ["alpha"], "function _beta(alpha){return(\nalpha + 2\n)}"))();
+  await editorGraph.caughtUp();
+  await until(() => text("gamma") === "gamma = 4" && text("beta") === "beta = alpha + 2", "gamma's and beta's editors updated");
+  const r1 = refreshes();
+  expect(text("alpha")).toBe(draft);
+  expect(r1.alpha - r0.alpha).toBe(0);
+  expect(dispatches.alpha - d0.alpha).toBe(0);
+  // alpha itself redefined by another writer: its editor is told once and keeps the draft
+  (await define(v.alpha, "alpha", [], "function _alpha(){return(\n2\n)}"))();
+  await editorGraph.caughtUp();
+  await until(() => refreshes().alpha - r0.alpha === 1, "alpha's editor told of its cell's change");
+  await valueWhen(v.alpha, (x) => x === 2, "alpha computing 2");
+  expect(text("alpha")).toBe(draft);
+  expect(dispatches.alpha - d0.alpha).toBe(0);
+  return `draft kept across 2 unrelated defines (0 refreshes) and 1 define of its own cell (1 refresh, 0 transactions)`;
+})
+
+// %% ojs
+test_sse_glitch_shift_enter_reaches_the_editor_through_the_graph = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : sseGlitchFixture(async ({ v, view, text, until, refreshes }) => {
+  const r0 = refreshes();
+  const cm = view("beta");
+  cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: "viewof beta = Inputs.range([0, 10], {value: alpha})" } });
+  cm.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, shiftKey: true, bubbles: true, cancelable: true }));
+  // a viewof is two variables: the editor follows the cell's new variables from the graph, not from the array it wrote
+  await until(() => editorGraph.cellOf(v.beta)?.variables.length === 2, "beta's cell with two variables in the graph");
+  await editorGraph.caughtUp();
+  await until(() => (text("beta") ?? "").startsWith("viewof beta = Inputs.range("), "beta's editor showing the viewof");
+  const r1 = refreshes();
+  expect({ alpha: r1.alpha - r0.alpha, gamma: r1.gamma - r0.gamma }).toEqual({ alpha: 0, gamma: 0 });
+  expect(r1.beta - r0.beta).toBe(1);
+  return `beta refreshed ${r1.beta - r0.beta}, alpha 0, gamma 0`;
+})
+
+// %% ojs
+test_sse_pure_moveGroup = {
+  expect(moveGroup(5, [3], [1], false)).toEqual([0, 3, 1, 2, 4]);
+  expect(moveGroup(5, [0, 1], [3], true)).toEqual([2, 3, 0, 1, 4]);
+  expect(moveGroup(5, [3, 4], [0, 1], true)).toEqual([0, 1, 3, 4, 2]);
+  expect(moveGroup(5, [1], [1], false)).toBe(null);
+  expect(moveGroup(5, [], [2], false)).toBe(null);
+  expect(stepTarget([7, 8, 9], 8, -1)).toBe(0);
+  expect(stepTarget([7, 8, 9], 9, 1)).toBe(null);
+  expect(stepTarget([7, 8, 9], 5, 1)).toBe(null);
+  return "moveGroup and stepTarget";
+}
+
+// %% ojs
+test_sse_pure_cellChanges = {
+  const mod = (defs, cells) => ({ vars: defs.map(([id, name, def]) => ({ id, name, def })), cells: cells.map(([key, type, vars]) => ({ key, type, vars })) });
+  const a = mod([[1, "x", 1], [2, "y", 2], [3, "viewof z", 3], [4, "z", 4]], [["x", "simple", [1]], ["y", "simple", [2]], ["viewof z", "viewof", [3, 4]]]);
+  // y redefined, x moved after the viewof: only y's variable
+  const b = mod([[2, "y", 9], [3, "viewof z", 3], [4, "z", 4], [1, "x", 1]], [["y", "simple", [2]], ["viewof z", "viewof", [3, 4]], ["x", "simple", [1]]]);
+  expect([...cellChanges(a, b)].sort()).toEqual([2]);
+  // z's getter removed: both variables of the cell, 4 as removed
+  const c = mod([[1, "x", 1], [2, "y", 2], [3, "viewof z", 3]], [["x", "simple", [1]], ["y", "simple", [2]], ["viewof z", "simple", [3]]]);
+  expect([...cellChanges(a, c)].sort()).toEqual([3, 4]);
+  expect([...cellChanges(a, a)]).toEqual([]);
+  expect([...cellChanges(null, a)].sort()).toEqual([1, 2, 3, 4]);
+  return "cellChanges";
+}
+
+// %% ojs
+test_sse_inv_deleted_cell_options_do_not_pass_on = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : (async () => {
+  // a named cell deleted by the editor's delete command takes its options with it: a cell added later under the same
+  // name starts with none (its pid is new; the name key is the one that could pass them on)
+  const name = "@sse-inv/del-" + Math.random().toString(36).slice(2, 7), m = createModule(name, runtime);
+  try {
+    const [fa, fb] = await realize(["function _a(){return(\n1\n)}", "function _b(a){return(\na + 1\n)}"], runtime);
+    const a = m.variable(true).define("a", [], fa), b = m.variable(true).define("b", ["a"], fb);
+    await editorGraph.caughtUp();
+    setOption(b, "e5_probe", "old b");
+    await deleteCell({ cell: findCell(b) });
+    await graphCaughtUp();
+    const b2 = m.variable(true).define("b", ["a"], fb);
+    await editorGraph.caughtUp();
+    const got = { a: getOption(a, "e5_probe", "-"), newB: getOption(b2, "e5_probe", "-") };
+    expect(got).toEqual({ a: "-", newB: "-" });
+    return JSON.stringify(got);
+  } finally {
+    deleteModule(name, runtime);
+    ed_clearModuleOptions(name);
+  }
+})()
+
+// %% ojs
+test_sse_inv_language_pick_follows_a_rename = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : sseGlitchFixture(async ({ v, text, until, define }) => {
+  // a language picked in beta's header (unsaved) stays with beta when another writer renames it, and does not apply to a
+  // cell with the same name and source in another module (persistentId gives both the same pid)
+  const twinName = "@sse-inv/twin-" + Math.random().toString(36).slice(2, 7), other = createModule(twinName, runtime);
+  const [fb] = await realize(["function _beta(alpha){return(\nalpha + 1\n)}"], runtime);
+  const twin = other.variable(true).define("beta", ["alpha"], fb);
+  const pidOf = (x) => x.pid ?? persistentId(x);
+  const key = languageKey(Object.assign(v.beta, { pid: pidOf(v.beta) }));
+  pidOf(twin);
+  const committed = (f) => new Promise((resolve) => {
+    // resolves at the first commit of ed_langPicks after which f() holds (checked now too)
+    const check = () => { if (f()) { viewof ed_langPicks.removeEventListener("input", check); resolve(); } };
+    viewof ed_langPicks.addEventListener("input", check);
+    check();
+  });
+  languageChoice.set(key, { lang: "js", from: "picker" });
+  // not yet visible: a write commits after the call returns
+  const before = languageChoice.get(key)?.lang ?? "none";
+  await committed(() => languageChoice.get(key)?.lang === "js");
+  try {
+    const twinRoute = routeLanguage("beta = alpha + 1", [twin], null).id ?? "builtin";
+    (await define(v.beta, "beta2", ["alpha"], "function _beta2(alpha){return(\nalpha + 1\n)}"))();
+    await editorGraph.caughtUp();
+    await until(() => text("beta") === "beta2 = alpha + 1", "beta's editor showing beta2");
+    // a marker pick after it: once the marker is committed, so is the drop (a call commits no later than one after it)
+    const marker = key + "|marker";
+    languageChoice.dropIf(key, "new");
+    languageChoice.set(marker, { lang: "ojs", from: "new" });
+    await committed(() => languageChoice.get(marker) !== undefined);
+    languageChoice.delete(marker);
+    const kept = languageChoice.get(key)?.lang ?? "none";
+    const got = { before, samePidAsTwin: twin.pid === v.beta.pid, routed: routeLanguage("beta2 = alpha + 1", [v.beta], findCell(v.beta)).id, twinRoute, keptByDropIfNew: kept };
+    expect(got).toEqual({ before: "none", samePidAsTwin: true, routed: "js", twinRoute: "builtin", keptByDropIfNew: "js" });
+    return JSON.stringify(got);
+  } finally { languageChoice.delete(key); deleteModule(twinName, runtime); }
+})
+
+// %% ojs
+test_sse_inv_open_editor_follows_a_committed_pick = !sse_tests_enabled ? "skipped: run ss-editor tests is off" : sseGlitchFixture(async ({ v, view, until }) => {
+  // a pick made elsewhere (not by typing in this editor) changes beta's open editor to the language picked once it
+  // commits: its parse tree's top node becomes the JavaScript parser's; alpha's editor keeps its own
+  const key = languageKey(Object.assign(v.beta, { pid: v.beta.pid ?? persistentId(v.beta) }));
+  const top = (k) => codemirror.syntaxTree(view(k).state).type.name;
+  const was = { beta: top("beta"), alpha: top("alpha") };
+  languageChoice.set(key, { lang: "js", from: "picker" });
+  try {
+    await until(() => top("beta") !== was.beta, "beta's editor parsing as the language picked");
+    const got = { was, now: { beta: top("beta"), alpha: top("alpha") } };
+    expect(got.now.alpha).toBe(was.alpha);
+    return JSON.stringify(got);
+  } finally { languageChoice.delete(key); }
+})

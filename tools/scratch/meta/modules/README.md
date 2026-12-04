@@ -1,0 +1,708 @@
+# Sound Runtime reflection in soundscript-meta.html
+
+Started 2026-12-02. Tom asked to redo the modules that read and write the Runtime (module list, cell map, visualizer,
+lopepage, editor) so that they are sound and glitch free, with the same DOM and feel. Notebook:
+`lopebooks/notebooks/soundscript-meta.html` (untracked, a fork of soundscript.html). Nothing here is committed.
+
+## Editing a module of the notebook
+
+The notebook is the source. `ss-module.ts` boots it in bun (happy-dom, the notebook's own compiler and exporter):
+
+```
+bun tools/scratch/meta/ss-module.ts checkout <nb.html> @tomlarkworthy/<m> <m>.txt   # notebook -> cells file
+…edit <m>.txt…
+bun tools/scratch/meta/ss-module.ts push <nb.html> @tomlarkworthy/<m> <m>.txt [--main] [--dry] [--progress]
+```
+
+A cells file is chunks. `// %% ojs` is Observable JavaScript (defined with the pairing define-cell handler); `// %% ss`
+is one SoundScript cell (applied with `ss_language.apply`, checked by the notebook's checker). push prints every
+SoundScript cell that is not `ok` with the checker's reasons, serialises the module with exporter-3's `exportModuleJS`,
+and writes it into the notebook with sync-module (`--dry` stops before that; `--main` adds the module to bootconf
+mains). push refuses when the module in the notebook changed since checkout, and refuses a module with a cell that
+does not parse (the compiler turns one into a cell that throws a SyntaxError and reports no failure). One push takes
+20-25 s. Every push gives each SoundScript cell of the module a new pid.
+
+Checkout writes the notebook's cells back in the toolchain's form: imports from one module merged into one cell, and a
+comment line before a cell dropped. A merge once wrote `import {auto_attach, viewof attachContextManu, attachContextManu}`,
+which does not parse (`viewof x` already brings `x`); ss-editor then stopped loading and its 27 tests left the run with no
+failure shown (484 -> 461 pass). Compare the full suite's pass count after a checkout, not only its failures.
+
+ss-editor needs one more step after a push: `bun tools/scratch/meta/redo/work-editor/scratch/post-push.ts <nb>` adds
+its `cell_options.json` attachment map (push exports no attachments) and stamps `ss-editor.txt` again.
+
+Tests: `bun tools/lang-experiment/bun-verify/run.ts <nb.html> --all --filter <prefix> --timeout 60000`.
+
+## @tomlarkworthy/ss-graph (the base)
+
+One unchecked cell, `graph_door`, wraps `add`/`delete`/`clear` of `runtime._variables` (every define, redefine,
+import, rename, delete and reorder goes through them: vendor/observable-runtime/src/variable.js `variable_defineImpl`)
+and `runtime.mains.set/delete`. A microtask after a change it sends each changed module whole, as a `Delta`, to the
+SoundScript action `commit`. `graph` is a SoundScript state cell. Writes in one turn commit once (S6.14).
+
+What a reader takes (import from `@tomlarkworthy/ss-graph`):
+
+| cell | language | value |
+|---|---|---|
+| `runtimeGraph` | SoundScript | `Graph = { rev, order: string[] (module keys, Runtime order), mods: Map<key, ModRec> }` |
+| `moduleList` | SoundScript | `{ key, name, cells }[]` |
+| `graphCellMap` | JS shell | `Map<Module, cell[]>` in cell-map `liveCellMap`'s shape (`name` is a number for an anonymous cell, `module`, `module_name`, `type`, `lang`, `head`, `importInfo`, `variables` are Variables), plus `key`. `.rev` is the graph revision. A module whose record did not change keeps the same array object. |
+| `graphModules` | JS shell | `Map<Module, {name, module, key}>` in modules' `currentModules` shape. `.rev` |
+| `graph_door` | JS shell | `.variable(id)` → Variable, `.module(key)` → Module, `.keyOf(module)`, `.idOf(variable)`, `.flushes`, `.quiet()` |
+
+`ModRec = { key, name, rev, vars: VarRec[], facts, cells: CellRec[], unresolved }`. `VarRec = { id, name, kind, inputs:
+{name, mod, builtin}[], def (changes on each define), text (definition source), loaded (key of the module the value is) }`.
+`CellRec = { key, name, type, lang, head, vars: number[], importInfo }`. The grouping is cell-map's `groupCells`, ported to
+checked SoundScript; `test_graph_cells_match_the_old_cell_map` compares it with cell-map's `cellMap` on every module.
+
+Values (a cell's current value, pending, error) are not in the graph. Read them with an observer as before.
+
+## What "sound and glitch free" means here (checks are counts, never elapsed time)
+
+- G1 One revision per turn: N Runtime writes in one turn reach a reader as one revision, and the reader renders once.
+- G2 One source: a reader takes the module and cell structure from ss-graph only: not `runtime._variables`,
+  `onCodeChange`, `runtime_variables`, `liveCellMap`, `currentModules`, `moduleMap`. Values still come from observers.
+- G3 No polling or debounce for structure: no rescans on a timer, no `setTimeout(0)` chains.
+- G4 Same DOM: the old module's tests pass against the new module, and the new one renders the same DOM as the old one
+  for the same input.
+- Pure logic goes in checked SoundScript cells; DOM, CodeMirror, Inspector and Runtime writes stay in JS shell cells,
+  which are listed.
+
+## Measured
+
+2026-12-02, bun-verify on a copy: `ss-graph` 6 of 6 tests pass; its cells equal cell-map's on 116 modules.
+
+2026-12-03, `graph_cost` (printed, not a check), bun:
+
+```
+copy after the full suite   116 modules  6268 vars  door 0.551 ms/flush  146 records/flush  fold of one edit in soundscript-checker (1526 vars) 1.95 ms
+real notebook after boot     68 modules  6037 vars  door 1.066 ms/flush  421 records/flush  fold 2.33 ms
+```
+
+Boot flushes carry whole modules, so the per-flush mean is higher with only 19 flushes.
+
+2026-12-03, a race found by load: `outside` ran on a module before its first install ended, diffed against `program`
+(cells the Runtime did not hold yet) and dropped them. S12_3/8/9/10 failed in some runs. Fixed by deferring `outside`
+until that module's first install ends (`R.deferred`). Full suite on the copy: 471 pass / 23 fail / 1 timed out, against
+463 / 24 / 1 before; no test that passed before fails. The core's `ss_lifecycle` hook now hands a module to the meta
+layer only if `meta_route.owns(module)`.
+
+2026-12-03, ss-editor on the integrated page. ss-lopepage draws its panes in bun, so the page has about 619 editors
+and timing bugs in ss-editor showed. Four causes, all in ss-editor:
+- `selectVariable` could set `viewof editedCell.value` to `undefined`. A rerun of `editedCell` then waited for an input
+  event that never came, and every editor factory waited behind it. Fix: `cell ?? null`.
+- `compile_and_update` added a new variable, awaited `realize`, then moved it: two revisions, the first with the cell in
+  the wrong place. Fix: realize first, so the variable is made, defined and placed in one turn.
+- The hotbar shell sent no event when made. Fix: it dispatches `"shell"`.
+- `viewof command` was `flowQueue()`, which ends a command after 1000 ms. Fix: a queue with no timer.
+
+```
+sse (&sse_tests), bun   before 22-23 pass, 1-2 fail/timeout   after 25 pass, 1 skip (no layout), two runs
+lp 11/11  ssviz 22/22  meta 5/5  full: 472 pass / 26 fail / 1 timed out
+```
+
+The full-suite failures are the baseline set (`redo/work/before.txt`) plus three: the two breakout tests (the sweep race, fixed later the same day) and
+`test_ui_button_by_text` (ui-testing's 10 s `ui.serial` limit; six other ui-testing tests fail the same way in the
+baseline). In Chromium: tab switch, bump/reset, an edit typed in the editor reaching the view, the add button (the new
+cell shows after its anchor with its editor open), delete, and a splitter drag that writes `S32/S68` to the hash and
+keeps open editors.
+
+2026-12-03, a race in the door found by load: `test_graph_cell_map_shape` passed, then failed on the same file
+(`10 of 95 modules differ ... new 35|simple|@tomlarkworthy/soundscript-checker|undefined|0|| old undefined`). A flush
+dropped deleted variables from `byId` at once, but readers get that revision on a later compute (a probe saw a lag of
+up to 18 flushes at boot). A reader building in the gap looked up ids of the revision it held against the door's
+latest state, which gave cells with `head undefined` and 0 variables. A second gap: a variable deleted and then defined
+again with the same function and inputs got its old record back, but its id was not put back in `byId`.
+- Fix: `graph_door.variableOf(rec)` and `graph_door.moduleOf(modRec)` resolve the record a reader holds (WeakMaps
+  from record to Variable and from record list to Module). `graphCellMap`, `graphModules`, `vizFeed`, ss-editor's
+  `switchLanguage` and ss-lopepage's title sync use them.
+- The first fix broke boot records. The first delta reaches the graph through a checked input
+  (`state(applyDelta(emptyGraph(), graph_door.first))`), which copies it:
+  ```
+  before  {"rev":8,"mod":68,"modOk":15,"v":5991,"vOk":590,"firstMiss":"builtin rev 1 frozen true"}
+  after   {"rev":8,"mod":68,"modOk":68,"v":5991,"vOk":5991,"firstMiss":null}
+  ```
+  A copy of a first-delta record now resolves by id and `def`, and a copy of a module record by key. The door keeps
+  those Variables for its life. The shape test now also fails on a module that cell-map has and `graphCellMap` lacks:
+  it compared only modules on both sides, so it passed with 44 modules missing.
+- The shape test and `graph_vs_cell_map` compare at one cut: in the `fulfilled` call of a probe reader whose
+  revision equals `graph_door.flushes` with nothing pending, the Runtime is read in the same synchronous step. They
+  allow no differences, where the old test allowed 2. `graph_probe.at` waits on the values the probe receives, not on a
+  5 ms timer.
+- New tests: `test_graph_reader_resolves_the_revision_it_holds`, `test_graph_readded_variable_resolves`.
+
+```
+graph 9/9 (two runs)  meta 5/5  sse 25 + 1 skip  lp 11/11  ssviz 22/22
+full: 474 pass / 26 fail / 1 timed out; outside the baseline only the two breakout tests and test_ui_button_by_text
+```
+
+2026-12-03, found by the fresh review: redefining an input of `graph` made the store again from the boot delta, and
+the door never resends a module it has sent, so the store lost every module created since boot (the reviewer saw
+`graphMods 103 -> 57`, `rev 1042 -> 1`). From-scratch consistency is the point of this work, so it is fixed:
+- A new unchecked cell, `graph_seed`, takes a snapshot of every module the Runtime holds now. It reads graph's other
+  inputs, so the same compute that makes the store again takes a fresh snapshot. A getter on the door, or a function
+  input, does not work: a function cannot cross the checked boundary.
+- A revision's number is the door's flush count (`Delta.rev`), so `rev === graph_door.flushes` holds after a remake;
+  `applyDelta` ignores a delta the store already has.
+- Measured once on a copy, redefining `emptyGraph` with its own definition:
+  `before rev 231, 119 mods; after rev 234 = flushes 234, 116 of 116 live modules, moduleList 116, graphCellMap 116`.
+  The test `test_graph_seed_is_the_runtime_now` checks a plain snapshot. It does not remake the live store, because
+  that gives every module a new record under the tests that run beside it.
+- A dead end on the way: a test that redefined `emptyGraph` with a wrapper function dropped the SoundScript mark from
+  the definition. The checker then refused `graph` ("emptyGraph is a cell in another language"). Redefine with the
+  variable's own `_definition`.
+
+After the remake fix, on the real notebook: graph 10/10 (two runs), meta 5/5, sse 25 + 1 skip, lp 11/11, ssviz 22/22;
+full suite 477 pass / 25 fail / 1 timed out, and outside the baseline only the two breakout tests (the sweep race; see below).
+
+Was on a timer until 2026-12-03 evening (see "Editor and visualizer redesign" below, which removed both): tests in
+soundscript-meta and ss-lopepage's `tick`; and ss-lopepage's `getPane` looked a module up by key against the door's
+latest state.
+- Gap 8 for the model: a checked input copies a foreign value, so identity (the cheapest equality, and what a
+  WeakMap keys on) does not survive the boundary. The same object reached through an action argument keeps it.
+
+
+## What the model is missing (found 2026-12-03 by the three rewrites)
+
+Each item is a place where a rewrite would have needed a poll, a scan or an unchecked shell. Split on Tom's question
+(2026-12-03): the metaprogramming items are this experiment's to fix; the core-language items went to the language
+session, and its answers are below.
+
+### Metaprogramming model (fixed 2026-12-03, in ss-graph)
+
+Each now has a reader in ss-graph and a test there; the graph suite is 14 of 14 (bun, 2026-12-03).
+
+| gap | now | test |
+|---|---|---|
+| 2 caught up | \`graphCaughtUp()\`: a reader module checks, on each revision it is given, that the door is quiet and the revision is its flush count | \`test_graph_caught_up_has_the_last_write\` |
+| 4 reverse edges | \`ModRec.reads\` (input key -> records that read it), \`readersIn(g, key, name)\`, \`graphReaders(key, name)\` | \`test_graph_readers_follow_edits\` (includes an import in another module) |
+| 5 own module | \`viewof self = thisVariable()\`: the door hooks \`_fulfilled\` of the variables that read \`thisVariable\` (directly or by an import under any name) and sets the view's value before \`self\` runs | \`test_graph_this_variable_names_its_cell\` (imported as \`me\`; self's first value is the record) |
+| 6 empty modules | a module loaded by a \`module …\` variable, or listed in \`mains\`, gets a record with no variables, in the flush and in the snapshot | \`test_graph_holds_a_module_with_no_variables\` |
+
+Why \`_fulfilled\` and not \`_value\`: the Runtime defines \`_value\` on each Variable as non-configurable
+(\`vendor/observable-runtime/src/variable.js:32\`), so it cannot become an accessor; \`_fulfilled\` is a configurable
+prototype method called right after the assignment (\`runtime.js:280-281\`). Only variables that read \`thisVariable\`
+are hooked, so the other assignments pay nothing.
+
+Consumers moved: ss-editor's \`nav\` takes its readers from \`graphReaders\` (it read \`_outputs\`, and did not update when a
+reader was added) and is built again only when the cell or the reader list changes; ss-editor and ss-visualizer name
+their own module with \`thisVariable\` (runtime-sdk's \`thisModule\` scanned); ss-lopepage's test helpers count frames
+and wait on \`graphCaughtUp\` (they used a 10 ms \`setTimeout\`). No \`setTimeout\` is left in the four modules.
+
+The ss-lopepage tests' waits (`lpt.until`), first changed to count animation frames, failed 11 of 11 at 0.0 s: in
+the harness 1500 frames pass before the page mounts (`capabilities.ts` runs a frame per timer turn). A frame count is
+not a wait for an event. `until` now checks again on each event that can change what it reads: a mutation under
+`document.body`, `hashchange`, a graph revision (`graphCaughtUp.next()`), a write to `lp2_counts` or `lp2_titleBox`
+(both now EventTargets that send `change`). It has no limit of its own; the runner's limit reports a hang.
+With no timer, test_lp_9 failed ("5 revisions, 4 module-list runs"). Its wait returned when `lp2_counts.rev` moved,
+which the title cell writes. `revisions` is written by the module-list cell, which reads the same revision and can run
+after it. The 10 ms timer had hidden that order. The wait now asks for both. lp suite: 11 of 11, twice (bun,
+2026-12-03), 17 s.
+
+A fresh review (2026-12-03, BLOCK, 4 findings, all fixed) found what the suites could not: `editor_panel` and `hotbar`
+call `nav` with one argument, so the outputs line went blank (now `nav` reads `graphCaughtUp.latest()`, which is not an
+input, so no panel is rebuilt per revision; test `test_sse_nav_lists_readers_with_one_argument`); an empty module set in
+or deleted from `mains` scheduled no flush (fixed; the empty-module test now covers `mains`); `until` lost its
+"never: …" message (it now throws after 20000 events, and `lpt.waiting` names the wait); a comment named a fallback
+that does not exist (removed). After the fixes: graph 14, sse 26, lp 11, ssviz 22, meta 5; full suite 484 pass, the
+failures the baseline's plus `ui-testing#test_ui_button_by_text` (its 10 s limit, a shared module, not changed).
+
+As written before the fixes:
+
+2. **No "caught up" signal.** A reader cannot tell that the graph holds every Runtime write made so far. ss-editor
+   builds `editorGraph.caughtUp()` (door quiet and every flush seen); ss-lopepage's test helpers still wait with a
+   10 ms timer (tests only).
+4. **No reverse edges.** ss-editor's `nav` reads `_outputs`.
+5. **A cell cannot find its own module.** runtime-sdk's `thisModule()` scans `runtime._variables` for a tagged value.
+   Tom (2026-12-03): `@variable` syntax would break the hosted Observable platform; a library is the way, if it can be
+   made sound. Plan: the same tag, found by the door when the value is assigned.
+6. **Modules with no variables are not in the graph.** ss-lopepage's picker lists 115 names against 119.
+
+### Core language (the language session's answers, 2026-12-03)
+
+1. **A late listener misses an earlier event.** ss-lopepage: the boot hash was applied after a newer hash because the
+   listener attached after the first event. Its three sync cells (`lp2_syncFromUrl`, `lp2_syncModules`,
+   `lp2_titleSync`) are JS shells that call actions directly. Trace: `tools/scratch/meta/redo/work-page/tmp/dbg-report.json`.
+   Not asked yet.
+3. **A checked cell cannot take a `Map` from JavaScript.** Answer: a gap, queued: `Map`, `ReadonlyMap`, `Set`,
+   `ReadonlySet` become boundary types, copied frozen, keys primitive. **Done** (language session, experiment `1de7a359`,
+   lopebooks `8f306ba0`): primitive keys and elements only; an object key is refused with `[boundary-type]`; an equal
+   map delivered again gives the previous copy. No meta module uses it yet. A plain import of a SoundScript cell into a
+   checked module crosses with no copy (S11.14). No meta reader waits on it: the ones that read cell structure need
+   Module and Variable objects, so they stay JavaScript.
+7. **An equal value reruns its readers.** Answer: the rule (S8.4), kept. A cut-off existed and was removed on
+   2026-11-19. **My diagnosis of breakout under this number was wrong.** An events cell keeps its generator when its
+   inputs are the same (`needsNewGenerator`), so `ticks` rerunning on an equal `over` does not restart the clock. The
+   real cause is the sweep race below.
+8. **A checked input copies the value, so identity is lost.** Answer: kept for data (S11.5). Carry identity as data,
+   an id or key, and look the object up on the JavaScript side. The door already does this (`variableOf` by `id`+`def`,
+   `moduleOf` by key).
+
+### The breakout race: a sweep falls between a listener's run and its value (found and fixed 2026-12-03)
+
+Symptom: `test_breakout_listener` and `test_breakout_memo` failed with `playing: 0 clocks pulled` only in the full
+suite under load. Passed alone (2 of 2), with each quarter of the other tests (4 runs), and in the full suite on a quiet
+machine (75 s). Failed 2 of 2 with 18 CPU-bound loops beside the full suite.
+
+A trace of the test's own copy (`tools/lang-experiment/bun-verify/run-re.ts`, a scratch copy of the runner) showed the
+listener attach and then vanish with no error:
+
+```
+905ms run onTick
+905ms listen() onTick listener#8
+915ms frame 11 pull 0 run 0 playing true over false
+```
+
+Cause, in the core and runtime, not breakout:
+
+- `onTick`'s run calls `listen()` and returns the listener. The Observable Runtime assigns it to `variable._value` some
+  microtasks later.
+- `sweep(values)` decides "held" from the values in `runtime._variables`. A new listener is spared at its first sweep
+  and released at its second.
+- `ss_lifecycle` schedules a sweep after any SoundScript change on the page. With many tests changing modules under
+  load, two sweeps land in the window.
+
+Reproduced with no load, every time: two `sweep()` calls right after `onTick`'s definition returns give `pulling 0
+running 0` and a world that never changes (`tools/scratch/meta/redo/work-page/probe9.ts twoSync`).
+
+Rejected first fix: hold a listener until its run is invalidated. The Runtime never resolves a deleted variable's
+invalidation, so a variable added and deleted between two `onCodeChange` snapshots (the case the sweep exists for)
+would have held its listener forever.
+
+Fix: a cell's current listener is held while a variable with that cell's key exists.
+- Runtime `sweep(values, liveKeys = null)`: a candidate listener is held if `liveKeys` has its key.
+- Core: new cell `ss_sweep` builds the values and the keys (`<name> in <module name>`) in one pass over
+  `runtime._variables`; `ss_lifecycle` calls it.
+- Patches: `tools/scratch/meta/redo/sweepfix/runtime.patch`, `tools/scratch/meta/redo/sweepfix/core.patch`. Upstream lines: `lite/browser/cells.ts:164`
+  (`sweep`) and the core's `ss_lifecycle` in soundscript.html.
+- Test: `test_ss_sweep_keeps_a_listener_until_its_variable_goes` (core, gated). It overrides the module's `ss_listen`
+  input to sweep twice inside the window, then deletes the listener's variable with no release and checks 3 sweeps
+  end it. Against a copy whose `ss_sweep` passes no keys it fails: `after 2 sweeps before the value landed: 0
+  listeners, swCount 0`.
+
+The core fix alone did not end the failure: under load the full suite still failed 2 of 2. A trace of every \`sweep\` call
+that changed the copy's listener count found one with no keys:
+
+```
+1298ms listen() onTick listener#8
+1299ms sweep #21 changed listeners 1 -> 0 keys none
+```
+
+It came from this experiment's own \`@tomlarkworthy/soundscript-meta\` (\`install\`), which copied \`ss_lifecycle\`'s old
+one-argument sweep after each install. It now calls \`ss_sweep\`. After that: breakout-only under load 3 of 3 pass (3 of 3
+failed before), and the full suite under load 2 of 2 with both breakout tests passing (478 pass; quiet 479 pass,
+including the new test). The two sweep callers are the whole list (searched every module of the notebook for \`.sweep(\`).
+
+Ruled out on the way: a sweep at one point per run (5 placements, all kept the clock), copies sharing the page's
+handle (each copy has its own `~` name), the test cell rerunning (one run, no input changed), the generator throwing
+(no error line), and a busy main thread inside one process (up to 100 ms a frame).
+
+Fixed the same day: a reorder (`repositionSetElement`, which clears the whole set) gave every module a new record. The
+door now sends a module only if its name or its record list changed. `test_graph_reorder_resends_one_module`; with the
+skip removed it fails ("7 other modules got a new record").
+
+## Editor and visualizer redesign (2026-12-03 evening)
+
+Tom, 2026-12-03: "you are totally free to redesign the editor and visualizer and anything else in your fork to make it
+simpler and sounder (it is known not to be sound)". Method: write the invariants as tests, run them on the current
+notebook, change only what fails.
+
+Invariant tests (ss-editor, gated by `sse_tests_enabled`), as first run:
+
+```
+test_sse_inv_options_follow_the_cell   afterAdd {c1: "-", added: "c1"}  afterMove {c1: "-"}  revs {add 1, move 1, del 1}
+test_sse_inv_rename_is_followed        refreshes 1, transactions 0 (the state was rebuilt, not updated)
+test_sse_inv_rename_keeps_a_draft      the draft was replaced by "beta2 = alpha + 1"
+test_sse_reorder_by_buttons_and_beside (new strict part) 3 pane syncs with an editor away from its cell
+```
+
+Each command is already one graph revision of its module. What failed was identity and placement:
+
+- **Options were keyed by cell name**, and an anonymous cell's name is its index. Adding a cell before one gave the new
+  cell its options (`pinned`, which keeps an editor open, and `selected`); the old cell lost them. Now keyed by the
+  cell's pid (`optionKey`), with a read of a named cell's old name key for files saved before.
+- **A rebuild kept a draft only when the stored text was unchanged.** A rename by another writer changes the stored
+  text, so the draft went. Now a rebuild keeps any text that differs from what was last stored for that cell.
+- **Editor hosts were placed by a document scan one compute after the pane synced.** `auto_attach` ran
+  `document.querySelectorAll(".observablehq")` on each `vizSynced`, so between a pane's sync and that scan a moved
+  cell's editor sat elsewhere. Now ss-visualizer has `vizDecorators` (keyed functions `(variable, node) =>
+  {el, placed, dispose}`). A pane calls them when it makes a cell's node, places `el` right after the node as a node it
+  manages, and disposes it when the cell leaves, in the same sync. `auto_attach` registers `cellEditor` there; it
+  registers again only when `cellEditor`'s source changes. A first version registered again on every new closure of
+  `cellEditor` (its inputs rerun when a module is added); each time every pane removed every editor and made it again,
+  and the strict test saw 17 syncs with editors apart. The one-shot `afterAttach` hooks now run on each pane sync
+  (`attach_events`).
+- The editor header's outputs were read once when the line was built. Now `readersLeaf` follows each graph revision and
+  replaces only its own span when the list of readers changes; the line (and its language picker) is built once.
+
+Not changed, with the reason:
+- A pane not shown (lopepage keeps it detached) now has editor hosts for its cells, out of the document. Each is a
+  light div until its shell is mounted by an IntersectionObserver.
+- The fixture-only test for "a deleted cell's editor closes" was removed: the page path already disposes it
+  (`test_sse_*` waits on `!editors.has(v.gamma)`), and the fixture places hosts by hand, as no page does.
+- `test_spec_S11_10` (soundscript-spec, the language session's) now skips in every run here, also on the notebook
+  copy from before this round (`integ2/nb-review-fixes.html`, 2 of 2 on 2026-12-03 17:04, load average 8-13). It
+  polls 10 s against a cold first check of about 11 s in bun (`capabilities.ts:221`). Not a change of this round.
+
+Results (bun, 2026-12-03): sse 29 + 1 skip (layout), ssviz 22, lp 11, graph 14, meta 5; full suite 483 pass, the
+failures the baseline's plus `ui-testing#test_ui_button_by_text`. That ui-testing test and 6 others fail the same way
+on the original `soundscript.html` (7 of 9 alone, the same module hash `6d50fe977a`), so they are the harness's.
+
+Removed timers: soundscript-meta's tests wait on `meta_route.waitFor` and `ss_language.settle`; ss-lopepage's `until`
+wakes on DOM mutations, `hashchange`, graph revisions and `change` events of `lp2_counts`/`lp2_titleBox`, and
+`turns()` waits until the page has the door's last flush and then two Runtime compute frames.
+
+### A renamed SoundScript cell keeps its Variable (2026-12-03)
+
+`test_meta_rename_keeps_the_variable` (soundscript-meta), first run:
+
+```
+FAIL {"renamed":true,"sameVariable":false,"samePid":false,"oldNameGone":true}
+```
+
+A rename gave the cell a new Variable and pid, so its editor and its options (keyed by pid) lost it. Two parts:
+- soundscript-meta: a `MetaCell` has an `id` (its first key and the program revision it was added in), kept by `put` and by
+  `adopt` (matched by key). `install` keeps each id's key from its last install (`meta_registry.keysOf`); a cell whose id
+  had another key, which no cell has now, is compiled against that key's family.
+- core (`defineNow`, forked in this notebook): a definition whose name no old variable of the cell has takes an old
+  variable that no definition took by name, in order. Patch: `tools/scratch/meta/redo/sweepfix/core-rename.patch`, for the language session
+  with the sweep fix; not sent.
+
+On a copy, then on the notebook: meta 6/6; full suite no new failure or skip.
+
+### Review of the redesign round (2026-12-03), and what was done
+
+Fresh-context review (`/review-notebook`, opus): FIX, 7 findings. All 7 checked against the source.
+
+1. `auto_attach` did not register on a new `vizDecorators` or `editors` (it returned on an equal factory source). Fixed:
+   `attachHolder` keeps the registry and `editors`; a new one is registered again, the old registry's entry deleted.
+2. Options keyed by pid only: a push or a jumpgate gives every cell a new pid, so all options were lost. Fixed: a named
+   cell's options are written under its name too, and read from it when the pid key has none. Anonymous cells keep only
+   the pid key; their name is an index.
+3. `readersLeaf` ended at the first revision while its pane was detached. Fixed: it updates a detached span, holds it
+   with a `WeakRef`, and ends when the span is collected or the variable is deleted.
+4. `test_meta_outside_delete` and `test_meta_outside_write_while_install_pending` wait on `meta_route.waitFor`; a lost
+   delete gives a TIMEOUT of that test, not its message. Not changed: a message would need a timer. The test's name and
+   its comment say what was lost.
+5. `test_meta_remove_one_answer` used `ss_language.settle`, which recompiles the module (a second writer). Fixed: it
+   waits for install to have the program's current revision (only when it does not yet; `waitFor` resolves only on a
+   later install), then `graphCaughtUp()`.
+6. Prose that described the old attach path (ss-editor intro, `editor_panel` comments, the "Rename cell" TODO, a stale
+   comment line in `lpt`, no `vizDecorators` in ss-visualizer's `why`). Fixed.
+7. 10 gated ss-editor tests returned a bare `"skipped"`, which bun-verify counts as a pass. Fixed: `"skipped: run
+   ss-editor tests is off"`. The ungated full run now shows them as skips.
+
+The reviewer could not run the lp tests (11 timed out with its hash). Rerun here with
+`--hash "$H&lp_tests"`: 11/11, 25 s.
+
+After the fixes (bun, 2026-12-03): graph 14, meta 6, sse 29 + 1 skip (layout), lp 11, ssviz 22; full suite 474 pass,
+24 fail, 1 timed out, 73 skipped. The 10 new skips are finding 7; the only failure outside the baseline is
+`ui-testing#test_ui_button_by_text` (the harness's, see above). Full output: `redo/integ2/review-fixes-full.txt`.
+
+### Editor state of a deleted cell, and a language pick across modules (2026-12-03, night)
+
+Two invariant tests (ss-editor, gated), first run on a copy:
+
+```
+test_sse_inv_deleted_cell_options_do_not_pass_on   {"a":"-","newB":"old b"}
+test_sse_inv_language_pick_follows_a_rename        pass alone; in the full sse run 1-6 other tests TIMEOUT
+```
+
+- **Options of a deleted cell passed to a new cell with its name.** Finding 2 of the review (options written under a named
+  cell's name as well as its pid) made this possible. Now the editor's delete command clears the cell's options under
+  both keys (`clearOptions`) and its language pick. A delete by another writer leaves them, as it may be one half of a
+  rename.
+- **A language pick applied to cells of other modules.** The timeouts were tests whose Shift-Enter was compiled as
+  JavaScript (`Assignment to external variable 'beta'`, `Unexpected token (1:7)` on `viewof beta = …`). Bisected on
+  copies, two runs each: the delete part alone 2/2 pass, an empty added fixture test 2/2 pass, the language test with or
+  without the delete fix 2/2 fail. A log in the compile route showed every fixture's `beta` with the pid `_bo228i`:
+  runtime-sdk's `persistentId` sets `pid = contentHash(name + definition)`, so a cell with the same name and source in
+  another module has the same pid, and `languageChoice` was keyed by pid alone. A first guess (the fixture's variables have
+  no pid, so the key was `undefined`) was wrong: with a pid set, 3 runs still failed 6, 6 and 1 tests.
+  Now `languageChoice` and `languageRefusal` are keyed by `languageKey(v)`: the module's graph key and the pid. The test
+  checks it with a second module holding the same `beta`.
+- Options were not affected: they are keyed by module name, then pid.
+- `post-push.ts` stamped `modules/ss-editor.txt` even after a push into a copy, so the next push into the notebook would
+  have been refused. It takes `--stamp <cells file>.stamp` now.
+
+After (bun, 2026-12-03): sse 31 + 1 skip (layout), 3 of 3 runs on the copy and 1 on the notebook; full suite 474 pass,
+75 skipped (the 2 new gated tests), no failure outside the baseline but `ui-testing#test_ui_button_by_text`.
+
+Not done: `states` (the editor's CodeMirror state per cell) is a `Map` keyed by Variable and never cleared, so it holds a
+deleted cell's state until the page is reloaded. A new cell is a new Variable, so nothing passes on; it is memory only.
+
+Review of this part (`/review-notebook`, opus, 2026-12-03): FIX, 3 findings, all fixed.
+1. `test_sse_inv_options_follow_the_cell` failed in Chromium in 5 of 6 runs alone (bun: 6 of 6 pass). A cell another writer
+   defined has no pid until code gives it one (`persistentId`, lazily); `optionKey` then used the index, which an add
+   before it changes. Older than this round (the pre-round file: 4 of 6). Now `optionKey` gives such a cell a random pid
+   (not `persistentId`, whose hash is equal for two anonymous cells of equal source in one module). The test deletes
+   `c1.pid` before `setOption`, so it no longer depends on timing: with the old `optionKey` it fails
+   (`afterAdd.c1: "-"`), with the new one it passes.
+2. `languageRefusal`'s comment said `pid ->`. Fixed.
+3. `post-push.ts --stamp` with no path threw after it had written the notebook. It checks before now.
+Also: `states` is a `WeakMap` (it was only read with `get`/`set`, keyed by Variable), so a deleted cell's state is
+no longer held. Not measured: a WeakMap's entries cannot be counted.
+
+After: sse 31 + 1 skip; full suite 474 pass, 75 skipped, the same skips as before, no failure outside the baseline but
+`ui-testing#test_ui_button_by_text`.
+
+`pinOnCreate` is still a set of pids alone; it holds only a pid the core made at random for a new cell, until that
+cell's editor opens.
+
+## Pushing SoundScript into the editor (2026-12-03, night; Tom: "work in your own world, see how far you can push soundscript and metaprogramming")
+
+### Language picks are SoundScript state
+
+Before: `languageChoice` was a JavaScript `Map` that six places wrote. Both bugs of the round above were in it. Now:
+- `ed_langPicks: StateCell<readonly LangPick[]>`, written only by the actions `ed_pickLanguage(key, lang, from)` and
+  `ed_dropLanguage(key, from)` (`from` `""` drops any pick, `"picker"` only a picked one). An array, not a `Map`: this
+  notebook's forked core gives `[unknown-type] unknown type ReadonlyMap` (the language session's Map/Set fix, lopebooks
+  8f306ba0, came after the fork).
+- `languageChoice` is now a JavaScript wrapper object over it: `get` reads the handle's committed value (`viewof
+  ed_langPicks.value`), `set`/`delete`/`dropIf` call the actions. The cells that use it depend on the handle, not the
+  value, so a pick reruns no cell.
+- A write commits after the call returns (S6.14). The test measures it: `before: "none"` right after `set`. So no code
+  may read its own write at once. Each open editor listens for the handle's `input` event (one per commit) and moves its
+  highlighting to the language its text now routes to. The old code moved it only on the editor's own updates, so a pick
+  made elsewhere (the new-cell pick of create-cell, another editor) did not reach an open editor until it was typed in.
+  `test_sse_inv_open_editor_follows_a_committed_pick` checks the parse tree's top node; with the listener removed it
+  times out (control, 1 run).
+- `test_sse_inv_language_pick_follows_a_rename` also checks that `dropIf(key, "new")` keeps a picked language. To know
+  the drop has committed, the test makes one more write after it and waits for that write's commit.
+
+Results (bun, 2026-12-03): sse 32 + 1 skip; full suite 474 pass, 76 skipped (+1 gated test), no failure outside the
+baseline but `ui-testing#test_ui_button_by_text`.
+
+### Cell options are SoundScript state
+
+Before: `viewof options = Inputs.input(json)`, changed in place (`_.set`, `delete`) by `setOption`, `clearOptions`, the
+attach-menu cell and test cleanups, each then dispatching `input` by hand. Now:
+- `ed_savedOptions` (JavaScript) reads `cell_options.json` into rows; `ed_options: StateCell<readonly CellOpt[]>` starts
+  from them (a state cell made from an input, so readers wait for the file as before).
+- The only writers are the actions `ed_setOption`, `ed_clearCellOptions` and `ed_clearModuleOptions`. `getOption` reads
+  the committed rows (`optionOf`, from the handle).
+- `save_options` reads `ed_options` (the value), so it runs once per commit. It writes the file in its old nested form
+  and dispatches an editor event `saved`.
+- `test_sse_cell_options_round_trip` now states the commit rule: right after `setOption`, `getOption` still gives the old
+  value; after the handle's commit it gives the new one; then the saved attachment has it. No app path read an option
+  right after writing it (`selected` is read when a later command gathers the selection, `pinned` when an editor mounts).
+
+Results (bun, 2026-12-03): sse 32 + 1 skip; full suite 474 pass, 76 skipped, the same skips, no failure outside the
+baseline but `ui-testing#test_ui_button_by_text`.
+
+### Closing the meta layer's spec gaps
+
+12 of the full suite's failures were the meta layer's own (its intro lists them). All 12 are closed (2026-12-04).
+
+**S7_7 (listener order after an edit): a race in the runtime, not in meta.** Unpatched notebook 2/2 fail with
+`beats not run first then second: ["second,first"]`, always one value. The core's placer (`setListenerOrder`) found a
+listener's cell by value (`v._value === listener`). A listener attaches while its cell runs, before the Runtime stores
+the cell's value, so a value delivered in between placed the new listener last. A placement with an unplaced listener
+holds for that value only, so the next value was in order again. Now the runtime gives the placer each listener's cell
+and module (`listen(l, cell, invalidation, module)` already had them), and the core places by name when the value is
+not stored yet. Patched copy 2/2 S7 8/8; full suite on the copy 475 pass, nothing new. Patch for upstream:
+`tools/scratch/meta/redo/sweepfix/listener-place-by-cell.patch` (runtime + core), not sent. The same race exists in the canonical
+`soundscript.html`; there the test passes because the lifecycle's timing differs (not measured further).
+
+**S8_8 (draft overlay and rollback).** Meta's `apply` now hands the editor overlay's draft entry to the install that
+stores that text, and clears the overlay once stored. Install defines in one transaction like the core's apply:
+if a define throws, what it made is deleted and the touched variables get their old definitions back. Then program
+adopts the Runtime's cells, so program and Runtime agree (`test_meta_failed_install_puts_program_back`).
+Dead end: that test first failed with `n=2` and no throw. I took it for a race in `apply`'s wait
+(`revisionOf + 1`) and changed `apply` to wait for its own text. That made 5 S8 tests time out: an edit replaced by a
+later edit before install is in no installed program. A log in install showed the real cause.
+`ss_language.faults.afterEditDefine` is one slot for the page, and the spec's S8_8 test, running at the same time,
+overwrote it. Reverted; meta tests use `meta_registry.faults` (a set of modules).
+
+Full suite (bun, 2026-12-03, load 4-5): 477 pass, 22 fail, 1 timed out, 76 skipped. Gone from the failures:
+S7_7, S8_8. Still the meta layer's: S11_17, S12_13, S12_cleanup, the five S12_window tests, the two typed-import tests.
+
+**S11_17 (readers in other modules).** Install now runs the core apply's readers step: a reader whose import
+records (`ss_outside`: type key, status) changed is compiled again and defined in the same `defineAll` call
+(`others`). Copy 478 pass, nothing new (2026-12-03).
+
+**Typed imports: a change that is not a text change.** `test_ss_typed_import` failed with `a redefined import was not
+checked again`. The core's lifecycle hands a managed module's changes to `meta.outside` and returns; meta only diffed
+SoundScript texts, so an import made or redefined under unchanged texts was never checked. The core now passes the
+change (`meta.outside(module, { variable, previous })`), and meta queues `R.recheck(name)`: the installed program
+installed again on the module's chain, readers step included. It fires when a variable that is not SoundScript is
+added, deleted or renamed, or an import changes; a JavaScript cell redefined under its name does not (that looped on
+install's own writes). Three faults found on the way, in order:
+
+```
+930 recheck triggers in one test     an engine's instantiate makes one import per name; each queued an install
+  -> one pending recheck per module
+427 rechecks over the suite           most changed nothing the cells check against
+  -> skip when the module's outside records equal those of its last install: 22 run, 368 skipped
+module.value(n) reads                 it makes and deletes an unnamed variable: two triggers per read
+  -> unnamed variables are excluded
+```
+
+`test_meta_one_writer` asserted that a managed edit is not counted as an apply; `test_ss_typed_import_plain` needs
+it counted where the check ran. Meta's apply checks on this thread, so it now counts `apply.main`, and the meta test
+asserts two checks on this thread, none in a worker, two installs.
+
+**The S12 "hang" was a fixture at its time limit.** With recheck, all of S12, S7_4 and two `modules` tests timed out
+together in 4 of 5 full runs (load 15-min average 8.6), and in none of 9 later runs (load 4.5). Instruments, in order:
+
+1. An install map showed one open install, `~spec-s12-a-user@30`; its only `await` is `defineAll`.
+2. Stage marks in `defineAll` written with `console.log` removed the hang (3 runs). Written silently into a
+   `globalThis` map they did not.
+3. A delay of 6 animation frames at any one `await` of `defineAll` made the group hang every time. Dead end: the
+   hang was the delay. The harness stops firing frames; the same delay as `setTimeout(20)` hung nothing.
+4. Timing `spec_s12` from its start:
+
+```
+base (no recheck)   done 58.8 s, 58.5 s      test limit 60 s
+recheck             done 66.7 s, 60.3 s
+```
+
+So no deadlock: the fixture ran at the limit before recheck, and recheck moved it past. Where an apply's time went
+(one full run, all tests, 2026-12-04):
+
+```
+meta apply check   1.4 s in 340 applies
+waiting for install 27.8 s
+installing          largest module 0.86 s in 25 installs (define 755 ms, readers 37 ms, compile 14 ms)
+```
+
+The wait was install being a reactive cell on `program`: each commit waited for a Runtime compute of the whole page,
+which in a full run holds every other test. Install now listens for `viewof program`'s `input` event (S6.14) and
+starts a run per commit (`R.queued` keeps one per revision). Fixture: 58.5-58.8 s -> 37.2-40.2 s (4 runs).
+
+Two faults this exposed:
+
+- **A JavaScript cell that reads `viewof X` before state `X` is defined blocked `X`.** The Runtime makes an implicit
+  placeholder (`_type` 2) for the read name, and the core's `duplicate-cell` rule counted it. The push of the new
+  install refused `program` with `viewof program is already defined in this module`. The rule now counts only
+  `_type` 1. Patch: `tools/scratch/meta/redo/sweepfix/duplicate-implicit.patch`. No core test cell yet.
+- **An outside write was undone by an install that started before the write was reported.**
+  `test_meta_outside_write_while_install_pending` timed out:
+
+  ```
+  OWT deleted          rt: ["n"]            twice deleted from the Runtime
+  OWT pending resolved rt: ["n","twice"]    the install of n = 5 defined twice again
+  MOUT undefined -> twice                   the only change meta.outside saw
+  ```
+
+  The lifecycle reports after a Runtime compute; the old install also waited for one, so the report came first by
+  luck. `runOne` now compares the Runtime's cells with what the last install left (`R.snap`) before it installs; a
+  difference is adopted first, and the adoption's commit starts the install.
+
+Full suite on the notebook (bun, 2026-12-04, load 3.5-5): 481 pass, 19 fail, 1 timed out, 75 skipped. Against the
+run before recheck: gone `test_ss_typed_import`, `test_ss_typed_import_plain`; new
+`@tomlarkworthy/modules#test_reflectsTitleUpdate` (`initial title not detected`). That test polls for 3 s with
+`setTimeout` in its own `new Runtime()`; alone it passes 2/2, in the full suite it now overlaps the S12 fixture's
+work, which runs earlier. It is an elapsed-time check in a shared module, not changed here. Still the meta layer's:
+S12_13, S12_cleanup and the five S12_window tests (`no value came back`).
+
+**Review round 3 (fresh agent, 2026-12-04): BLOCK, 6 findings, all taken.** The intro still listed S7_7, S8_8, S11_17 and
+the typed-import tests as missing, and named one fork of the core where there are four changes across core and
+runtime: both rewritten, with the patch paths. The README's opening count and two relative patch paths: fixed. A
+browser-run sentence dated 2026-12-03 did not hold: the reviewer's browser run failed S11_16 (`ss_out is defined more
+than once`), which passes under bun in both files (checked 2026-12-04); the intro now says that, and that it was not
+run in soundscript.html in a browser. One finding was traced from the source, not run: an outside report made while
+an install runs, after a newer commit, took the install's own writes for an edit and reverted the commit.
+`test_meta_commit_during_install_is_kept` drives it through a test hook (`meta_registry.hooks`, run after the defines);
+without the fix it fails `n is 2, not 3`. While an install runs, `outside` now diffs against the texts it is
+installing (`meta_registry.inflight`).
+
+**The S12 group: an edit made before `meta_route` ran.** S12_13, S12_cleanup and the five S12_window tests failed
+`no value came back`. The engine instance's check said `[engine-inject] ~spec-s12-13 has no cell n`, and the module
+had no `n` at all. A trap on `Variable.prototype.delete` (taken from an existing variable; one made for the trap
+changed the timing and hid the fault) caught the deletion with meta's state:
+
+```
+TNTRACE false [{"names":["~uxrrnwfn"],"prog":[["~uxrrnwfn",1,"twice"]],"inflight":["~uxrrnwfn"]}]
+```
+
+Program revision 1 held `twice` alone, yet the Runtime had `n`. The test runs from boot; its first apply came before
+`meta_route` had set `ss_language.route.of`, so the core's apply defined `n`. The second apply was routed; meta took
+the module as new, program held that one cell, and install deleted `n`. Now `apply` and `remove` adopt the Runtime's
+SoundScript cells, in the same commit as the edit, when meta has not seen the module
+(`test_meta_first_edit_keeps_cells_meta_did_not_see`; control without it: `program lost n: ["twice"]`). S12 on a copy
+20/20.
+
+Full suite on the notebook (bun, 2026-12-04): 490 pass, 12 fail, 1 timed out. soundscript.html in the same session:
+487 pass, 11 fail, 1 timed out. The failures are the same tests (cell-map x2, editable-md, runtime-sdk persistentId,
+seven ui-testing, tests example), except `@tomlarkworthy/modules#test_reflectsTitleUpdate`, the elapsed-time check
+above, which fails only here.
+
+**Review round 4 (fresh agent, 2026-12-04): BLOCK, 3 findings, all taken.** The intro said every gap passes without
+naming `test_reflectsTitleUpdate`: named. Two more relative patch paths (lines that round 3's "fixed" did not cover):
+made full. One traced from the source, not run: `installOne` cleared `R.inflight` before its caller set `R.snap`, so an
+outside report in that microtask diffed against the old snapshot. `runOne` and `R.recheck` now clear it in the same
+step as they set the snapshot. Not reached by a test; the existing hook runs before the clear in both versions.
+
+**cell-map: two imports made in code.** Both notebooks failed `test_cell_map_covers_all_runtime_variables` and
+`test_no_unresolved_glue_anywhere`; here with `main missing runtimeGraph` and `main missing forwardEdit`. Both were
+imports made with `module.import()` in modules that live as long as the page: `graphCaughtUp`'s private module
+(ss-graph) and the core's kernel module (`ss_engineServices`). cell-map attributes the compiled import shape (a
+`module X` variable, then `define(name, ["module X", "@variable"], (_, v) => v.import(name, _))`); both now use it.
+Full suite on a copy and on the notebook (2026-12-04): 492 pass, 10 fail, 1 timed out; the two cell-map tests pass.
+Core change: `tools/scratch/meta/redo/sweepfix/km-import-shape.py`. soundscript.html still fails them (it has the same
+kernel module and other test-made modules).
+
+
+**The duplicate rule, tested (2026-12-04).** `test_meta_core_duplicate_rule_skips_placeholders` reads `viewof later`
+before any cell defines it (an implicit variable, `_type` 2), then checks a state cell `later`: stored. It defines
+`viewof twin` twice in JavaScript (the duplicate marker, `_type` 3), then checks a state cell `twin`: refused. A plain
+name does not reach the rule (the lint renames it to `<name> (2)` first), so the test uses handles. Controls on a copy:
+with the original rule (`there && !own.has(there)`) the placeholder half fails; with `_type === 1` the duplicate half
+fails (`a duplicated handle was stored`).
+
+**Cross-chain reader writes, measured (bun, 2026-12-04).** A counter in `installOne` over a full run: 4 reader writes,
+none into a module whose own install was running. No change made on that count.
+
+**An install loop in Chromium.** `lope-browser-runner --run-tests` never reached `networkidle`. Sampling
+`meta_registry` every 10 s (`tools/scratch/meta/redo/integ2/browser-meta-counters.ts`) found it:
+
+```
+t=30s {"installs":1046,"adopted":1400,"detail":[{"n":"~pixqvbtn","rev":580,...
+t=40s {"installs":1372,"adopted":1889,"detail":[{"n":"~pixqvbtn","rev":904,...
+```
+
+Two-cell test modules at revision 900 and rising. Logging each put of `outside` showed reports made during an install,
+before its defines, adopting the text the Runtime still held as an outside edit:
+
+```
+MLOOP ~dk7qsyh0 outside put a const a = () => 1; base const a = () => 9; prog const a = () => 9; inflight true
+```
+
+Review round 3 had made the base the texts in flight, which fixed a commit lost during an install but called the old
+text, still in the Runtime before the defines, an edit. Each such put made a new revision, whose install drew another
+report. Now a text equal to either the last install's (`snap`) or the one in flight is not an edit, and a key is
+deleted from outside only when the last install left it and the one in flight keeps it.
+`test_meta_report_before_the_defines_is_not_an_edit` reports through a hook run before the defines
+(`meta_registry.hooks` with `{ before }`); with the round-3 base it fails `n is 1, not 2`. After the fix the counters
+stop at 436 installs by t=50 s and stay there.
+
+**S11_16 in Chromium: `ss_out is defined more than once`.** The core's `importInputs` finds the runtime imports a
+module lacks, awaits `realize`, then defines them. Two overlapping calls on one module (A, B, C import each other)
+both found `ss_out` missing before the await. It now checks again after the await
+(`tools/scratch/meta/redo/sweepfix/import-inputs-recheck.py`). Chromium runs: failed in the reviewer's run and in
+`browser-fix.json`, passed in `browser-ii.json` with the patch. Bun never showed it.
+
+Dead end: holding each managed reader on its own chain while another module's install writes it (a `busy` set and a
+`holds` map, rechecking a held reader later). It did not fix S11_16, the race being inside one `importInputs` window,
+and it broke S12_cleanup in Chromium (`18 variables left`): the deferred rechecks ran on modules their tests had
+disposed. Reverted.
+
+**The lp suite timed out under bun on every backup (2026-12-04).** `lp2_page` waited on `apply_theme`, which waited on
+`css`, which fetches the theme files from raw.githubusercontent.com. TLS to that host fails in this machine's shell
+(`curl: (60) SSL certificate problem`). Run with `NODE_TLS_REJECT_UNAUTHORIZED=0`: 11/11, 26 s. In Chromium with every
+http(s) request aborted (`tools/scratch/meta/redo/integ2/offline-mount.ts`), `#lopepage-2` mounts: the notebook serves
+those URLs from its own blocks. A harness effect, not a notebook fault. With `lp_tests`, `sse_tests` and `ssviz_tests`
+all on in one run, lp and one ssviz test time out on the shared `ui.serial`; run each flag alone.
+
+Full suite (bun, 2026-12-04, after both fixes): 494 pass, 10 fail, 1 timed out, the same failure set as before. Meta
+11/11, sse 32 + 1 skip, lp 11, ssviz 22, graph 14. Chromium: 548 pass, 6 fail, 26 timed out. soundscript.html in
+Chromium: 500 pass, 9 fail, 31 timed out. Here and not there: `test_ss_sweep_keeps_a_listener_until_its_variable_goes`
+(timed out). It is not in soundscript.html at all, and its body never started: like the 17 other runtime-sdk
+`test_ss_*` timeouts it reads `ss_tests_on`, which is `invalidation` (never resolves) until `ss_run_tests` is on.
+
+**Review round 5 (fresh agent, 2026-12-04): BLOCK, 4 findings, all taken.** (1) The intro said the sweep test "passed
+there"; it is not in soundscript.html (fixed before the report arrived, reworded again). (2) The fork list left out
+`ss_sweep` and the runtime's `sweep(values, liveKeys)`, which `install` imports: added with `core.patch` and
+`runtime.patch`. (3) The intro compared results with a newer canonical without saying so: it now says the fork predates
+lopebooks `842ffaac` (checked: `ss_scratch` is in `842ffaac`, not in `e797fff9` or the fork). (4) The patch paths are
+untracked: the intro says they are local and not committed. Not rerun by the reviewer: the bun figures and the controls.

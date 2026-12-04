@@ -1,0 +1,88 @@
+--- core.orig.js	2026-12-03 09:29:50
++++ core.js	2026-12-03 09:35:07
+@@ -974,7 +974,15 @@
+   invalidation.then(() => { cancels.forEach((c) => c()); for (const v of [...runtime._variables]) if (v._module === inst) { ss_deleted(v); v.delete(); } });
+   return inst;
+ });};
+-const _ss45_0 = function _ss_lifecycle(ss_isSs,queueMicrotask,soundscript,runtime,ss_language,ss_outside,ss_engineSessions,ss_instances,ss_deleted,onCodeChange,ss_moduleName,ss_keyOf,invalidation) {
++const _ss45b_0 = function _ss_sweep(runtime,soundscript,ss_moduleName) {return (() => {
++  // Stops listeners and events that no variable holds. A cell's current listener is also held while its variable
++  // exists: the runtime assigns the value some microtasks after the run that attached it, and a sweep can fall between.
++  const values = new Set(), keys = new Set(), named = ss_moduleName.all();
++  const nameOf = (m) => { if (!named.has(m)) named.set(m, ss_moduleName(m)); return named.get(m); };
++  for (const x of runtime._variables) { values.add(x._value); if (typeof x._name === "string") keys.add(`${x._name} in ${nameOf(x._module)}`); }
++  soundscript.sweep(values, keys);
++});};
++const _ss45_0 = function _ss_lifecycle(ss_isSs,queueMicrotask,soundscript,runtime,ss_language,ss_outside,ss_engineSessions,ss_instances,ss_deleted,onCodeChange,ss_moduleName,ss_keyOf,invalidation,ss_sweep) {
+   // Edits made outside apply (the editor's delete button, another tool) reach a module through
+   // onCodeChange, which diffs snapshots of the runtime's variables. A variable added and deleted
+   // between two snapshots produces no event of its own, so on any SoundScript change the whole
+@@ -993,7 +1001,7 @@
+     queueMicrotask(() => {
+       scheduled = false;
+       if (ssChanged) {
+-        soundscript.sweep(new Set([...runtime._variables].map((x) => x._value)));
++        ss_sweep();
+         soundscript.listenerOrderChanged();
+       }
+       ssChanged = false;
+@@ -2352,6 +2360,41 @@
+     for (const m of made) for (const v of [...runtime._variables]) if (v._module === m) { soundscript.release(v._value); v.delete(); }
+   }
+ };
++const _ss70b_0 = async function _test_ss_sweep_keeps_a_listener_until_its_variable_goes(ss_tests_on,runtime,soundscript,ss_language,ss_sweep) {
++  ss_tests_on;
++  // A listener cell's run attaches its listener, and the runtime assigns the value some microtasks later. Two sweeps in
++  // that gap, as a page with many SoundScript changes makes, must not end it. Once the variable is deleted with no
++  // release (a deletion between two onCodeChange snapshots is not reported), sweeps end it.
++  const made = [];
++  const frames = async (f) => { for (let i = 0; i < 600 && !(await f()); i++) await new Promise((r) => requestAnimationFrame(r)); return f(); };
++  try {
++    const m = runtime.module();
++    made.push(m);
++    m.define(soundscript.INPUTS.rejected, [], () => soundscript.rejected);
++    for (const t of [
++      "const swCount = (): StateCell<number> => state(0);",
++      "const swTick = (swCount: State<number>) => action((n: number) => swCount.update((c) => c + n));",
++      "const swTicks = function* () { while (true) yield 1; };",
++      "const swOn = (swTicks: Events<number>, swTick: Action<[number]>) => on(swTicks, swTick);",
++    ]) if (await ss_language.apply(t, [], { module: { module: m } }) === undefined) throw new Error(`not stored: ${t}`);
++    let sweptInGap = 0;
++    const listenVar = m._scope.get(soundscript.INPUTS.listen);
++    if (!listenVar) throw new Error(`apply defined no ${soundscript.INPUTS.listen} in the module`);
++    listenVar.define(soundscript.INPUTS.listen, [], () => (...a) => { const l = soundscript.listen(...a); ss_sweep(); ss_sweep(); sweptInGap += 2; return l; });
++    const h = await m.value("swTicks");
++    await m.value("swOn");
++    const counted = await frames(async () => (await m.value("swCount")) >= 3);
++    const during = soundscript.running([h]);
++    if (sweptInGap < 2 || !counted || during !== 1) throw new Error(`after ${sweptInGap} sweeps before the value landed: ${during} listeners, swCount ${await m.value("swCount")}`);
++    m._scope.get("swOn").delete();
++    for (let i = 0; i < 3; i++) ss_sweep();
++    const after = soundscript.running([h]);
++    if (after !== 0) throw new Error(`swOn deleted with no release: ${after} listeners after 3 sweeps`);
++    return `${sweptInGap} sweeps before the value landed: the listener stayed and swCount reached 3; deleted with no release: 3 sweeps ended it`;
++  } finally {
++    for (const m of made) for (const v of [...runtime._variables]) if (v._module === m) { soundscript.release(v._value); v.delete(); }
++  }
++};
+ const _raw_test_ss_ref_handle = async function _test_ss_ref_handle(ss_tests_on,ss_instance,ss_module) { if (ss_tests_on !== true) throw new Error("the tests are off"); let end; const done = new Promise((r) => (end = r)); try { const inst = await ss_instance(ss_module, done); const changed = async (n, from) => { for (let i = 0; i < 600; i++) { const v = await inst.value(n); if (v !== from) return v; await new Promise((r) => requestAnimationFrame(r)); } throw new Error(`${n} stayed ${from} for 600 frames`); }; const [bump, reset] = await Promise.all([inst.value("bump"), inst.value("reset")]); const v0 = await inst.value("tally"); bump(); const v1 = await changed("tally", v0); reset(); const v2 = await changed("tally", v1); if (v1 !== v0 + 1 || v2 !== 0) throw new Error(`${v0} -> ${v1} -> ${v2}`); return `${v0} -> ${v1} -> ${v2}`; } finally { end(); } };
+ const _ss72_0 = function _ss_test_results(ss_tests_on,htl,tests) {
+   ss_tests_on;
+@@ -2421,7 +2464,8 @@
+   $def("_ss42_0", "ss_instances", [], _ss42_0);
+   $def("_ss43_0", "ss_deleted", ["soundscript"], _ss43_0);
+   $def("_ss44_0", "ss_instance", ["runtime","ss_isSs","realize","ss_instances","ss_moduleName","soundscript","observe","ss_deleted"], _ss44_0);
+-  $def("_ss45_0", "ss_lifecycle", ["ss_isSs","queueMicrotask","soundscript","runtime","ss_language","ss_outside","ss_engineSessions","ss_instances","ss_deleted","onCodeChange","ss_moduleName","ss_keyOf","invalidation"], _ss45_0);
++  $def("_ss45b_0", "ss_sweep", ["runtime","soundscript","ss_moduleName"], _ss45b_0);
++  $def("_ss45_0", "ss_lifecycle", ["ss_isSs","queueMicrotask","soundscript","runtime","ss_language","ss_outside","ss_engineSessions","ss_instances","ss_deleted","onCodeChange","ss_moduleName","ss_keyOf","invalidation","ss_sweep"], _ss45_0);
+   $def("_ss46_0", "ss_language", ["ss_isSs","ss_keyOf","soundscript","ss_moduleCells","ss_outside","ss_runtimeModule","ss_moduleName","ss_memo","ss_checkerModule","ss_engineSessions","ss_lintEngine","ss_sent","ss_memoStamp","ss_check","globalThis","realize","runtime","ss_module","ss_engineServices","queueMicrotask","ss_keepEntry","repositionSetElement","ss_deleted","ss_memoStore","ss_context","ss_defsOf","EventTarget","Inspector","ss_highlight"], _ss46_0);
+   $def("_ss47_0", "ss_registration", ["plugins","ss_language","invalidation","md"], _ss47_0);
+   $def("_ss48_0", "ss_highlight", ["codemirror","lezerhighlight"], _ss48_0);
+@@ -2448,6 +2492,7 @@
+   $def("_ss68_0", "test_ss_typed_import_saved", ["ss_tests_on","getFileAttachmentsMap","FileAttachment","runtime","soundscript","ss_language","ss_check","exporterRoundTrip","ss_runtimeModule","exportModuleJS"], _ss68_0);
+   $def("_ss69_0", "test_ss_typed_import_cycle", ["ss_tests_on","runtime","soundscript","ss_language","ss_check","ss_moduleName"], _ss69_0);
+   $def("_ss70_0", "test_ss_deleted_state_is_not_inherited", ["ss_tests_on","runtime","soundscript","ss_language","onCodeChange"], _ss70_0);
++  $def("_ss70b_0", "test_ss_sweep_keeps_a_listener_until_its_variable_goes", ["ss_tests_on","runtime","soundscript","ss_language","ss_sweep"], _ss70b_0);
+   $def("_raw_test_ss_ref_handle", "test_ss_ref_handle", ["ss_tests_on","ss_instance","ss_module"], _raw_test_ss_ref_handle);
+   $def("_ss72_0", "ss_test_results", ["ss_tests_on","htl","tests"], _ss72_0);
+   main.define("module @tomlarkworthy/runtime-sdk", [], async () => runtime.module((await import("/@tomlarkworthy/runtime-sdk.js?v=4")).default));

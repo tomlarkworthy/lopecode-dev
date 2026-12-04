@@ -1,0 +1,2454 @@
+// %% ojs
+lp2_doc_overview = md`# ss-lopepage: Multi-notebook layout
+
+A layout engine for lopecode notebooks, rewritten from \`@tomlarkworthy/lopepage-2\` with the same DOM. It tiles modules into resizable splits and tabbed stacks, serialises the layout to the URL hash, and preserves scroll position across layout changes. It owns its DOM directly.
+
+It rests on three mechanisms, each described in its own section:
+
+1. **Immortal panes** — one scroll container per module, created once and reparented on layout change, so \`scrollTop\` is retained.
+2. **Persistent-id scroll anchoring** — when a pane's content resizes after load, the cell at the viewport top is held in place by its \`pid\`.
+3. **A layout tree** reconciled to DOM and round-tripped through the \`#view=\` DSL under loop-protected hash ownership.
+
+The layout tree, the DSL, the tree edits and the hash rules are checked SoundScript cells (\`lp_*\`); the layout is the state cell \`lp2Model\`, written only by its actions. DOM, scroll and event handling are Observable JavaScript (\`lp2_*\`).
+
+Dependencies: [\`ss-graph\`](${navHref({ open: "@tomlarkworthy/ss-graph" })}) (\`moduleList\`, \`graph_door\` — the module list, one value per graph revision), [\`runtime-sdk\`](${navHref({ open: "@tomlarkworthy/runtime-sdk" })}) (\`persistentId\`, \`runtime\`), [\`ss-visualizer\`](${navHref({ open: "@tomlarkworthy/ss-visualizer" })}) (cell rendering), [\`themes\`](${navHref({ open: "@tomlarkworthy/themes" })}) (\`apply_theme\`). Four orthogonal feature modules are composed by import and kept reachable from \`lp2_background_jobs\`: [\`command-palette\`](${navHref({ open: "@tomlarkworthy/command-palette" })}) (⌘K), [\`claude-code-pairing\`](${navHref({ open: "@tomlarkworthy/claude-code-pairing" })}) (\`cc_chat\`), [\`local-change-history\`](${navHref({ open: "@tomlarkworthy/local-change-history" })}) (edit recording/replay), and [\`ss-editor\`](${navHref({ open: "@tomlarkworthy/ss-editor" })}) (\`auto_attach\` — inline cell editing).`
+
+// %% ojs
+lp2_doc_model = md`### Layout model and DSL
+
+The layout is a single tree, held by the SoundScript state cell \`lp2Model\`. A node is one of:
+
+- \`{t:'row'|'col', sizes:[..%], children:[node]}\` — a split; \`sizes\` are percentages, one per child.
+- \`{t:'stack', active:int, tabs:[{module, cell?}]}\` — a tabbed pane; \`active\` indexes \`tabs\`.
+- \`{module, cell?}\` — a bare leaf, which the parser makes for a module name outside \`S(…)\`; it renders as text.
+
+The tree is frozen. Every change is a pure function from tree to tree (\`lp_setActiveIn\`, \`lp_setSizesIn\`, \`lp_moveIn\`, \`lp_removeLeaf\`, \`lp_openModule\`) applied by an action (\`lp_setActive\`, \`lp_setSizes\`, \`lp_move\`, \`lp_applyHash\`). A stack is addressed by its path: the child indexes from the root. \`lp_parseDSL\` and \`lp_serializeDSL\` convert the tree to and from the \`#view=\` \`R\`/\`C\`/\`S\` weighted DSL, so a layout is fully described by its URL.`
+
+// %% ss
+// A leaf of a stack: a module, and the cell to scroll to. t is absent; the parser also makes a bare leaf in a split.
+type Leaf = { readonly t?: undefined; readonly module: string; readonly cell?: string };
+
+// %% ss
+type Stack = { readonly t: "stack"; readonly active: number; readonly tabs: readonly Leaf[] };
+
+// %% ss
+type Split = { readonly t: "row" | "col"; readonly sizes: readonly number[]; readonly children: readonly LNode[] };
+
+// %% ss
+type LNode = Stack | Split | Leaf;
+
+// %% ss
+// The layout. lopepage-2's starting layout; the hash replaces it when it has view=, open= or close=.
+const lp2Model = (): StateCell<LNode> =>
+  state<LNode>({
+    t: "row",
+    sizes: [50, 50],
+    children: [
+      { t: "stack", active: 0, tabs: [{ module: "@tomlarkworthy/runtime-sdk" }] },
+      { t: "stack", active: 0, tabs: [{ module: "@tomlarkworthy/ss-visualizer" }] },
+    ],
+  });
+
+// %% ss
+// lopepage-2's #view= parser. A leaf is "[weight]@user/module[#cell]"; a group is R, C or S, a weight and a list.
+const lp_parseDSL = () => (raw: string): LNode | null => {
+  if (raw === "") return null;
+  let input = raw.startsWith("#") ? raw.slice(1) : raw;
+  const mView = input.match(/(?:^|&)view=([^&]*)/);
+  if (mView !== null) input = mView[1] ?? "";
+  const src = input;
+  let i = 0;
+  const at = (): string => src.charAt(i);
+  function num(): number | null {
+    const s = i;
+    while (i < src.length && at() >= "0" && at() <= "9") i++;
+    return s < i ? parseInt(src.slice(s, i), 10) : null;
+  }
+  function leaf(): { readonly node: Leaf; readonly weight: number | null } {
+    const weight = num();
+    const s = i;
+    while (i < src.length && !",)#".includes(at())) i++;
+    const module = src.slice(s, i);
+    let cell = "";
+    if (at() === "#") {
+      i++;
+      const c = i;
+      while (i < src.length && !",)".includes(at())) i++;
+      cell = src.slice(c, i);
+    }
+    return { node: cell !== "" ? { module, cell } : { module }, weight };
+  }
+  function item(): { readonly node: LNode; readonly weight: number | null } {
+    const c = at();
+    return c === "R" || c === "C" || c === "S" ? group() : leaf();
+  }
+  function group(): { readonly node: LNode; readonly weight: number | null } {
+    const type = at();
+    i++;
+    const weight = num();
+    const items: { readonly node: LNode; readonly weight: number | null }[] = [];
+    const tabs: Leaf[] = [];
+    if (at() === "(") {
+      i++;
+      while (i < src.length && at() !== ")") {
+        if (type === "S") tabs.push(leaf().node);
+        else items.push(item());
+        if (at() === ",") i++;
+      }
+      if (at() === ")") i++;
+    }
+    if (type === "S") return { node: { t: "stack", active: 0, tabs }, weight };
+    const n = items.length;
+    return {
+      node: { t: type === "R" ? "row" : "col", children: items.map((it) => it.node), sizes: items.map((it) => (it.weight !== null ? it.weight : Math.round(100 / n))) },
+      weight,
+    };
+  }
+  return item().node;
+};
+
+// %% ss
+const lp_serializeDSL = () => (root: LNode | null): string => {
+  function s(node: LNode | null, weight: number | null): string {
+    const w = weight !== null ? weight : 100;
+    if (node === null) return "";
+    if (node.t === undefined) return node.module + (node.cell !== undefined && node.cell !== "" ? "#" + node.cell : "");
+    if (node.t === "stack") return `S${w}(${node.tabs.map((l) => l.module + (l.cell !== undefined && l.cell !== "" ? "#" + l.cell : "")).join(",")})`;
+    const kids = node.children;
+    const sizes = node.sizes;
+    const letter = node.t === "row" ? "R" : "C";
+    return `${letter}${w}(${kids.map((c, idx) => s(c, sizes[idx] ?? Math.round(100 / kids.length))).join(",")})`;
+  }
+  return s(root, 100);
+};
+
+// %% ss
+// The node at a path of child indexes, or null.
+const lp_at = () => (root: LNode, path: readonly number[]): LNode | null => {
+  let n: LNode | null = root;
+  for (const k of path) {
+    const cur: LNode | null = n;
+    if (cur === null) return null;
+    n = cur.t === "row" || cur.t === "col" ? cur.children[k] ?? null : null;
+  }
+  return n;
+};
+
+// %% ss
+// root with the node at path replaced. A path that leaves the tree changes nothing.
+const lp_replaceAt = () => (root: LNode, path: readonly number[], node: LNode): LNode => {
+  function go(n: LNode, d: number): LNode {
+    if (d === path.length) return node;
+    if (n.t === "row" || n.t === "col") {
+      const k = path[d];
+      return { t: n.t, sizes: n.sizes, children: n.children.map((c, j) => (j === k ? go(c, d + 1) : c)) };
+    }
+    return n;
+  }
+  return go(root, 0);
+};
+
+// %% ss
+// The path of the first stack, depth first, that pick accepts.
+const lp_findStack = () => (root: LNode, pick: (s: Stack) => boolean): readonly number[] | null => {
+  function go(n: LNode, path: readonly number[]): readonly number[] | null {
+    if (n.t === "stack") return pick(n) ? path : null;
+    if (n.t === "row" || n.t === "col") {
+      for (let j = 0; j < n.children.length; j++) {
+        const c = n.children[j];
+        if (c === undefined) continue;
+        const f = go(c, [...path, j]);
+        if (f !== null) return f;
+      }
+    }
+    return null;
+  }
+  return go(root, []);
+};
+
+// %% ss
+// lopepage-2's normalize: empty stacks, bare leaves and empty splits go, a one-child split becomes its child, and
+// every split that stays gets equal sizes.
+const lp_normalize = () => (node: LNode): LNode | null => {
+  function go(n: LNode): LNode | null {
+    if (n.t === "stack") return n.tabs.length ? n : null;
+    if (n.t === "row" || n.t === "col") {
+      const kids: LNode[] = [];
+      for (const c of n.children) {
+        const k = go(c);
+        if (k !== null) kids.push(k);
+      }
+      if (kids.length === 0) return null;
+      if (kids.length === 1) return kids[0] ?? null;
+      const n2 = kids.length;
+      return { t: n.t, children: kids, sizes: kids.map(() => Math.round(100 / n2)) };
+    }
+    return null;
+  }
+  return go(node);
+};
+
+// %% ss
+const lp_emptyStack = (): Stack => ({ t: "stack", active: 0, tabs: [] });
+
+// %% ss
+// Remove the first leaf of module and normalise. removed is false, and root unchanged, when no stack holds it.
+const lp_removeLeaf = (lp_findStack, lp_at, lp_replaceAt, lp_normalize, lp_emptyStack) =>
+  (root: LNode, module: string): { readonly root: LNode; readonly removed: boolean } => {
+    const path = lp_findStack(root, (s: Stack) => s.tabs.some((l) => l.module === module));
+    const host = path === null ? null : lp_at(root, path);
+    if (path === null || host === null || host.t !== "stack") return { root, removed: false };
+    const ti = host.tabs.findIndex((l) => l.module === module);
+    const tabs = host.tabs.filter((_, j) => j !== ti);
+    const active = host.active >= tabs.length ? Math.max(0, tabs.length - 1) : host.active;
+    return { root: lp_normalize(lp_replaceAt(root, path, { t: "stack", active, tabs })) ?? lp_emptyStack, removed: true };
+  };
+
+// %% ss
+// lopepage-2's move: take module's tab out of its stack and drop it beside the stack at target (side left, right,
+// top or bottom splits that stack 50/50; center adds a tab). A lone tab dropped on its own stack, or any tab dropped
+// on the centre of its own stack, changes nothing.
+const lp_moveIn = (lp_findStack, lp_at, lp_replaceAt, lp_normalize, lp_emptyStack) =>
+  (root: LNode, module: string, target: readonly number[], side: string): LNode => {
+    const hostPath = lp_findStack(root, (s: Stack) => s.tabs.some((l) => l.module === module));
+    const host = hostPath === null ? null : lp_at(root, hostPath);
+    if (hostPath === null || host === null || host.t !== "stack") return root;
+    const same = hostPath.length === target.length && hostPath.every((k, j) => k === target[j]);
+    if (same && (host.tabs.length === 1 || side === "center")) return root;
+    const ti = host.tabs.findIndex((l) => l.module === module);
+    const leaf = host.tabs[ti];
+    if (leaf === undefined) return root;
+    const tabs = host.tabs.filter((_, j) => j !== ti);
+    const active = host.active >= tabs.length ? Math.max(0, tabs.length - 1) : host.active;
+    const r = lp_replaceAt(root, hostPath, { t: "stack", active, tabs });
+    const dest = lp_at(r, target);
+    if (dest === null || dest.t !== "stack") return root;
+    if (side === "center") {
+      const next: Stack = { t: "stack", active: dest.tabs.length, tabs: [...dest.tabs, leaf] };
+      return lp_normalize(lp_replaceAt(r, target, next)) ?? lp_emptyStack;
+    }
+    const fresh: Stack = { t: "stack", active: 0, tabs: [leaf] };
+    const children: readonly LNode[] = side === "left" || side === "top" ? [fresh, dest] : [dest, fresh];
+    const split: Split = { t: side === "left" || side === "right" ? "row" : "col", sizes: [50, 50], children };
+    return lp_normalize(lp_replaceAt(r, target, split)) ?? lp_emptyStack;
+  };
+
+// %% ss
+const lp_setActiveIn = (lp_at, lp_replaceAt) => (root: LNode, path: readonly number[], i: number): LNode => {
+  const s = lp_at(root, path);
+  return s !== null && s.t === "stack" ? lp_replaceAt(root, path, { t: "stack", active: i, tabs: s.tabs }) : root;
+};
+
+// %% ss
+const lp_setSizesIn = (lp_at, lp_replaceAt) => (root: LNode, path: readonly number[], sizes: readonly number[]): LNode => {
+  const s = lp_at(root, path);
+  return s !== null && (s.t === "row" || s.t === "col") ? lp_replaceAt(root, path, { t: s.t, sizes, children: s.children }) : root;
+};
+
+// %% ss
+// The one-shot open=@mod[#cell] intent: activate the module's tab (setting its cell), or add it to the first stack.
+const lp_openModule = (lp_findStack, lp_at, lp_replaceAt) => (model: LNode, module: string, cell: string | null): LNode => {
+  const leaf: Leaf = cell !== null ? { module, cell } : { module };
+  const path = lp_findStack(model, (s: Stack) => s.tabs.some((l) => l.module === module));
+  const host = path === null ? null : lp_at(model, path);
+  if (path !== null && host !== null && host.t === "stack") {
+    const ti = host.tabs.findIndex((l) => l.module === module);
+    const tabs = cell !== null ? host.tabs.map((l, j) => (j === ti ? leaf : l)) : host.tabs;
+    return lp_replaceAt(model, path, { t: "stack", active: ti, tabs });
+  }
+  const first = lp_findStack(model, () => true);
+  const st = first === null ? null : lp_at(model, first);
+  if (first === null || st === null || st.t !== "stack") return { t: "stack", active: 0, tabs: [leaf] };
+  return lp_replaceAt(model, first, { t: "stack", active: st.tabs.length, tabs: [...st.tabs, leaf] });
+};
+
+// %% ss
+// lopepage-2's syncFromUrl as a function: the layout a hash asks for, and whether it is a change. view= replaces
+// the layout; open= and close= apply to it, or to current when there is no view=. Other params are ignored.
+const lp_fromHash = (lp_parseDSL, lp_serializeDSL, lp_openModule, lp_removeLeaf) =>
+  (hash: string, current: LNode): { readonly applied: boolean; readonly model: LNode } => {
+    let view = "", open = "", close = "";
+    for (const part of hash.replace(/^#/, "").split("&")) {
+      if (part === "") continue;
+      const eq = part.indexOf("=");
+      const key = eq >= 0 ? part.slice(0, eq) : part;
+      const val = eq >= 0 ? part.slice(eq + 1) : "";
+      if (key === "view") view = decodeURIComponent(val);
+      else if (key === "open") open = decodeURIComponent(val);
+      else if (key === "close") close = decodeURIComponent(val);
+    }
+    if (view === "" && open === "" && close === "") return { applied: false, model: current };
+    let model: LNode = view !== "" ? lp_parseDSL(view) ?? current : current;
+    let changed = false;
+    if (open !== "") {
+      const bits = open.split("#");
+      const module = (bits[0] ?? "").trim();
+      const cell = (bits[1] ?? "").trim();
+      if (module !== "") {
+        model = lp_openModule(model, module, cell !== "" ? cell : null);
+        changed = true;
+      }
+    }
+    if (close !== "") {
+      const r = lp_removeLeaf(model, close);
+      if (r.removed) {
+        model = r.root;
+        changed = true;
+      }
+    }
+    return { applied: changed || lp_serializeDSL(model) !== lp_serializeDSL(current), model };
+  };
+
+// %% ss
+// lopepage-2's syncToUrl as a function: the hash for a layout. Only a layout that round-trips through the DSL is
+// written; the intents open, close, focus and from are dropped and every other param is kept. hash is null when
+// nothing is to be written.
+const lp_hashFor = (lp_parseDSL, lp_serializeDSL) =>
+  (model: LNode, current: string): { readonly status: string; readonly dsl: string; readonly hash: string | null } => {
+    const dsl = lp_serializeDSL(model);
+    if (lp_serializeDSL(lp_parseDSL(dsl)) !== dsl) return { status: "blocked-roundtrip", dsl, hash: null };
+    const intents = ["open", "close", "focus", "from"];
+    const extra = current
+      .replace(/^#/, "")
+      .split("&")
+      .filter((part) => {
+        if (part === "") return false;
+        const eq = part.indexOf("=");
+        const key = eq >= 0 ? part.slice(0, eq) : part;
+        return key !== "view" && !intents.includes(key);
+      });
+    const next = "#view=" + dsl + (extra.length ? "&" + extra.join("&") : "");
+    return next !== current ? { status: "written", dsl, hash: next } : { status: "no-change", dsl, hash: null };
+  };
+
+// %% ss
+// The writes of the layout. Each is one action; the DOM shells call them from event handlers.
+const lp_setActive = (lp2Model: State<LNode>, lp_setActiveIn) =>
+  action((path: readonly number[], i: number) => lp2Model.update((m) => lp_setActiveIn(m, path, i)));
+
+// %% ss
+const lp_setSizes = (lp2Model: State<LNode>, lp_setSizesIn) =>
+  action((path: readonly number[], sizes: readonly number[]) => lp2Model.update((m) => lp_setSizesIn(m, path, sizes)));
+
+// %% ss
+const lp_move = (lp2Model: State<LNode>, lp_moveIn) =>
+  action((module: string, path: readonly number[], side: string) => lp2Model.update((m) => lp_moveIn(m, module, path, side)));
+
+// %% ss
+const lp_applyHash = (lp2Model: State<LNode>, lp_fromHash) =>
+  action((hash: string) => {
+    const r = lp_fromHash(hash, read(lp2Model));
+    if (r.applied) lp2Model.set(r.model);
+  });
+
+// %% ojs
+lp2_syncFromUrl = {
+  // each hash lp2_hash sees, to lp_applyHash
+  lp_applyHash(lp2_hash);
+  return 'applied ' + lp2_hash;
+}
+
+// %% ss
+// A module as the page knows it: its name and its key in ss-graph.
+type Mod = { readonly name: string; readonly key: string };
+
+// %% ss
+// The named modules of the graph, in Runtime order. One value per graph revision.
+const lp_moduleNames = (moduleList: readonly { readonly key: string; readonly name: string | null }[]): readonly Mod[] => {
+  const out: Mod[] = [];
+  for (const m of moduleList) if (m.name !== null) out.push({ name: m.name, key: m.key });
+  return out;
+};
+
+// %% ss
+// The modules the page knows. Written only when the list differs, so a revision that leaves the module list
+// as it was runs nothing after lp_setModules.
+const lp_modules = (): StateCell<readonly Mod[]> => state<readonly Mod[]>([]);
+
+// %% ojs
+lp2_syncModules = {
+  // each graph revision's module list to lp_setModules, which writes lp_modules only when it differs
+  lp2_counts.revisions++;
+  lp2_counts.listRev = runtimeGraph.rev;
+  lp_setModules(lp_moduleNames);
+  lp2_counts.dispatchEvent(new Event("change"));
+  return 'modules: ' + lp_moduleNames.length;
+}
+
+// %% ss
+const lp_setModules = (lp_modules: State<readonly Mod[]>) =>
+  action((next: readonly Mod[]) => {
+    if (!equals(read(lp_modules), next)) lp_modules.set(next);
+  });
+
+// %% ss
+// Each module the layout names, once, in layout order, with its graph key (null when no module has that name).
+// When two modules have one name, the later one in Runtime order is used, as lopepage-2 did.
+const lp_paneKeys = (lp2Model, lp_modules): readonly { readonly name: string; readonly key: string | null }[] => {
+  const byName = new Map<string, string>();
+  for (const m of lp_modules) byName.set(m.name, m.key);
+  const out: { readonly name: string; readonly key: string | null }[] = [];
+  const seen = new Set<string>();
+  function walk(n: LNode): void {
+    if (n.t === "stack") {
+      for (const l of n.tabs) {
+        if (seen.has(l.module)) continue;
+        seen.add(l.module);
+        out.push({ name: l.module, key: byName.get(l.module) ?? null });
+      }
+    } else if (n.t === "row" || n.t === "col") for (const c of n.children) walk(c);
+  }
+  walk(lp2Model);
+  return out;
+};
+
+// %% ss
+// The title of each module that has a title cell, by module name: the value of that cell, as text.
+type Title = { readonly name: string; readonly title: string };
+
+// %% ss
+const lp_titles = (): StateCell<readonly Title[]> => state<readonly Title[]>([]);
+
+// %% ss
+// Set the title of one module; null removes it.
+const lp_setTitle = (lp_titles: State<readonly Title[]>) =>
+  action((name: string, title: string | null) =>
+    lp_titles.update((ts) => {
+      const rest = ts.filter((t) => t.name !== name);
+      return title === null ? rest : [...rest, { name, title }];
+    }),
+  );
+
+// %% ojs
+lp2_titleObservers = new Map()
+
+// %% ojs
+lp2_titleSync = {
+  // One observer on the title variable of each module in lp_modules that has a title cell, from runtime-sdk's
+  // observe. Each graph revision attaches observers for new title variables and cancels those that went.
+  lp2_counts.rev = runtimeGraph.rev;
+  lp2_counts.dispatchEvent(new Event("change"));
+  const want = new Map(), held = new Map();
+  for (const m of lp_modules) {
+    const rec = runtimeGraph.mods.get(m.key);
+    const v = rec && rec.vars.find(x => x.name === 'title' && x.kind === 1);
+    if (v) { want.set(v.id, m.name); held.set(v.id, v); }
+  }
+  const reg = lp2_titleObservers;
+  for (const [id, o] of reg) {
+    if (want.get(id) === o.name) continue;
+    o.cancel();
+    reg.delete(id);
+    lp_setTitle(o.name, null);
+  }
+  for (const [id, name] of want) {
+    if (reg.has(id)) continue;
+    const variable = graph_door.variableOf(held.get(id));
+    if (!variable) continue;
+    const text = x => typeof x === 'string' ? x : x && typeof x === 'object' && 'textContent' in x ? x.textContent : String(x);
+    const cancel = observe(variable, {
+      fulfilled: x => { if (reg.get(id)?.cancel === cancel) lp_setTitle(name, text(x)); },
+      rejected: () => { if (reg.get(id)?.cancel === cancel) lp_setTitle(name, null); }
+    });
+    reg.set(id, { name, cancel });
+  }
+  return 'title observers: ' + reg.size;
+}
+
+// %% ss
+// The names the + picker offers, sorted.
+const lp_pickerNames = (lp_modules): readonly string[] => lp_modules.map((m) => m.name).sort();
+
+// %% ojs
+lp2_doc_panes = md`### Immortal panes
+
+\`lp2_paneRegistry\` is a \`Map\` from module name to a single scroll \`<div>\` that hosts that module's [\`ss-visualizer\`](${navHref({ open: "@tomlarkworthy/ss-visualizer" })}) render. \`lp2_getPane\` builds the pane on first request and returns the cached element thereafter. The module of a name comes from \`lp_paneKeys\` (a key of [\`ss-graph\`](${navHref({ open: "@tomlarkworthy/ss-graph" })})) and \`graph_door.module(key)\`.
+
+The modules the page knows are the state cell \`lp_modules\`. Module titles are the state cell \`lp_titles\`: \`lp2_titleSync\` keeps one runtime-sdk \`observe\` on the \`title\` variable of each known module that has one, attached and cancelled as the graph changes. The page itself shows no titles (tabs show the last part of the module name, as lopepage-2 did). \`lp2_syncModules\` gives it each graph revision's list, and \`lp_setModules\` writes it only when the list differs, so a revision that defines cells but adds, removes or renames no module does no work after that comparison.
+
+Invariants:
+
+- One pane element per module name, for the lifetime of the page.
+- A layout change reparents the cached element; it is never recreated, so its rendered content and DOM state are preserved.
+- A layout-only change does not alter a pane's content height, so capturing \`scrollTop\` before the reparent and restoring it after is exact.`
+
+// %% ojs
+lp2_paneRegistry = new Map()
+
+// %% ojs
+lp2_getPane = (moduleName, deepLinkCell, mod) => {
+    // mod: the runtime module of moduleName, or undefined while no module has that name
+    const applyDeepLink = entry => {
+      if (deepLinkCell && !entry.transient && entry.deepLink !== deepLinkCell) {
+        entry.deepLink = deepLinkCell;
+        lp2_scrollToCell(entry, deepLinkCell);
+      }
+      return entry;
+    };
+    let entry = lp2_paneRegistry.get(moduleName);
+    if (entry)
+      return applyDeepLink(entry);
+    const el = document.createElement('div');
+    el.className = 'lp2-pane';
+    el.dataset.module = moduleName;
+    Object.assign(el.style, {
+      overflow: 'auto',
+      height: '100%',
+      width: '100%',
+      position: 'relative',
+      overflowAnchor: 'auto'
+    });
+    if (!mod) {
+      // not cached, so the render after the module appears builds the real pane
+      el.textContent = 'loading ' + moduleName + '…';
+      el.style.cssText += ';display:flex;align-items:center;justify-content:center;color:var(--theme-foreground-faint);font:12px var(--monospace,monospace)';
+      return {
+        el,
+        viz: null,
+        moduleName,
+        anchor: null,
+        transient: true
+      };
+    }
+    const viz = visualizer(runtime, {
+      invalidation: new Promise(() => {
+      }),
+      module: mod,
+      filter: (cell_name, variables) => {
+        if (variables?.[0]?._type !== 1)
+          return false;
+        if (typeof cell_name === 'string' && cell_name.startsWith('dynamic '))
+          return false;
+        return true;
+      }
+    });
+    el.appendChild(viz);
+    entry = {
+      el,
+      viz,
+      moduleName,
+      anchor: null
+    };
+    lp2_paneRegistry.set(moduleName, entry);
+    lp2_installAnchor(entry);
+    return applyDeepLink(entry);
+  }
+
+// %% ojs
+lp2_doc_scroll = md`### Scroll anchoring
+
+When a pane's content changes height after mount (async cells, images), the anchor keeps the viewport stable. \`lp2_anchor\` records the cell at the viewport top as \`{pid, offset}\`, where \`pid\` is \`persistentId(node.variable)\` from [\`runtime-sdk\`](${navHref({ open: "@tomlarkworthy/runtime-sdk" })}). Every ss-visualizer cell node carries a \`.variable\` backref, so the pid is read without modifying ss-visualizer.
+
+\`lp2_installAnchor\` attaches a \`ResizeObserver\` to the pane content and re-applies the anchor (\`scrollTop = node.offsetTop + offset\`) on each callback. The observer fires after layout and before paint, so the correction lands in the same frame. A programmatic \`scrollTop\` write disables the browser's native \`overflow-anchor\`, so the anchor is maintained in JS.`
+
+// %% ojs
+lp2_anchor = {
+  const cellNodes = paneEl => [...paneEl.querySelectorAll('.observablehq[cell]')];
+  const pidOf = node => {
+    try {
+      return node.variable ? persistentId(node.variable) : null;
+    } catch (e) {
+      return null;
+    }
+  };
+  const capture = paneEl => {
+    const top = paneEl.scrollTop;
+    if (top <= 0)
+      return null;
+    for (const node of cellNodes(paneEl)) {
+      const nTop = node.offsetTop, nBot = nTop + node.offsetHeight;
+      if (nBot > top + 1) {
+        const pid = pidOf(node);
+        if (pid)
+          return {
+            pid,
+            offset: top - nTop
+          };
+      }
+    }
+    return null;
+  };
+  const restore = (paneEl, anchor) => {
+    if (!anchor || !anchor.pid)
+      return false;
+    const node = cellNodes(paneEl).find(n => pidOf(n) === anchor.pid);
+    if (!node)
+      return false;
+    paneEl.scrollTop = node.offsetTop + anchor.offset;
+    return true;
+  };
+  return {
+    cellNodes,
+    pidOf,
+    capture,
+    restore
+  };
+}
+
+// %% ojs
+lp2_installAnchor = entry => {
+  const el = entry.el;
+  if (el.__lp2_anchor_bound)
+    return;
+  el.__lp2_anchor_bound = true;
+  const A = lp2_anchor;
+  let raf = 0;
+  el.addEventListener('scroll', () => {
+    if (el.__lp2_pinning)
+      return;
+    if (raf)
+      return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      entry.anchor = A.capture(el);
+    });
+  }, { passive: true });
+  const content = el.querySelector('.lope-viz') || el.firstElementChild;
+  if (content && window.ResizeObserver) {
+    const ro = new ResizeObserver(() => {
+      if (!entry.anchor)
+        return;
+      el.__lp2_pinning = true;
+      A.restore(el, entry.anchor);
+      requestAnimationFrame(() => {
+        el.__lp2_pinning = false;
+      });
+    });
+    ro.observe(content);
+    entry.ro = ro;
+  }
+}
+
+// %% ojs
+lp2_doc_layout = md`### Layout rendering and docking
+
+\`lp2_renderNode\` reconciles the model tree to DOM: rows and cols are flexbox with draggable splitters, and a stack is a tab header plus the active pane. Each node is rendered with its path, and the handlers call the layout's actions with it: a tab click \`lp_setActive\`, a splitter release \`lp_setSizes\`, a drop \`lp_move\`. \`lp2_view\` runs the render together with the scroll capture/restore. It renders when the layout or the module of a layout pane changed, and does nothing otherwise.
+
+\`lp_moveIn\` and \`lp_normalize\` hold the tree surgery; \`lp_normalize\` collapses emptied stacks and single-child splits, so the tree stays minimal. Dragging a tab onto a pane's edge splits it (left/right/top/bottom); onto its centre merges into that stack. \`lp2_dragOut\` writes the module's \`.js\` source to the drag \`DataTransfer\`, so the same drag can drop the module out to the filesystem.`
+
+// %% ojs
+lp2_host = {
+  const host = document.createElement('div');
+  host.className = 'lp2-host';
+  Object.assign(host.style, {
+    position: 'absolute',
+    inset: '0',
+    display: 'flex',
+    overflow: 'hidden'
+  });
+  return host;
+}
+
+// %% ojs
+lp2_renderNode = ctx => {
+    // dispatch a layout node to its renderer; `make` recurses for nested splits with the child's path
+    const make = (node, path = []) => {
+      if (!node)
+        return document.createTextNode('');
+      if (node.t === 'stack')
+        return lp2_renderStack(node, ctx, path);
+      if (node.t === 'row' || node.t === 'col')
+        return lp2_renderSplit(node, ctx, make, path);
+      return document.createTextNode('unknown node ' + node.t);
+    };
+    return make;
+  }
+
+// %% ojs
+lp2_dragOut = {
+  // dragstart's setData is synchronous but exportModuleJS is async, so the tab's
+  // pointerdown primes a live-runtime source into the cache ahead of the drag;
+  // dragstart falls back to the boot-time script block if the prime hasn't landed.
+  const cache = new Map();
+  const dragOut = (moduleName, dataTransfer) => {
+    let text = cache.get(moduleName);
+    if (!text) {
+      const res = window.lopecode.contentSync(moduleName);
+      text = res && res.bytes ? new TextDecoder().decode(res.bytes) : '';
+    }
+    const mime = 'application/javascript';
+    const fname = moduleName.replace(/^@/, '').replace(/\//g, '_') + '.js';
+    dataTransfer.setData('text/plain', text);
+    dataTransfer.setData('application/javascript', text);
+    dataTransfer.setData('DownloadURL', mime + ':' + fname + ':data:' + mime + ';base64,' + btoa(unescape(encodeURIComponent(text))));
+    dataTransfer.effectAllowed = 'copy';
+    return {
+      fname,
+      len: text.length,
+      mime,
+      live: cache.has(moduleName)
+    };
+  };
+  dragOut.prime = moduleName => {
+    exportModuleJS(moduleName).then(r => cache.set(moduleName, r.source)).catch(() => {});
+  };
+  return dragOut;
+}
+
+// %% ojs
+lp2_renderMemo = ({ model: null, sig: null, deps: [], renders: 0 })
+
+// %% ojs
+lp2_counts = Object.assign(new EventTarget(), { revisions: 0, rev: 0, listRev: 0, moduleWrites: 0 })
+
+// %% ojs
+lp2_titleBox = Object.assign(new EventTarget(), { value: [] })
+
+// %% ojs
+lp2_titleMirror = {
+  // the latest lp_titles, for readers that must not rerun when it changes (the tests)
+  lp2_titleBox.value = lp_titles;
+  lp2_titleBox.dispatchEvent(new Event("change"));
+  return lp_titles.length;
+}
+
+// %% ojs
+lp2_view = {
+  // one render per change of the layout or of a layout pane's module; any other rerun of this cell (one per graph
+  // revision, since it reads runtimeGraph) does no DOM work
+  const host = lp2_host;
+  const memo = lp2_renderMemo;
+  const sig = JSON.stringify(lp_paneKeys);
+  const deps = [lp2_host, lp2_getPane, lp2_dragOut, lp2_renderNode, lp2_burger, lp2_add_module, lp_setActive, lp_setSizes, lp_move, linkTo, graph_door];
+  if (memo.model === lp2Model && memo.sig === sig && deps.every((d, i) => memo.deps[i] === d))
+    return host;
+  memo.model = lp2Model;
+  memo.sig = sig;
+  memo.deps = deps;
+  memo.renders++;
+  const keyOf = new Map(lp_paneKeys.map(p => [p.name, p.key]));
+  const ctx = {
+    getPane: (name, cell) => {
+      const key = keyOf.get(name);
+      // the module of the revision this render holds, not the door's latest state
+      const rec = key ? runtimeGraph.mods.get(key) : undefined;
+      return lp2_getPane(name, cell, rec ? graph_door.moduleOf(rec) : undefined);
+    },
+    dragOut: lp2_dragOut,
+    setActive: lp_setActive,
+    setSizes: lp_setSizes,
+    move: lp_move,
+    linkTo
+  };
+  const saved = new Map();
+  for (const [name, entry] of lp2_paneRegistry) {
+    lp2_installAnchor(entry);
+    const anc = lp2_anchor.capture(entry.el);
+    saved.set(name, anc || { raw: entry.el.scrollTop });
+  }
+  host.replaceChildren(lp2_renderNode(ctx)(lp2Model, []));
+  // dock immortal controls into the top-left tab bar; a rerender moves them so any
+  // open popover is anchored stale — close both before reparenting
+  lp2_burger.close();
+  lp2_add_module.close();
+  const firstTabs = host.querySelector('.lp2-tabs');
+  if (firstTabs) {
+    firstTabs.prepend(lp2_burger.button);
+    firstTabs.appendChild(lp2_add_module.button);
+  }
+  for (const [name, anc] of saved) {
+    const entry = lp2_paneRegistry.get(name);
+    if (!entry || !entry.el.isConnected)
+      continue;
+    if (entry.pendingDeepLink)
+      continue;
+    if (anc.pid) {
+      if (!lp2_anchor.restore(entry.el, anc) && anc.raw)
+        entry.el.scrollTop = anc.raw;
+    } else if (anc.raw)
+      entry.el.scrollTop = anc.raw;
+    entry.anchor = anc.pid ? anc : entry.anchor;
+  }
+  return host;
+}
+
+// %% ojs
+lp2_probe = {
+  lp2_view;
+  return 'lp2 mounted, panes=' + lp2_paneRegistry.size;
+}
+
+// %% ojs
+lp2_doc_hash = md`### Hash ownership
+
+\`lp2_hash\` observes \`location.hash\`. \`lp2_syncFromUrl\` gives each value to the action \`lp_applyHash\`, which sets the layout to what \`lp_fromHash\` reads from the hash when it is a change. \`lp2_syncToUrl\` writes \`lp_hashFor\`'s hash back. \`lp2_setHash\` writes via \`history.replaceState\`, which updates the URL without firing \`hashchange\`.
+
+\`view=\` is the layout (the \`R\`/\`S\`/\`C\` DSL) and is this module's to own. \`open=@mod[#cell]\` and \`close=@mod\` are one-shot intents: \`lp_fromHash\` overlays a module into the layout (setting a leaf's deep-link \`cell\` when \`#cell\` is given) or removes one — merging into the live layout when there is no \`view=\` — and \`lp_hashFor\` drops the intent once the layout reflects it. The tab close \`×\` writes \`close=\` via \`linkTo\`, so closing exercises the same path.
+
+Invariants:
+
+- \`lp_hashFor\` gives a hash only when the model round-trips: \`serialize(parse(serialize(model))) === serialize(model)\`. A layout that does not round-trip never reaches the URL.
+- Writing is gated on \`window.__lp2_owns_hash\`, set only while this module is the mounted page, so the URL is left untouched when the module is imported as a dependency.
+- Only \`view=\` and the intents it consumes are managed; every other hash param (e.g. \`cc=\`) is preserved verbatim.
+- Because \`replaceState\` is silent and the read path is driven by \`hashchange\`, a write does not re-trigger a read.`
+
+// %% ojs
+lp2_hash = Generators.observe(notify => {
+  const update = () => notify(location.hash);
+  update();
+  window.addEventListener('hashchange', update);
+  return () => window.removeEventListener('hashchange', update);
+})
+
+// %% ojs
+lp2_setHash = newHash => {
+    const h = newHash.startsWith('#') ? newHash : '#' + newHash;
+    // Bare relative fragment preserves path+search everywhere and, unlike
+    // location.pathname+search+h, does not throw on opaque origins (blob:
+    // forks), where that absolute form fails the same-origin check and drops
+    // every layout-to-URL update.
+    try {
+      history.replaceState(null, '', h);
+      return true;
+    } catch (e) {
+      try {
+        location.hash = h;
+        return true;
+      } catch (e2) {
+        return false;
+      }
+    }
+  }
+
+// %% ojs
+lp2_syncToUrl = {
+  // re-run on model change; armed only when this module is the page
+  if (!window.__lp2_owns_hash)
+    return { status: 'dormant' };
+  const r = lp_hashFor(lp2Model, String(location.hash || ''));
+  if (r.hash !== null)
+    lp2_setHash(r.hash);
+  return { status: r.status, dsl: r.dsl };
+}
+
+// %% ojs
+lp2_doc_mount = md`### Page mount, theme, and orthogonal features
+
+\`lp2_page\` builds the fullscreen \`#lopepage-2\` container (the id is lopepage-2's, which exporter-3's prerender and the notebook CSS read), adopts the [\`themes\`](${navHref({ open: "@tomlarkworthy/themes" })}) stylesheets via \`apply_theme\`, and appends the [\`command-palette\`](${navHref({ open: "@tomlarkworthy/command-palette" })}) chrome (\`commandPaletteStyles\` + the hidden \`commandPaletteOverlay\`) so ⌘K has a node to reveal.
+
+\`lp2_background_jobs\` holds references to the main-loop cells of orthogonal feature modules so the runtime instantiates them while this module is the page: \`commandPaletteKeybinding\` (installs the ⌘K listener), \`cc_chat\` (opens the [\`claude-code-pairing\`](${navHref({ open: "@tomlarkworthy/claude-code-pairing" })}) connection), \`change_listener\`/\`commit_history\`/\`replay_git\` (the [\`local-change-history\`](${navHref({ open: "@tomlarkworthy/local-change-history" })}) edit recorder/replayer), and \`auto_attach\` (the [\`ss-editor\`](${navHref({ open: "@tomlarkworthy/ss-editor" })}) editor that attaches CodeMirror to rendered cells for inline editing). These modules are composed by import, not added to \`mains\`.
+
+\`lp2_append_to_body\` is the keystone cell: reachable only when this module is booted as a main, it appends the page to \`document.body\`, references \`lp2_view\`, \`lp2_syncFromUrl\`, \`lp2_syncModules\` and \`lp2_syncToUrl\`, and sets \`window.__lp2_owns_hash\`. With \`bootconf.headless\` set, the runtime observes this cell as the page's single output.`
+
+// %% ojs
+lp2_page = {
+  apply_theme;
+  // adopt theme stylesheets into the document
+  const root = document.createElement('div');
+  root.id = 'lopepage-2';
+  Object.assign(root.style, {
+    position: 'fixed',
+    inset: '0',
+    height: '100vh',
+    width: '100vw',
+    overflow: 'hidden',
+    background: 'var(--theme-background-a, #fff)'
+  });
+  const style = document.createElement('style');
+  style.textContent = [
+    'html,body{margin:0;padding:0;max-width:100vw;}',
+    '#lopepage-2 .lope-viz .observablehq{position:relative;min-height:17px;}',
+    '#lopepage-2 .lope-viz .observablehq:not(.observablehq--running):not(.lope-viz-nk):empty::after{content:\'<detached>\';font-style:oblique;opacity:.5;}',
+    '#lopepage-2 .lp2-tabs button:hover{background:rgba(0,0,0,.06);}',
+    '#lopepage-2 .lp2-splitter:hover{background:#bbb;}'
+  ].join('\n');
+  root.appendChild(style);
+  root.appendChild(lp2_host);
+  // command-palette chrome: a <style> and a fixed overlay, hidden until ⌘K
+  root.appendChild(commandPaletteStyles);
+  root.appendChild(commandPaletteOverlay);
+  return root;
+}
+
+// %% ojs
+lp2_background_jobs = {
+  // hold references so these orthogonal features' main-loop cells instantiate
+  commandPaletteKeybinding; // installs the ⌘K keydown listener
+  cc_chat; // instantiates the pairing connection
+  change_listener; // records cell edits into local-change-history
+  commit_history; // commits runtime edit history
+  replay_git; // replays git commits on load
+  auto_attach; // attaches ss-editor's CodeMirror editors to rendered cells
+  lp2_menu_sync; // keeps the burger menu populated from the plugin registry
+  lp2_menu_defaults; // registers the built-in menu items (download, fork)
+  lp2_menu_clear_history; // registers the per-notebook history wipe menu item
+  lp2_import_sync; // keeps the import dialog's probe set current from the plugin registry
+  lp2_import_drop; // captures OS file drops for the import wizards
+  lp2_reading_mode; // hides inspector chrome while edit mode is off
+  lp2_add_module_sync; // keeps the + wizard's module list current
+  lp2_titleSync; // keeps one observer on each module's title cell
+  lp2_titleMirror; // the latest titles, for the tests
+  return 'background jobs: command-palette, claude-code-pairing, local-change-history, ss-editor, burger-menu, import-wizards, reading-mode, add-module';
+}
+
+// %% ojs
+lp2_append_to_body = {
+  lp2_view;
+  // ensure the layout renders into the host
+  lp2_syncFromUrl;
+  // keep hash -> model live
+  lp2_syncModules;
+  // keep the module list live
+
+  lp2_syncToUrl;
+  // keep model -> hash live (dormant until armed below)
+  // background jobs (⌘K palette, pairing, history) run under their own observer;
+  // not a dep so their failure (e.g. no IndexedDB in a blob: fork tab) cannot block mount
+  window.__lp2_owns_hash = true;
+  // arm hash ownership; only reachable when this module is the page
+  const page = lp2_page;
+  if (!page.isConnected)
+    document.body.appendChild(page);
+  return 'ss-lopepage mounted';
+}
+
+// %% ojs
+lp2_renderTab = (node, i, ctx, path) => {
+    const leaf = node.tabs[i];
+    const active = node.active || 0;
+    const tab = document.createElement('button');
+    tab.textContent = leaf.module.split('/').pop();
+    tab.title = leaf.module + '  (drag to a pane edge to dock, or out to save as .js)';
+    Object.assign(tab.style, {
+      border: 'none',
+      padding: '4px 8px',
+      cursor: 'grab',
+      fontSize: '11px',
+      background: i === active ? 'var(--theme-background-a)' : 'transparent',
+      color: i === active ? 'var(--theme-foreground)' : 'var(--theme-foreground-faint)'
+    });
+    tab.onclick = () => ctx.setActive(path, i);
+    tab.draggable = true;
+    // regenerate this module's source from the live runtime before a drag can start
+    tab.addEventListener('pointerdown', () => {
+      try {
+        ctx.dragOut.prime && ctx.dragOut.prime(leaf.module);
+      } catch (_) {
+      }
+    });
+    tab.addEventListener('dragstart', ev => {
+      window.__lp2_drag = { module: leaf.module };
+      try {
+        ev.dataTransfer.setData('application/x-lp2-leaf', leaf.module);
+      } catch (_) {
+      }
+      try {
+        ctx.dragOut(leaf.module, ev.dataTransfer);
+      } catch (_) {
+      }
+    });
+    tab.addEventListener('dragend', () => {
+      window.__lp2_drag = null;
+      if (window.__lp2_dropZone) {
+        window.__lp2_dropZone.style.display = 'none';
+        window.__lp2_dropZone = null;
+      }
+    });
+    const close = document.createElement('span');
+    close.textContent = '\xD7';
+    close.title = 'Close';
+    Object.assign(close.style, {
+      marginLeft: '6px',
+      opacity: '.45',
+      fontWeight: '700',
+      cursor: 'pointer'
+    });
+    close.onmouseenter = () => close.style.opacity = '1';
+    close.onmouseleave = () => close.style.opacity = '.45';
+    // don't let a grab on × start a tab drag or activate the tab
+    close.addEventListener('mousedown', ev => ev.stopPropagation());
+    close.addEventListener('click', ev => {
+      ev.stopPropagation();
+      // route through the URL intent system: close=<module>. `navigate` rather than
+      // `location.hash =`, which is a silent no-op in blob: forks.
+      navigate(ctx.linkTo({ close: leaf.module }, { baseURI: location.href }));
+    });
+    tab.appendChild(close);
+    return tab;
+  }
+
+// %% ojs
+lp2_dropZone = (body, tabsEl, node, ctx, path) => {
+    // which edge/centre of `el` the pointer is over: centre = merge, edge = split that side
+    const sideOf = (ev, el) => {
+      const r = el.getBoundingClientRect();
+      const x = (ev.clientX - r.left) / r.width, y = (ev.clientY - r.top) / r.height;
+      if (x > 0.3 && x < 0.7 && y > 0.3 && y < 0.7)
+        return 'center';
+      const d = {
+        left: x,
+        right: 1 - x,
+        top: y,
+        bottom: 1 - y
+      };
+      return Object.keys(d).reduce((a, b) => d[b] < d[a] ? b : a);
+    };
+    const zone = document.createElement('div');
+    Object.assign(zone.style, {
+      position: 'absolute',
+      pointerEvents: 'none',
+      display: 'none',
+      background: 'rgba(40,120,255,.18)',
+      outline: '2px solid rgba(40,120,255,.6)',
+      outlineOffset: '-2px',
+      zIndex: 5,
+      boxSizing: 'border-box'
+    });
+    body.appendChild(zone);
+    const showZone = side => {
+      const f = {
+        left: [
+          '0',
+          '0',
+          '50%',
+          '100%'
+        ],
+        right: [
+          '50%',
+          '0',
+          '50%',
+          '100%'
+        ],
+        top: [
+          '0',
+          '0',
+          '100%',
+          '50%'
+        ],
+        bottom: [
+          '0',
+          '50%',
+          '100%',
+          '50%'
+        ],
+        center: [
+          '15%',
+          '15%',
+          '70%',
+          '70%'
+        ]
+      }[side];
+      Object.assign(zone.style, {
+        display: 'block',
+        left: f[0],
+        top: f[1],
+        width: f[2],
+        height: f[3]
+      });
+    };
+    // an internal dock is ours alone: stop the event before it reaches the page-level
+    // import capture, which clears its `__lp2_drag` gate and would otherwise read the
+    // tab's own leaf/js payload as a foreign drop and open the import wizard
+    const claim = ev => {
+      ev.preventDefault();
+      ev.stopPropagation();
+    };
+    body.addEventListener('dragover', ev => {
+      if (!window.__lp2_drag)
+        return;
+      claim(ev);
+      try {
+        ev.dataTransfer.dropEffect = 'copy';
+      } catch (_) {
+      }
+      // only one zone visible: hide whichever was last shown elsewhere
+      if (window.__lp2_dropZone && window.__lp2_dropZone !== zone)
+        window.__lp2_dropZone.style.display = 'none';
+      window.__lp2_dropZone = zone;
+      showZone(sideOf(ev, body));
+    });
+    body.addEventListener('dragleave', ev => {
+      // ignore moves between this body's own descendants
+      if (ev.relatedTarget && body.contains(ev.relatedTarget))
+        return;
+      zone.style.display = 'none';
+      if (window.__lp2_dropZone === zone)
+        window.__lp2_dropZone = null;
+    });
+    body.addEventListener('drop', ev => {
+      if (!window.__lp2_drag)
+        return;
+      claim(ev);
+      const side = sideOf(ev, body);
+      zone.style.display = 'none';
+      window.__lp2_dropZone = null;
+      const m = window.__lp2_drag.module;
+      window.__lp2_drag = null;
+      ctx.move(m, path, side);
+    });
+    // the tab header is also a drop target: dropping a tab onto it merges into this
+    // stack (the natural "combine into tabs" gesture); always a centre merge.
+    if (tabsEl) {
+      tabsEl.addEventListener('dragover', ev => {
+        if (!window.__lp2_drag)
+          return;
+        claim(ev);
+        try {
+          ev.dataTransfer.dropEffect = 'copy';
+        } catch (_) {
+        }
+        if (window.__lp2_dropZone && window.__lp2_dropZone !== zone)
+          window.__lp2_dropZone.style.display = 'none';
+        window.__lp2_dropZone = zone;
+        showZone('center');
+      });
+      tabsEl.addEventListener('dragleave', ev => {
+        if (ev.relatedTarget && (tabsEl.contains(ev.relatedTarget) || body.contains(ev.relatedTarget)))
+          return;
+        zone.style.display = 'none';
+        if (window.__lp2_dropZone === zone)
+          window.__lp2_dropZone = null;
+      });
+      tabsEl.addEventListener('drop', ev => {
+        if (!window.__lp2_drag)
+          return;
+        claim(ev);
+        zone.style.display = 'none';
+        window.__lp2_dropZone = null;
+        const m = window.__lp2_drag.module;
+        window.__lp2_drag = null;
+        ctx.move(m, path, 'center');
+      });
+    }
+    return zone;
+  }
+
+// %% ojs
+lp2_splitter = (sizes, i, row, wrap, slots, ctx, path) => {
+    const sp = document.createElement('div');
+    sp.className = 'lp2-splitter';
+    Object.assign(sp.style, {
+      flex: '0 0 6px',
+      cursor: row ? 'col-resize' : 'row-resize',
+      background: '#ddd',
+      flexShrink: 0
+    });
+    sp.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      try {
+        sp.setPointerCapture(e.pointerId);
+      } catch (_) {
+      }
+      const startPos = row ? e.clientX : e.clientY;
+      const wrapSize = row ? wrap.clientWidth : wrap.clientHeight;
+      const s0 = sizes[i], s1 = sizes[i + 1], total = s0 + s1;
+      const onMove = ev => {
+        const delta = ((row ? ev.clientX : ev.clientY) - startPos) / wrapSize * 100;
+        // integer percentages so the layout round-trips through the integer-only #view= DSL
+        const n0 = Math.round(Math.max(5, Math.min(total - 5, s0 + delta)));
+        sizes[i] = n0;
+        sizes[i + 1] = total - n0;
+        slots[i].style.flex = sizes[i] + ' 1 0';
+        slots[i + 1].style.flex = sizes[i + 1] + ' 1 0';
+      };
+      const onUp = () => {
+        document.removeEventListener('pointermove', onMove);
+        document.removeEventListener('pointerup', onUp);
+        ctx.setSizes(path, [...sizes]);
+      };
+      document.addEventListener('pointermove', onMove);
+      document.addEventListener('pointerup', onUp);
+    });
+    return sp;
+  }
+
+// %% ojs
+lp2_renderStack = (node, ctx, path) => {
+  const wrap = document.createElement('div');
+  wrap.className = 'lp2-stack';
+  Object.assign(wrap.style, {
+    display: 'flex',
+    flexDirection: 'column',
+    minWidth: 0,
+    minHeight: 0,
+    height: '100%',
+    width: '100%'
+  });
+  const tabsEl = document.createElement('div');
+  tabsEl.className = 'lp2-tabs';
+  Object.assign(tabsEl.style, {
+    display: 'flex',
+    gap: '2px',
+    flex: '0 0 auto',
+    background: 'var(--theme-background-b)',
+    borderBottom: '1px solid var(--theme-foreground-fainter)',
+    overflow: 'hidden'
+  });
+  const body = document.createElement('div');
+  Object.assign(body.style, {
+    flex: '1 1 auto',
+    minHeight: 0,
+    position: 'relative',
+    display: 'flex'
+  });
+  const active = node.active || 0;
+  (node.tabs || []).forEach((leaf, i) => {
+    const pane = ctx.getPane(leaf.module, leaf.cell).el;
+    pane.style.display = i === active ? 'block' : 'none';
+    pane.style.flex = '1 1 auto';
+    body.appendChild(pane);
+    tabsEl.appendChild(lp2_renderTab(node, i, ctx, path));
+  });
+  lp2_dropZone(body, tabsEl, node, ctx, path);
+  wrap.append(tabsEl, body);
+  return wrap;
+}
+
+// %% ojs
+lp2_renderSplit = (node, ctx, make, path) => {
+  const row = node.t === 'row';
+  const wrap = document.createElement('div');
+  Object.assign(wrap.style, {
+    display: 'flex',
+    flexDirection: row ? 'row' : 'column',
+    minWidth: 0,
+    minHeight: 0,
+    height: '100%',
+    width: '100%'
+  });
+  const kids = node.children || [];
+  // the tree is frozen: a split whose sizes do not fit its children is drawn with equal sizes
+  const sizes = node.sizes && node.sizes.length === kids.length ? [...node.sizes] : kids.map(() => Math.round(100 / kids.length));
+  const slots = [];
+  kids.forEach((child, i) => {
+    const slot = document.createElement('div');
+    Object.assign(slot.style, {
+      flex: sizes[i] + ' 1 0',
+      minWidth: 0,
+      minHeight: 0,
+      display: 'flex',
+      overflow: 'hidden'
+    });
+    slot.appendChild(make(child, [...path, i]));
+    wrap.appendChild(slot);
+    slots.push(slot);
+    if (i < kids.length - 1)
+      wrap.appendChild(lp2_splitter(sizes, i, row, wrap, slots, ctx, path));
+  });
+  return wrap;
+}
+
+// %% ojs
+lp2_scrollToCell = (entry, cellName) => {
+    // One-shot deep-link: scroll the pane so `cellName` sits at the top, then seed the pane's pid anchor so the
+    // ResizeObserver re-pins it through later reflow. The cell may not be rendered yet, or the pane may be short
+    // right after a reparent, so each change of the pane's content or size tries again: no timer. It stops when
+    // the scroll lands, when the content height is the same on three tries, after 60 scrolls, or when another deep link starts.
+    if (!cellName || !entry || entry.transient)
+      return;
+    if (entry.deepLinkStop)
+      entry.deepLinkStop();
+    // own the pane scroll until the first try, so this render's scroll-restore does not clobber it
+    entry.pendingDeepLink = true;
+    let tries = 0, lastSH = -1, stable = 0;
+    const mo = new MutationObserver(() => attempt());
+    const ro = window.ResizeObserver ? new ResizeObserver(() => attempt()) : null;
+    const stop = () => {
+      mo.disconnect();
+      if (ro)
+        ro.disconnect();
+      entry.pendingDeepLink = false;
+      if (entry.deepLinkStop === stop)
+        entry.deepLinkStop = null;
+    };
+    entry.deepLinkStop = stop;
+    const attempt = () => {
+      const el = entry.el;
+      if (!el || !el.isConnected || !el.clientHeight)
+        return;
+      const node = lp2_anchor.cellNodes(el).find(n => n.getAttribute('cell') === cellName);
+      if (!node)
+        return;
+      if (tries++ >= 60)
+        return stop();
+      entry.pendingDeepLink = false;
+      const targetTop = node.offsetTop;
+      el.__lp2_pinning = true;
+      el.scrollTop = targetTop;
+      const pid = lp2_anchor.pidOf(node);
+      if (pid)
+        entry.anchor = {
+          pid,
+          offset: 0
+        };
+      window.requestAnimationFrame(() => {
+        el.__lp2_pinning = false;
+      });
+      if (Math.abs(el.scrollTop - targetTop) <= 2)
+        return stop();
+      if (el.scrollHeight === lastSH) {
+        if (++stable >= 3)
+          return stop();
+      } else {
+        stable = 0;
+        lastSH = el.scrollHeight;
+      }
+    };
+    mo.observe(entry.el, { childList: true, subtree: true });
+    if (ro) {
+      ro.observe(entry.el);
+      const content = entry.el.querySelector('.lope-viz') || entry.el.firstElementChild;
+      if (content)
+        ro.observe(content);
+    }
+    // after this render's synchronous scroll-restore, which skips a pane with pendingDeepLink
+    queueMicrotask(() => {
+      attempt();
+      entry.pendingDeepLink = false;
+    });
+  }
+
+// %% ojs
+lp2_doc_menu = md`### Burger menu (plugin registry)
+
+A hamburger button docked at the left of the top-left tab bar opens a menu of pluggable items. The registry is the [\`@tomlarkworthy/plugin-registry\`](${navHref({ open: "@tomlarkworthy/plugin-registry" })}) set named \`"lp2-menu"\`; \`lp2MenuItems\` is \`plugins.get("lp2-menu")\`, a reactive array of \`{id, label, svg, action, children, order}\`. \`svg\` is an SVG string, an \`Element\`, or a function returning one; \`children\` nests a submenu; lower \`order\` sorts first.
+
+Plugins (this module's defaults, or any other notebook) register through \`lp2_registerMenuItem(item)\` — an id-keyed wrapper over \`plugins.add("lp2-menu", item)\` that replaces by \`id\` and returns a disposer (call it from \`invalidation\` so a re-run replaces rather than duplicates). Any notebook can equally \`plugins.add("lp2-menu", item)\` directly without importing ss-lopepage. Only \`lp2_menu_sync\` consumes \`lp2MenuItems\`, so adding an item repopulates the popover in place — the layout, panes, and scroll state are untouched.
+
+The button and popover are built once by \`lp2_burger\` (immortal, like panes) and reparented into the current top-left tab bar on each layout render. \`lp2_menu_defaults\` registers the built-ins: **Download** and **Fork** via [\`exporter-3\`](${navHref({ open: "@tomlarkworthy/exporter-3" })})'s \`downloadAnchor\`/\`forkAnchor\`, which serialise every booted main. \`lp2_menu_clear_history\` registers **Clear local history…**: it deletes only the current file's branch in the shared [\`local-change-history\`](${navHref({ open: "@tomlarkworthy/local-change-history" })}) repo (other notebooks' branches are untouched) and reloads, so the notebook reboots from the file on disk.
+
+**Edit mode** is the third built-in, a full-HTML item (the \`element\` contract) wired to [\`ss-editor\`](${navHref({ open: "@tomlarkworthy/ss-editor" })})'s \`viewof attachContextManu\`. Off is the reading view: ss-editor detaches every inline editor, and \`lp2_reading_mode\` puts \`lp2-reading\` on \`<html>\`, which hides the [\`ss-visualizer\`](${navHref({ open: "@tomlarkworthy/ss-visualizer" })})'s inspector chrome — value dumps (\`.observablehq--inspect\`), import headers, and empty (detached) slots — leaving the cells' own DOM. The slots stay in the document with their \`cell=\` attribute, so annotations, deep links and UI tests still resolve; cells in error stay visible.`
+
+// %% ojs
+lp2MenuItems = plugins.get('lp2-menu')
+
+// %% ojs
+lp2_registerMenuItem = {
+  // id-keyed adapter over the shared plugins bus (set name "lp2-menu"): re-registering an id replaces
+  // the prior value; the returned disposer removes only if this exact registration is still current.
+  const handles = new Map();
+  // id -> remove()
+  return item => {
+    if (!item || !item.id)
+      throw new Error('menu item needs an id');
+    const prev = handles.get(item.id);
+    if (prev)
+      prev();
+    // replace-by-id
+    const remove = plugins.add('lp2-menu', item);
+    handles.set(item.id, remove);
+    return () => {
+      if (handles.get(item.id) === remove) {
+        remove();
+        handles.delete(item.id);
+      }
+    };
+  };
+}
+
+// %% ojs
+lp2_burger = {
+  const button = document.createElement('button');
+  button.className = 'lp2-burger';
+  button.title = 'Menu';
+  button.setAttribute('aria-haspopup', 'true');
+  button.setAttribute('aria-expanded', 'false');
+  button.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 4h12M2 8h12M2 12h12"/></svg>';
+  Object.assign(button.style, {
+    border: 'none',
+    background: 'transparent',
+    padding: '4px 8px',
+    cursor: 'pointer',
+    color: 'var(--theme-foreground)',
+    display: 'inline-flex',
+    alignItems: 'center'
+  });
+  const popover = document.createElement('div');
+  popover.className = 'lp2-menu';
+  Object.assign(popover.style, {
+    position: 'fixed',
+    display: 'none',
+    zIndex: 1000,
+    minWidth: '190px',
+    background: 'var(--theme-background-a, #fff)',
+    color: 'var(--theme-foreground)',
+    border: '1px solid var(--theme-foreground-fainter)',
+    borderRadius: '4px',
+    boxShadow: '0 4px 16px rgba(0,0,0,.18)',
+    padding: '4px',
+    font: '12px var(--sans-serif, sans-serif)'
+  });
+  const style = document.createElement('style');
+  style.textContent = [
+    '.lp2-menu button.lp2-menu-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:transparent;border:none;cursor:pointer;padding:6px 10px;font:inherit;color:inherit;border-radius:3px;}',
+    '.lp2-menu button.lp2-menu-item:hover{background:rgba(128,128,128,.15);}'
+  ].join('\n');
+  popover.appendChild(style);
+  const list = document.createElement('div');
+  popover.appendChild(list);
+  document.body.appendChild(popover);
+  const close = () => {
+    popover.style.display = 'none';
+    button.setAttribute('aria-expanded', 'false');
+  };
+  const open = () => {
+    const r = button.getBoundingClientRect();
+    popover.style.left = Math.round(r.left) + 'px';
+    popover.style.top = Math.round(r.bottom + 2) + 'px';
+    popover.style.display = 'block';
+    button.setAttribute('aria-expanded', 'true');
+  };
+  button.addEventListener('click', ev => {
+    ev.stopPropagation();
+    popover.style.display === 'none' ? open() : close();
+  });
+  // a click that lands outside the popover/button dismisses; so does Escape
+  const onDocDown = ev => {
+    if (popover.style.display === 'none')
+      return;
+    if (popover.contains(ev.target) || button.contains(ev.target))
+      return;
+    close();
+  };
+  const onKey = ev => {
+    if (ev.key === 'Escape')
+      close();
+  };
+  document.addEventListener('mousedown', onDocDown);
+  document.addEventListener('keydown', onKey);
+  invalidation.then(() => {
+    document.removeEventListener('mousedown', onDocDown);
+    document.removeEventListener('keydown', onKey);
+    popover.remove();
+    button.remove();
+  });
+  return {
+    button,
+    popover,
+    list,
+    open,
+    close
+  };
+}
+
+// %% ojs
+lp2_menu_sync = {
+  const {list, close} = lp2_burger;
+  const bySort = arr => [...arr || []].sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || String(a.label ?? a.id).localeCompare(String(b.label ?? b.id)));
+  const icon = svg => {
+    const span = document.createElement('span');
+    Object.assign(span.style, {
+      width: '16px',
+      height: '16px',
+      flex: '0 0 16px',
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center'
+    });
+    let node = typeof svg === 'function' ? svg() : svg;
+    if (typeof node === 'string') {
+      const t = document.createElement('template');
+      t.innerHTML = node.trim();
+      node = t.content.firstElementChild;
+    }
+    if (node instanceof Element) {
+      node = node.cloneNode(true);
+      node.setAttribute('width', '16');
+      node.setAttribute('height', '16');
+      span.appendChild(node);
+    }
+    return span;
+  };
+  let count = 0;
+  const addItems = (arr, depth, container) => {
+    for (const item of bySort(arr)) {
+      count++;
+      if (item.element) {
+        // full-HTML item: the plugin owns its DOM, state and events; we only place it.
+        // pass a live node to keep state across menu rebuilds (reparented, not recreated).
+        const el = typeof item.element === 'function' ? item.element() : item.element;
+        if (el) {
+          el.style.paddingLeft = 10 + depth * 16 + 'px';
+          container.appendChild(el);
+        }
+        continue;
+      }
+      const btn = document.createElement('button');
+      btn.className = 'lp2-menu-item';
+      btn.style.paddingLeft = 10 + depth * 16 + 'px';
+      btn.appendChild(icon(item.svg));
+      const lbl = document.createElement('span');
+      lbl.textContent = item.label ?? item.id;
+      lbl.style.flex = '1 1 auto';
+      btn.appendChild(lbl);
+      container.appendChild(btn);
+      if (item.children && item.children.length) {
+        const caret = document.createElement('span');
+        caret.textContent = '\u25B8';
+        caret.style.opacity = '.6';
+        btn.appendChild(caret);
+        const sub = document.createElement('div');
+        sub.style.display = 'none';
+        container.appendChild(sub);
+        addItems(item.children, depth + 1, sub);
+        btn.addEventListener('click', ev => {
+          ev.stopPropagation();
+          const opening = sub.style.display === 'none';
+          sub.style.display = opening ? 'block' : 'none';
+          caret.textContent = opening ? '\u25BE' : '\u25B8';
+        });
+      } else
+        btn.addEventListener('click', ev => {
+          ev.stopPropagation();
+          close();
+          try {
+            item.action && item.action();
+          } catch (err) {
+            console.error('lp2 menu item', item.id, err);
+          }
+        });
+    }
+  };
+  list.replaceChildren();
+  addItems(lp2MenuItems, 0, list);
+  if (!count) {
+    const empty = document.createElement('div');
+    empty.textContent = 'no menu items';
+    Object.assign(empty.style, {
+      padding: '6px 10px',
+      color: 'var(--theme-foreground-faint)'
+    });
+    list.appendChild(empty);
+  }
+  return `menu: ${ count } item${ count === 1 ? '' : 's' }`;
+}
+
+// %% ojs
+lp2_menu_defaults = {
+  const $attachToggle = viewof attachContextManu;
+  // viewof attachContextManu (ss-editor): drives inline-editor attach/detach
+  // built-in items, registered through the same plugin path any other notebook uses;
+  // the anchors carry exporter-3's export behaviour, so acting = clicking a fresh one
+  const disposers = [
+    lp2_registerMenuItem({
+      id: 'download',
+      order: 10,
+      label: 'Download',
+      svg: () => disk_svg('currentColor'),
+      action: () => downloadAnchor({}, 'download').click()
+    }),
+    lp2_registerMenuItem({
+      id: 'fork',
+      order: 20,
+      label: 'Fork (new tab)',
+      svg: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="4" cy="3.5" r="1.8"/><circle cx="12" cy="3.5" r="1.8"/><circle cx="8" cy="12.5" r="1.8"/><path d="M4 5.3v1.2a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2V5.3M8 8.5v2.2"/></svg>',
+      action: () => forkAnchor({}, 'fork').click()
+    })
+  ];
+  // Edit-mode toggle: a full-HTML menu item (the `element` contract). It drives
+  // ss-editor's `attachContextManu` view directly — off detaches all inline editors
+  // for a clean reading view. The node is immortal and owns its own state, so
+  // toggling never re-registers and the menu never rebuilds/reorders.
+  const row = document.createElement('label');
+  row.className = 'lp2-menu-item';
+  Object.assign(row.style, {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    width: '100%',
+    padding: '6px 10px',
+    borderRadius: '3px',
+    cursor: 'pointer',
+    font: 'inherit'
+  });
+  row.addEventListener('mouseenter', () => row.style.background = 'rgba(128,128,128,.15)');
+  row.addEventListener('mouseleave', () => row.style.background = 'transparent');
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = !!$attachToggle.value;
+  Object.assign(box.style, {
+    flex: '0 0 16px',
+    margin: '0',
+    cursor: 'pointer'
+  });
+  const lbl = document.createElement('span');
+  lbl.textContent = 'Edit mode';
+  lbl.style.flex = '1 1 auto';
+  row.append(box, lbl);
+  const set = on => {
+    if (!!$attachToggle.value === on)
+      return;
+    $attachToggle.value = on;
+    $attachToggle.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  box.addEventListener('change', () => set(box.checked));
+  const onExt = () => {
+    box.checked = !!$attachToggle.value;
+  };
+  // reflect external changes in place
+  $attachToggle.addEventListener('input', onExt);
+  disposers.push(lp2_registerMenuItem({
+    id: 'edit-mode',
+    order: 15,
+    element: row
+  }));
+  invalidation.then(() => {
+    $attachToggle.removeEventListener('input', onExt);
+    disposers.forEach(d => d());
+  });
+  return 'menu defaults: download, edit-mode, fork';
+}
+
+// %% ojs
+lp2_menu_clear_history = {
+  // wipes only THIS file's branch in the shared change-history repo (other
+  // notebooks' branches are untouched), then reboots from the file on disk
+  const dispose = lp2_registerMenuItem({
+    id: 'clear-history',
+    order: 90,
+    label: 'Clear local history…',
+    svg: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4h10M6.5 4V2.5h3V4M4.5 4l.7 9a1.5 1.5 0 0 0 1.4 1.5h2.8a1.5 1.5 0 0 0 1.4-1.5l.7-9M6.7 7v4.5M9.3 7v4.5"/></svg>',
+    action: async () => {
+      if (!window.confirm('Clear this notebook\'s local change history and reload from disk? Unsaved edits are lost.'))
+        return;
+      try {
+        await lch_git.deleteBranch({ fs: lch_fs, dir: lch_config.repo, ref: lch_config.branch });
+      } catch (err) {
+        console.warn('clear history: branch delete failed (may not exist)', err);
+      }
+      window.location.reload();
+    }
+  });
+  invalidation.then(dispose);
+  return 'menu: clear-history';
+}
+
+// %% ojs
+md`### Add module
+
+The \`+\` in the first tab bar opens and creates. \`lp2_add_module\` builds the button and its popover
+once; \`lp2_add_module_sync\` pushes the current module names in through a stable setter, so discovery
+finishing mid-typing does not tear down an open popover — the same arrangement as the import dialog.
+
+Typing filters the known modules under the input: exact match first, then prefix, then substring,
+capped at eight. A name that is not already a module is offered as a **Create** row at the end, so
+\`↵\` opens the best match and creates only when nothing matches (or when the create row is selected
+with \`↑↓\`). A bare name without a \`/\` is created under \`@user/\`. Both paths finish the same way,
+with \`navigate(linkTo({open: name}))\` — creating a module is opening one that did not exist yet.`
+
+// %% ojs
+lp2_add_module = {
+  let names = [];
+  // filled by lp2_add_module_sync
+  let results = [];
+  let selected = 0;
+  const button = document.createElement('button');
+  button.className = 'lp2-add-module';
+  button.title = 'Open or create module';
+  button.setAttribute('aria-haspopup', 'true');
+  button.setAttribute('aria-expanded', 'false');
+  button.textContent = '+';
+  Object.assign(button.style, {
+    border: 'none',
+    background: 'transparent',
+    padding: '4px 10px',
+    cursor: 'pointer',
+    color: 'var(--theme-foreground)',
+    font: '15px var(--sans-serif, sans-serif)',
+    lineHeight: '1'
+  });
+  const popover = document.createElement('div');
+  popover.className = 'lp2-menu';
+  Object.assign(popover.style, {
+    position: 'fixed',
+    display: 'none',
+    zIndex: 1000,
+    background: 'var(--theme-background-a, #fff)',
+    color: 'var(--theme-foreground)',
+    border: '1px solid var(--theme-foreground-fainter)',
+    borderRadius: '4px',
+    boxShadow: '0 4px 16px rgba(0,0,0,.18)',
+    padding: '8px',
+    font: '12px var(--sans-serif, sans-serif)'
+  });
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.placeholder = '@user/module-name';
+  input.title = 'Type to filter modules; \u21B5 opens the match, or creates it';
+  input.spellcheck = false;
+  Object.assign(input.style, {
+    padding: '4px 8px',
+    border: '1px solid var(--theme-foreground-fainter)',
+    borderRadius: '3px',
+    font: '12px var(--monospace, monospace)',
+    width: '210px',
+    outline: 'none',
+    boxSizing: 'border-box',
+    background: 'var(--theme-background, #fff)',
+    color: 'var(--theme-foreground)'
+  });
+  const list = document.createElement('div');
+  list.className = 'lp2-add-module-results';
+  Object.assign(list.style, {
+    display: 'none',
+    marginTop: '5px',
+    maxHeight: '180px',
+    overflowY: 'auto'
+  });
+  const hint = document.createElement('div');
+  Object.assign(hint.style, {
+    marginTop: '5px',
+    color: 'var(--theme-foreground-faint)',
+    fontSize: '11px'
+  });
+  popover.append(input, list, hint);
+  document.body.appendChild(popover);
+  const close = () => {
+    popover.style.display = 'none';
+    button.setAttribute('aria-expanded', 'false');
+  };
+  const resetBorder = () => {
+    input.style.borderColor = 'var(--theme-foreground-fainter)';
+  };
+  // a bare name becomes @user/<name>; a trailing #cell or / is not part of the module name
+  const normalize = raw => {
+    const name = raw.trim().split('#')[0].replace(/\/+$/, '');
+    if (!name)
+      return '';
+    return name.includes('/') ? name : '@user/' + name.replace(/^@+/, '');
+  };
+  const search = raw => {
+    const q = raw.trim().toLowerCase();
+    const out = [];
+    if (q) {
+      const rank = n => {
+        const l = n.toLowerCase();
+        if (l === q)
+          return 0;
+        if (l.startsWith(q))
+          return 1;
+        return l.includes(q) ? 2 : -1;
+      };
+      out.push(...names.map(n => [
+        n,
+        rank(n)
+      ]).filter(([, r]) => r >= 0).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).slice(0, 8).map(([name]) => ({ name })));
+    }
+    const full = normalize(raw);
+    if (full && !names.includes(full))
+      out.push({
+        name: full,
+        create: true
+      });
+    return out;
+  };
+  const render = () => {
+    list.textContent = '';
+    results.forEach((r, i) => {
+      const row = document.createElement('div');
+      row.className = 'lp2-add-module-row' + (i === selected ? ' selected' : '');
+      row.dataset.module = r.name;
+      if (r.create)
+        row.dataset.create = '';
+      row.textContent = r.create ? 'Create ' + r.name : r.name;
+      Object.assign(row.style, {
+        padding: '3px 6px',
+        borderRadius: '3px',
+        cursor: 'pointer',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        font: '12px var(--monospace, monospace)',
+        background: i === selected ? 'color-mix(in srgb, var(--theme-foreground-focus, #1a73e8) 18%, transparent)' : 'transparent'
+      });
+      // hovering moves the selection, so the mouse and the arrow keys agree on what \u21B5 does
+      row.addEventListener('mouseenter', () => {
+        if (selected !== i) {
+          selected = i;
+          render();
+        }
+      });
+      // mousedown, not click: the input must not blur before the row is read
+      row.addEventListener('mousedown', ev => {
+        ev.preventDefault();
+        run(r);
+      });
+      list.appendChild(row);
+    });
+    list.style.display = results.length ? 'block' : 'none';
+    hint.textContent = results[selected]?.create ? '\u21B5 create \xB7 esc cancel' : '\u21B5 open \xB7 esc cancel';
+  };
+  const refresh = () => {
+    results = search(input.value);
+    selected = 0;
+    render();
+  };
+  const openModule = name => {
+    close();
+    navigate(linkTo({ open: name }, { baseURI: location.href }));
+  };
+  const create = async name => {
+    const src = 'function intro(md){ return md`# ' + name.split('/').pop() + '`; }';
+    const mod = createModule(name, runtime);
+    const [fn] = await realize([src], runtime);
+    mod.variable({}).define('intro', ['md'], fn);
+    openModule(name);
+  };
+  const run = async r => {
+    if (!r) {
+      input.style.borderColor = '#e5533d';
+      return;
+    }
+    if (r.create)
+      await create(r.name);
+    else
+      openModule(r.name);
+  };
+  const open = () => {
+    const r = button.getBoundingClientRect();
+    popover.style.left = Math.round(Math.min(r.left, window.innerWidth - 240)) + 'px';
+    popover.style.top = Math.round(r.bottom + 2) + 'px';
+    popover.style.display = 'block';
+    button.setAttribute('aria-expanded', 'true');
+    input.value = '';
+    resetBorder();
+    refresh();
+    input.focus();
+  };
+  button.addEventListener('click', ev => {
+    ev.stopPropagation();
+    popover.style.display === 'none' ? open() : close();
+  });
+  input.addEventListener('input', () => {
+    resetBorder();
+    refresh();
+  });
+  input.addEventListener('keydown', ev => {
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      selected = Math.min(selected + 1, results.length - 1);
+      render();
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      selected = Math.max(selected - 1, 0);
+      render();
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      // a driver that assigns .value without dispatching `input` never populated
+      // `results`; fall back to what is typed so Enter still means the same thing
+      const full = normalize(input.value);
+      const target = results[selected] ?? (full ? {
+        name: full,
+        create: !names.includes(full)
+      } : null);
+      Promise.resolve(run(target)).catch(e => {
+        input.style.borderColor = '#e5533d';
+        console.error('lp2 add module failed', e);
+      });
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault();
+      close();
+    }
+  });
+  const onDocDown = ev => {
+    if (popover.style.display !== 'none' && !popover.contains(ev.target) && !button.contains(ev.target))
+      close();
+  };
+  document.addEventListener('mousedown', onDocDown);
+  invalidation.then(() => {
+    document.removeEventListener('mousedown', onDocDown);
+    popover.remove();
+    button.remove();
+  });
+  return {
+    button,
+    close,
+    // stable setter: discovery finishing must not rebuild an open popover
+    setModules: next => {
+      names = next;
+      if (popover.style.display !== 'none')
+        refresh();
+    }
+  };
+}
+
+// %% ojs
+lp2_add_module_sync = {
+  // runs when lp_modules is written, which is when a module is added, removed or renamed
+  lp2_counts.moduleWrites++;
+  lp2_counts.dispatchEvent(new Event("change"));
+  lp2_add_module.setModules([...lp_pickerNames]);
+  return 'add-module: ' + lp_pickerNames.length + ' modules';
+}
+
+// %% ojs
+import {plugins} from "@tomlarkworthy/plugin-registry"
+
+// %% ojs
+import {runtime, main, persistentId, createModule, realize, observe, deleteModule} from "@tomlarkworthy/runtime-sdk"
+
+// %% ojs
+import {visualizer} from "@tomlarkworthy/ss-visualizer"
+
+// %% ojs
+import {moduleList, graph_door, runtimeGraph, graphCaughtUp} from "@tomlarkworthy/ss-graph"
+
+// %% ojs
+import {cc_chat} from "@tomlarkworthy/claude-code-pairing"
+
+// %% ojs
+import {commandPaletteKeybinding, commandPaletteOverlay, commandPaletteStyles} from "@tomlarkworthy/command-palette"
+
+// %% ojs
+import {apply_theme, current_theme} from "@tomlarkworthy/themes"
+
+// %% ojs
+import {change_listener, commit_history, replay_git, config as lch_config, git as lch_git, fs as lch_fs} from "@tomlarkworthy/local-change-history"
+
+// %% ojs
+import {linkTo, navigate, navHref} from "@tomlarkworthy/lopepage-urls"
+
+// %% ojs
+import {auto_attach, viewof attachContextManu} from "@tomlarkworthy/ss-editor"
+
+// %% ojs
+import {disk_svg, downloadAnchor, forkAnchor, exportModuleJS} from "@tomlarkworthy/exporter-3"
+
+// %% ojs
+lp2_doc_import = md`### Import wizards
+
+Dropping OS files on the page opens an import dialog. The wizards are plugins: the [\`@tomlarkworthy/plugin-registry\`](${navHref({ open: "@tomlarkworthy/plugin-registry" })}) set named \`"import_plugins"\` holds **probe** functions \`(payload) => candidates\`, called once at drop with \`{files, text, types}\` (files are readable, so a probe can sniff content). Each candidate is \`{id, label, detail?, render}\`. ss-lopepage owns the modal frame and the candidate picker; on pick the body swaps to the plugin's own element from \`render({payload, close})\` — the plugin supplies its own confirm affordance and calls \`close()\` when finished. Durability after an import is the plugin's concern (e.g. prompt a save, or leave it as a live-runtime edit).
+
+\`lp2_import_host\` is build-once; \`lp2_import_sync\` pushes the live probe set through a stable setter so registering a plugin never tears down an open dialog. \`lp2_import_drop\` captures page-level \`dragover\`/\`drop\` for OS file drags and for module-typed string drags — a tab dragged from **another notebook window** arrives as strings (\`application/x-lp2-leaf\` with the module name, \`application/javascript\` with the source; \`DownloadURL\` only becomes a file when dropped on the OS), and the payload carries them as \`leaf\`/\`js\`/\`downloadURL\`. Internal same-window tab drags (\`window.__lp2_drag\`) are untouched. Reference wizards live in the \`import_wizards.html\` notebook (\`import-wizard-js\`, \`import-wizard-file\`, \`import-wizard-notebook\`).`
+
+// %% ojs
+lp2_importWizards = plugins.get("import_plugins")
+
+// %% ojs
+lp2_import_host = {
+  let probes = [];
+  let overlay = null;
+  let body = null;
+  const close = () => {
+    if (overlay) {
+      overlay.remove();
+      overlay = null;
+      body = null;
+      document.removeEventListener('keydown', onKey);
+    }
+  };
+  const onKey = ev => {
+    if (ev.key === 'Escape')
+      close();
+  };
+  const fmtSize = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+  const summarize = payload => {
+    const files = payload.files || [];
+    if (files.length === 1)
+      return files[0].name + ' (' + fmtSize(files[0].size) + ')';
+    if (files.length > 1)
+      return files.length + ' files';
+    if (payload.leaf)
+      return payload.leaf;
+    return payload.text ? 'text' : 'drop';
+  };
+  const open = async payload => {
+    close();
+    overlay = document.createElement('div');
+    Object.assign(overlay.style, {
+      position: 'fixed',
+      inset: '0',
+      zIndex: 1200,
+      background: 'rgba(0,0,0,.35)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center'
+    });
+    const dialog = document.createElement('div');
+    dialog.className = 'lp2-import-dialog';
+    Object.assign(dialog.style, {
+      background: 'var(--theme-background-a, #fff)',
+      color: 'var(--theme-foreground)',
+      border: '1px solid var(--theme-foreground-fainter)',
+      borderRadius: '6px',
+      boxShadow: '0 8px 32px rgba(0,0,0,.25)',
+      minWidth: '340px',
+      maxWidth: 'min(560px, 90vw)',
+      maxHeight: '80vh',
+      overflow: 'auto',
+      font: '13px var(--sans-serif, sans-serif)'
+    });
+    const header = document.createElement('div');
+    Object.assign(header.style, {
+      display: 'flex',
+      alignItems: 'center',
+      gap: '8px',
+      padding: '10px 12px',
+      borderBottom: '1px solid var(--theme-foreground-fainter)'
+    });
+    const title = document.createElement('div');
+    title.textContent = 'Import ' + summarize(payload);
+    Object.assign(title.style, {
+      flex: '1',
+      fontWeight: '600',
+      overflow: 'hidden',
+      textOverflow: 'ellipsis',
+      whiteSpace: 'nowrap'
+    });
+    const closeBtn = document.createElement('button');
+    closeBtn.textContent = '\xD7';
+    closeBtn.title = 'Cancel';
+    Object.assign(closeBtn.style, {
+      border: 'none',
+      background: 'transparent',
+      cursor: 'pointer',
+      color: 'var(--theme-foreground-faint)',
+      font: '16px var(--sans-serif, sans-serif)',
+      lineHeight: '1',
+      padding: '2px 4px'
+    });
+    closeBtn.onclick = close;
+    header.append(title, closeBtn);
+    body = document.createElement('div');
+    Object.assign(body.style, { padding: '12px' });
+    body.textContent = 'Looking for importers…';
+    dialog.append(header, body);
+    overlay.appendChild(dialog);
+    overlay.addEventListener('mousedown', ev => {
+      if (ev.target === overlay)
+        close();
+    });
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(overlay);
+    const myOverlay = overlay;
+    const candidates = [];
+    for (const probe of probes) {
+      try {
+        const r = await probe(payload);
+        if (Array.isArray(r))
+          candidates.push(...r);
+      } catch (e) {
+        console.warn('[lp2 import] probe failed:', e);
+      }
+    }
+    if (overlay !== myOverlay)
+      return;
+    if (!candidates.length) {
+      body.textContent = 'No importer handles this drop.';
+      return;
+    }
+    const list = document.createElement('div');
+    Object.assign(list.style, {
+      display: 'flex',
+      flexDirection: 'column',
+      gap: '6px'
+    });
+    for (const cand of candidates) {
+      const btn = document.createElement('button');
+      Object.assign(btn.style, {
+        textAlign: 'left',
+        padding: '8px 10px',
+        border: '1px solid var(--theme-foreground-fainter)',
+        borderRadius: '4px',
+        background: 'transparent',
+        color: 'var(--theme-foreground)',
+        cursor: 'pointer',
+        font: '13px var(--sans-serif, sans-serif)'
+      });
+      const label = document.createElement('div');
+      label.textContent = cand.label;
+      label.style.fontWeight = '600';
+      btn.appendChild(label);
+      if (cand.detail) {
+        const detail = document.createElement('div');
+        detail.textContent = cand.detail;
+        Object.assign(detail.style, {
+          color: 'var(--theme-foreground-faint)',
+          fontSize: '11px',
+          marginTop: '2px'
+        });
+        btn.appendChild(detail);
+      }
+      btn.onclick = async () => {
+        body.textContent = '…';
+        try {
+          const el = await cand.render({ payload, close });
+          if (overlay === myOverlay && body)
+            body.replaceChildren(el);
+        } catch (e) {
+          console.error('[lp2 import] wizard render failed:', e);
+          if (overlay === myOverlay && body)
+            body.textContent = 'Wizard failed: ' + (e && e.message || e);
+        }
+      };
+      list.appendChild(btn);
+    }
+    body.replaceChildren(list);
+  };
+  invalidation.then(close);
+  return {
+    open,
+    close,
+    setProbes: arr => {
+      probes = arr || [];
+    }
+  };
+}
+
+// %% ojs
+lp2_import_sync = {
+  // stable setter keeps the host build-once: a plugin registering mid-dialog
+  // must not tear the dialog down
+  lp2_import_host.setProbes(lp2_importWizards);
+  return 'import probes: ' + lp2_importWizards.length;
+}
+
+// %% ojs
+lp2_import_drop = {
+  const page = lp2_page;
+  const STYLE_ID = 'lp2-import-style';
+  document.getElementById(STYLE_ID)?.remove();
+  const s = document.createElement('style');
+  s.id = STYLE_ID;
+  s.textContent = `#lopepage-2.lp2-import-target { outline: 2px dashed var(--theme-foreground-focus, currentColor); outline-offset: -3px; }`;
+  document.head.appendChild(s);
+  // OS file drags, plus module-typed string drags from another notebook window
+  // (a cross-window tab drag delivers strings — DownloadURL only becomes a real
+  // file when dropped on the OS). Internal same-window tab drags set
+  // window.__lp2_drag and are left to the dock zones. Bare text/plain
+  // selections are deliberately not accepted.
+  const hasType = (e, t) => [...e.dataTransfer?.types || []].some(x => x.toLowerCase() === t);
+  const isImportDrag = e => !window.__lp2_drag && (hasType(e, 'files') || hasType(e, 'application/x-lp2-leaf') || hasType(e, 'application/javascript') || hasType(e, 'downloadurl'));
+  const onDragOver = e => {
+    if (!isImportDrag(e))
+      return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    page.classList.add('lp2-import-target');
+  };
+  const onDragLeave = e => {
+    if (!page.contains(e.relatedTarget))
+      page.classList.remove('lp2-import-target');
+  };
+  const onDrop = e => {
+    if (!isImportDrag(e))
+      return;
+    e.preventDefault();
+    page.classList.remove('lp2-import-target');
+    const gd = t => {
+      try {
+        return e.dataTransfer.getData(t) || null;
+      } catch (_) {
+        return null;
+      }
+    };
+    const payload = {
+      files: [...e.dataTransfer.files],
+      text: gd('text/plain'),
+      js: gd('application/javascript'),
+      leaf: gd('application/x-lp2-leaf'),
+      downloadURL: gd('DownloadURL'),
+      types: [...e.dataTransfer.types]
+    };
+    lp2_import_host.open(payload).catch(err => console.error('[lp2 import] open failed:', err));
+  };
+  page.addEventListener('dragover', onDragOver);
+  page.addEventListener('dragleave', onDragLeave);
+  page.addEventListener('drop', onDrop);
+  invalidation.then(() => {
+    page.removeEventListener('dragover', onDragOver);
+    page.removeEventListener('dragleave', onDragLeave);
+    page.removeEventListener('drop', onDrop);
+    page.classList.remove('lp2-import-target');
+    document.getElementById(STYLE_ID)?.remove();
+  });
+  return 'import drop capture installed';
+}
+
+// %% ojs
+lp2_reading_mode = {
+  // Edit mode off = reading view. Hide the inspector chrome — value dumps, import
+  // headers, detached/empty placeholders — but leave every cell slot in the DOM so
+  // `cell=` addressing, annotations and automation still resolve. Errors stay visible.
+  const ID = 'lp2-reading-mode-style';
+  if (!document.getElementById(ID)) {
+    const style = document.createElement('style');
+    style.id = ID;
+    style.textContent = [
+      '.lp2-reading .lope-viz .observablehq:not(.observablehq--error):has(> .observablehq--inspect){display:none;}',
+      '.lp2-reading .lope-viz .observablehq.lope-viz-import{display:none;}',
+      '.lp2-reading .lope-viz .observablehq:empty{display:none;}'
+    ].join('\n');
+    document.head.appendChild(style);
+  }
+  document.documentElement.classList.toggle('lp2-reading', !attachContextManu);
+  return `reading mode: ${!attachContextManu}`;
+}
+
+// %% ojs
+md`### Contract tests
+
+DOM-only: they read \`#lopepage-2\`, \`.lp2-tabs\`, \`.lp2-pane[data-module]\` and \`location.hash\`, and drive the page through \`navigate\`, \`linkTo\`, \`createModule\`, \`deleteModule\` and clicks, so the same cells run against lopepage-2 and ss-lopepage. Each test takes the one before it, so they run in order on one layout. They change the layout, so they run only with \`lp_tests\` in the hash at boot (\`#view=…&lp_tests\`); without it each returns a \`skipped:\` string.`
+
+// %% ojs
+lpt = {
+  // DOM reader and driver shared by the contract tests
+  const host = () => document.querySelector("#lopepage-2 .lp2-host");
+  const short = (m) => m.split("/").pop();
+  const sig = (el) => {
+    if (!el) return "-";
+    if (el.nodeType === 3) return "T:" + el.textContent;
+    if (el.classList.contains("lp2-stack")) {
+      const body = el.children[1];
+      const panes = [...body.children].filter((c) => c.classList.contains("lp2-pane"));
+      return "S(" + panes.map((p) => short(p.dataset.module) + (p.style.display === "block" ? "*" : "")).join(",") + ")";
+    }
+    const row = el.style.flexDirection === "row";
+    const slots = [...el.children].filter((c) => !c.classList.contains("lp2-splitter"));
+    return (row ? "R" : "C") + "(" + slots.map((s) => parseFloat(s.style.flex) + ":" + sig(s.firstChild)).join(",") + ")";
+  };
+  const layout = () => sig(host()?.firstChild);
+  const tabButtons = (bar) => [...bar.children].filter((b) => b.tagName === "BUTTON" && !b.classList.contains("lp2-burger") && !b.classList.contains("lp2-add-module"));
+  const tabs = () => [...document.querySelectorAll("#lopepage-2 .lp2-tabs")].map((t) => tabButtons(t).map((b) => b.firstChild.textContent));
+  const frame = () => new Promise((r) => requestAnimationFrame(r));
+  // pred is checked again on each event that can change what it reads: a DOM change, a hash change, a graph revision,
+  // a write to lp2_counts or lp2_titleBox.
+  // No timer. A wait still false after 20000 events throws; one with no events at all is ended by the runner's limit,
+  // and lpt.waiting then says what it was waiting for.
+  const changed = () => new Promise((resolve) => {
+    const mo = new MutationObserver(done);
+    function done() { mo.disconnect(); removeEventListener("hashchange", done); lp2_counts.removeEventListener("change", done); lp2_titleBox.removeEventListener("change", done); resolve(); }
+    lp2_counts.addEventListener("change", done);
+    lp2_titleBox.addEventListener("change", done);
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+    addEventListener("hashchange", done);
+    graphCaughtUp.next().then(done);
+  });
+  const state = { waiting: null };
+  const until = async (pred, what, n = 20000) => {
+    for (let i = 0; i < n; i++) {
+      const v = pred();
+      if (v) { state.waiting = null; return v; }
+      state.waiting = `${what} (layout ${layout()}, hash ${location.hash}, ${i} events)`;
+      await changed();
+    }
+    throw new Error("never: " + state.waiting);
+  };
+  // for checks that something did NOT happen: the title cell and the module-list cell both have the door's last flush,
+  // then two Runtime computes (the Runtime computes on an animation frame, runtime.js _computeSoon): one for what those
+  // cells wrote, one for what that compute wrote
+  const turns = async () => {
+    await until(() => graph_door.quiet() && lp2_counts.rev === graph_door.flushes && lp2_counts.listRev === graph_door.flushes, "the page has the last revision");
+    await frame(); await frame();
+  };
+  const viewOf = () => { const m = location.hash.match(/(?:^#|&)view=([^&]*)/); return m ? decodeURIComponent(m[1]) : null; };
+  const pane = (m) => document.querySelectorAll(`#lopepage-2 .lp2-pane[data-module="${m}"]`);
+  const rendered = (m) => { const p = pane(m); return p.length === 1 && !!p[0].querySelector(".lope-viz") ? p[0] : null; };
+  // host-level rerenders: each lp2_view render replaces the host's children in one record
+  const renders = () => {
+    const recs = [];
+    // a render is one replaceChildren of the host; happy-dom reports it as a removal record and an addition record
+    const mine = (rs) => rs.filter((r) => r.target === host() && r.addedNodes.length > 0);
+    const mo = new MutationObserver((rs) => recs.push(...mine(rs)));
+    mo.observe(host(), { childList: true });
+    return { count: () => (recs.push(...mine(mo.takeRecords())), recs.length), stop: () => mo.disconnect() };
+  };
+  const picker = (q) => {
+    const btn = document.querySelector("#lopepage-2 .lp2-add-module");
+    btn.click();
+    const input = [...document.querySelectorAll(".lp2-menu input")].find((i) => i.placeholder === "@user/module-name");
+    input.value = q;
+    input.dispatchEvent(new Event("input"));
+    const rows = [...document.querySelectorAll(".lp2-add-module-row")].map((r) => (r.dataset.create !== undefined ? "+" : "") + r.dataset.module);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    return rows;
+  };
+  return { host, sig, layout, tabs, tabButtons, until, turns, viewOf, pane, rendered, renders, picker, get waiting() { return state.waiting; } };
+}
+
+// %% ojs
+lpt_enabled = /(?:^#|&)lp_tests(?:[&=]|$)/.test(location.hash)
+
+// %% ojs
+lpt_skipped = "skipped: add &lp_tests to the hash at boot to run the ss-lopepage tests (they change the layout)"
+
+// %% ojs
+lpt_view1 = "R100(C40(S50(@tomlarkworthy/soundscript-meta),S50(@tomlarkworthy/ss-graph)),S60(@tomlarkworthy/soundscript-spec,@tomlarkworthy/soundscript))"
+
+// %% ojs
+test_lp_1_layout_from_hash = {
+  if (!lpt_enabled) return lpt_skipped;
+  await lpt.until(() => lpt.host() && lpt.host().firstChild, "page mounted");
+  navigate("#view=" + lpt_view1 + "&zz=keep");
+  const want = "R(40:C(50:S(soundscript-meta*),50:S(ss-graph*)),60:S(soundscript-spec*,soundscript))";
+  await lpt.until(() => lpt.layout() === want, want);
+  const tabs = JSON.stringify(lpt.tabs());
+  if (tabs !== '[["soundscript-meta"],["ss-graph"],["soundscript-spec","soundscript"]]') throw new Error("tab labels " + tabs);
+  return want;
+}
+
+// %% ojs
+test_lp_2_pane_per_module = {
+  if (!lpt_enabled) return lpt_skipped;
+  test_lp_1_layout_from_hash;
+  const mods = ["soundscript-meta", "ss-graph", "soundscript-spec", "soundscript"].map((m) => "@tomlarkworthy/" + m);
+  await lpt.until(() => mods.every((m) => lpt.rendered(m)), "a rendered pane for each module");
+  const inHost = lpt.host().querySelectorAll(".lp2-pane").length;
+  if (inHost !== 4) throw new Error(inHost + " panes in the host, expected 4");
+  return mods.map((m) => m.split("/").pop() + ":" + lpt.pane(m).length).join(" ");
+}
+
+// %% ojs
+test_lp_3_stack_switching = {
+  if (!lpt_enabled) return lpt_skipped;
+  test_lp_2_pane_per_module;
+  const before = lpt.viewOf();
+  const bar = document.querySelectorAll("#lopepage-2 .lp2-tabs")[2];
+  lpt.tabButtons(bar)[1].click();
+  await lpt.until(() => lpt.layout().endsWith("60:S(soundscript-spec,soundscript*))"), "second tab active");
+  const bar2 = document.querySelectorAll("#lopepage-2 .lp2-tabs")[2];
+  const bg = lpt.tabButtons(bar2).map((b) => b.style.background);
+  if (bg[0] !== "transparent" || bg[1] === "transparent") throw new Error("tab backgrounds " + bg);
+  if (lpt.viewOf() !== before) throw new Error("view= changed on a tab switch: " + lpt.viewOf());
+  lpt.tabButtons(bar2)[0].click();
+  await lpt.until(() => lpt.layout().endsWith("60:S(soundscript-spec*,soundscript))"), "first tab active again");
+  return "switched to soundscript and back; view= unchanged";
+}
+
+// %% ojs
+lpt_probe_name = "@probe/lp-added"
+
+// %% ojs
+test_lp_4_module_added_appears = {
+  if (!lpt_enabled) return lpt_skipped;
+  test_lp_3_stack_switching;
+  const name = lpt_probe_name;
+  navigate(linkTo({ open: name }, { baseURI: location.href }));
+  await lpt.until(() => lpt.layout().startsWith("R(40:C(50:S(soundscript-meta,lp-added*)"), "opened before it exists");
+  const placeholder = lpt.pane(name)[0];
+  if (!/^loading @probe\/lp-added/.test(placeholder.textContent)) throw new Error("placeholder text " + placeholder.textContent);
+  const m = createModule(name, runtime);
+  m.variable({}).define("lp_added_cell", [], () => "hello from lp-added");
+  await lpt.until(() => lpt.rendered(name), "pane rendered once the module exists");
+  await lpt.until(() => lpt.rendered(name).textContent.includes("hello from lp-added"), "its cell shown");
+  const rows = await lpt.picker("lp-added");
+  if (!rows.includes(name)) throw new Error("picker rows " + rows);
+  return "placeholder, then the module's pane; picker lists it: " + rows.join(" ");
+}
+
+// %% ojs
+test_lp_5_hash_written_back = {
+  if (!lpt_enabled) return lpt_skipped;
+  test_lp_4_module_added_appears;
+  const want = "R100(C40(S50(@tomlarkworthy/soundscript-meta,@probe/lp-added),S50(@tomlarkworthy/ss-graph)),S60(@tomlarkworthy/soundscript-spec,@tomlarkworthy/soundscript))";
+  await lpt.until(() => lpt.viewOf() === want, "view= written back");
+  if (!location.hash.includes("&zz=keep")) throw new Error("other params lost: " + location.hash);
+  if (/(?:^#|&)open=/.test(location.hash)) throw new Error("open= intent kept: " + location.hash);
+  return location.hash;
+}
+
+// %% ojs
+test_lp_6_module_deleted_goes = {
+  if (!lpt_enabled) return lpt_skipped;
+  test_lp_5_hash_written_back;
+  const name = lpt_probe_name;
+  deleteModule(name, runtime);
+  await lpt.until(() => !lpt.picker("lp-added").includes(name), "the picker drops the deleted module");
+  // the tab is the user's layout: close it with its ×
+  const bar = document.querySelectorAll("#lopepage-2 .lp2-tabs")[0];
+  const tab = lpt.tabButtons(bar).find((b) => b.firstChild.textContent === "lp-added");
+  tab.querySelector("span").click();
+  // a close normalises the tree, which resets every split to equal sizes (lopepage-2's lp2_ops.normalize)
+  await lpt.until(() => lpt.layout() === "R(50:C(50:S(soundscript-meta*),50:S(ss-graph*)),50:S(soundscript-spec*,soundscript))", "tab closed");
+  await lpt.until(() => lpt.viewOf() === lpt_view1.replace("C40", "C50").replace("S60", "S50"), "view= without it");
+  if (/(?:^#|&)close=/.test(location.hash)) throw new Error("close= intent kept: " + location.hash);
+  return "picker dropped it; × closed the tab; hash " + location.hash;
+}
+
+// %% ojs
+test_lp_7_unchanged_module_list_no_dom_work = {
+  if (!lpt_enabled) return lpt_skipped;
+  test_lp_6_module_deleted_goes;
+  const name = "@probe/lp-quiet";
+  const m = createModule(name, runtime);
+  m.variable({}).define("q0", [], () => 0);
+  await lpt.until(() => lpt.picker("lp-quiet").includes(name), "the picker lists lp-quiet");
+  await lpt.turns();
+  const r = lpt.renders();
+  const panesMo = [];
+  const mo = new MutationObserver((rs) => panesMo.push(...rs));
+  for (const p of lpt.host().querySelectorAll(".lp2-pane")) mo.observe(p, { childList: true });
+  for (let t = 0; t < 5; t++) { for (let i = 0; i < 4; i++) m.variable({}).define(`q${t}_${i}`, [], () => i); await lpt.turns(); }
+  await lpt.turns();
+  const n = r.count(), p = panesMo.length + mo.takeRecords().length;
+  r.stop(); mo.disconnect();
+  deleteModule(name, runtime);
+  if (n !== 0 || p !== 0) throw new Error(`20 defines in an unshown module: ${n} host renders, ${p} pane child changes`);
+  return "20 defines in an unshown module over 5 turns: 0 host renders, 0 pane child changes";
+}
+
+// %% ojs
+test_lp_8_one_render_per_layout_change = {
+  if (!lpt_enabled) return lpt_skipped;
+  test_lp_7_unchanged_module_list_no_dom_work;
+  await lpt.turns();
+  const r = lpt.renders();
+  navigate("#view=C100(S30(@tomlarkworthy/ss-graph),S70(@tomlarkworthy/soundscript-meta,@tomlarkworthy/soundscript-spec,@tomlarkworthy/soundscript))&zz=keep");
+  await lpt.until(() => lpt.layout() === "C(30:S(ss-graph*),70:S(soundscript-meta*,soundscript-spec,soundscript))", "new layout");
+  await lpt.turns();
+  const n = r.count();
+  r.stop();
+  if (n !== 1) throw new Error(`${n} host renders for one hash change`);
+  return "1 host render for one hash change";
+}
+
+// %% ojs
+test_lp_8b_dock_by_tab_drop = {
+  if (!lpt_enabled) return lpt_skipped;
+  // a tab dropped on another stack's tab bar merges into that stack (always a centre drop, so no geometry)
+  test_lp_8_one_render_per_layout_change;
+  const bars = () => document.querySelectorAll("#lopepage-2 .lp2-tabs");
+  const tab = lpt.tabButtons(bars()[1]).find((b) => b.firstChild.textContent === "soundscript");
+  tab.dispatchEvent(new Event("dragstart", { bubbles: true }));
+  bars()[0].dispatchEvent(new Event("drop", { bubbles: true, cancelable: true }));
+  const want = "C(50:S(ss-graph,soundscript*),50:S(soundscript-meta*,soundscript-spec))";
+  await lpt.until(() => lpt.layout() === want, want);
+  await lpt.until(() => lpt.viewOf() === "C100(S50(@tomlarkworthy/ss-graph,@tomlarkworthy/soundscript),S50(@tomlarkworthy/soundscript-meta,@tomlarkworthy/soundscript-spec))", "view= after the dock");
+  if (window.__lp2_drag) throw new Error("drag state left set");
+  return want;
+}
+
+// %% ojs
+test_lp_9_counts_per_graph_revision = {
+  if (!lpt_enabled) return lpt_skipped;
+  // G1: one module-list computation per graph revision; an unchanged list writes nothing and renders nothing
+  test_lp_8b_dock_by_tab_drop;
+  const c = lp2_counts, memo = lp2_renderMemo;
+  const caughtUp = () => graph_door.quiet() && c.rev === graph_door.flushes;
+  const name = "@probe/lp-rev";
+  const w0 = c.moduleWrites;
+  const m = createModule(name, runtime);
+  m.variable({}).define("r0", [], () => 0);
+  await lpt.until(() => c.moduleWrites === w0 + 1 && caughtUp(), "the new module written once");
+  const r0 = c.revisions, g0 = c.rev, w1 = c.moduleWrites, d0 = memo.renders;
+  for (let t = 0; t < 5; t++) {
+    for (let i = 0; i < 4; i++) m.variable({}).define(`r${t}_${i}`, [], () => i);
+    // c.rev is written by the title cell and c.revisions by the module-list cell; both read the revision, in either order
+    await lpt.until(() => c.rev > g0 + t && c.revisions - r0 > t && caughtUp(), "revision " + (t + 1));
+  }
+  const revs = c.rev - g0, runs = c.revisions - r0, writes = c.moduleWrites - w1, renders = memo.renders - d0;
+  deleteModule(name, runtime);
+  await lpt.until(() => c.moduleWrites === w1 + 1 && caughtUp(), "the deletion written once");
+  const after = memo.renders - d0;
+  if (revs !== 5 || runs !== 5 || writes !== 0 || renders !== 0 || after !== 0)
+    throw new Error(`5 turns of 4 defines: ${revs} revisions, ${runs} module-list runs, ${writes} lp_modules writes, ${renders} renders; delete: ${after} renders`);
+  return `5 turns of 4 defines: 5 revisions, 5 module-list runs, 0 lp_modules writes, 0 renders; add and delete: 1 write each, 0 renders`;
+}
+
+// %% ojs
+test_lp_10_titles_follow_the_title_cell = {
+  if (!lpt_enabled) return lpt_skipped;
+  test_lp_9_counts_per_graph_revision;
+  const name = "@probe/lp-title";
+  const titleOf = () => lp2_titleBox.value.find((t) => t.name === name)?.title ?? null;
+  const n0 = lp2_titleObservers.size;
+  const m = createModule(name, runtime);
+  const v = m.variable({}).define("title", [], () => "First");
+  await lpt.until(() => titleOf() === "First", "title First");
+  v.define("title", [], () => "Second");
+  await lpt.until(() => titleOf() === "Second", "title Second");
+  if (lp2_titleObservers.size !== n0 + 1) throw new Error(`${lp2_titleObservers.size - n0} observers for one title variable`);
+  deleteModule(name, runtime);
+  await lpt.until(() => titleOf() === null && lp2_titleObservers.size === n0, "title and observer gone");
+  return `title First, then Second, then gone with its module; ${n0} other title observers`;
+}
