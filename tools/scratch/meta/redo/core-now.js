@@ -1295,6 +1295,8 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
     const want = [...new Set(defs.flatMap((d) => d.inputs))].filter((i) => RUNTIME.has(i) && !defined(module, i));
     if (!want.length) return;
     const fns = await realize(want.map((i) => `(_, v) => v.import(${JSON.stringify(RUNTIME.get(i))}, ${JSON.stringify(i)}, _)`), runtime);
+    // the caller's install was stopped while realize waited: nothing is made
+    if (tx?.live && !tx.live()) return;
     // a module with no name (a test's or a probe's) is not in the page's module map: its MV holds the runtime module
     // and loads nothing, so the map finds no import cell there to place (module-map's "error building module dependancy map")
     const mv = ss_moduleName(module).startsWith("~") ? () => ss_runtimeModule : ss_module._scope.get(MV)._definition;
@@ -1308,9 +1310,13 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
     // stage 7: the names an edit deletes (an old variable whose name no new definition takes), for the engines
     const goneOf = (bs) => { const now = new Set(bs.flatMap((b) => b.defs.map((d) => d.name))); return [...new Set(bs.flatMap((b) => [...(b.old ?? [])].map((v) => v._name)))].filter((n) => typeof n === "string" && !now.has(n)); };
     const gone = new Map([[module, goneOf(batches)], ...others.map((o) => [o.module, goneOf(o.batches)])]);
+    // tx.live(): asked after each await; false (the module was disposed or given a name meanwhile) defines nothing
+    const stopped = () => !!tx?.live && !tx.live();
     await importInputs(module, batches.flatMap((b) => b.defs), tx);
-    for (const o of others) await importInputs(o.module, o.batches.flatMap((b) => b.defs), tx);
+    if (stopped()) return null;
+    for (const o of others) { await importInputs(o.module, o.batches.flatMap((b) => b.defs), tx); if (stopped()) return null; }
     const all = await realize([...batches, ...others.flatMap((o) => o.batches)].flatMap((b) => b.defs.map((d) => d.definition)), runtime);
+    if (stopped()) return null;
     // window: the cells of a module that instantiates another which this step compiles as rejected and were not
     const isRejected = (v) => !!v && soundscript.compiledKind(String(v._definition))?.callee === "rejected";
     const named = [[module, batches], ...others.map((o) => [o.module, o.batches])].flatMap(([m, bs]) => bs.flatMap((b) => b.defs.map((d) => [m, d.name])));

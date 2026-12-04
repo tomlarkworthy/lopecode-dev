@@ -854,3 +854,43 @@ also on the copy from before this round, so not made by it, and both races not y
 - Chromium (build 1234; build 1200 was never what ran here, so review 7's build explanation does not hold): the
   morning's 555 / 4 / 26 had S12 20 of 20 passing. In the evening the same file (`before-review6fix.html`) gave 538 /
   7 / 40, S12 14 of 20 timed out; the current notebook gave 530 / 10 / 50, S12 20 of 20 timed out.
+
+### The two timeout races were not hangs (2026-12-04, night)
+
+**Chromium S12.** A trace of the core's page-wide apply queue (`tools/scratch/meta/redo/integ2/nb-trace.html`, logs
+`APPLYQ`, `TRM`, `DA`, `RZ`) showed one apply that never ended. Its last log line was the last line of the whole run,
+and all 341 `realize` calls settled. `lope-browser-runner.ts` starts all 590 tests at once with one limit per test, and the
+core applies one edit at a time for the whole page, so the tests whose applies are at the end of that queue reach the
+limit. The runner then closes the page, with an apply still running. Control: the same run with `--test-timeout 300000`
+passed S12 20 of 20 (S12 had timed out 14 to 20 of 20 at 60 s). `tools/scratch/meta/redo/integ2/stall-probe.ts`
+pauses a stalled page over CDP and prints its stack. Every sample was in `@tomlarkworthy/observablejs-toolchain`'s
+`roundtripped` (it decompiles 5,113 cells once; 1.1 s), so that is not the cause.
+
+The 24 core and tutorial tests that still time out at 300 s are gated (`ss_tests_on`, `tests_on`). A gate that is off
+gives `invalidation`, so such a test stays pending; bun-verify reports it as skipped.
+
+**bun full run with `sse_tests`.** The other SoundScript session found the cause (lopecode-dev 805d6de5, branch
+`soundscript-experiment`): `bun-verify/run.ts` ended its boot wait when the lint port was idle, before the first lint
+request was queued, so tests could start before the checker's record existed. With that fix and `--timeout 180000`
+(the Mac is in Low Power Mode; a cold check of the checker takes 33 s, 11 s on 2026-12-02): full + `sse_tests` 521 /
+12 / 1 twice, all baseline; the 43 sse timeouts are gone.
+
+### Dispose inside the core's defineAll (2026-12-04, night)
+
+The 300 s Chromium run showed a real defect that the 60 s limit hid: `test_spec_S12_cleanup` and the five window tests
+found `5 variables left (inst, module @tomlarkworthy/soundscript-runtime, @variable, ss_rejected, ss_release)`. These
+are what a meta install defines, without the `hereEngine` import that `spec_engines`' `use` makes. So an install of
+the `-clash` module defined its cells after `X.dispose()`: `installOne` checked `away()` and `gone()` before `defineAll`,
+not across its awaits (`importInputs`, `realize`).
+
+`tools/scratch/meta/redo/sweepfix/define-all-live.py` (core): `defineAll` and `importInputs` ask the transaction's
+`live()` after each await and before any variable is made. `defineAll` gives `null` when it says no. Meta supplies
+`live` (`!away() && !gone()`), deletes what was made before the first await, and lets the module go or reports it
+outside. `test_meta_dispose_inside_define_all_defines_nothing` disposes the module at the core's check point (hook
+`during`). Control (meta change, core without the patch): `the core did not ask the install's live()`. That control
+shows only that the check point exists; the S12 runs below are the evidence for the race.
+
+Results: Chromium at 300 s, S12 20 of 20 including cleanup (before: 6 failures, `5 variables left`). One
+`test_spec_S11_10` failure in that run did not repeat: S11 in bun gave 25 + 1 skip twice on the fixed copy and twice
+on the notebook before the fix. bun full at 180 s: 502 / 12 / 1 against 501 / 12 / 1 before the fix, the same
+baseline set.

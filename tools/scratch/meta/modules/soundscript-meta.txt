@@ -138,14 +138,16 @@ install = {
     if (batches.length) {
       R.inflight.set(m.name, new Map(m.cells.map((c) => [c.key, c.text])));
       const saved = [...new Set([...batches, ...readers.flatMap((x) => x.batches)].flatMap((b) => [...b.old]))].map((v) => ({ v, name: v._name, inputs: v._inputs.map((i) => i._name), definition: v._definition }));
-      const tx = { made: [], doomed: [] };
+      // live: the core asks it after each await of defineAll, before it makes a variable (tests: hook.during runs first)
+      const alive = () => !away() && !gone(), tx = { made: [], doomed: [], live: () => { R.hooks.get(module)?.during?.(m); return alive(); } };
       const before = R.hooks.get(module);
       if (before?.before) await before.before(m);
-      // disposed while this install waited: nothing is defined (dispose during the core's realize is not checked)
-      if (away()) { R.letGo?.(m.name, "was given a name"); return GONE; }
-      if (gone()) { R.inflight.delete(m.name); R.outside?.(module); return GONE; }
+      // disposed or given a name while this install waited, here or in the core's defineAll: nothing is defined
+      const stop = () => { if (away()) R.letGo?.(m.name, "was given a name"); else { R.inflight.delete(m.name); R.outside?.(module); } return GONE; };
+      if (!alive()) return stop();
       try {
-        await defineAll(module, batches, tx, () => { if (ss_language.faults.afterEditDefine === module || R.faults.has(module)) throw new Error("injected fault after the edited cell was defined"); }, readers);
+        const out = await defineAll(module, batches, tx, () => { if (ss_language.faults.afterEditDefine === module || R.faults.has(module)) throw new Error("injected fault after the edited cell was defined"); }, readers);
+        if (out === null) { for (const v of tx.made) v.delete(); return stop(); }
       } catch (e) {
         for (const v of tx.made) v.delete();
         for (const x of saved) x.v.define(x.name, x.inputs, x.definition);
@@ -889,6 +891,23 @@ test_meta_new_cells_in_one_install_keep_their_order = {
     const rt = ss_moduleCells(E.m).map((c) => c.key).join(",");
     if (prog !== "a,x,y,b" || rt !== "a,x,y,b") throw new Error(`program ${prog}, Runtime ${rt}; expected a,x,y,b`);
     return `two new cells in one install: program and Runtime ${rt}`;
+  } finally { meta_registry.hooks.delete(E.m); E.dispose(); }
+}
+
+// %% ojs
+test_meta_dispose_inside_define_all_defines_nothing = {
+  // a module disposed while the core's defineAll waits (its realize spans the dispose under load) gets no variable
+  // from that install, and the apply ends; hook.during runs where the core asks the install's live()
+  const E = meta_scratch();
+  try {
+    await ss_language.apply("const a = () => 1;", [], E.at);
+    let asked = 0;
+    meta_registry.hooks.set(E.m, { during: () => { if (asked++ === 0) E.dispose(); } });
+    const r = await ss_language.apply("const b = (): StateCell<number> => state(0);", [], E.at).then(() => "installed", (e) => e.message);
+    if (!asked) throw new Error("the core did not ask the install's live()");
+    const left = [...E.m._scope.values()].filter((v) => v._type === 1).map((v) => String(v._name));
+    if (left.length) throw new Error(`${left.length} variables defined after the dispose: ${left.join(", ")}; apply: ${r}`);
+    return `no variable defined after the dispose; the apply ended: ${r}`;
   } finally { meta_registry.hooks.delete(E.m); E.dispose(); }
 }
 
