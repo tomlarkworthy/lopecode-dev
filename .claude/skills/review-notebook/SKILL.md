@@ -505,3 +505,9 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   documented limit, not a fix. 134k subagent tokens, 4m29s; it ran Chromium itself (555 / 4 / 26). What the author had
   not seen: the patch's header described the shape that had been tried and dropped, and the comment that justified the
   dropped shape's replacement claimed a restart that no code makes.
+- 2026-12-04 `lopebooks/notebooks/soundscript-meta.html`, module `@tomlarkworthy/soundscript-meta` changes since
+  lopecode-dev `cf9e7b3d` and the README sections added since (round 7): FIX, 6 findings (5 confirmed, 1 plausible),
+  5 taken; the Chromium counts one measured again. 117k subagent tokens, 5m17s. What the author had not seen: a named
+  module was let go only by a run under its old name, which nothing schedules, and `outside` looks a module up by
+  its current name, so a module named then disposed was never let go. Its build explanation for the Chromium counts
+  was wrong: every run here used build 1234, and the counts move with load.
