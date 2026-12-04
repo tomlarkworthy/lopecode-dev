@@ -8,7 +8,7 @@ import * as acorn from "acorn";
 import { parse } from "../../lite/infer/frozen/ts/parse.ts";
 import { splitCells } from "../../lite/infer/frozen/ts/toolchain/ss-toolchain.ts";
 import { specRejects } from "../../lite/soundscript/spec-cases.ts";
-import type { Sources } from "../../lite/core.ts";
+import type { Sources } from "../../lite/page-types.ts";
 
 export const ROOT = resolve(import.meta.dir, "../..");
 // texts: the files the cells came from, in order (ss jobs: one; sswith: the files before it, then it)

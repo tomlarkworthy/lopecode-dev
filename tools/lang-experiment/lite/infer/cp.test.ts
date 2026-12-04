@@ -33,7 +33,8 @@ test("cp-diff.ts: no difference on a seventh of the positions and on the facts; 
   // instantiates 06-area.tsx, and 07-band.tsx is new: 6475 -> 5873
   expect(out).toContain("complete-diff.ts positions 5873");
   const c = line("completion: ");
-  expect(n(c, "DIFFERENT")).toBe(0);
+  // DIFFERENT counts the type positions that now offer ReadonlyMap and ReadonlySet (cp-diff.ts EXPECTED, 2026-12-03)
+  expect(line("completion: unexpected ")).toMatch(/^completion: unexpected 0; expected \d+$/);
   expect(n(c, "SAME")).toBeGreaterThan(2000);
   expect(n(line("addParameter / annotationOf: "), "DIFFERENT")).toBe(0);
   const f = line("facts: ");

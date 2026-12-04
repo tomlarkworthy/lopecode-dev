@@ -4,6 +4,7 @@
 // lists, the cell cut at the cursor, offset 0, the end, cp-probes.ts, with cells in another language, tsx off), the
 // result as JSON and the module checks and cells counted. Facts: cellsOf on each source of diff.ts's corpus (its job
 // list, copied: diff.ts runs on import), and preludeCalls / globalRefs on each cell for each name it holds.
+// Differences in EXPECTED are counted apart: "completion: unexpected N; expected M".
 // --quick: every 7th position; --only-probes; --controls: one cell broken per cp file; --no-facts; --no-complete; --show N; --out f
 import { Glob } from "bun";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -14,7 +15,7 @@ import * as live from "./frozen/ts/complete.ts";
 import * as liveFacts from "./frozen/ts/facts.ts";
 import { splitCells } from "./frozen/ts/toolchain/ss-toolchain.ts";
 import { lowerJsx } from "./frozen/ts/jsx/lower.ts";
-import type { Outside, Sources, CheckOpts } from "../core.ts";
+import type { Outside, Sources, CheckOpts } from "../page-types.ts";
 import { specRejects } from "../soundscript/spec-cases.ts";
 import { pageSections, pageInlines } from "../nb-corpus.ts";
 import type { CpLinked } from "./cp-index.ts";
@@ -148,10 +149,27 @@ function kindsOf(p: Pos, res: string, seen: Seen, withOutside: boolean, tsxOff: 
   return [...new Set(ks)];
 }
 
+// differences the frozen complete.ts is expected to show, with the reason: the run counts them apart. A rule matches
+// only when the cp answer is the frozen one with exactly the named options added, the same check and cell counts.
+const EXPECTED: { what: string; why: string; is: (a: Side, b: Side) => boolean }[] = [
+  {
+    what: "type position offers ReadonlyMap and ReadonlySet",
+    why: "the prelude added the types ReadonlyMap and ReadonlySet on 2026-12-03; the frozen complete.ts does not know them",
+    is: (a, b) => {
+      if (a.checks !== b.checks || a.cells !== b.cells || a.json.startsWith("threw") || b.json.startsWith("threw")) return false;
+      const o = JSON.parse(a.json), n = JSON.parse(b.json), added = ["ReadonlyMap", "ReadonlySet"];
+      if (o.mode !== "type" || n.mode !== "type") return false;
+      const labels = (r: { options: { label: string }[] }) => r.options.map((x) => x.label);
+      if (added.some((l) => labels(o).includes(l)) || !added.every((l) => labels(n).filter((x: string) => x === l).length === 1)) return false;
+      return JSON.stringify({ ...n, options: n.options.filter((x: { label: string; type: string }) => !(added.includes(x.label) && x.type === "type")) }) === a.json;
+    },
+  },
+];
 type Tally = Map<string, { same: number; diff: number; withOptions: number; notProbe: number }>;
 const bump = (t: Tally, k: string, same: boolean, withOptions: boolean, probe: boolean) => { const e = t.get(k) ?? { same: 0, diff: 0, withOptions: 0, notProbe: 0 }; if (same) e.same++; else e.diff++; if (withOptions) e.withOptions++; if (!probe) e.notProbe++; t.set(k, e); };
-function completionPass(L: CpLinked, ps: Pos[], label: string, withKinds: boolean): { same: number; diff: number; reviewed: Map<string, number>; tally: Tally; shown: string[] } {
+function completionPass(L: CpLinked, ps: Pos[], label: string, withKinds: boolean): { same: number; diff: number; expected: Map<string, number>; reviewed: Map<string, number>; tally: Tally; shown: string[] } {
   let same = 0, diff = 0;
+  const expected = new Map<string, number>(EXPECTED.map((e) => [e.what, 0]));
   const reviewed = new Map<string, number>();
   const tally: Tally = new Map(), shown: string[] = [];
   const one = (p: Pos, tsx: boolean, outside: Outside[] | null) => {
@@ -160,7 +178,7 @@ function completionPass(L: CpLinked, ps: Pos[], label: string, withKinds: boolea
     const ok = a.json === b.json && a.checks === b.checks && a.cells === b.cells;
     const rc = ok ? null : reviewedClass(p.cells[p.at], p.off, tsx, p.tsx, a.json, b.json);
     if (rc !== null) reviewed.set(rc, (reviewed.get(rc) ?? 0) + 1);
-    else if (ok) same++; else { diff++; if (shown.length < SHOW) shown.push(`${label} ${p.file} cell ${p.at} @${p.off} [${p.tags}] tsx ${tsx} outside ${!!outside}\n  complete.ts ${a.json.slice(0, 400)} checks ${a.checks} cells ${a.cells}\n  cp          ${b.json.slice(0, 400)} checks ${b.checks} cells ${b.cells}`); }
+    else if (ok) same++; else { diff++; const ex = EXPECTED.find((e) => e.is(a, b)); if (ex) expected.set(ex.what, expected.get(ex.what)! + 1); else if (shown.length < SHOW) shown.push(`${label} ${p.file} cell ${p.at} @${p.off} [${p.tags}] tsx ${tsx} outside ${!!outside}\n  complete.ts ${a.json.slice(0, 400)} checks ${a.checks} cells ${a.cells}\n  cp          ${b.json.slice(0, 400)} checks ${b.checks} cells ${b.cells}`); }
     const n = a.json.startsWith("threw") ? 0 : JSON.parse(a.json).options.length;
     if (withKinds) for (const k of kindsOf(p, a.json, seen, !!outside, !tsx && p.tsx)) bump(tally, k, ok, n > 0, p.tags.includes("probe"));
     return a.json;
@@ -170,7 +188,7 @@ function completionPass(L: CpLinked, ps: Pos[], label: string, withKinds: boolea
     if (!res.startsWith("threw") && JSON.parse(res).mode === "param") one(p, p.tsx, OUTSIDE);
     if (p.tsx && p.tags.some((t) => t.startsWith("jsx"))) one(p, false, null);
   }
-  return { same, diff, reviewed, tally, shown };
+  return { same, diff, expected, reviewed, tally, shown };
 }
 
 // addParameter and annotationOf on their own inputs: every cell text with each name it reads, a fresh name, annotated or not
@@ -305,6 +323,10 @@ if (!has("--no-complete")) {
   say(r.shown.join("\n"));
   const rv = [...r.reviewed];
   say(`completion: ${ps.length} positions (and their reruns with outside cells / tsx off): SAME ${r.same} DIFFERENT ${r.diff} REVIEWED ${rv.reduce((x, [, k]) => x + k, 0)}${rv.length ? ` (${rv.map(([c, k]) => `${c} ${k}`).join("; ")})` : ""}; ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  const nExp = [...r.expected.values()].reduce((x, k) => x + k, 0);
+  say(`completion: unexpected ${r.diff - nExp}; expected ${nExp}`);
+  for (const e of EXPECTED) say(`  ${r.expected.get(e.what) ? "expected" : "EXPECTED BUT SAME"} ${r.expected.get(e.what)} ${e.what}: ${e.why}`);
+  report.completionUnexpected = r.diff - nExp;
   const rows = [...r.tally].sort((a, b) => a[0].localeCompare(b[0]));
   say(`by kind (a position counts under each kind it has): kind SAME DIFFERENT, positions with at least one option, positions not from cp-probes.ts`);
   for (const [k, v] of rows) say(`  ${k.padEnd(30)} ${String(v.same).padStart(6)} ${String(v.diff).padStart(4)} ${String(v.withOptions).padStart(6)} ${String(v.notProbe).padStart(6)}${v.same + v.diff < 20 ? "   (fewer than 20)" : ""}`);
@@ -326,7 +348,8 @@ if (has("--controls")) {
   const fs = (srcs.length ? srcs : corpusSources()).filter((_, i) => i % 5 === 0);
   for (const c of CONTROLS) {
     const L = await cellsWith(c.over);
-    const d = c.on === "complete" ? completionPass(L, cps, "control", false).diff : c.on === "edit" ? editPass(L, cps).diff : (() => { const t = factsPass(L, fs); return t.diff + t.calls.diff + t.factsOf.diff; })();
+    const d = c.on === "complete" ? (() => { const r = completionPass(L, cps, "control", false); return r.diff - [...r.expected.values()].reduce((x, k) => x + k, 0); })() : c.on === "edit" ? editPass(L, cps).diff : (() => { const t = factsPass(L, fs); return t.diff + t.calls.diff + t.factsOf.diff; })();
+    // for completion, d leaves out the expected differences, so a control is not passed by them alone
     say(`control ${c.file} (${c.what}): DIFFERENT ${d} on ${c.on === "facts" ? `${fs.length} sources` : `${cps.length} positions`}`);
   }
 }

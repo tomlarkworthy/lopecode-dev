@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Node } from "../parse.ts";
-import type { Sources, CheckOpts, LiteResult } from "../core.ts";
+import type { Sources, CheckOpts, LiteResult } from "../page-types.ts";
 import { cells as rtCells, cellsWith } from "../rt.ts";
 const { parse, kids, checkSources, completionsAtWith } = await rtCells();
 

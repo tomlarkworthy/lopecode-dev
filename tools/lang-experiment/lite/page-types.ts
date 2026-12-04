@@ -40,3 +40,27 @@ export type Subst = any;
 export type SyntaxDiag = any;
 export type Ty = any;
 export type Writes = any;
+export type CellInfo = any;
+export type CpLzNode = any;
+export type CpLzSpan = any;
+export type RgCells = any;
+export type ImportedCell = any;
+export type MdDecl = any;
+export type MdMemo = any;
+export type ModuleRecord = any;
+export type RgRegistry = any;
+// the result and inputs of a check, as lite/core.ts declared them (removed 2026-12-04 with the bun port)
+export type LiteError = { rule: string; line: number; msg: string };
+export type LiteCell = {
+  name: string; status: "ok" | "rejected" | "unsupported" | "blocked"; line: number;
+  errors: LiteError[]; unsupported: LiteError[]; blockedBy: string[]; value?: string;
+};
+export type LiteResult = {
+  port: string; file: string; ok: boolean; module: LiteError[]; cells: LiteCell[]; ms: number;
+  readonly facts?: ReadonlyMap<string, CellInfo>; readonly probe?: { found: IxProbe | null; reg: RgRegistry };
+  readonly exports?: { types: Map<string, { status: string; t: Ty | null; dom: boolean }>; decls: Map<string, MdDecl> };
+};
+export type Outside = { name: string; view?: boolean; imp?: ImportedCell | null; mod?: ModuleRecord | null };
+export type Sources = { cells: string; tsx?: boolean; foreign?: string | null; shell?: string | null; name?: string; outside?: readonly Outside[] | null; home?: string | null };
+export type CheckOpts = { strictIndex?: boolean; onCell?: () => void; probe?: IxProbeAsk | null; memo?: MdMemo | null; parts?: string[] | null; trees?: PartTrees | null };
+export type CheckRun = { result: LiteResult; gap: string | null; rgGap: string | null; spans: { at: number; ch: string[]; chUnsup: string[] }[]; entries: Map<string, MdEntry> };

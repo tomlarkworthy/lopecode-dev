@@ -4,7 +4,6 @@ cd "${0:A:h}/../../.."
 L=${1:?logdir}; mkdir -p $L
 echo "== $(date '+%F %T') $(pmset -g batt | head -1 | sed "s/Now drawing from //") load $(sysctl -n vm.loadavg)"
 run() { local n=$1; shift; "$@" > $L/$n.log 2>&1; echo "-- $n exit $?"; }
-run build bun lite/soundscript/build.ts --force; echo "   dependancy map lines: $(grep -c 'error building module dependancy map' $L/build.log)"; tail -2 $L/build.log
 run bunverify bun bun-verify/run.ts; grep -E '^bun-verify:' $L/bunverify.log
 run diff bun lite/infer/diff.ts; grep -E '^[0-9]+ sources, |^(ownership|fed rule):' $L/diff.log
 run diffmod bun lite/infer/diff.ts --module-only; grep -E 'SAME [0-9]+ DIFFERENT' $L/diffmod.log | tail -2

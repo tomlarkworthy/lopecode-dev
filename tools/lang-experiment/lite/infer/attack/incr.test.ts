@@ -11,7 +11,7 @@
 import { test, expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { CheckRun } from "../../core.ts";
+import type { CheckRun } from "../../page-types.ts";
 import * as acorn from "acorn";
 import { jobs } from "../../../selfhost/late-code/corpus.ts";
 import type { MdEntry } from "../../page-types.ts";

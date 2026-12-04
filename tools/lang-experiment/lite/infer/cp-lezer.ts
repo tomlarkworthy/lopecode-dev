@@ -4,7 +4,7 @@
 // children, innermost first; an error node is named "⚠". The last four trees are kept, by text. complete.ts hands it
 // to the cp cells as the host's treeAt. Trusted for: the tree being Lezer's.
 import { codemirror } from "./cp-lezer-bun.ts";
-import type { CpLzNode, CpLzSpan } from "./cp-types.ss.ts";
+import type { CpLzNode, CpLzSpan } from "../page-types.ts";
 
 export const cpLezerAt = (() => {
   const trees = new Map<string, any>();

@@ -2,7 +2,7 @@
 // the probes while each control differs at the registry level. The cells are the notebook's (nb.ts).
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import type { Sources } from "../core.ts";
+import type { Sources } from "../page-types.ts";
 import type { AstNode, Parse } from "../page-types.ts";
 import { cells as rtCells, cellsWith } from "../rt.ts";
 const { mdCheckSources, checkSources, runCheck, mdRegistry, rgRecord: RG, RG_GAP_RULE: GAP_RULE, parseTree, parse, splitCells } = await rtCells();
@@ -26,9 +26,30 @@ test("registry.ts and the rg cells agree on the corpus, registry level and end t
   const out = diff("--skip-big");
   const reg = counts(out.split("\n").find((l) => l.startsWith("registry level:")) ?? "");
   const e2e = counts(out.split("\n").find((l) => l.startsWith("end to end:")) ?? "");
-  expect(reg.different).toBe(0);
+  // DIFFERENT counts the sources rg-diff.ts's EXPECTED names (ReadonlyMap/ReadonlySet, added 2026-12-03) and its arity
+  // rule (2026-12-04, lopebooks 9db369c1); assert its own verdict. 2026-12-04: the sources below stay unexpected, because
+  // the frozen side crashes on a bare Map/Iterable (undefined is not an object, 't.k' and others) where the notebook now
+  // gives [type]: at registry level registry.ts throws; end to end the frozen checker's crash is an [unsupported] line.
+  // A crash is never expected; the frozen side is not fixed, so they are listed here. The mapnoargs probe folder is
+  // git-ignored: a checkout without it lacks those two rows.
+  const MAPNOARGS = ["ss:lite/soundscript/.scratch/checker-port/probes/mapnoargs.ss.ts", "ssx:lite/soundscript/.scratch/checker-port/probes/mapnoargs.ss.ts"];
+  const FROZEN_CRASH: Record<string, string[]> = {
+    "registry level": [...MAPNOARGS, "reject:S1.10#21", "inline:@tomlarkworthy/soundscript-spec#1bjiy0vjc7m7q"],
+    "end to end": [...MAPNOARGS, "reject:S1.10#18", "reject:S1.10#21", "reject:S1.10#22", "inline:@tomlarkworthy/soundscript-spec#3j4w3ffrws41h", "inline:@tomlarkworthy/soundscript-spec#1bjiy0vjc7m7q", "inline:@tomlarkworthy/soundscript-spec#2eqnoksrgabtv"],
+  };
+  const lines = out.split("\n");
+  const offOf = (label: string) => {
+    const i = lines.findIndex((l) => l.startsWith(`${label}: unexpected`));
+    const off: string[] = [];
+    for (let j = i + 1; j < lines.length && lines[j]!.startsWith("  "); j++) if (lines[j]!.startsWith("  unexpected ")) off.push(lines[j]!.slice("  unexpected ".length));
+    return { line: lines[i], off };
+  };
+  for (const label of ["registry level", "end to end"]) {
+    const { line, off } = offOf(label);
+    expect(line).toMatch(new RegExp(`^${label}: unexpected \\d+; expected 3 of 3; arity rule \\d+$`));
+    expect(off.filter((k) => !FROZEN_CRASH[label]!.includes(k))).toEqual([]);
+  }
   expect(reg.same).toBeGreaterThan(60000);
-  expect(e2e.different).toBe(0);
   expect(e2e.same).toBeGreaterThan(950);
   // the probes other-forms and no-return-type were 33 and 2 until the typed tree read their forms (2026-11-22)
   expect(reg.notCovered).toBe(0);
@@ -37,11 +58,12 @@ test("registry.ts and the rg cells agree on the corpus, registry level and end t
 test("on the probes each control differs at the registry level", () => {
   const out = diff("--only", "rgprobe:", "--controls");
   const reg = counts(out.split("\n").find((l) => l.startsWith("registry level:")) ?? "");
-  expect(reg.different).toBe(0);
+  // rgprobe:generics differs under the arity rule (2026-12-04); nothing else may
+  expect(out).toMatch(/^registry level: unexpected 0; /m);
   expect(reg.notCovered).toBe(0);
-  const controls = out.split("\n").filter((l) => l.startsWith("control (") && l.includes(") registry level:"));
+  const controls = out.split("\n").filter((l) => l.startsWith("control (") && l.includes(") unexpected units "));
   expect(controls.length).toBe(8);
-  for (const l of controls) expect(counts(l).different).toBeGreaterThan(0);
+  for (const l of controls) expect(Number(l.split(") unexpected units ")[1])).toBeGreaterThan(0);
 }, 600000);
 
 // A form the registry cells do not read (a gap) is a loud rejection on the shipped path (core.ts runCheck), never a

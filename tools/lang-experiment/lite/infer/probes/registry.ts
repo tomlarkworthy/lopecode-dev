@@ -3,7 +3,7 @@
 // index signatures, tuples with rest, optional and named members, operators, literal unions, function types, declare
 // values with markers and flags, classes, typeof queries, qualified names, type parameter shadowing. Cells are
 // `() => (x: T) => ...` so the checker converts the parameter types (an injected parameter that names no cell is not).
-import type { Sources } from "../../core.ts";
+import type { Sources } from "../../page-types.ts";
 
 const generics = `type Box<T> = { v: T };
 type Pair<A, B = number> = [A, B];

@@ -2,7 +2,7 @@
 // lite/core.ts over the cells of lite/infer. The one-cell check runs on the frozen registry.ts (lite/infer/frozen/ts/), whose
 // Checker diff.ts compares it with; checkSources on a copy runs on the shipped registry cells.
 import { makeReg as regView, regCore, globalsOf } from "./frozen/ts/core.ts";
-import type { Sources, CheckOpts, CheckRun } from "../core.ts";
+import type { Sources, CheckOpts, CheckRun } from "../page-types.ts";
 import type { Parsed } from "./frozen/ts/parse.ts";
 import type { Registry } from "./frozen/ts/registry.ts";
 import type { IxReg, IxDiag, IxInput, IxOutput } from "../page-types.ts";

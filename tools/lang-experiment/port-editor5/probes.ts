@@ -1,6 +1,6 @@
 // Part 1 probes: each case is run through the real checker (lite/core.ts checkSources), notebook-module
 // mode (tsx, no foreign, no shell) unless the case says otherwise. Prints each cell's status and errors.
-import type { Sources } from "../lite/core.ts";
+import type { Sources } from "../lite/page-types.ts";
 import { cells as rtCells } from "../lite/rt.ts";
 const { checkSources, cross, shapeOf } = await rtCells();
 

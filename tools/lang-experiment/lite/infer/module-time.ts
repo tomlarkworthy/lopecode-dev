@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { execSync } from "node:child_process";
 import * as acorn from "acorn";
-import type { Sources } from "../core.ts";
+import type { Sources } from "../page-types.ts";
 import { mdRegistry } from "./index.ts";
 import { cells as rtCells, cellsWith, cellSource } from "../rt.ts";
 const C = await rtCells();

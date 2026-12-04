@@ -2,11 +2,11 @@
 // Reads a port directory (cells.ts or cells.tsx, foreign.d.ts, shell.ts) and checks it with core.ts.
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { LiteResult } from "./core.ts";
+import type { LiteResult } from "./page-types.ts";
 import { cells as rtCells } from "./rt.ts";
 const { checkSources } = await rtCells();
 export { checkSources };
-export type { LiteResult, LiteCell, LiteError, Sources } from "./core.ts";
+export type { LiteResult, LiteCell, LiteError, Sources } from "./page-types.ts";
 
 export function checkPort(dir0: string, opts: { strictIndex?: boolean } = {}): LiteResult {
   const dir = resolve(dir0);

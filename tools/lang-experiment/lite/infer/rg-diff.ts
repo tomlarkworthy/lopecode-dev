@@ -258,11 +258,50 @@ const EXPECTED: Record<string, string> = {
   "inline:@tomlarkworthy/soundscript-spec#3eejxztg25q99": "uses ReadonlyMap and ReadonlySet, added 2026-12-03 (test_spec_S11_3_map)",
   "inline:@tomlarkworthy/soundscript-spec#2paxdi9abuq3u": "uses ReadonlySet, added 2026-12-03 (test_spec_S11_5_map)",
 };
-// the DIFFERENT sources not in EXPECTED; each expected one that differs is named, and one that no longer differs
-function unexpected(label: string, differ: string[]): number {
-  const keys = new Set(differ), off = [...keys].filter((k) => !(k in EXPECTED));
-  console.log(`${label}: unexpected ${off.length}; expected ${[...keys].filter((k) => k in EXPECTED).length} of ${Object.keys(EXPECTED).length}`);
+// 2026-12-04 (lopebooks 9db369c1): the notebook reports a generic type name with the wrong number of type arguments as
+// [type] "X takes N type arguments" and reads it as err; the frozen registry reads it as given, as [unsupported] "generic
+// type X used with N arguments", or (ReadonlyMap, ReadonlySet) as [unknown-type]. A source's differences are expected
+// under this rule only when each one is that: the notebook's diagnostic, a type in which each such reference of X
+// (with the wrong count) is err, the frozen side's matching [unsupported] or [unknown-type] line gone, or a subtype
+// answer that rises to true (err is assignable both ways). A throw on either side is never expected.
+const ARITY_WHY = "a generic type name with the wrong number of type arguments is [type] in the notebook since 2026-12-04 (lopebooks 9db369c1)";
+const ARITY = /^\[type\] \d+-\d+ L\d+ (\S+) takes (no|one|\d+) type arguments?(, as .*)?$/;
+const ARITY_OLD = /^\[(?:unsupported\] \d+-\d+ L\d+ generic type (\S+) used with \d+ arguments|unknown-type\] \d+-\d+ L\d+ unknown type (\S+))$/;
+const FLAGS = /^(true|false)( (true|false))*$/;
+function arityNames(us: Unit[]): Map<string, number> {
+  const bad = new Map<string, number>();
+  for (const u of us) for (const l of u.neu) { const m = ARITY.exec(l); if (m && !u.old.includes(l)) bad.set(m[1]!, m[2] === "no" ? 0 : m[2] === "one" ? 1 : Number(m[2])); }
+  return bad;
+}
+function arityLine(l: string, bad: Map<string, number>): string {
+  const toErr = (t: any): any => Array.isArray(t) ? t.map(toErr) : t && typeof t === "object"
+    ? (t.k === "named" && bad.has(t.n) && (t.args ?? []).length !== bad.get(t.n) ? { k: "err" } : Object.fromEntries(Object.entries(t).map(([k, v]) => [k, toErr(v)]))) : t;
+  const at = l.startsWith("{") ? 0 : l.startsWith("E ") && l.includes(" = {") ? l.indexOf(" = {") + 3 : -1;
+  if (at < 0) return l;
+  try { return l.slice(0, at) + JSON.stringify(toErr(JSON.parse(l.slice(at)))); } catch { return l; }
+}
+function arityExplains(u: Unit, bad: Map<string, number>): boolean {
+  if ([...u.old, ...u.neu].some((l) => l.startsWith("threw"))) return false;
+  const old = u.old.filter((l) => { const m = ARITY_OLD.exec(l); return !(m && bad.has(m[1] ?? m[2]!)); }).map((l) => arityLine(l, bad));
+  const neu = u.neu.filter((l) => !ARITY.test(l));
+  if (old.length !== neu.length) return false;
+  return old.every((a, i) => { const b = neu[i]!; if (a === b) return true; if (!FLAGS.test(a) || !FLAGS.test(b)) return false; const x = a.split(" "), y = b.split(" "); return x.length === y.length && x.every((f, j) => f === y[j] || y[j] === "true"); });
+}
+// the sources whose every registry-level difference the rule explains
+function arityExpected(us: Unit[]): Set<string> {
+  const by = new Map<string, Unit[]>();
+  for (const u of us) if (u.bucket === "DIFFERENT") by.set(u.job, [...(by.get(u.job) ?? []), u]);
+  const out = new Set<string>();
+  for (const [k, xs] of by) { const bad = arityNames(xs); if (bad.size && xs.every((u) => arityExplains(u, bad))) out.add(k); }
+  return out;
+}
+// the DIFFERENT sources not in EXPECTED nor under the arity rule; each expected one that differs is named, and one that no longer differs
+function unexpected(label: string, differ: string[], arity: Set<string> = new Set()): number {
+  const keys = new Set(differ), off = [...keys].filter((k) => !(k in EXPECTED) && !arity.has(k)), ar = [...keys].filter((k) => !(k in EXPECTED) && arity.has(k));
+  console.log(`${label}: unexpected ${off.length}; expected ${[...keys].filter((k) => k in EXPECTED).length} of ${Object.keys(EXPECTED).length}; arity rule ${ar.length}`);
   for (const [k, why] of Object.entries(EXPECTED)) console.log(`  ${keys.has(k) ? "expected" : "EXPECTED BUT SAME"} ${k}: ${why}`);
+  for (const k of ar) console.log(`  expected (arity rule) ${k}: ${ARITY_WHY}`);
+  for (const k of off) console.log(`  unexpected ${k}`);
   return off.length;
 }
 
@@ -429,6 +468,9 @@ if (process.argv.includes("--controls")) {
     const us: Unit[] = [];
     registryPass(LC, CJ, us);
     const a = unitReport(us, `control (${what}) registry level`, 0);
+    const ar = arityExpected(us);
+    // the units outside EXPECTED and the arity rule, so a control is not passed by the expected differences alone
+    console.log(`control (${what}) unexpected units ${us.filter((u) => u.bucket === "DIFFERENT" && !ar.has(u.job) && !(u.job in EXPECTED)).length}`);
     const b = modReport(e2ePass(LC, CJ), `control (${what}) end to end`, 0);
     if (a.DIFFERENT === 0 && b.DIFFERENT === 0) console.log(`  CONTROL NOT DETECTED: ${what}`);
   }
@@ -436,6 +478,10 @@ if (process.argv.includes("--controls")) {
 mkdirSync(dirname(OUT), { recursive: true });
 if (process.argv.includes("--dump")) for (const u of units) console.log(u.bucket, u.what, JSON.stringify(u.neu).slice(0, 300));
 writeFileSync(OUT, JSON.stringify({ units: units.filter((u) => u.bucket !== "SAME"), recs: recs.filter((r) => r.bucket !== "SAME").map((r) => ({ key: r.key, bucket: r.bucket, why: r.why })) }, null, 1));
-const offReg = unexpected("registry level", units.filter((u) => u.bucket === "DIFFERENT").map((u) => u.job));
-const offE2e = unexpected("end to end", recs.filter((r) => r.bucket === "DIFFERENT").map((r) => r.key));
+const arReg = arityExpected(units);
+// end to end: a source the rule explains at registry level, whose notebook side holds the diagnostic, where no side
+// threw and no checker crashed (a crash caught into an [unsupported] line)
+const arE2e = new Set(recs.filter((r) => r.bucket === "DIFFERENT" && arReg.has(r.key) && r.why === undefined && ![...r.real, ...r.port].some((l) => l.includes("checker crashed")) && r.port.some((l) => /\] L\d+ \S+ takes (no|one|\d+) type arguments?/.test(l)) && !r.real.some((l) => /\] L\d+ \S+ takes (no|one|\d+) type arguments?/.test(l))).map((r) => r.key));
+const offReg = unexpected("registry level", units.filter((u) => u.bucket === "DIFFERENT").map((u) => u.job), arReg);
+const offE2e = unexpected("end to end", recs.filter((r) => r.bucket === "DIFFERENT").map((r) => r.key), arE2e);
 if (offReg > 0 || offE2e > 0) process.exitCode = 1;

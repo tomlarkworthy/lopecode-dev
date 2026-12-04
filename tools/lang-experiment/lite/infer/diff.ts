@@ -432,7 +432,6 @@ function moduleReport(recs: ModRec[], label = "whole module", show = SHOW) {
 }
 if (process.argv.includes("--module") || process.argv.includes("--module-only")) {
   const MJ = moduleJobs(jobs());
-  console.log(`core.ts ${Bun.hash(readFileSync(join(ROOT, "lite/core.ts"), "utf8")).toString(36)}`);
   const mr = modulePass(MJ);
   moduleReport(mr);
   const rules = tally(mr.filter((r) => r.bucket === "SAME").flatMap((r) => r.real.filter((l) => /^(module|cells) +\[/.test(l)).map((l) => l.split("[")[1].split("]")[0])));
@@ -499,6 +498,27 @@ for (const r of diffs.slice(0, SHOW)) {
     if (a.length || b.length || rr[k].join() !== rp[k].join()) console.log(`  ${k} real-only ${JSON.stringify(a)} port-only ${JSON.stringify(b)}${!a.length && !b.length ? " (order)" : ""}`);
   }
   if (rr.fn !== rp.fn) console.log(`  fn real ${rr.fn}\n     port ${rp.fn}`);
+}
+// cells the frozen checker is expected to check differently, with the reason: counted apart. A rule matches only when
+// the two sides differ in exactly the one diagnostic it names, on the same type and the same end of the node.
+const EXPECTED: { what: string; why: string; is: (r: Rec) => boolean }[] = [
+  {
+    what: "a member of Variable<T>: [type] has no members (cells) against [no-member] no property (frozen)",
+    why: "since 2026-11-30 the notebook reports a member read on Variable<T> as Variable<T> has no members",
+    is: (r) => {
+      if (!r.real || !r.port || r.real.fn !== r.port.fn || r.real.unsup.join("\n") !== r.port.unsup.join("\n")) return false;
+      const a = r.real.diags.filter((x) => !r.port!.diags.includes(x)), b = r.port.diags.filter((x) => !r.real!.diags.includes(x));
+      if (a.length !== 1 || b.length !== 1 || r.real.diags.length !== r.port.diags.length) return false;
+      const ma = /^no-member (L\d+) @\d+-(\d+) no property value on (Variable<.*>)$/.exec(a[0]!), mb = /^type (L\d+) @\d+-(\d+) (Variable<.*>) has no members$/.exec(b[0]!);
+      return !!ma && !!mb && ma[1] === mb[1] && ma[2] === mb[2] && ma[3] === mb[3];
+    },
+  },
+];
+{
+  const exp = diffs.map((r) => EXPECTED.find((e) => e.is(r)) ?? null), off = diffs.filter((_, i) => !exp[i]);
+  console.log(`cells: unexpected ${off.length}; expected ${exp.filter(Boolean).length}`);
+  for (const e of EXPECTED) console.log(`  expected ${exp.filter((x) => x === e).length} ${e.what}: ${e.why}`);
+  for (const r of off) console.log(`  unexpected ${r.job} @${r.at}`);
 }
 function factReport(rs: Rec[], show: number): { same: number; different: number } {
   const fr = rs.filter((r) => r.facts);

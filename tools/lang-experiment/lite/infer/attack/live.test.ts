@@ -147,7 +147,7 @@ for (const args of [[], ["--off"]]) for (const env of [{}, { SS_MEASURE_REG: "0"
 const CAST_REFUSED: [string, string][] = [
   ["no type argument", "cast(v)"], ["two type arguments", "cast<number, string>(v)"], ["no argument", "cast<number>()"], ["two arguments", "cast<number>(v, 1)"],
   ["a function", "cast<() => number>(v)"], ["a record holding a function", "cast<{ readonly f: (x: number) => number }>(v)"], ["a method", "cast<{ m(): void }>(v)"],
-  ["Mut", "cast<Mut<number[]>>(v)"], ["a Promise", "cast<Promise<number>>(v)"], ["Map", "cast<Map<string, number>>(v)"], ["Set", "cast<Set<number>>(v)"],
+  ["Mut", "cast<Mut<number[]>>(v)"], ["a Promise", "cast<Promise<number>>(v)"],
   ["a class instance", "cast<RegExp>(v)"], ["a typed array", "cast<Float64Array>(v)"], ["URL", "cast<URL>(v)"], ["an index signature", "cast<{ readonly [k: string]: number }>(v)"],
   ["an open type parameter", "(<T,>(y: unknown) => cast<T>(y))(v)"], ["never", "cast<never>(v)"], ["object", "cast<object>(v)"], ["Elem", "cast<Elem>(v)"], ["bigint", "cast<bigint>(v)"], ["an Action", "cast<Action<[]>>(v)"], ["State", "cast<State<number>>(v)"],
 ];
@@ -157,6 +157,26 @@ for (const [what, call] of CAST_REFUSED)
     const live = rulesOf(checkSources({ cells: src, tsx: true, outside: [], foreign: null }));
     expect(live.ok).toBe(false);
     expect(live.rules.filter((r) => !["cast-type", "arity", "unknown-type", "mut-nested"].includes(r))).toEqual([]);
+    expect(rulesOf(frozenCheck({ cells: src, tsx: true, outside: [], foreign: null } as Parameters<typeof frozenCheck>[0]))).toEqual(live);
+  });
+// changed 2026-12-03: a Map or Set whose keys are a primitive type crosses, so cast accepts it. The frozen checker
+// agrees, because it takes boundaryShape from the notebook (frozen/core.ts imports it through rt.ts).
+const CAST_ACCEPTED_SINCE: [string, string, string][] = [
+  ["Map with a primitive key", "cast<Map<string, number>>(v)", "2026-12-03"], ["Set of a primitive type", "cast<Set<number>>(v)", "2026-12-03"],
+];
+// a Map with an object key and a Set of objects are still refused, with [cast-type] alone
+for (const call of ["cast<Map<{ a: number }, number>>(v)", "cast<Set<{ a: number }>>(v)"])
+  test(`cast: ${call} is refused with [cast-type], by both checkers alike`, () => {
+    const src = `const g = () => {\n  const v: unknown = JSON.parse("1");\n  const r = ${call};\n  return 1;\n};`;
+    const live = rulesOf(checkSources({ cells: src, tsx: true, outside: [], foreign: null }));
+    expect(live).toEqual({ ok: false, rules: ["cast-type"] });
+    expect(rulesOf(frozenCheck({ cells: src, tsx: true, outside: [], foreign: null } as Parameters<typeof frozenCheck>[0]))).toEqual(live);
+  });
+for (const [what, call, since] of CAST_ACCEPTED_SINCE)
+  test(`cast: ${what} is accepted since ${since}, by both checkers alike`, () => {
+    const src = `const g = () => {\n  const v: unknown = JSON.parse("1");\n  const r = ${call};\n  return 1;\n};`;
+    const live = rulesOf(checkSources({ cells: src, tsx: true, outside: [], foreign: null }));
+    expect(live).toEqual({ ok: true, rules: [] });
     expect(rulesOf(frozenCheck({ cells: src, tsx: true, outside: [], foreign: null } as Parameters<typeof frozenCheck>[0]))).toEqual(live);
   });
 for (const a of CAST_ATTACKS.filter((x) => !x.ctl))

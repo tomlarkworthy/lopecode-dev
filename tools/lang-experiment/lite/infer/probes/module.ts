@@ -1,6 +1,6 @@
 // Modules for the whole-module comparison (diff.ts --module) that reach core.ts's module rules the corpus meets fewer
 // than five times: foreign.d.ts, cells in other languages, duplicates, the crash path.
-import type { Sources } from "../../core.ts";
+import type { Sources } from "../../page-types.ts";
 
 const foreign = `/** pure */ declare const pureN: number;
 /** effect */ declare const fx: () => number;
