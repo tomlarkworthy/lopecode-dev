@@ -502,3 +502,8 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   125k subagent tokens, 4m35s. What the author had not seen: `--verify` without `--settings` covers the build check
   that refused the owner but not `--set`'s binding check (a note added on the tracker, #57130), and the days at
   `needs-owner` were days since the issue was opened (13.3 d where the label had been on 10.4 d).
+- 2026-12-04 `plan/retros/2026-12-04.md`, authored by the spawning session: FIX, 5 findings, all confirmed and taken.
+  119.9k subagent tokens, 4m33s. What the author had not seen: the sweep count was the log's 7-day total (44, where the
+  hold's sweep had 39, also on the tracker; corrected #58292), section 4 recommended a rollback without saying what it
+  undoes, and two quoted test results had no saved output. Re-running them to save them showed the 6 timeouts pass alone
+  at the default limit, so they fail under load.
