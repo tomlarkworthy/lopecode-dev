@@ -19,8 +19,8 @@ bun tools/lope-browser-runner.ts lopebooks/notebooks/soundscript.html --run-test
 Since 2026-11-29 bun takes the checker's and runtime's cells from a Runtime of the generated modules (`lite/rt.ts`
 `cells()`, `cellsWith()` for a control), not from `lite/link.ts`, which is deleted. `selfhost/` no longer runs since
 this change (the attack programs and corpora the lite tests load are kept working), and neither do the three browser
-bundles that ran the linker (`lite/stdlib/build.ts`, `lite/notebook/build.ts`, `horde/lite-job.ts`), nor `outbound/`
-and `ports/*/differential.ts`, which import `prelude.runtime.ts` directly. `bun lite/rt-rewrite.ts --check` lists any value import of a cell file
+bundles that ran the linker (`lite/stdlib/build.ts`, `lite/notebook/build.ts`, `horde/lite-job.ts`). `outbound/outbound.ts`
+and `ports/*/differential.ts` imported `prelude.runtime.ts` directly and were removed on 2026-12-04. `bun lite/rt-rewrite.ts --check` lists any value import of a cell file
 that remains.
 
 Built 2026-11-14 against the RULES.md that has the

@@ -154,8 +154,15 @@ stays in that cell or declaration (`lite/crash.test.ts`, forced throws only; no 
   Before, a throw after the cell's value was kept left a reader ok against the crashed cell (forced throw in
   `mdWritesOf`).
 - Open: a throw inside `mdCrashed` itself still throws the whole check.
-- Not verified: whether `viewTypes`, `fnFed`, `boundaries` or `listeners` left by a partial check can change a later
-  cell.
+- What a partial check wrote changes no later cell but the crashed cell's readers, which are blocked
+  (`lite/crash.test.ts`, throws after a view's `State` is recorded and after `mdKeep`). Each write is one the whole check makes too,
+  and only adds problems for later cells.
+- Open decision: what a partial check did NOT write can let a later cell pass. A throw before the injection leaves no
+  `viewTypes` entry, so a later `State<string>` on the same view is ok where the check without the throw rejects it.
+  The crashed cell does not run (S8.3), so the later cell is the only writer of the view. Chains through `fnFed`,
+  `stateful` or `refInner` give a checker "ok", but the page blocks that cell through the blocked reader. A later
+  check without the throw rejects the cell again (the key holds `view:` and `pre:`). A catch that restores the
+  fields makes this worse: it also removes the writes that were made (control in `.scratch/crashstate/ctl`).
 - A fresh review checked `rgRecover`'s guard against every place the registry's controls change: it misses no state.
 - A `test_*` cell can force a crash with the one checker: `checkSources(src, { memo })` with a `memo` that throws for
   one name. It reaches only the start of the step. Not built.
@@ -187,5 +194,12 @@ that were accepted. Tom decides whether it stays.
   It leaves out `delivery` (768 s), `attack/live` (369 s), `cp` (174 s), `syntax` (155 s) and `incr` (over 25 minutes).
 - Known failure, pinned by name: `lite/infer/infer.test.ts`, the two `mapnoargs` rows where both sides crash on the
   frozen registry for a bare `Map`.
-- `prelude.runtime.ts` imports the removed `runtime-ss.ts` and throws on import. Eight files name it (`run.ts`, three
-  `ports/*/differential.ts`, `outbound`, two in `bun-live`, `lite/browser/cells.ts`). Not removed: not examined.
+- `prelude.runtime.ts` imports the removed `runtime-ss.ts` and throws on import. `outbound/outbound.ts` and the three
+  `ports/*/differential.ts` are removed (no importer, no gate). Kept: `lite/browser/cells.ts` (a checker input of
+  `diff.ts`, `rg-diff.ts`, `cp-diff.ts`, `regexp-census.ts`); `bun-live/root.ts` and `engine.ts` (they copy and watch
+  the file, they do not import it; `bun-live` cannot start anyway: `engine.ts` imports the missing
+  `lite/soundscript/ts-cells.ts`); `run.ts` (imported by `fixtures.ts`, `report.ts`, `lite/browser/selftest.ts`,
+  `lite/jsx/proof.ts`).
+- Open: `run.ts`'s `loadPort` makes a module that imports `prelude.runtime.ts`, so `fixtures.ts` exits 1 at its first
+  port. `lite/infer/attack/quick-gates.sh` and `gates.sh` still run it. Remove the chain or port it to the notebook's
+  runtime: not decided.

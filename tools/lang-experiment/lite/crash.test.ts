@@ -114,3 +114,51 @@ test("a throw on a memo hit leaves the cell unsupported and gives it no entry", 
   stepCrashed(two.result, stepWant);
   expect(two.entries.has("a")).toBe(false);
 });
+
+// a's step writes the tables, then throws. A write it made is one the whole step makes too, and each such write only
+// adds problems for later cells, so they keep their verdicts. A write it did not make can let a later cell pass (below)
+const LEFT: Record<string, { cells: string; tsx: boolean; outside?: { name: string; view?: boolean }[] }> = {
+  // c's State on v must have the type a's has (viewTypes)
+  view: { cells: "const a = (v: State<number>) => { const forceCrash = 1; return forceCrash; };\nconst c = (v: State<string>) => 2;", tsx: true, outside: [{ name: "v", view: true }] },
+  // b reads the state cell a, so an action in c may not use b (refInner, stateful)
+  state: { cells: "const a = () => { const forceCrash = 1; return state(forceCrash); };\nconst b = (a): number => a;\nconst c = (b: number) => action(() => b + 1);\nconst k = () => 3;", tsx: true },
+  // a takes a function from another language, b passes it on, so c's state may not hold it (boundaries, fnFed)
+  fn: { cells: "const a = (f: (x: number) => number) => { const forceCrash = 1; return f; };\nconst b = (a): ((x: number) => number) => a;\nconst c = (b: (x: number) => number) => state(b);\nconst k = () => 3;", tsx: true, outside: [{ name: "f" }] },
+};
+const sameButReaders = (r: any, S: any) => {
+  const want = verdicts(base.checkSources(S));
+  for (const c of r.cells as Cell[]) {
+    if (c.name === "a") expect(c.unsupported).toContainEqual({ rule: "unsupported", line: 1, msg: FORCED });
+    else if (c.name === "b") expect(c.status).toBe("blocked");
+    else expect([c.name, verdicts(r).get(c.name)]).toEqual([c.name, want.get(c.name)]);
+  }
+};
+
+test("what a step wrote before its throw changes no verdict but its readers'", async () => {
+  // y's annotation throws after v's State wrote viewTypes; mdWritesOf throws after every write of the step
+  const mid = { ...LEFT.view, cells: LEFT.view.cells.replace("(v: State<number>)", "(v: State<number>, y: Undeclared)"), outside: [{ name: "v", view: true }, { name: "y" }] };
+  sameButReaders(C.checkSources(mid, { memo: () => null }), mid);
+  const Late = await cellsWith({ mdWritesOf: () => (M: any, d: any) => { if (d.name === "a") throw new Error("forced throw"); return {}; } });
+  for (const S of Object.values(LEFT)) sameButReaders(Late.checkSources(S, { memo: () => null }), S);
+});
+
+// a throw before a's tables are written: c may be ok where the check without the throw rejects it. a is not ok, so it
+// does not run (S8.3); c runs alone on v, or is blocked through b on the page. Once a checks, c is checked again
+test("what a step did not write before its throw lets no cell run against it", async () => {
+  const Early = await cellsWith({ mdDeclDiagsOf: () => (D: any, names: any) => { if (names.has("forceCrash")) throw new Error("forced throw"); return []; } });
+  const page = (r: any) => [...Early.tcCellStates({ cells: r.cells, facts: new Map([...r.facts.values()].map((f: any) => [f.name, f])), unparsed: null })].map(([n, s]: any) => [n, s.state]);
+  for (const [n, S] of Object.entries(LEFT)) {
+    const one = Early.checkRun(S, { memo: () => null }), c = (r: any) => r.cells.find((x: Cell) => x.name === "c").status;
+    expect([n, c(base.checkSources(S)), c(one.result)]).toEqual([n, "rejected", "ok"]);
+    expect([n, page(one.result)]).toEqual([n, n === "view" ? [["a", "rejected"], ["c", "ok"]] : [["a", "rejected"], ["b", "blocked"], ["c", "blocked"], ["k", "ok"]]]);
+    expect([n, c(base.checkRun(S, { memo: (x: string) => one.entries.get(x) ?? null }).result)]).toEqual([n, "rejected"]);
+  }
+});
+
+test("a report of the registry before a throw stays with that cell", () => {
+  // x's annotation reports, y's throws; both are converted in a's injection, outside mdRunChecks' try
+  const S = { cells: "const a = (x: Map<string>, y: Undeclared): number => 1;\nconst c = () => 2;\nconst d = (z: Map<string, number>): number => 1;", tsx: true, outside: [{ name: "x" }, { name: "y" }, { name: "z" }] };
+  const r = C.checkSources(S), want = verdicts(base.checkSources(S));
+  expect([r.cells[0].status, r.cells[0].errors, r.cells[0].unsupported.map((u: Item) => u.msg)]).toEqual(["unsupported", [], [FORCED]]);
+  for (const n of ["c", "d"]) expect([n, verdicts(r).get(n)]).toEqual([n, want.get(n)]);
+});
