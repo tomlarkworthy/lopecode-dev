@@ -1205,16 +1205,25 @@ async function lintWorker(page: Page) {
     let ftMine: any = null;
     LW.check = (q: any, owner: any) => {
       const a: any[] = [q.moduleName, !!q.whole, !!q.keys]; ftAsks.push(a);
-      return ftSend(q, owner).then((r: any) => { a.push(r === null ? "null" : r === false ? "false" : "r"); if (q.whole && q.moduleName === "@tomlarkworthy/soundscript-checker") ftMine = r; return r; });
+      return ftSend(q, owner).then((r: any) => { a.push(r === null ? "null" : r === false ? "false" : "r"); if (r === false) a.push(`failed ${LW.stats.failed}`); if (q.whole && q.moduleName === "@tomlarkworthy/soundscript-checker") ftMine = r; return r; });
     };
     const ftTook = await lang.typesInWorker(H.checker);
     LW.check = ftSend;
     const freshTypes = { took: ftTook, hits: { ...ftMine?.hits }, why: { asks: ftAsks, defines: LW.stats.defines - ftD0, keyMoved: (await core.value("ss_outside")).keyOf(H.checker) !== ftK0 } };
     // the warm-up: in a fresh worker it checks the checker; a user's check sent while it computes waits and is answered
+    // why, the three ways ran is false: no ask (not usable); an ask that gave null or false (failed: the lane's start
+    // failed); an ask that gave r while a define came or the checker's key moved. No await between restart and warmUp
+    const wK0 = (await core.value("ss_outside")).keyOf(H.checker), wSend = LW.check, wAsks: any[] = [];
+    LW.check = (q: any, owner: any) => {
+      const a: any[] = [q.moduleName, !!q.whole]; wAsks.push(a);
+      return wSend(q, owner).then((r: any) => { a.push(r === null ? "null" : r === false ? "false" : "r"); if (r === false) a.push(`failed ${LW.stats.failed}`); return r; });
+    };
     LW.restart();
-    const wq0 = LW.stats.queued;
+    const wq0 = LW.stats.queued, wD0 = LW.stats.defines;
     const wv = width(), wp = lang.warmUp(true), wu = lang.checkAsync(Wd.src + " ", [wv]);
-    const warmed = { ran: await wp, user: pick(await wu) === pick(lang.check(Wd.src + " ", [wv])), queued: LW.stats.queued - wq0 };
+    const warmed = { ran: await wp, user: pick(await wu) === pick(lang.check(Wd.src + " ", [wv])), queued: LW.stats.queued - wq0,
+      why: { asks: wAsks, defines: LW.stats.defines - wD0, keyMoved: (await core.value("ss_outside")).keyOf(H.checker) !== wK0, faults: LW.stats.faults } };
+    LW.check = wSend;
     // a worker whose start fails: the check is made here, the same result
     LW.control.breakInit = true; LW.restart();
     const fb = await lang.checkAsync(L.src + " ", [L.v]);
@@ -1243,7 +1252,7 @@ async function lintWorker(page: Page) {
   const ft = r.freshTypes;
   report(ft.took && ft.hits.primed > 0 && ft.hits.found === ft.hits.primed && ft.hits.checked === 0, `${who}: a fresh worker's first check of the checker (sent during its boot) took the stored memo: ${ft.hits.found} of ${ft.hits.primed} entries found, ${ft.hits.checked} cells checked (took ${ft.took}; ${JSON.stringify(ft.why)})`);
   // the warm-up is a whole check, on lane 1, so the user's check (lane 0) need not wait for it
-  report(r.warmed.ran && r.warmed.user, `${who}: the warm-up checked the checker in a fresh worker (${r.warmed.ran}); a user's check sent while it computed (queued ${r.warmed.queued}; lane 1 has the warm-up) got this thread's result: ${r.warmed.user}`);
+  report(r.warmed.ran && r.warmed.user, `${who}: the warm-up checked the checker in a fresh worker (${r.warmed.ran}); a user's check sent while it computed (queued ${r.warmed.queued}; lane 1 has the warm-up) got this thread's result: ${r.warmed.user}${r.warmed.ran ? "" : ` (${JSON.stringify(r.warmed.why)})`}`);
   report(r.fallback.same && r.fallback.failed.includes("broken") && !r.fallback.usable, `${who}: a worker that fails to start (${r.fallback.failed.split("\n")[0]}) leaves the check on this thread, the same result: ${r.fallback.same}`);
   report(r.off, `${who}: with the worker off, lint gives its diagnostics at once (an array)`);
 }
