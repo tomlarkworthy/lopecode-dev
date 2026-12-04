@@ -123,3 +123,15 @@ Tom decides whether this case must be closed. No notebook cell other than the li
 
 Seen 2026-12-03 in the core-only phase: one `settle` step of the apply queue took 208 to 276 frames, every other step
 4 or fewer. Not looked into. It may be a cold worker.
+
+## 6. Open points of the lint client, 2026-12-04
+
+- At start-up nothing of the checker or the runtime is held until `ss_language` sets `ss_sent.lint.client`
+  (`holdOf` holds them only when the client is set).
+- A lane start that is refused because the lint page is checked again now waits for that settle and starts once
+  more. This is done for lane 0 only. The whole-check lane (`startWhole`) does not read the settle; a refusal there
+  fails that lane as before and its checks go to lane 0. No run showed that lane refused.
+- A second refusal after the settle is covered by a test with a faked refusal only.
+- The wait that the editor sees during a settle is not timed.
+- The row "forced: at boot 28 test cells are pending" of the scratch harness `.scratch/verify-lf.ts` fails in every
+  run. It is a fault of that harness's forcing, not of the page.
