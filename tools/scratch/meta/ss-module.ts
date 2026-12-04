@@ -29,6 +29,17 @@ const blockOf = (html: string, id: string): string | null => {
   }
   return null;
 };
+// the id of every <script> block, by the same scan as blockOf
+const blockIds = (html: string): string[] => {
+  const ids: string[] = [];
+  for (let at = html.indexOf("<script"), end = 0; at >= 0; at = html.indexOf("<script", end + 9)) {
+    const tagEnd = html.indexOf(">", at);
+    end = html.indexOf("</script>", tagEnd);
+    const id = html.slice(at, tagEnd).match(/ id="([^"]*)"/)?.[1];
+    if (id) ids.push(id);
+  }
+  return ids;
+};
 const hashOf = (s: string | null) => (s == null ? "none" : createHash("sha1").update(s).digest("hex").slice(0, 12));
 const stampFile = `${file}.stamp`;
 
@@ -112,6 +123,16 @@ const createModule = await byName("createModule"), deleteModule = await byName("
 if (rt.mains.has(name)) deleteModule(name, rt);
 createModule(name, rt);
 const module = rt.mains.get(name);
+// the module's attachments (the notebook's blocks with id "<module>/<name>") given to the new module: the export
+// writes the FileAttachment preamble only for a module whose FileAttachment builtin resolves names, and a module
+// booted here has none, so ss-editor lost cell_options.json and 20 sse tests read undefined (2026-12-04)
+const attachmentNames = blockIds(readFileSync(nb, "utf8")).filter((id) => id.startsWith(name + "/")).map((id) => decodeURIComponent(id.slice(name.length + 1)));
+if (attachmentNames.length) {
+  // a Map of the notebook's realm: the exporter finds the map by patching that realm's Map.prototype.get
+  const RealmMap = (await byName("getFileAttachments")).constructor("return Map")();
+  const known = new RealmMap(attachmentNames.map((n) => [n, { url: "", mimeType: "" }]));
+  module.builtin("FileAttachment", rt.fileAttachments((n: string) => known.get(n)));
+}
 const defineCell = await byName("cc_handle_define_cell");
 let failed = 0;
 const within = <T,>(p: Promise<T>, what: string): Promise<T> => Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`no answer in 60 s: ${what}`)), 60000))]);
@@ -166,3 +187,4 @@ if (rest.includes("--main")) {
 }
 writeFileSync(stampFile, hashOf(blockOf(readFileSync(nb, "utf8"), name)));
 process.exit(0);
+

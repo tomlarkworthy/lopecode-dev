@@ -460,3 +460,48 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   copying the compiler's `$0` where a cell names `viewof x`. While fixing, a tab reload replayed old cell versions, and the next export
   saved them; caught by reading the saved file, not by any test.
 - 2026-12-02 `lopebooks/notebooks/@tomlarkworthy_stdlib-table.html`, module `@tomlarkworthy/stdlib-table` (after scroll loading, type picker, summary toggle, derived columns): BLOCK, 4 findings (3 confirmed, 1 plausible). 3 fixed with a new test (+ Filter stored "3750" as a string on the `other` column `mass` and matched 0 rows; an empty value became `eq 0`; prose missed `lte` on the last bin), import lines added for the 4th; its title suggestion declined (Tom chose the title). 107k subagent tokens, 4m00s.
+- 2026-12-02 `plan/specs/soundscript-meta.html` (`@spec/soundscript-meta`, first draft of the sound metaprogramming spec, authored by the spawning session): FIX, 8 findings (6 confirmed, 2 plausible) and 1 minor, all taken in the seed and rebuilt before the page was opened. 122k subagent tokens, 4m57s. What the author had not seen: R3's check ran a probe that makes a raw `delete` (an outside write by the spec's own model) against soundscript.html, bun-verify defaults to soundscript.html so every check tested the wrong notebook, and three blocking questions could only be answered by the handover's own step 1, so the spec could never become ready.
+- 2026-12-02 `lopebooks/notebooks/soundscript-meta.html`, module `@tomlarkworthy/soundscript-meta` and the diff of its forked core (step 1 of the sound metaprogramming spec, authored by the spawning session): BLOCK, 5 findings (4 confirmed, 1 plausible). 3 fixed (an edit after a commit waited for the previous revision; disposed modules were held for ever; prose left out `adopt` and used spec-only R labels); 2 answered in the prose and canonical.json rather than fixed (11 spec tests regress because cross-module rechecks are not carried over, which is step 2 and waits on the owner; the forked core is unprotected from a canonical sweep). 101k subagent tokens, 3m58s. What the author had not seen: the browser runner reproduced the regressions twice where the author had only bun-verify.
+- 2026-12-03 `lopebooks/notebooks/soundscript-meta.html`, modules ss-graph, ss-visualizer, ss-editor, ss-lopepage,
+  soundscript-meta: BLOCK, 8 findings, all confirmed by the reviewer's runs. 5 fixed (graph_door left `mains` wrapped on
+  invalidation; stale meta intro and `outside` comment; stale module names and Observable links in ss-visualizer; unused
+  `keepalive`), 2 sent to the rewriting agents (ss-editor add-button test; ss-lopepage prose and its never-resolving
+  gate), 2 parts declined: `ss_rejected`/`ss_release` are imports the SoundScript compiler adds, and the four modules
+  are not added to `canonical.json` (an untracked experiment notebook, not corpus). The "skipped" values of the
+  ss-visualizer and ss-editor gates are kept: bun-verify reports them as SKIP. 218k subagent tokens, 10m26s.
+- 2026-12-03 `lopebooks/notebooks/soundscript-meta.html`, module `@tomlarkworthy/ss-editor` (whole): FIX, 8 findings (5 confirmed, 3 plausible).
+  Taken: own title plus a cell on what differs from editor-5 with the language-entry shape, `getOption` `||` to `??`, paste awaits each
+  `compile_and_update` in order, stale `findCell` comment, debug logs, TODO typos, 7 unreferenced cells and 13 unused imports removed.
+  Declined: gated tests returning "skipped" (bun-verify counts them as SKIP; lope-browser-runner's pass count is that runner's matter);
+  anonymous-cell option keys by position (inherited from editor-5 and cell-map's numbering; needs a pid key across both); refusal shown
+  only in the console (left as found). 200k subagent tokens, 5m53s.
+- 2026-12-03 `lopebooks/notebooks/soundscript-meta.html`, module `@tomlarkworthy/ss-graph` (whole): BLOCK, 5 findings (all confirmed).
+  Taken: a redefined input of `graph` re-seeded the store from boot and lost every later module (fixed: `graph_seed` snapshot,
+  revisions numbered by flush count; measured 116 of 116 modules after a remake); intro narrowed to the ss-* readers, naming
+  command-palette and exporter-3 as cell-map readers; the probe observer's destructuring outside its `try` guarded; one `md`
+  cell naming what a reader imports (one cell, not one per group). Declined: unresolved glue carried from cell-map
+  (inherited; cell-map's own `test_no_unresolved_glue_anywhere` fails on the same entries). 162k subagent tokens, 12m50s.
+- 2026-12-03 `lopebooks/notebooks/soundscript-meta.html`, modules ss-graph, ss-editor, ss-lopepage, ss-visualizer, changes
+  since `tools/scratch/meta/redo/*.before-meta-gaps.txt` (reverse edges, caught-up, thisVariable, empty modules): BLOCK,
+  4 findings, all confirmed and fixed. 139k subagent tokens, 13m05s. What the author had not seen: two of `nav`'s three
+  callers passed no readers, so the editor's outputs line went blank, and no test reads that line; an empty module set in
+  `mains` scheduled no flush; the event-driven `until` had lost its "never: <what>" message.
+- 2026-12-03 `lopebooks/notebooks/soundscript-meta.html`, modules ss-editor, ss-visualizer, ss-lopepage, soundscript-meta (the
+  editor/visualizer redesign round): FIX, 7 findings, 6 fixed, 1 declined (a hang has no message without a timer). 167k subagent
+  tokens, 13m33s. What the author had not seen: a source-gated registration that a new registry bypassed, pid-keyed options that
+  a push or a jumpgate drops, and 10 gated tests the runner counted as passes. Its lp run timed out on a wrong hash; rerun: 11/11.
+- 2026-12-03 `lopebooks/notebooks/soundscript-meta.html`, module ss-editor, changes since `redo/soundscript-meta.before-langkey.html`
+  (languageKey, clearOptions) and `post-push.ts`: FIX, 3 findings, all fixed. 125k subagent tokens, 7m32s. What the author had not
+  seen: an options test that passes 6 of 6 in bun failed 5 of 6 in Chromium (a cell with no pid yet keyed by its index).
+- 2026-12-04 `lopebooks/notebooks/soundscript-meta.html`, module `@tomlarkworthy/soundscript-meta`, whole module, plus the
+  README section "Closing the meta layer's spec gaps": BLOCK, 6 findings (5 confirmed, 1 plausible), all taken. 111k
+  subagent tokens, 3m12s. What the author had not seen: the intro still listed four closed gaps as open and named one
+  fork where there are four; and an outside report during an install with a newer commit reverted that commit. That
+  one was traced from the source only; a test hook drove it and the control fails `n is 2, not 3`.
+- 2026-12-04 `lopebooks/notebooks/soundscript-meta.html`, module `@tomlarkworthy/soundscript-meta` plus nine README sections (round 5): BLOCK, 4 findings, all confirmed and taken (intro prose: a test said to pass in a file that lacks it, `ss_sweep` missing from the fork list, the fork base not named, untracked patch paths). 113k subagent tokens, 4m07s. It ran the Chromium suite and matched 548/6/26.
+- 2026-12-04 `lopebooks/notebooks/soundscript-meta.html`, module `@tomlarkworthy/soundscript-meta` changes since
+  lopecode-dev `5dc11919`, the README section on order and dispose, and `lint-session-import-shape.py` (round 6): FIX,
+  5 findings (3 confirmed, 2 plausible), all taken; one (lane 1 does not follow a runtime-cell edit) taken as a
+  documented limit, not a fix. 134k subagent tokens, 4m29s; it ran Chromium itself (555 / 4 / 26). What the author had
+  not seen: the patch's header described the shape that had been tried and dropped, and the comment that justified the
+  dropped shape's replacement claimed a restart that no code makes.

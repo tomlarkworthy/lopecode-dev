@@ -472,6 +472,17 @@ Before: `languageChoice` was a JavaScript `Map` that six places wrote. Both bugs
 Results (bun, 2026-12-03): sse 32 + 1 skip; full suite 474 pass, 76 skipped (+1 gated test), no failure outside the
 baseline but `ui-testing#test_ui_button_by_text`.
 
+### Language refusals are SoundScript state (2026-12-04)
+
+`languageRefusal` was the last JavaScript `Map` of picker state: the reason a pick was refused, with the text it was
+refused for, so a picker built again (the nav is built again whenever a module changes) shows it while the text is the
+same. Now `ed_langRefusals: StateCell<readonly LangRefusal[]>`, written only by `ed_refuseLanguage(key, text, message)`
+and `ed_clearRefusal(key)`; `languageRefusal` is the same kind of wrapper as `languageChoice`. A deleted cell's refusal
+is now cleared with its pick (the Map kept it for the page's life). The picker writes the reason into its own span at
+once, so it never reads its own write. `test_sse_language_refusal_is_state` sets, replaces and clears one through the
+handle's commits. It has no behavioural control: on the old module it fails only because `ed_langRefusals` does not
+exist. sse 33 + 1 skip; the module before the change 32 + 1 skip.
+
 ### Cell options are SoundScript state
 
 Before: `viewof options = Inputs.input(json)`, changed in place (`_.set`, `delete`) by `setOption`, `clearOptions`, the
@@ -706,3 +717,79 @@ there"; it is not in soundscript.html (fixed before the report arrived, reworded
 `runtime.patch`. (3) The intro compared results with a newer canonical without saying so: it now says the fork predates
 lopebooks `842ffaac` (checked: `ss_scratch` is in `842ffaac`, not in `e797fff9` or the fork). (4) The patch paths are
 untracked: the intro says they are local and not committed. Not rerun by the reviewer: the bun figures and the controls.
+
+## Order, dispose and the lint sessions (2026-12-04, after the first commit)
+
+**A new cell goes beside the cell it was made from.** `program`'s order is now the cells' order. `apply` with no own
+key and a `cell.variables` (the core's anchor) calls the new action `insert(name, after, key, text)`, which puts the
+cell after `after`. `install` anchors a new cell's variables after the nearest earlier cell the Runtime holds.
+`test_meta_new_cell_goes_beside`; control (the module before this change): `program a,b,c,d, Runtime a,b,c,d; expected
+a,d,b,c`.
+
+A run of new cells is one batch. As separate batches each went right after the anchor, so two inserts coalesced into
+one install came out reversed: control `program a,x,y,b, Runtime a,y,x,b`
+(`test_meta_new_cells_in_one_install_keep_their_order`, which holds an install with `hooks.before` while two inserts
+commit). Not handled: a new cell before every cell the Runtime holds goes last (`program` has no insert at the front).
+
+**A disposed module leaves `program`.** The dispose branch of `outside` (no normal variable left) calls the new action
+`forget(name)`, clears meta's maps for the name, and rejects edits still waiting for an install of it.
+`test_meta_disposed_module_leaves_program` (control: timed out) and `test_meta_edit_pending_at_dispose_is_rejected`
+(control: `the edit queued behind the dispose ended: installed`).
+
+**An install into a disposed module.** A recheck queued by the deletion of a module's imports ran after its test's
+dispose and defined every cell and runtime import again in the dead module. `installOne` now lets go of a module an
+install already wrote whose variables are all deleted, at its start and again after the `before` hook, and returns a
+marker so `runOne` tells no waiter. `test_meta_recheck_after_dispose_writes_nothing`; control: `the recheck wrote the
+disposed module again: ["module @tomlarkworthy/soundscript-runtime","ss_out","a"]`. A dispose during the core's
+`realize` inside `defineAll` is not checked.
+
+**cell-map failed when a test came before it, not because of the test.** Adding `test_meta_new_cell_goes_beside` made
+both cell-map tests fail, 3 runs of 3; without it, 0 of 1. Variants ruled out `forget` (still failed without it) and
+the `cell` argument (still failed with plain applies). Logging every compute of `coverage_failures`, with each module's
+name and whether meta holds it, showed two modules that stayed failing to the end in the failing arm only:
+
+```
+79 CMFAIL 38491 ~i35205e0 inst false meta false prog false ["Generators","ss_state","ss_ref","ss_on","ss_out","ss_action"]
+82 CMFAIL 38434 ~4126759m inst false meta false prog false ["viewof lintNow",null,"showLint",null,"lintOnEngine",null]
+```
+
+A trap on `runtime.module` placed inside `ss_lintEngine` (bun-verify does not run a script added to the page) named
+their makers: `startWhole` (the whole checks' session, made at the first whole check and kept for the page) and
+`observeIn`. Both used bare `module.import()`, which cell-map cannot attribute in a module with no name. When that
+session starts depends on the load, so whether cell-map sampled it depended on what ran before.
+
+Tried and dropped for `startWhole`: the compiled import shape with a `module ~from-N` variable, with
+`module @tomlarkworthy/soundscript-runtime` as a constant, and with `ss_module`'s loader definition. Each gave
+"error building module dependancy map" on module-map's rebuilds (62 to 74 against 30) and broke 4 lp tests (`0 host
+renders for one hash change`); `WFAIL` logs showed the session failing (`module … is defined more than once`,
+`ss_out is not defined`). A computed compiled import has turned itself into a bare one, so a copy of the lint page's
+variables copies whichever state each is in. Kept: each import of the lint page becomes a cell holding the value it has
+(`await lp.value(name)`). Cost, not fixed: those values do not follow an edit of a runtime cell the page cells take;
+lane 1 keeps the cells of its start until it fails (review round 6, traced, not run). Lane 0 observes the lint page
+itself and follows the edit. `observeIn` uses the compiled shape (a `module ~observed` variable); lp passed with that half alone.
+Patch: `tools/scratch/meta/redo/sweepfix/lint-session-import-shape.py`.
+
+Combined copy (2026-12-04): bun 499 pass, 10 fail, 1 timed out (the same failure set as before); meta 16, sse 32 + 1
+skip, lp 11, ssviz 22, graph 14. Chromium: 555 pass, 4 fail, 26 timed out; the two cell-map tests, which failed in every
+earlier Chromium run here, pass: `test_graph_cells_match_the_old_cell_map` and `test_graph_cell_map_shape`.
+
+**Review round 6 (fresh agent, 2026-12-04): FIX, 5 findings, all taken.** It ran Chromium again (555 / 4 / 26) and read
+the patch against the live core. (1) The patch's header said both sessions took the compiled shape; `startWhole` takes
+values. Header rewritten; the fourth replacement was a no-op (`b4 = a4`) and is gone; "already" now checks the half
+asked for. The script applied to `soundscript-meta.before-importinputs.html` patched it once, then said "already"
+twice (all, then `--only=obs`). (2) The core comment said a runtime-cell edit makes lane 1 again; it does not (above).
+Comment changed in the core; no restart built, since no test edits a runtime cell. (3) The intro said a module
+variable in a nameless module fails; `observeIn` has one and passes. Narrowed to what failed. (4) A new cell that
+compiles to no variables set `run` to the last batch, which could be an edited cell's further up: `run` now moves on
+only from a new cell that made a batch (no cell text found that compiles to nothing; not tested). (5)
+`test_meta_disposed_module_leaves_program` and `test_meta_edit_pending_at_dispose_is_rejected` left their scratch
+module when they failed early: both now dispose in `finally`.
+
+**`ss-module.ts push` dropped a module's file attachments (found 2026-12-04).** The push deletes the module and
+makes it again, so the new module had no `FileAttachment` builtin and the exporter wrote no attachment preamble.
+ss-editor then read `cell_options.json` as undefined: 20 sse tests failed, `undefined is not an object (evaluating
+'optionsFile.json')`. Control: pushing the unchanged cells gave the same 20. The push now names the module's
+attachments from the notebook's `<module>/<name>` blocks and gives the new module a resolver for them. The map has to be
+of the notebook's realm: the exporter finds it by patching that realm's `Map.prototype.get`, and a map made in the
+tool's realm gave `map undefined`. No module in the committed notebook had lost its preamble (checked: 19 modules with
+attachment blocks, all with one).
