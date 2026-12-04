@@ -16,7 +16,7 @@ The core (\`@tomlarkworthy/soundscript\`) and runtime (\`@tomlarkworthy/soundscr
 - core: the lint engine's page-lived sessions are made of cells cell-map attributes: \`observeIn\` imports in the compiled shape, and the whole checks' session takes each import of the lint page as the value it has (the compiled shape there, a copy of lint-page variables that had computed, failed module-map; \`observeIn\`'s module variable in a module with no name passes). Lane 1 keeps the runtime cells of its start: an edit of one does not reach it (not fixed): \`tools/scratch/meta/redo/sweepfix/lint-session-import-shape.py\`.
 - core: \`importInputs\` checks again after its await which runtime imports are still missing; two overlapping calls on one module both defined \`ss_out\`: \`tools/scratch/meta/redo/sweepfix/import-inputs-recheck.py\`.
 
-Every test that failed here and passed in soundscript.html under bun-verify passes now, except \`@tomlarkworthy/modules#test_reflectsTitleUpdate\`, an elapsed-time check in a shared module that fails only in the full run (2026-12-04, full run: 499 pass, 10 fail, 1 timed out; the other failures are soundscript.html's too). In Chromium (lope-browser-runner, 2026-12-04): 555 pass, 4 fail, 26 timed out; every test that fails here also fails in soundscript.html, except \`test_ss_sweep_keeps_a_listener_until_its_variable_goes\`, which this fork added with \`ss_sweep\` (soundscript.html has no such test). It times out with the other runtime-sdk \`test_ss_*\` cells: \`ss_tests_on\` holds them until \`ss_run_tests\` is on. The two files' cores differ (see the fork note above), so the counts (580 tests here, 540 there) are not a like-for-like comparison. A new cell made beside another goes after it (\`insert\`); a new cell before every cell the Runtime holds still goes last. A disposed module leaves \`program\` (\`forget\`), and an edit still waiting for its install is rejected.`
+Every test that failed here and passed in soundscript.html under bun-verify passes now, except \`@tomlarkworthy/modules#test_reflectsTitleUpdate\`, an elapsed-time check in a shared module that fails only in the full run (2026-12-04, full run: 499 pass, 10 fail, 1 timed out; the other failures are soundscript.html's too). In Chromium (lope-browser-runner, 2026-12-04): 555 pass, 4 fail, 26 timed out; every test that fails here also fails in soundscript.html, except \`test_ss_sweep_keeps_a_listener_until_its_variable_goes\`, which this fork added with \`ss_sweep\` (soundscript.html has no such test). It times out with the other runtime-sdk \`test_ss_*\` cells: \`ss_tests_on\` holds them until \`ss_run_tests\` is on. The two files' cores differ (see the fork note above), so the counts (580 tests here, 540 there) are not a like-for-like comparison. A new cell made beside another goes after it (\`insert\`); \`insert\` with after \`""\` puts a cell first, in \`program\` and in the Runtime. A disposed module leaves \`program\` (\`forget\`), and an edit still waiting for its install is rejected; a module given a name in \`runtime.mains\` is let go the same way, since the core takes its edits.`
 
 // %% ojs
 meta_registry = ({
@@ -64,6 +64,10 @@ install = {
     // runtime import again in the dead module, which cell-map then found unattributed (2026-12-04)
     const gone = () => R.snap.has(m.name) && ![...module._scope.values()].some((v) => v._type === 1);
     if (gone()) { R.outside?.(module); return GONE; }
+    // a module given a name since it was installed (runtime.mains) is the core's now: a recheck queued under its old
+    // name wrote the old program over the core's edit, and the core's apply waiting beside it never returned (2026-12-04)
+    const away = () => ss_moduleName(module) !== m.name;
+    if (away()) { R.letGo?.(m.name, "was given a name"); return GONE; }
     const texts = m.cells.map((c) => c.text), keys = new Set(m.cells.map((c) => c.key));
     const ctx = ss_context(texts, module, "meta install");
     const batches = [];
@@ -73,7 +77,17 @@ install = {
     // program's order is the cells' order: a new cell goes after the nearest earlier cell the Runtime holds, and a run
     // of new cells (commits coalesced into one install) is one batch, which defineNow places in sequence (as separate
     // batches each went right after the anchor, the second before the first). A new cell before every cell the
-    // Runtime holds goes last (not handled: program has no insert at the front)
+    // Runtime holds goes after the variable just before the module's first cell (defineNow places only after an anchor;
+    // that variable is another module's or an import's, which no cell order counts)
+    // Found only when such a cell comes: ss_moduleCells at this point threw (a name ss_keyOf gives null for, 7 S12 tests)
+    const front = () => {
+      let last = null;
+      for (const v of runtime._variables) {
+        if (v._module === module && typeof v._name === "string" && typeof v._definition === "function" && ss_isSs(v)) return last;
+        last = v;
+      }
+      return null;
+    };
     let prevVar = null, run = null;
     for (const c of m.cells) {
       const before = was.get(c.id);
@@ -84,7 +98,7 @@ install = {
       const draft = R.drafts.get(m.name)?.get(c.key);
       const entry = draft && draft.text === c.text ? { name: c.key, entry: draft.entry } : null;
       if (!fam.length && run) { run.defs.push(...defs); run.entry ??= entry; continue; }
-      if (!same(fam, defs)) batches.push({ defs, old: new Set(fam), anchor: fam.at(-1) ?? prevVar, entry });
+      if (!same(fam, defs)) batches.push({ defs, old: new Set(fam), anchor: fam.at(-1) ?? prevVar ?? front(), entry });
       // the run of new cells goes on only from a new cell that made a batch; one that compiled to no variables leaves it
       // as it was (review round 6: it made the next new cell join the batch of an edited cell further up)
       run = fam.length ? null : !same(fam, defs) ? batches.at(-1) : run;
@@ -128,6 +142,7 @@ install = {
       if (before?.before) await before.before(m);
       // disposed while this install waited: nothing is defined (dispose during the core's realize is not checked)
       if (gone()) { R.inflight.delete(m.name); R.outside?.(module); return GONE; }
+      if (away()) { R.letGo?.(m.name, "was given a name"); return GONE; }
       try {
         await defineAll(module, batches, tx, () => { if (ss_language.faults.afterEditDefine === module || R.faults.has(module)) throw new Error("injected fault after the edited cell was defined"); }, readers);
       } catch (e) {
@@ -260,6 +275,15 @@ meta_route = {
     const cells = cellsOf(module);
     if (cells.length) { R.adopted++; adopt(name, cells); }
   };
+  // meta stops holding a module: its state goes, an edit still waiting for its install is told why (runOne finds no
+  // entry and tells nobody), and its entry leaves program (kept, it stayed for the page's life). For a disposed module,
+  // and for one given a name (it is then the core's: route.of answers null for it)
+  const letGo = (name, why) => {
+    for (const map of [R.modules, R.chains, R.queued, R.snap, R.installed, R.seen, R.keysOf, R.drafts, R.inflight]) map.delete(name);
+    R.waiters = R.waiters.filter((w) => { if (w.name !== name) return true; w.reject(new Error(`${name} ${why} before its edit was installed`)); return false; });
+    if ((viewof program.value ?? R.latest).some((x) => x.name === name)) forget(name);
+  };
+  R.letGo = letGo;
   const api = {
     managed,
     owns,
@@ -320,10 +344,7 @@ meta_route = {
       // and of program: a disposed module kept its entry there for the rest of the page's life
       if (![...module._scope.values()].some((v) => v._type === 1)) {
         if (R.modules.get(name) !== module) return;
-        for (const map of [R.modules, R.chains, R.queued, R.snap, R.installed, R.seen, R.keysOf, R.drafts, R.inflight]) map.delete(name);
-        // an edit still waiting for its install is told the module went: runOne finds no entry and tells nobody
-        R.waiters = R.waiters.filter((w) => { if (w.name !== name) return true; w.reject(new Error(`${name} was disposed before its edit was installed`)); return false; });
-        if (prog) forget(name);
+        letGo(name, "was disposed");
         return;
       }
       if (prog && JSON.stringify(prog.cells.map((c) => ({ key: c.key, text: c.text }))) === JSON.stringify(cells)) return;
@@ -355,7 +376,7 @@ meta_route = {
   };
   ss_language.route.of = (module) => (managed(module) ? api : null);
   R.outside = api.outside;
-  invalidation.then(() => { ss_language.route.of = null; R.outside = null; });
+  invalidation.then(() => { ss_language.route.of = null; R.outside = null; R.letGo = null; });
   return api;
 }
 
@@ -489,10 +510,12 @@ const bump = () => (p: Program, name: string, f: (cells: readonly MetaCell[], re
 const put = (program: State<Program>, bump, withCell) => action((name: string, old: string, key: string, text: string) => program.update((p) => bump(p, name, (cells, revision) => withCell(cells, old, key, text, revision))));
 
 // %% ss
-// The module's cells with a new cell after the cell after (last if there is none); a cell already under key is replaced.
+// The module's cells with a new cell after the cell after: first when after is "", last when no cell has that key; a
+// cell already under key is replaced.
 const withCellAfter = () => (cells: readonly MetaCell[], after: string, key: string, text: string, revision: number): readonly MetaCell[] => {
   if (cells.some((c) => c.key === key)) return cells.map((c) => (c.key === key ? { id: c.id, key, text } : c));
   const fresh = { id: key + "@" + String(revision), key, text };
+  if (after === "") return [fresh, ...cells];
   const i = cells.findIndex((c) => c.key === after);
   return i < 0 ? [...cells, fresh] : [...cells.slice(0, i + 1), fresh, ...cells.slice(i + 1)];
 };
@@ -705,6 +728,45 @@ test_meta_new_cell_goes_beside = {
     if ((await E.read("d")) !== 4) throw new Error(`d is ${JSON.stringify(await E.read("d"))}`);
     return "d made beside a: program and Runtime both a,d,b,c";
   } finally { E.dispose(); }
+}
+
+// %% ojs
+test_meta_new_cell_goes_first = {
+  // a cell inserted before every cell goes first, in program and in the Runtime (it went last)
+  const E = meta_scratch(), name = ss_moduleName(E.m);
+  try {
+    for (const t of ["const a = () => 1;", "const b = () => 2;"]) await ss_language.apply(t, [], E.at);
+    const rev = meta_route.revisionOf(name) + 1;
+    insert(name, "", "z", "const z = () => 26;");
+    await meta_route.waitFor(name, rev);
+    const prog = (viewof program.value ?? []).find((x) => x.name === name)?.cells.map((c) => c.key).join(",");
+    const rt = ss_moduleCells(E.m).map((c) => c.key).join(",");
+    if (prog !== "z,a,b" || rt !== "z,a,b") throw new Error(`program ${prog}, Runtime ${rt}; expected z,a,b`);
+    if ((await E.read("z")) !== 26) throw new Error(`z is ${JSON.stringify(await E.read("z"))}`);
+    return "z inserted first: program and Runtime both z,a,b";
+  } finally { E.dispose(); }
+}
+
+// %% ojs
+test_meta_module_given_a_name_is_let_go = {
+  // a managed module (no name, "~…") that is then given a name in runtime.mains is no longer meta's: its edits go to
+  // the core, meta writes none of its cells again, and its "~…" entry leaves program
+  const E = meta_scratch(), old = ss_moduleName(E.m), name = "meta-test-named-" + Math.random().toString(36).slice(2, 8);
+  try {
+    await ss_language.apply("const a = () => 1;", [], E.at);
+    runtime.mains.set(name, E.m);
+    if (ss_moduleName(E.m) !== name) throw new Error(`the module is still called ${ss_moduleName(E.m)}`);
+    // a recheck queued under the old name (as an import change asks for one) runs beside the core's apply; it must not
+    // write program's a = 1 back, and the apply must return
+    const { family } = ss_language.meta;
+    meta_registry.seen.set(old, "stale");
+    const chain = meta_registry.recheck(old);
+    await ss_language.apply("const a = () => 5;", family(E.m, "a"), E.at);
+    await chain;
+    const a = await E.read("a"), entry = (viewof program.value ?? []).some((x) => x.name === old);
+    if (a !== 5 || entry || meta_registry.modules.has(old)) throw new Error(`a ${JSON.stringify(a)}; "${old}" in program ${entry}, in meta_registry.modules ${meta_registry.modules.has(old)}`);
+    return `a is 5 after the module was named; "${old}" left program`;
+  } finally { E.dispose(); runtime.mains.delete(name); }
 }
 
 // %% ojs

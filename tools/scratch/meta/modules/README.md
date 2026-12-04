@@ -729,7 +729,7 @@ a,d,b,c`.
 A run of new cells is one batch. As separate batches each went right after the anchor, so two inserts coalesced into
 one install came out reversed: control `program a,x,y,b, Runtime a,y,x,b`
 (`test_meta_new_cells_in_one_install_keep_their_order`, which holds an install with `hooks.before` while two inserts
-commit). Not handled: a new cell before every cell the Runtime holds goes last (`program` has no insert at the front).
+commit). A new cell before every cell the Runtime holds went last; handled the same day, see below.
 
 **A disposed module leaves `program`.** The dispose branch of `outside` (no normal variable left) calls the new action
 `forget(name)`, clears meta's maps for the name, and rejects edits still waiting for an install of it.
@@ -793,3 +793,30 @@ attachments from the notebook's `<module>/<name>` blocks and gives the new modul
 of the notebook's realm: the exporter finds it by patching that realm's `Map.prototype.get`, and a map made in the
 tool's realm gave `map undefined`. No module in the committed notebook had lost its preamble (checked: 19 modules with
 attachment blocks, all with one).
+
+**A new cell first (2026-12-04).** `insert(name, "", key, text)` puts the cell first in `program`. The core's
+`defineNow` places new variables only after an anchor, so the install anchors a run of new cells that comes before every
+held cell on the variable just before the module's first cell in `runtime._variables` (another module's, or an
+import's). `test_meta_new_cell_goes_first`; control (program side kept, install change removed): `program z,a,b,
+Runtime a,b,z`. Meta 17/17.
+
+First version, dropped: the anchor computed at every install start with `ss_moduleCells(module)` and `family`. The full
+suite then failed 7 S12 spec tests at once (`null is not an object (evaluating 'key.startsWith')`, all at 10.8 s): at
+that point `ss_moduleCells` met a variable name `ss_keyOf` gives null for. Kept: the anchor is found only when a new cell
+does come before every held cell, by a scan for the module's first SoundScript variable (`ss_isSs`), with no key.
+
+**Name identity (2026-12-04).** After a dispose: a managed module's name is `~` plus a random id held in a `WeakMap`
+on the module object (`ss_moduleName`), and `managed` takes only `~` names, so no later module gets a disposed one's
+name. A first test of a reused name was wrong for this reason: it named both modules in `runtime.mains`, and the core's
+apply took them, not meta.
+
+A managed module that is then given a name (`runtime.mains.set`) is the core's from then: `route.of` answers null for
+it. Meta kept its `~` entry in `program` and in `meta_registry.modules`, and a recheck queued under the old name could
+still run `installOne` on it. Once, with that probe alone, the core's apply of the next edit never returned, and since
+the apply queue is shared every other meta test timed out (14 of 18); with another probe before it, it returned. That
+hang was not seen again. Now `installOne` lets go of a module whose name is no longer its program entry's (`letGo`,
+shared with the dispose branch: the state goes, a waiting edit is rejected, the entry leaves `program`).
+`test_meta_module_given_a_name_is_let_go` queues a stale recheck beside the core's apply; control (old install), 2 runs
+of 2: `a 5; "~p5jaygms" in program true, in meta_registry.modules true`. The hang is not shown fixed: the control did
+not hang. Boot adoption (`begin`) adopts by name only for modules `managed` accepts, so the same reasoning covers it;
+not tested.
