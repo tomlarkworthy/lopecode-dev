@@ -186,7 +186,9 @@ that were accepted. Tom decides whether it stays.
 - S6.18's last sentence (bare `State`, `StateCell`, `Events`) is now a case of the general rule.
 - S8.8's "`Promise` with no type argument" is not reachable: the annotation is rejected first. About 5 lines in
   `mdValueType`, `mdValueRules` and the injection rules are dead. They are kept until the rule is decided.
-- Not changed: bare `Array` and `ReadonlyArray` mean `unknown[]`, bare `Action` means `Action<[]>`.
+- 2026-12-04 (f): the owner applied the rule to every name. `TYPE_PARAMS` in the checker gives the count of a name
+  with no declaration. Bare `Array`, `ReadonlyArray`, `Action`, `Js<...>` and `T<...>` are `[type]` (pushed, notebook
+  2dd9220f944c). The statement is still held: some names have no declaration (progress.txt section f).
 
 ## 9. Tests and old files, 2026-12-04
 
