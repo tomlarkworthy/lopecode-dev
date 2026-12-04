@@ -119,10 +119,19 @@ shows it: a probe timed out. A test must wait on the end of `ss_sent`'s verify o
 
 Tom decides whether this case must be closed. No notebook cell other than the lint page instantiates either module.
 
-## 5. One recompile takes about 5 s under load
+## 5. The settle of the checker right after load takes about 5 s
 
-Seen 2026-12-03 in the core-only phase: one `settle` step of the apply queue took 208 to 276 frames, every other step
-4 or fewer. Not looked into. It may be a cold worker.
+Seen 2026-12-03 as one slow step of the apply queue; measured 2026-12-04 on a core-only copy that logs each step.
+
+- The step is `settle @tomlarkworthy/soundscript-checker` right after load: 4.6 s. Every other step took 0.7 s or
+  less. No check ran on the page thread.
+- Inside it: lane 0's cold Worker start ends (3.35 s, begun before the step), lane 1 starts (1.53 s), then three
+  checks run in the worker: 54 ms, 1906 ms and 2132 ms.
+- So most of the time is two cold whole checks of the checker, about 2 s each, one after the other.
+- Not verified: which two requests they are. Likely the idle warm-up and the settle's own whole check, both on the
+  whole-check lane.
+- A possible fix: one whole check in flight per module and question in the lint client, or the settle takes the
+  warm-up's result. About 5 to 10 lines. The risk is the owner and supersede rules when one request has two callers.
 
 ## 6. Open points of the lint client, 2026-12-04
 
