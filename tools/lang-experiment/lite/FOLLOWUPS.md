@@ -57,28 +57,23 @@ Recorded 2026-12-02, with the commit that deleted the old lint worker.
   hold the module, and `summary` logs the message. Forced 5 times in 5 (`.scratch/mm/force.ts`); 0 in 5 in the control.
   It does no damage. The fix is one line in module-map's `summary` (skip a variable the Runtime no longer holds). That
   is a shared module; Tom decides.
-- The row "lint engine: a fresh worker's first request took 0 of the 0 entries" fails rarely. Reproduced 2026-12-03:
-  4 of 8 runs, with the core tests switched on while the lint rows run (`.scratch/verify-lf.ts --lint-forced`,
-  `FORCE=1`). No fix yet. Since the rows read `hits` of their own request, the figures are the request's own.
-  - Seen in the Worker message log of a failing run: the request goes out with the whole memo (884 entries). The
-    instance answers that request twice, back to back: first with the right figures, then with 0 found and 0
-    checked. The page resolves the request with the second answer. Just before, the start of the lint's other lane
-    had forwarded the unchanged `lintEpoch` to every checker instance, also to the one still checking.
-  - Ruled out by logging in a failing run: the memo file was readable and the memo stamp did not move. The page reads
-    the memo file at load only, so a save or a test's clean-up does not change what the worker gets.
-  - Why the page takes the second answer, read from the code and not forced: `showLint` is
-    `on(lintOnEngine.lintAnswer, takeLint)`, and `takeLint` sets the state cell `lintNow`, which the client reads as a
-    variable. Two answers that arrive before that reader runs become one, the last. A probe that delivers both answers
-    in one task hung twice and gave no result.
-  - Not confirmed: that the forward of `lintEpoch` causes the second answer. With that forward forced alone, the first
-    answer resolved the request in 8 of 8 runs; answers per request were not counted there.
-  - Not compared: the diagnostics of the two answers. Until they are, wrong lint from the second answer is not ruled
-    out.
-  - Fixes proposed, not built: the lint client's start sends `lintEpoch` to its own lane's engine only (today the
-    forward goes to every engine that holds a checker instance; the forward has no per-engine target); the page takes
-    an answer per value, not the latest value of a state cell.
-  - The other form, "5 cells checked again" with 46 entries found, was a row reading another request's figures through
-    the shared `stats.lastHits`. That field is gone.
+- A lint request could get more than one answer. Found through the row "lint engine: a fresh worker's first request
+  took 0 of the 0 entries". Fixed 2026-12-04 in the lint client, lopebooks commit "one lint request gets one answer".
+  - Size before the fix, under forced load: 22 to 32 requests of about 187 were answered twice or more.
+  - Cause: the lint instance answers its current request again each time its stored memo is fed or `lintEpoch` is
+    defined again. The client fed a store to a lane with a request in its instance, and the start of a lane sent an
+    epoch the engines already had.
+  - Cost: the diagnostics were equal in every pair of answers, in every run. So no wrong lint was shown. The figures
+    differed, and when the second answer won, the page lost the fresh memo entries of the first check.
+  - Fix: no store to a lane with a request in its instance (the lane gets it before its next request), and no send of
+    an epoch the engines have. `test_checker_lint_client_one_answer` failed 3 of 3 before and passes 3 of 3 after.
+    The memo row failed 5 of 8 forced runs before and 0 of 13 after.
+  - Open: the row "the warm-up checked the checker in a fresh worker" failed 1 of 13 forced runs after the fix and 0
+    of 8 before. It did not come back in 6 more runs with logging. Both lanes start right after a restart in that
+    row, which is where the fix acts, so a cause in the fix is not ruled out.
+  - Open by design: a checker definition forwarded while a request is in the instance gives a second answer with
+    equal diagnostics.
+  - Not examined: an instance that outlives its client.
 - No browser evidence for the fix of the window race. The race: an edit makes a module `[engine-move]`, the cell that
   instantiates it is rejected, and the Worker's answer reaches the action before the old listener has ended. The fix is
   the wait in `defineAll` (`core.ojs`) before the edit goes to live instances. A browser probe that tried to force the
@@ -109,24 +104,20 @@ Six suspected faults of the checker were probed. None accepts a wrong cell. One 
 
 The probe scripts are in `lite/soundscript/.scratch/probes/` (not committed).
 
-## 4. The spec's statement on the order of an outside edit is wrong
+## 4. A cell that instantiates the checker or the runtime is not checked before an edit of them is sent
 
-Found 2026-12-03. The item `_ss426_0` in the spec's open questions says that the order of an edit and the check of
-the cells that instantiate the module is not specified, and that an `[engine-move]` edit can reach an instance before
-the instantiating cell is rejected. The six window tests assert the opposite, and the code agrees with the tests.
+Found 2026-12-04 while the spec's statement on the order of an outside edit was corrected (S12.13).
 
-Facts from `ss_sent`, for the new text, which belongs under S12.13:
+For every other module, an edit is held until each cell on the page that instantiates the module has been checked
+against it (`holdOf`, `verifyModule`, `gate.verdict`), and it is sent only after a newly rejected cell has computed.
+The six window tests show it.
 
-- An edit of a module is held until every cell that instantiates the module on this page has been checked against it.
-- If the edit makes such a cell rejected, the edit is sent only after that cell has computed as rejected.
-- The edit then reaches each engine in one message per module.
-- The checker module and the runtime module are different. An edit of either waits for the lint page's verdict when a
-  lint page is running, and is not held otherwise.
-- Not checked: whether "an instance never runs an edit that its instantiating cell is rejected for" holds for the
-  checker and the runtime module.
+For the checker and the runtime, the edit is held only until the lint page is checked, and only when a lint page
+runs (`lint.verdict`, `lintPageOk`). Another cell that instantiates the checker or the runtime is not settled before
+the send. So, by the code, such an instance can run an edit that its instantiating cell is rejected for. No test
+shows it: a probe timed out. A test must wait on the end of `ss_sent`'s verify or on `lint.verdict`, not on frames.
 
-Two drafts of the sentence were held because a clause was not exact. The comment of the one-step window test ("the
-spec puts neither first") changes with the statement.
+Tom decides whether this case must be closed. No notebook cell other than the lint page instantiates either module.
 
 ## 5. One recompile takes about 5 s under load
 
