@@ -76,3 +76,41 @@ test("a crash while a cell builds an outside interface lets no later cell be acc
   expect(want.get("three")).toMatchObject({ status: "rejected" });
   expect(r.cells.map((c: Cell) => [c.name, c.status])).toEqual([["one", "unsupported"], ["three", "unsupported"], ["other", "ok"]]);
 });
+
+// a throws in mdStep outside mdCell: before its key, on a memo hit, after its value is kept. r reads a's value, rs a's
+// state; neither may be checked against what a's step left behind
+const STEP = `const a = () => { const forceCrash = 1; return state(forceCrash); };
+const r = (a: number) => a + 1;
+const rs = (a: State<number>) => action(() => a.set(2));
+const c = () => 2;`;
+const stepCrashed = (r: any, want: Map<string, unknown>) => {
+  expect(r.cells.map((c: Cell) => [c.name, c.status])).toEqual([["a", "unsupported"], ["r", "blocked"], ["rs", "blocked"], ["c", "ok"]]);
+  expect(r.cells[0].unsupported).toContainEqual({ rule: "unsupported", line: 1, msg: FORCED });
+  expect(verdicts(r).get("c")).toEqual(want.get("c"));
+};
+const stepWant = verdicts(base.checkSources({ cells: STEP, tsx: true }));
+
+test("a throw before a cell's key is made is that cell's", async () => {
+  const D = await cellsWith({ mdDeclDiagsOf: () => (D: any, names: any) => { if (names.has("forceCrash")) throw new Error("forced throw"); return []; } });
+  stepCrashed(D.checkSources({ cells: STEP, tsx: true }, { memo: () => null }), stepWant);
+});
+
+test("a throw after a cell's value is kept blocks its readers", async () => {
+  // entries are not read again here, so the other cells' writes need not be real
+  const W = await cellsWith({ mdWritesOf: () => (M: any, d: any) => { if (d.name === "a") throw new Error("forced throw"); return {}; } });
+  stepCrashed(W.checkSources({ cells: STEP, tsx: true }, { memo: () => null }), stepWant);
+});
+
+test("a throw on a memo hit leaves the cell unsupported and gives it no entry", async () => {
+  // a's restore throws after it puts back a's value, as a throw in mdShift would; the stand-in puts back only the value,
+  // as no cell reads the others' other writes
+  const H = await cellsWith({ mdRestore: (ss_SsMap: any) => (M: any, d: any, w: any) => {
+    M.value = new ss_SsMap([...M.value, [d.name, w.value]]);
+    if (d.name === "a") throw new Error("forced throw");
+  } });
+  const src = { cells: STEP, tsx: true }, one = H.checkRun(src, { memo: () => null });
+  expect(one.result.ok).toBe(true);
+  const two = H.checkRun(src, { memo: (n: string) => one.entries.get(n) ?? null });
+  stepCrashed(two.result, stepWant);
+  expect(two.entries.has("a")).toBe(false);
+});

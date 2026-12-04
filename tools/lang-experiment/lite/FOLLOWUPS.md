@@ -150,15 +150,32 @@ stays in that cell or declaration (`lite/crash.test.ts`, forced throws only; no 
 
 - Open: a throw in `loadUser`, `loadForeign`, `peekType`, or after the cell loop still makes the whole `checkCells`
   throw. No cell is ok in that case.
-- `rgRecover` clears the memo tables when the registry's controls show a build in progress (`building`, `peeks`,
-  `mode`). Not verified: a throw that leaves a half-built entry while those three controls are at rest.
+- Since lopebooks' next commit the try in `mdStep` covers the whole step, and a crashed cell blocks its readers.
+  Before, a throw after the cell's value was kept left a reader ok against the crashed cell (forced throw in
+  `mdWritesOf`).
+- Open: a throw inside `mdCrashed` itself still throws the whole check.
+- Not verified: whether `viewTypes`, `fnFed`, `boundaries` or `listeners` left by a partial check can change a later
+  cell.
+- A fresh review checked `rgRecover`'s guard against every place the registry's controls change: it misses no state.
+- A `test_*` cell can force a crash with the one checker: `checkSources(src, { memo })` with a `memo` that throws for
+  one name. It reaches only the start of the step. Not built.
 
 ## 8. The type-argument rule of 2026-12-04
 
 A generic type name with the wrong number of type arguments is `[type]` (lopebooks `9db369c1`). It rejects seven forms
 that were accepted. Tom decides whether it stays.
 
-- No spec sentence states the rule. Its 10 reject rows are filed under S1.10, which speaks only of built-in names.
+- No spec sentence states the rule. A statement was drafted and held on 2026-12-04, because the rule is not applied
+  to every name. Facts from a probe of 0 to 3 arguments per name:
+  - `Array`, `ReadonlyArray`, `Action` and `Js` are ok with any count; extra arguments are ignored
+    (`Array<number, string>` is ok). A type parameter with arguments (`T<string>`) is ok too.
+  - `Record` with a count other than 2 is `[unknown-type]`, not `[type]`.
+  - `extends I1<...>` is unsupported for every count.
+  - A default does not lower the count: bare `Dflt` from `type Dflt<X = number>` is `[type]`.
+  - Exact: `Map`, `ReadonlyMap` 2; `Set`, `Promise`, `State`, `StateCell`, `Events`, `Variable`, `Mut` and the other
+    wrappers 1; `Instance` 5; `Error`, `RegExp`, `Uint8Array` 0; a module alias or interface its own count.
+  - Rows for the statement are ready in `lite/soundscript/.scratch/stepcrash/rows.ts` (not committed).
+  - Tom decides: remove the rule, or apply it to the names above and then state it.
 - S6.18's last sentence (bare `State`, `StateCell`, `Events`) is now a case of the general rule.
 - S8.8's "`Promise` with no type argument" is not reachable: the annotation is rejected first. About 5 lines in
   `mdValueType`, `mdValueRules` and the injection rules are dead. They are kept until the rule is decided.
