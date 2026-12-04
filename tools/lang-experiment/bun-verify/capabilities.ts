@@ -134,7 +134,7 @@ export const worker: Capability = {
 
 // A <script> is a raw-text element: in a browser `script.innerHTML = s` stores s verbatim. happy-dom parses it as
 // HTML, so `StateCell<number>` in realize's module text loses `<number>` (an element) and the checker rejects the
-// cell ("StateCell takes one type argument"). Setting innerHTML on a script sets its text instead.
+// cell ("StateCell takes 1 type argument"). Setting innerHTML on a script sets its text instead.
 export const scriptInnerHtmlIsText: Capability = {
   name: "script-innerhtml-is-text",
   install(g) {

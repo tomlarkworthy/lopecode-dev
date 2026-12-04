@@ -1,0 +1,78 @@
+// A crash in the checker stays inside one cell or one type declaration: each case forces a throw through a seam of
+// cellsWith and compares every other cell with the same source checked without it. Run: bun test ./lite/crash.test.ts
+import { test, expect } from "bun:test";
+import { cells, cellsWith } from "./rt.ts";
+
+type Item = { rule: string; line: number; msg: string };
+type Cell = { name: string; status: string; errors: Item[]; unsupported: Item[] };
+const check = (C: any, src: string) => C.checkCells(C.splitCells(src, true), true, null).result;
+const verdicts = (r: any) => new Map<string, unknown>(r.cells.map((c: Cell) => [c.name, { status: c.status, errors: c.errors, unsupported: c.unsupported }]));
+const base = await cells();
+// rgUnloaded is read only for an unknown type name
+const C = await cellsWith({ rgUnloaded: () => () => { throw new Error("forced throw"); } });
+const FORCED = "checker crashed: forced throw";
+
+// r reads a; b and e are rejected, e by a report of the registry
+const CELLS = `const p = () => 1;
+const a = () => (x: Undeclared): number => 1;
+const r = (a) => a;
+const b = () => { const n: number = "s"; return n; };
+const e = () => (x: Map<string>): number => 1;
+const c = () => 2;`;
+
+test("a crash in one cell's check leaves the other cells' verdicts as they are", () => {
+  const r = check(C, CELLS), want = verdicts(check(base, CELLS)), got = verdicts(r);
+  expect(r.cells.filter((c: Cell) => c.unsupported.some((u) => u.msg === FORCED)).map((c: Cell) => c.name)).toEqual(["a"]);
+  expect(r.cells.find((c: Cell) => c.name === "r").status).toBe("blocked");
+  for (const n of ["p", "b", "e", "c"]) expect([n, got.get(n)]).toEqual([n, want.get(n)]);
+});
+
+// the users name A in each place an annotation can; G, I and D are declared after A, I recursive
+const USERS = `type G<T> = { readonly v: T; readonly a: A };
+interface I { readonly n: number; readonly next: I | null }
+type D = { readonly k: string };
+const param = () => (x: A): number => 1;
+const ret = () => (): A[] | null => null;
+const member = () => (x: { readonly a: A }): number => 1;
+const local = () => { const l: A[] = []; return l.length; };
+const generic = () => (x: G<number>): number => 1;
+const useI = (): I => ({ n: 1, next: null });
+const badI = (): I => ({ n: "s", next: null });
+const useD = (): D => ({ k: 1 });
+const other = () => 2;`;
+const users = ["param", "ret", "member", "local", "generic"];
+const notOk = (r: any, names: string[], line: number) => {
+  for (const n of names) {
+    const c: Cell = r.cells.find((c: Cell) => c.name === n);
+    expect([n, c.status]).toEqual([n, "unsupported"]);
+    expect(c.unsupported).toContainEqual({ rule: "unsupported", line, msg: FORCED });
+  }
+};
+
+for (const head of ["type A = Undeclared;", "interface A { readonly n: Undeclared }"]) {
+  test(`a crash in the conversion of \`${head}\` is an item on it, and each cell that reaches it is unsupported`, () => {
+    const src = `${head}\n${USERS}`, r = check(C, src), want = verdicts(check(base, src)), got = verdicts(r);
+    expect(r.exports.decls.get("A").diags.map((d: any) => [d.rule, d.msg])).toEqual([["unsupported", FORCED]]);
+    notOk(r, users, 1);
+    for (const n of ["useI", "badI", "useD", "other"]) expect([n, got.get(n)]).toEqual([n, want.get(n)]);
+  });
+}
+
+// W's build throws inside A's: neither may keep a half-built record, so A gets its own item on its own turn
+test("a crash inside a nested interface build leaves no record of either", () => {
+  const src = `interface W extends A {}\ninterface A { readonly n: Undeclared }\n${USERS}\nconst useW = () => (x: W): number => 1;`;
+  const r = check(C, src);
+  for (const n of ["W", "A"]) expect([n, r.exports.decls.get(n).diags.map((d: any) => d.msg)]).toEqual([n, [FORCED]]);
+  // checkCells joins the cells with a blank line, so A's statement is on line 3
+  notOk(r, users, 3);
+  notOk(r, ["useW"], 1);
+});
+
+// one's check throws inside the build of F, read from outside the module; F's half-built record must not reach three
+test("a crash while a cell builds an outside interface lets no later cell be accepted against it", () => {
+  const src = "const one = () => (x: F): number => x.n;\nconst three = (): F => ({});\nconst other = () => 2;";
+  const foreign = "interface F { readonly n: Undeclared }";
+  const r = C.checkSources({ cells: src, tsx: true, foreign }), want = verdicts(base.checkSources({ cells: src, tsx: true, foreign }));
+  expect(want.get("three")).toMatchObject({ status: "rejected" });
+  expect(r.cells.map((c: Cell) => [c.name, c.status])).toEqual([["one", "unsupported"], ["three", "unsupported"], ["other", "ok"]]);
+});

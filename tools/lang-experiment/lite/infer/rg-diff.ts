@@ -266,7 +266,8 @@ const EXPECTED: Record<string, string> = {
 // answer that rises to true (err is assignable both ways). A throw on either side is never expected.
 const ARITY_WHY = "a generic type name with the wrong number of type arguments is [type] in the notebook since 2026-12-04 (lopebooks 9db369c1)";
 const ARITY = /^\[type\] \d+-\d+ L\d+ (\S+) takes (no|one|\d+) type arguments?(, as .*)?$/;
-const ARITY_OLD = /^\[(?:unsupported\] \d+-\d+ L\d+ generic type (\S+) used with \d+ arguments|unknown-type\] \d+-\d+ L\d+ unknown type (\S+))$/;
+// the frozen side's own wording of the one-argument rule (registry.ts ONE_ARG) counts as its line
+const ARITY_OLD = /^\[(?:unsupported\] \d+-\d+ L\d+ generic type (\S+) used with \d+ arguments|unknown-type\] \d+-\d+ L\d+ unknown type (\S+)|type\] \d+-\d+ L\d+ (\S+) takes one type argument, as \S+<T>)$/;
 const FLAGS = /^(true|false)( (true|false))*$/;
 function arityNames(us: Unit[]): Map<string, number> {
   const bad = new Map<string, number>();
@@ -282,7 +283,7 @@ function arityLine(l: string, bad: Map<string, number>): string {
 }
 function arityExplains(u: Unit, bad: Map<string, number>): boolean {
   if ([...u.old, ...u.neu].some((l) => l.startsWith("threw"))) return false;
-  const old = u.old.filter((l) => { const m = ARITY_OLD.exec(l); return !(m && bad.has(m[1] ?? m[2]!)); }).map((l) => arityLine(l, bad));
+  const old = u.old.filter((l) => { const m = ARITY_OLD.exec(l); return !(m && bad.has(m[1] ?? m[2] ?? m[3]!)); }).map((l) => arityLine(l, bad));
   const neu = u.neu.filter((l) => !ARITY.test(l));
   if (old.length !== neu.length) return false;
   return old.every((a, i) => { const b = neu[i]!; if (a === b) return true; if (!FLAGS.test(a) || !FLAGS.test(b)) return false; const x = a.split(" "), y = b.split(" "); return x.length === y.length && x.every((f, j) => f === y[j] || y[j] === "true"); });
@@ -480,8 +481,9 @@ if (process.argv.includes("--dump")) for (const u of units) console.log(u.bucket
 writeFileSync(OUT, JSON.stringify({ units: units.filter((u) => u.bucket !== "SAME"), recs: recs.filter((r) => r.bucket !== "SAME").map((r) => ({ key: r.key, bucket: r.bucket, why: r.why })) }, null, 1));
 const arReg = arityExpected(units);
 // end to end: a source the rule explains at registry level, whose notebook side holds the diagnostic, where no side
-// threw and no checker crashed (a crash caught into an [unsupported] line)
-const arE2e = new Set(recs.filter((r) => r.bucket === "DIFFERENT" && arReg.has(r.key) && r.why === undefined && ![...r.real, ...r.port].some((l) => l.includes("checker crashed")) && r.port.some((l) => /\] L\d+ \S+ takes (no|one|\d+) type arguments?/.test(l)) && !r.real.some((l) => /\] L\d+ \S+ takes (no|one|\d+) type arguments?/.test(l))).map((r) => r.key));
+// threw and no checker crashed (a crash caught into an [unsupported] line); the frozen side's "takes one type argument"
+// (ONE_ARG) is the same rule in other words
+const arE2e = new Set(recs.filter((r) => r.bucket === "DIFFERENT" && arReg.has(r.key) && r.why === undefined && ![...r.real, ...r.port].some((l) => l.includes("checker crashed")) && r.port.some((l) => /\] L\d+ \S+ takes (no|\d+) type arguments?/.test(l)) && !r.real.some((l) => /\] L\d+ \S+ takes (no|\d+) type arguments?/.test(l))).map((r) => r.key));
 const offReg = unexpected("registry level", units.filter((u) => u.bucket === "DIFFERENT").map((u) => u.job), arReg);
 const offE2e = unexpected("end to end", recs.filter((r) => r.bucket === "DIFFERENT").map((r) => r.key), arE2e);
 if (offReg > 0 || offE2e > 0) process.exitCode = 1;

@@ -128,10 +128,8 @@ Seen 2026-12-03 as one slow step of the apply queue; measured 2026-12-04 on a co
 - Inside it: lane 0's cold Worker start ends (3.35 s, begun before the step), lane 1 starts (1.53 s), then three
   checks run in the worker: 54 ms, 1906 ms and 2132 ms.
 - So most of the time is two cold whole checks of the checker, about 2 s each, one after the other.
-- Not verified: which two requests they are. Likely the idle warm-up and the settle's own whole check, both on the
-  whole-check lane.
-- A possible fix: one whole check in flight per module and question in the lint client, or the settle takes the
-  warm-up's result. About 5 to 10 lines. The risk is the owner and supersede rules when one request has two callers.
+- Corrected 2026-12-04: the two checks are not duplicates. The warm-up asks for the types; the settle asks for the
+  recompile plan. So "one whole check in flight per module and question" does not join them. No fix is planned.
 
 ## 6. Open points of the lint client, 2026-12-04
 
@@ -144,3 +142,33 @@ Seen 2026-12-03 as one slow step of the apply queue; measured 2026-12-04 on a co
 - The wait that the editor sees during a settle is not timed.
 - The row "forced: at boot 28 test cells are pending" of the scratch harness `.scratch/verify-lf.ts` fails in every
   run. It is a fault of that harness's forcing, not of the page.
+
+## 7. Crashes of the checker that are not contained, 2026-12-04
+
+Since lopebooks `67c63303` a throw in one cell's check or in the conversion of one module-level `type` or `interface`
+stays in that cell or declaration (`lite/crash.test.ts`, forced throws only; no real input is known).
+
+- Open: a throw in `loadUser`, `loadForeign`, `peekType`, or after the cell loop still makes the whole `checkCells`
+  throw. No cell is ok in that case.
+- `rgRecover` clears the memo tables when the registry's controls show a build in progress (`building`, `peeks`,
+  `mode`). Not verified: a throw that leaves a half-built entry while those three controls are at rest.
+
+## 8. The type-argument rule of 2026-12-04
+
+A generic type name with the wrong number of type arguments is `[type]` (lopebooks `9db369c1`). It rejects seven forms
+that were accepted. Tom decides whether it stays.
+
+- No spec sentence states the rule. Its 10 reject rows are filed under S1.10, which speaks only of built-in names.
+- S6.18's last sentence (bare `State`, `StateCell`, `Events`) is now a case of the general rule.
+- S8.8's "`Promise` with no type argument" is not reachable: the annotation is rejected first. About 5 lines in
+  `mdValueType`, `mdValueRules` and the injection rules are dead. They are kept until the rule is decided.
+- Not changed: bare `Array` and `ReadonlyArray` mean `unknown[]`, bare `Action` means `Action<[]>`.
+
+## 9. Tests and old files, 2026-12-04
+
+- `nb/buntests.ts --fast` runs 38 bun test files in about 4.5 minutes; it is the gate for a checker or runtime change.
+  It leaves out `delivery` (768 s), `attack/live` (369 s), `cp` (174 s), `syntax` (155 s) and `incr` (over 25 minutes).
+- Known failure, pinned by name: `lite/infer/infer.test.ts`, the two `mapnoargs` rows where both sides crash on the
+  frozen registry for a bare `Map`.
+- `prelude.runtime.ts` imports the removed `runtime-ss.ts` and throws on import. Eight files name it (`run.ts`, three
+  `ports/*/differential.ts`, `outbound`, two in `bun-live`, `lite/browser/cells.ts`). Not removed: not examined.

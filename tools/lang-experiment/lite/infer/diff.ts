@@ -405,7 +405,8 @@ function modulePass(js: Job[]): ModRec[] {
       real = modLines(realR, (pr?.spans ?? []).map((s) => { const ch = chs.get(s.at); return { ch: ch ? ch.diags.map(fmt) : ["(no Checker)"], chUnsup: ch ? ch.unsup.map(fmt) : [] }; }));
     }
     const flat = (x: Record<string, string[]> | null) => (x ? tvAll(Object.entries(x).flatMap(([k, v]) => v.map((l) => `${k} ${l}`))) : []);
-    const rl = flat(real), pl = flat(port);
+    // the frozen registry words the one-argument rule "takes one type argument", the notebook "takes 1 type argument"
+    const rl = flat(real).map((l) => l.replace(/ takes one type argument, as /g, " takes 1 type argument, as ")), pl = flat(port);
     let bucket: ModRec["bucket"];
     let why: string | undefined;
     if (realErr !== null || portErr !== null) { bucket = realErr === portErr ? "BOTH THREW" : "DIFFERENT"; why = `real ${realErr ?? "no throw"}; port ${portErr ?? "no throw"}`; }

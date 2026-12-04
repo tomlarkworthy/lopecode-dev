@@ -34,7 +34,7 @@ is one of the 16 for `script-innerhtml-is-text`).
 | capability | the missing behaviour | tests lost without it |
 |---|---|---|
 | `inline-module-shim` | lope-runtime runs a script only when it has a `src`. runtime-sdk's `realize` appends an inline `<script type="module-shim">` and waits on it, so `spec_load`, `ss_language.apply` and everything built on them never resolve. The capability runs the script as a `blob:` module through the page's `importShim`. | 55 |
-| `script-innerhtml-is-text` | happy-dom parses `script.innerHTML = s` as HTML. `StateCell<number>` loses `<number>`, and the checker answers `StateCell takes one type argument`. | 16 |
+| `script-innerhtml-is-text` | happy-dom parses `script.innerHTML = s` as HTML. `StateCell<number>` loses `<number>`, and the checker answers `StateCell takes 1 type argument`. | 16 |
 | `frames` | happy-dom's `requestAnimationFrame` is one `setImmediate` per callback. Callbacks are batched per frame, and a frame waits up to 64 timer turns while a page timer of 4 ms or less is pending. | 1 (`test_breakout_memo`) |
 | `symbol-keys-on-form-proxies` | happy-dom's `<form>`/`<select>` proxy calls `Number(symbol)`, so `Object.hasOwn(form, sym)` throws. | 2 (S11_7, S11_8) |
 | `worker` | The realm has no `Worker`. Bun's Worker runs an engine's blob URL. | the tests that use `workerEngine` or `poolEngine` |
