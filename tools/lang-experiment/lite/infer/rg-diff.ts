@@ -272,6 +272,10 @@ const FLAGS = /^(true|false)( (true|false))*$/;
 // 2026-12-04 (f): the rule applies to every name. The frozen side reads bare Action as Action<[]> with no report; in a
 // source where the notebook reports "Action takes 1 type argument", that reading counts as the notebook's err
 const bareAction = (t: any, bad: Map<string, number>) => bad.get("Action") === 1 && t.k === "named" && t.n === "Action" && t.args?.length === 1 && t.args[0]?.k === "tup" && t.args[0].els?.length === 0;
+// 2026-12-05: a Record key that is not string is [type] "Record takes the key type string" in the notebook; the frozen
+// side's [unknown-type] "unknown type Record" at the same span reads as that line, and no other
+const RECORD_KEY = / Record takes the key type string, as Record<string, T>$/;
+const recordKey = (l: string) => l.replace(/^\[unknown-type\] (\d+-\d+ L\d+) unknown type Record$/, "[type] $1 Record takes the key type string, as Record<string, T>");
 function arityNames(us: Unit[]): Map<string, number> {
   const bad = new Map<string, number>();
   for (const u of us) for (const l of u.neu) { const m = ARITY.exec(l); if (m && !u.old.includes(l)) bad.set(m[1]!, m[2] === "no" ? 0 : m[2] === "one" ? 1 : Number(m[2])); }
@@ -294,7 +298,7 @@ function arityReads(us: Unit[]): Set<string> {
 }
 function arityExplains(u: Unit, bad: Map<string, number>, read: Set<string> = new Set()): boolean {
   if ([...u.old, ...u.neu].some((l) => l.startsWith("threw"))) return false;
-  const old0 = u.old.filter((l) => { const m = ARITY_OLD.exec(l); return !(m && bad.has(m[1] ?? m[2] ?? m[3]!)); }).map((l) => arityLine(l, bad, read));
+  const old0 = u.old.filter((l) => { const m = ARITY_OLD.exec(l); return !(m && bad.has(m[1] ?? m[2] ?? m[3]!)); }).map((l) => recordKey(arityLine(l, bad, read)));
   const neu = u.neu.filter((l) => !ARITY.test(l));
   // a memo entry "E N<> = err" under the rule is not quiet, so its "Q N<>" line goes from the notebook side
   const old = old0.filter((l) => !(l.startsWith("Q ") && !neu.includes(l) && old0.includes(`E ${l.slice(2)} = {"k":"err"}`)));
@@ -309,7 +313,7 @@ function arityExpected(us: Unit[]): Set<string> {
   const by = new Map<string, Unit[]>();
   for (const u of us) if (u.bucket === "DIFFERENT") by.set(u.job, [...(by.get(u.job) ?? []), u]);
   const out = new Set<string>();
-  for (const [k, xs] of by) { const bad = arityNames(xs), read = arityReads(xs); if (bad.size && xs.every((u) => arityExplains(u, bad, read))) out.add(k); }
+  for (const [k, xs] of by) { const bad = arityNames(xs), read = arityReads(xs); if ((bad.size || xs.some((u) => u.neu.some((l) => RECORD_KEY.test(l)))) && xs.every((u) => arityExplains(u, bad, read))) out.add(k); }
   return out;
 }
 // the DIFFERENT sources not in EXPECTED nor under the arity rule; each expected one that differs is named, and one that no longer differs
@@ -499,7 +503,7 @@ const arReg = arityExpected(units);
 // end to end: a source the rule explains at registry level, whose notebook side holds the diagnostic, where no side
 // threw and no checker crashed (a crash caught into an [unsupported] line); the frozen side's "takes one type argument"
 // (ONE_ARG) is the same rule in other words
-const arE2e = new Set(recs.filter((r) => r.bucket === "DIFFERENT" && arReg.has(r.key) && r.why === undefined && ![...r.real, ...r.port].some((l) => l.includes("checker crashed")) && r.port.some((l) => /\] L\d+ \S+ takes (no|\d+) type arguments?/.test(l)) && !r.real.some((l) => /\] L\d+ \S+ takes (no|\d+) type arguments?/.test(l))).map((r) => r.key));
+const arE2e = new Set(recs.filter((r) => r.bucket === "DIFFERENT" && arReg.has(r.key) && r.why === undefined && ![...r.real, ...r.port].some((l) => l.includes("checker crashed")) && r.port.some((l) => /\] L\d+ \S+ takes (no|\d+) type arguments?/.test(l) || RECORD_KEY.test(l)) && !r.real.some((l) => /\] L\d+ \S+ takes (no|\d+) type arguments?/.test(l))).map((r) => r.key));
 const offReg = unexpected("registry level", units.filter((u) => u.bucket === "DIFFERENT").map((u) => u.job), arReg);
 const offE2e = unexpected("end to end", recs.filter((r) => r.bucket === "DIFFERENT").map((r) => r.key), arE2e);
 if (offReg > 0 || offE2e > 0) process.exitCode = 1;

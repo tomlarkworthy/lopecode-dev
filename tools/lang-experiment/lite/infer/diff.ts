@@ -382,6 +382,19 @@ function modLines(r: any, spans: { ch: string[]; chUnsup: string[] }[] | null): 
     spans: (spans ?? []).flatMap((s, i) => [`#${i}`, ...s.ch.map((x) => "  d " + x), ...s.chUnsup.map((x) => "  u " + x)]),
   };
 }
+// 2026-12-05: on a State, Events or Variable parameter with the wrong count of type arguments the notebook gives the
+// [type] only; the frozen side also gives an inject line that ends in err. That cells line is dropped only where the
+// notebook's same cell has that [type] of the same wrapper on the same line, and no side crashed
+function dropFollowOn(real: Record<string, string[]>, port: Record<string, string[]>): Record<string, string[]> {
+  if ([...Object.values(real), ...Object.values(port)].flat().some((l) => l.includes("checker crashed"))) return real;
+  const INJ = /^  \[inject-(state|events|variable)\] (L\d+) .*(?: of err| yielding err| not assignable to err)$/;
+  // per cell (a line not indented starts one), the "<wrapper> L<n>" of each type-argument [type]
+  const tas = new Map<string, Set<string>>();
+  let cell = "";
+  for (const l of port.cells!) { if (!l.startsWith(" ")) cell = l.split(":")[0]!; const m = /^  \[type\] (L\d+) (State|Events|Variable) takes \d+ type arguments?, as /.exec(l); if (m) tas.set(cell, new Set([...(tas.get(cell) ?? []), `${m[2]!.toLowerCase()} ${m[1]}`])); }
+  cell = "";
+  return { ...real, cells: real.cells!.filter((l) => { if (!l.startsWith(" ")) cell = l.split(":")[0]!; const m = INJ.exec(l); return !(m && tas.get(cell)?.has(`${m[1]} ${m[2]}`)); }) };
+}
 let LM: MdLinked = await rtCells();
 function modulePass(js: Job[]): ModRec[] {
   const recs: ModRec[] = [];
@@ -404,6 +417,7 @@ function modulePass(js: Job[]): ModRec[] {
       const fmt = (d: { rule: string; msg: string; node: { start: number; end: number } }) => `${d.rule} @${d.node.start}-${d.node.end} ${d.msg}`;
       real = modLines(realR, (pr?.spans ?? []).map((s) => { const ch = chs.get(s.at); return { ch: ch ? ch.diags.map(fmt) : ["(no Checker)"], chUnsup: ch ? ch.unsup.map(fmt) : [] }; }));
     }
+    if (real && port) real = dropFollowOn(real, port);
     const flat = (x: Record<string, string[]> | null) => (x ? tvAll(Object.entries(x).flatMap(([k, v]) => v.map((l) => `${k} ${l}`))) : []);
     // the frozen registry words the one-argument rule "takes one type argument", the notebook "takes 1 type argument"
     const rl = flat(real).map((l) => l.replace(/ takes one type argument, as /g, " takes 1 type argument, as ")), pl = flat(port);

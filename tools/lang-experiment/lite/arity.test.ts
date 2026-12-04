@@ -16,3 +16,23 @@ test("each built-in type name has a type argument count", () => {
   expect(names.length).toBeGreaterThan(10);
   expect(wrong).toEqual([]);
 });
+
+// the [rule] msg list and status of the cell named hh
+const of = (src: string) => { const c = C.checkSources({ cells: src, tsx: true }).cells.find((x: any) => x.name === "hh"); return { status: c.status, diags: [...c.errors, ...c.unsupported].map((e: any) => `[${e.rule}] ${e.msg}`) }; };
+
+test("a State, Events or Variable of a cell with a wrong count gives the count diagnostic only, and the cell is rejected", () => {
+  const cases: [string, string][] = [
+    ["const s = () => state(1);\nconst hh = (s: State) => 1;", "State"],
+    ["const e = function* () {\n  yield 1;\n};\nconst hh = (e: Events) => 1;", "Events"],
+    ["const v = () => 1;\nconst hh = (v: Variable) => 1;", "Variable"],
+    ["const s = () => state(1);\nconst hh = (s: State<number, string>) => 1;", "State"],
+  ];
+  for (const [src, n] of cases) expect(of(src)).toEqual({ status: "rejected", diags: [`[type] ${n} takes 1 type argument, as ${n}<T>`] });
+});
+
+test("Record takes the key type string: another key is [type]; a key the checker could not work out is reported once", () => {
+  const KEY = "[type] Record takes the key type string, as Record<string, T>";
+  for (const k of ["number", "\"a\"", "\"a\" | \"b\"", "K"]) expect(of(`type K = string;\nconst hh = () => (r: Record<${k}, number>): number => 1;`)).toEqual({ status: "rejected", diags: [KEY] });
+  expect(of("const hh = () => (r: Record<Foo, number>): number => 1;")).toEqual({ status: "rejected", diags: ["[unknown-type] unknown type Foo"] });
+  expect(of("const hh = () => (r: Record<string, number>): number => 1;")).toEqual({ status: "ok", diags: [] });
+});
