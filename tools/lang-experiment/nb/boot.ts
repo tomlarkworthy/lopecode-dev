@@ -2,6 +2,7 @@
 // load work is idle. Returns the core module's value(name), the runtime and the execution.
 import { loadNotebook } from "../../lope-runtime.js";
 import { ALL } from "../bun-verify/capabilities.ts";
+import { waitLoadWork } from "../bun-verify/boot-wait.ts";
 
 export async function boot(path: string, { verbose = false } = {}) {
   if (!verbose) for (const k of ["log", "info", "warn", "error", "debug"] as const) (console as any)[k] = () => {};
@@ -14,11 +15,8 @@ export async function boot(path: string, { verbose = false } = {}) {
   });
   const rt = ex.runtime;
   const core = rt.mains.get("@tomlarkworthy/soundscript");
-  const valueOf = (n: string) => [...rt._variables].find((v: any) => v._name === n && v._module === core)?._value;
-  // the page's idle predicate: lint client idle, no module waiting for the checker's record, nothing held
-  const pending = () => { const L = valueOf("ss_language"), O = valueOf("ss_outside"), S = valueOf("ss_sent");
-    return L ? [L.lintPort.usable() && !L.lintPort.idle(), O?.waiting.size, S?.busy?.()].some(Boolean) : true; };
-  for (let i = 0; i < 600 && pending(); i++) { rt._computeNow(); await new Promise((r) => setTimeout(r, 100)); }
+  // the page's load work (bun-verify/boot-wait.ts); a boot that ends with it pending throws
+  await waitLoadWork(rt);
   const value = (n: string, m = core) => m.value(n);
   return { ex, rt, core, value, bootMs: performance.now() - t0 };
 }

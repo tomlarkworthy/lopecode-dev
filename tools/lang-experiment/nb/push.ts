@@ -1,4 +1,5 @@
-// bun tools/lang-experiment/nb/push.ts <module> [--no-verify]
+// bun tools/lang-experiment/nb/push.ts <module> [--no-verify] [--timeout <ms>]
+// --timeout: bun-verify's per-test limit (its default when not given)
 // The loop after an edit of modules/<module>.js (a lope-sync checkout): normalise -> jstrip -> a temp copy of the notebook with
 // the block -> the memo step on the copy (only when the checker or runtime block changed) -> bun-verify on the copy
 // -> sync-module into lopebooks/notebooks/soundscript.html (and the copy's memo blocks) -> the real file must equal
@@ -67,7 +68,7 @@ if (memo) {
 
 // 4. bun-verify on the copy
 if (!argv.includes("--no-verify")) {
-  const v = run(["tools/lang-experiment/bun-verify/run.ts", copy]);
+  const v = run(["tools/lang-experiment/bun-verify/run.ts", copy, ...(argv.includes("--timeout") ? ["--timeout", argv[argv.indexOf("--timeout") + 1]!] : [])]);
   out(`bun-verify: ${last(v.text, /^bun-verify:/)}`);
   if (v.code) fail("bun-verify", v.text.split("\n").filter((l) => /^(FAIL|TIMEOUT)/.test(l)).slice(0, 10).join("\n  ") || `exit ${v.code}`);
 } else out("bun-verify: skipped (--no-verify)");
