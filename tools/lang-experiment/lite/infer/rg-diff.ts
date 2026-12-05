@@ -272,10 +272,10 @@ const FLAGS = /^(true|false)( (true|false))*$/;
 // 2026-12-04 (f): the rule applies to every name. The frozen side reads bare Action as Action<[]> with no report; in a
 // source where the notebook reports "Action takes 1 type argument", that reading counts as the notebook's err
 const bareAction = (t: any, bad: Map<string, number>) => bad.get("Action") === 1 && t.k === "named" && t.n === "Action" && t.args?.length === 1 && t.args[0]?.k === "tup" && t.args[0].els?.length === 0;
-// 2026-12-05: a Record key that is not string is [type] "Record takes the key type string" in the notebook; the frozen
+// 2026-12-05: a Record key that is not string is [type] "Record takes the keyword string as its key" in the notebook; the frozen
 // side's [unknown-type] "unknown type Record" at the same span reads as that line, and no other
-const RECORD_KEY = / Record takes the key type string, as Record<string, T>$/;
-const recordKey = (l: string) => l.replace(/^\[unknown-type\] (\d+-\d+ L\d+) unknown type Record$/, "[type] $1 Record takes the key type string, as Record<string, T>");
+const RECORD_KEY = / Record takes the keyword string as its key, as Record<string, T>$/;
+const recordKey = (l: string) => l.replace(/^\[unknown-type\] (\d+-\d+ L\d+) unknown type Record$/, "[type] $1 Record takes the keyword string as its key, as Record<string, T>");
 function arityNames(us: Unit[]): Map<string, number> {
   const bad = new Map<string, number>();
   for (const u of us) for (const l of u.neu) { const m = ARITY.exec(l); if (m && !u.old.includes(l)) bad.set(m[1]!, m[2] === "no" ? 0 : m[2] === "one" ? 1 : Number(m[2])); }

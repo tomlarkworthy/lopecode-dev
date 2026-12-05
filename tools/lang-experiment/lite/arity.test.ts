@@ -30,8 +30,8 @@ test("a State, Events or Variable of a cell with a wrong count gives the count d
   for (const [src, n] of cases) expect(of(src)).toEqual({ status: "rejected", diags: [`[type] ${n} takes 1 type argument, as ${n}<T>`] });
 });
 
-test("Record takes the key type string: another key is [type]; a key the checker could not work out is reported once", () => {
-  const KEY = "[type] Record takes the key type string, as Record<string, T>";
+test("Record takes the keyword string as its key: another key, an alias of string included, is [type]; a key the checker could not work out is reported once", () => {
+  const KEY = "[type] Record takes the keyword string as its key, as Record<string, T>";
   for (const k of ["number", "\"a\"", "\"a\" | \"b\"", "K"]) expect(of(`type K = string;\nconst hh = () => (r: Record<${k}, number>): number => 1;`)).toEqual({ status: "rejected", diags: [KEY] });
   expect(of("const hh = () => (r: Record<Foo, number>): number => 1;")).toEqual({ status: "rejected", diags: ["[unknown-type] unknown type Foo"] });
   expect(of("const hh = () => (r: Record<string, number>): number => 1;")).toEqual({ status: "ok", diags: [] });
