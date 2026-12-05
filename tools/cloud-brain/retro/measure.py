@@ -408,6 +408,21 @@ for pre in ("canary-","delve-scout-","digest-","retro-"):
     P(f"  {pre}DATE: {7-len(miss)} of 7 | missing: {miss} | today: {any(i.startswith(pre+today.isoformat()) for i in ISSUE)}")
 # ---- the deployer's asks that reach no one (retro 2026-12-04: the first deploy.self.hold, 32 Workers after a cloudflare-iac
 # patch, opened no deployer-redistil issue: issue.open refused its 553-character title, and the only trace was deploy.issue.none)
+# drain2.ts DMs an ask from the needs-owner label event; until ask-dm-opened-at-needs-owner an issue opened with the label got none
+# (8 of 8 in 30 days to 2026-12-05, deployer-redistil-820182d9 among them: retro 2026-12-05)
+P("\n## open issues at needs-owner over 1 h with no DM (no deliver/<id>/ comment since needs-owner was last taken off, as accept.ts ownerAsk covers)")
+nodm=[]
+for i,v in ISSUE.items():
+    if "needs-owner" not in v["labels"] or (state.get(i) in ENDED): continue
+    put=None
+    for e in BYID[i]:
+        if (e["type"]=="opened" and "needs-owner" in (e.get("labels") or [])) or (e["type"]=="labelled" and "needs-owner" in (e.get("add") or [])): put=e
+    if not put or NOW-put["at"]<H: continue
+    off=max([e["seq"] for e in BYID[i] if e["type"]=="labelled" and "needs-owner" in (e.get("remove") or []) and e["seq"]<put["seq"]] or [0])
+    if not any(e["type"]=="commented" and e["seq"]>off and str(e.get("key") or "").startswith(f"deliver/{i}/") for e in BYID[i]):
+        nodm.append((put["at"],i,put["type"]))
+for at,i,t in sorted(nodm): P(f"  {iso(at)} {i} | needs-owner by {t}")
+P("asks with no DM:",len(nodm))
 P("\n## the deployer's asks that reached no one, 7d: issue.open refused, a hold or put-back of itself with no issue, a DM not sent, a Worker's put-back on no issue")
 if DEP:
     for l in sorted(DEP["lines"],key=lambda l:l["t"]):
