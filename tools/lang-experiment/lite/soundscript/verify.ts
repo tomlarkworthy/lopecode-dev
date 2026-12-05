@@ -2909,7 +2909,8 @@ const runsOf = (page: Page, module: string) => page.evaluate((module) => {
 async function tryIts(page: Page, firstOnly = false) {
   const tab = (m: string) => page.locator(`[title="${m}  (drag to a pane edge to dock, or out to save as .js)"]`).first().click();
   await page.waitForFunction(() => { const m = (window as any).__ojs_runtime?.mains?.get("@tomlarkworthy/soundscript-tutorial"); return m?._scope.get("benchmark")?._value && document.querySelector(".lite-lesson"); }, null, { timeout: 60000 });
-  // A first cell: width -> 800 is applied; "800" is stored and breaks area and aspect (rejected) and what
+  // A first cell (its section and "Try it" cell left the page on 2026-12-05; the rows stay, an edit of section 1's
+  // width): width -> 800 is applied; "800" is stored and breaks area and aspect (rejected) and what
   // reads them (blocked); the two-cell change (area and aspect take a string) repairs them. A state cell the edits
   // do not touch (count, after add one) keeps its value throughout.
   const statesOf = () => page.evaluate(async ([c, t]) => {
@@ -2926,7 +2927,7 @@ async function tryIts(page: Page, firstOnly = false) {
   // the open editor's header line carries the checker's type of the cell; the page does not
   const header = await until(page, async () => (await width.locator(".e5-cell-type").count()) > 0, 5000) ? await width.locator(".e5-cell-type").first().textContent() : null;
   const onPage = await page.evaluate(() => document.querySelector(".lp2-pane .observablehq[cell=\"width\"]")?.textContent);
-  report(header === "width : number" && onPage === "width = 640", `try (first cell): the open editor's header reads ${JSON.stringify(header)}; the page line ${JSON.stringify(onPage)}`);
+  report(header === "width: number" && onPage === "width = 640", `try (first cell): the open editor's header reads ${JSON.stringify(header)}; the page line ${JSON.stringify(onPage)}`);
   await typeInto(page, width, "const width = () => 800;");
   await until(page, async () => (await valueOf(page, TUTORIAL, "area")) === 320000);
   const after800 = { area: await valueOf(page, TUTORIAL, "area"), aspect: await valueOf(page, TUTORIAL, "aspect"), half: await valueOf(page, TUTORIAL, "half"), test_half: await valueOf(page, TUTORIAL, "test_half") };
@@ -3162,8 +3163,9 @@ async function cardsAndThemes() {
     }
     const pane = document.querySelector('.lp2-pane[data-module="@tomlarkworthy/soundscript-tutorial"]')!;
     const listings = [...pane.querySelectorAll(".lite-listing")].map((l) => l.textContent ?? "");
-    // each lesson cell's live source is in a listing, and its own cell is on the page as any cell is
-    const missing = want.filter(({ text }) => !listings.some((l) => l.includes(text))).map((w) => w.key);
+    // each lesson cell's live source is in a listing, and its own cell is on the page as any cell is. myCell, the
+    // introduction's cell (2026-12-05), has no listing: its own editor shows its source
+    const missing = want.filter(({ key, text }) => key !== "myCell" && !listings.some((l) => l.includes(text))).map((w) => w.key);
     // a state cell is drawn by its handle variable, viewof <name>, as Observable draws a viewof cell
     const node = (key: string) => (pane.querySelector(`.observablehq[cell="${key}"]`) ?? pane.querySelector(`.observablehq[cell="viewof ${key}"]`)) as HTMLElement | null;
     const hidden = want.filter(({ key }) => !node(key)?.offsetParent).map((w) => w.key);
@@ -3175,12 +3177,13 @@ async function cardsAndThemes() {
     const line = (key: string) => (node(key)?.textContent ?? "").trim();
     const kinds = { increment: line("increment"), setN: line("setN"), scale: line("scale"), Badge: line("Badge"), app: !!node("app")?.querySelector(":scope .ss-view button") };
     const first = pane.querySelector(".lite-listing") as HTMLElement;
-    return { n: want.length, missing, hidden, nobar, rejected, kinds, listings: listings.length, firstTop: Math.round(first?.getBoundingClientRect().top ?? 1e9), firstText: (first?.textContent ?? "").slice(0, 120) };
+    return { n: want.length, missing, hidden, nobar, rejected, kinds, listings: listings.length, introTop: Math.round(node("myCell")?.getBoundingClientRect().top ?? 1e9), firstText: (first?.textContent ?? "").slice(0, 120) };
   }, TUTORIAL);
-  report(c.n >= 31 && c.missing.length === 0 && c.hidden.length === 0 && c.rejected.length === 0, `cells: ${c.n} lesson cells each in one of ${c.listings} listings as its live source (missing ${JSON.stringify(c.missing)}) and on the page as its own cell in edit mode (not shown ${JSON.stringify(c.hidden)}); every one that does not check names its rule (${JSON.stringify(c.rejected)})`);
+  report(c.n >= 31 && c.missing.length === 0 && c.hidden.length === 0 && c.rejected.length === 0, `cells: ${c.n} lesson cells each, myCell aside, in one of ${c.listings} listings as its live source (missing ${JSON.stringify(c.missing)}) and on the page as its own cell in edit mode (not shown ${JSON.stringify(c.hidden)}); every one that does not check names its rule (${JSON.stringify(c.rejected)})`);
   report(c.nobar.length === 0, `cells: every lesson cell has a visible edit bar (without one: ${JSON.stringify(c.nobar)})`);
   report(c.kinds.increment === "increment = ƒ action()" && c.kinds.setN === "setN = ƒ action(number)" && c.kinds.scale === "scale = ƒ (n: number, by: number) => number" && /^Badge = ƒ \(p: /.test(c.kinds.Badge) && c.kinds.app, `cells: values drawn by the language: ${JSON.stringify(c.kinds)} (the language drew them ${plainMs} ms after the page was ready, ${drawnBy === null ? null : Math.round(drawnBy)} ms after navigation)`);
-  report(/^\/\/ A cell is an exported function/.test(c.firstText) && c.firstTop > 0 && c.firstTop < 800, `cells: the first listing (${JSON.stringify(c.firstText.slice(0, 40))}) is at y ${c.firstTop} of an 800 px window`);
+  // the first code on the page is the introduction's myCell (2026-12-05; before, section 1's listing)
+  report(/^\/\/ A cell is an exported function/.test(c.firstText) && c.introTop > 0 && c.introTop < 800, `cells: myCell is at y ${c.introTop} of an 800 px window; the first listing is section 1's (${JSON.stringify(c.firstText.slice(0, 40))})`);
   // the Breakout board follows the column width after play has re-run its view cell
   const boardW = () => page.evaluate(() => Math.round(document.querySelector(".lite-game > div > div")!.getBoundingClientRect().width));
   const w0 = await boardW();

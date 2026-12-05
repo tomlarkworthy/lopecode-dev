@@ -218,3 +218,30 @@ that were accepted.
 - Open: `run.ts`'s `loadPort` makes a module that imports `prelude.runtime.ts`, so `fixtures.ts` exits 1 at its first
   port. `lite/infer/attack/quick-gates.sh` and `gates.sh` still run it. Remove the chain or port it to the notebook's
   runtime: not decided.
+
+## 10. A live paired tab lost the lint page's imports, 2026-12-05
+
+- In the owner's paired tab the lint page lost its five imports (`ss_action`, `ss_listen`, `ss_on`, `ss_out`,
+  `ss_variable`). Measured in the tab: one load, not reloaded, 72 min. `ss_lintEngine.stats`: starts 42, faults 1,
+  replies 0, failed null. `ss_engineSessions.onPage.why`: recompile on this thread 2, types 1, "lint, the worker's
+  answer not used" 2, apply on this thread 2, check 1.
+- Not reproduced headless (progress.txt sections u, v). The cause is open.
+- An export of such a tab writes a lint-page block without the imports.
+- The export also writes the pairing token into the prerender (linkTo hrefs, two rendered hash values).
+  `tools/lope-token-scan.ts`, the only hook that looks for the token, reads `bootconf.hash` only.
+- Rule: an export of a live tab is not committed. It goes through `nb/mergeexport.ts` on a copy, then
+  `lope-sync checkout` and `nb/push.ts` for each module (progress.txt section w).
+- Fixed 2026-12-05, the repeated starts: `ss_sent` counted any lint-page variable as a change of the lint page, also
+  the unnamed variable that `module.value` makes in a failed start. The next sync called `retry()`, so each lint
+  request started the lane again. Now only a named variable that does not start with `dynamic ` counts. Test:
+  `test_ss_failed_lint_start_stays_failed` (its control, the old line, gives 2 starts).
+- Open: a lint-page import that is read for the first time redefines itself (the lint page is not a main, so its
+  imports compute only when read). `ss_sent` counts that as a change and calls `retry()`: at most one more start for
+  each import. The test reads the imports before its window for this reason.
+
+## 11. The editor-5 fork's deferred shells have no gate, 2026-12-05
+
+- The fork defers the editor shells: `auto_attach` passes `{ lazy: true }`, and a shell mounts when its host nears
+  the view (progress.txt section t2). Measured then: 17 of 824 hosts have a shell at the first shells.
+- No gate checks this. An eager regression passes every row. Only `.scratch/annotate/shells.ts` shows it, and it
+  is not a gate.
