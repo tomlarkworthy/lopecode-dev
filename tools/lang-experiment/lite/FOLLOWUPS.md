@@ -174,8 +174,12 @@ stays in that cell or declaration (`lite/crash.test.ts`, forced throws only; no 
 
 ## 8. The type-argument rule of 2026-12-04
 
+Decided 2026-12-04 (Tom): the rule stays and applies to every name. S1.12 states it (lopebooks `a7d51fa0`, notes in
+`4fc48594`). The key rule of `Record` is in S2.7 (lopebooks `d32793f9`). The history below is kept; only the two
+points at the end are open.
+
 A generic type name with the wrong number of type arguments is `[type]` (lopebooks `9db369c1`). It rejects seven forms
-that were accepted. Tom decides whether it stays.
+that were accepted.
 
 - No spec sentence states the rule. A statement was drafted and held on 2026-12-04, because the rule is not applied
   to every name. Facts from a probe of 0 to 3 arguments per name:
