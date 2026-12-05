@@ -288,7 +288,8 @@ meta_route = {
     R.modules.set(name, module);
     if (seen) return;
     const cells = cellsOf(module);
-    if (cells.length) { R.adopted++; adopt(name, cells); }
+    if (cells.length) { R.adopted++; adopt(name, cells); return true; }
+    return false;
   };
   // meta stops holding a module: its state goes, an edit still waiting for its install is told why (runOne finds no
   // entry and tells nobody), and its entry leaves program (kept, it stayed for the page's life). For a disposed module,
@@ -315,7 +316,10 @@ meta_route = {
       ss_language.countsOf(module).apply.main++;
       if (!r.store) return undefined;
       const name = ss_moduleName(module);
-      begin(name, module);
+      // an outside write not yet reported (a raw delete in this turn) goes into program before this edit; reported
+      // after it, its diff took the edit's cell as one the write deleted, and the install left none (S12_10). A module
+      // begin adopted has its Runtime cells in program already
+      if (!begin(name, module)) api.outside(module);
       const OVERLAY = Symbol.for("soundscript.incr.overlay");
       const draft = variables[OVERLAY]?.get(r.key);
       if (draft) { if (!R.drafts.has(name)) R.drafts.set(name, new Map()); R.drafts.get(name).set(r.key, { text: source, entry: draft }); }
@@ -335,7 +339,7 @@ meta_route = {
     },
     remove: async (module, key) => {
       const name = ss_moduleName(module);
-      begin(name, module);
+      if (!begin(name, module)) api.outside(module);
       const done = waitFor(name, revisionOf(name) + 1);
       drop(name, key);
       await done;
@@ -606,6 +610,30 @@ test_meta_outside_write_while_install_pending = {
     if (E.m._scope.get("twice")?._type === 1) throw new Error("twice is defined again");
     if ((await E.read("n")) !== 5) throw new Error("the pending edit n = 5 was lost");
     return "a delete made while an install was pending was adopted after it; the pending edit n = 5 was kept";
+  } finally { E.dispose(); }
+}
+
+// %% ojs
+test_meta_delete_then_apply_again = {
+  // a raw delete, then in the same turn an apply of the same cell as a new cell: the delete is reported to outside after
+  // the edit is in program. The edit must stay; the late report must not drop it
+  const E = meta_scratch();
+  try {
+    await ss_language.apply("const n = () => 1;", [], E.at);
+    await ss_language.apply("const twice = (n: number) => n * 2;", [], E.at);
+    if ((await E.read("twice")) !== 2) throw new Error("twice is not 2");
+    const name = ss_moduleName(E.m);
+    E.m._scope.get("twice").delete();
+    const text = await ss_language.apply("const twice = (n: number) => n * 2;", [], E.at);
+    await graphCaughtUp();
+    const r = meta_route.revisionOf(name);
+    if ((meta_registry.installed.get(name) ?? 0) < r) await meta_route.waitFor(name, r);
+    await graphCaughtUp();
+    const cells = (viewof program.value ?? []).find((m) => m.name === name)?.cells.filter((c) => c.key === "twice").length;
+    if (cells !== 1) throw new Error(`program has ${cells} cells twice`);
+    const t = await E.read("twice");
+    if (t !== 2) throw new Error(`twice after the delete and the apply again: ${JSON.stringify(t)}`);
+    return `apply returned ${JSON.stringify(text)}; program has one twice; twice = 2`;
   } finally { E.dispose(); }
 }
 

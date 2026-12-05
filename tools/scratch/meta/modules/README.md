@@ -949,8 +949,10 @@ it passed. It counted `lp_modules` writes for the whole page and waited for `mod
 named modules meanwhile (`runtime.mains.set` in the meta and S12 tests), so the count went past `w0 + 1` and the wait
 never ended. Now `lp2_add_module_sync` records the names it wrote (`lp2_counts.names`), and the test counts only the
 writes that add or remove its own module, and writes of an unchanged list. It also adds and removes a second module
-during its turns, so the run itself exercises the case. Graph revisions are page-wide too: the test checks one
-module-list run for each revision and at least 5, not exactly 5. Control (the old counting with the second module): the
+during its turns, so the run itself exercises the case. Graph revisions are page-wide too: the test checks at most one
+module-list run for each revision and at least 5 runs (one per turn). A first version asked for exactly one run per
+revision; in 1 of 6 full runs it failed with "9 revisions, 7 module-list runs", as revisions that come before one
+Runtime compute share one run of the module-list cell. Control (the old counting with the second module): the
 test times out every run.
 
 Results on the notebook: bun full with `sse_tests`, `lp_tests` and `ssviz_tests`: 545 / 9 / 1, the baseline. The command
@@ -968,11 +970,31 @@ a key or the Runtime order was taken as a write of an unchanged list (the test n
 (`c.listRev`), so `runs` could be read one behind `revs`. With the fix,
 on a copy, 5 full runs gave no lp_9 failure.
 
-Two races, each seen in full runs only, not yet found:
-- `test_spec_S12_10` failed with `null is not an object (evaluating 'key.startsWith')` in 2 of 8 full runs (the 6 S12 tests
-  that wait for it failed with it). Both runs had round 9's core patch; one had the ss-editor change, one did not. 5 runs of a
-  runner that prints the stack (`run-diag.ts`, a scratch copy of bun-verify's `run.ts`) did not show it.
-  `keyOfVariable` never gives `null`, so a caller passes a null key to `family` or `variableName`. The test does a raw
-  `ln.delete()` on a module that meta manages and given a `~spec-…` name in `runtime.mains`, then applies `ln` again.
-- `test_lp_8_one_render_per_layout_change` failed once in 8 full runs with `0 host renders for one hash change`. The
-  layout did change. `lp2_host` has no inputs, so the host is not made again.
+Two races were seen in full runs only. The first is found (next section). The second is not found:
+- `test_lp_8_one_render_per_layout_change` failed in 1 of 8 full runs before this round, and in none of 12 since, with
+  `0 host renders for one hash change` (the three lp tests that wait for it failed with it). The layout did change. `lp2_host` has no inputs, so the host is not
+  made again, and `lp2_view` is the only cell that writes the host's children. A copy whose failure message gives the
+  run count, `lp2_renderMemo.renders`, whether the host is the same element, and the layout and hash at the start did
+  not fail in 12 runs.
+
+### A late outside report dropped the edit made after it (2026-12-05)
+
+`test_spec_S12_10` failed with `null is not an object (evaluating 'key.startsWith')` in 4 of 20 full runs (the 6 S12
+tests that wait for it failed with it). The test does a raw `ln.delete()` on a module that meta manages, then applies
+`ln` again as a new cell.
+
+1. The raw delete reaches `meta_route.outside` later: through `meta_watch` on the next graph revision, or through the
+   core's `ss_lifecycle`. Until then, `program` still has `ln`.
+2. `apply` puts `ln` with no old key, so `program` has two cells `ln`.
+3. The late report diffs the Runtime (no `ln`) against the last install (`ln`) and `program` (`ln`). It takes `ln` as
+   deleted from outside and drops it, which removes both cells.
+4. The install leaves no `ln`. `apply`'s `waitFor` resolves on that install, `family(module, "ln")` is empty, and
+   `decompile([])` gives the core's `family` a `null` key.
+
+Fix: `apply` and `remove` call `outside(module)` before their edit. A write not yet reported then goes into `program`
+before the edit, and `outside` records the Runtime as its base (`R.snap`), so the late report finds no difference. A module that `begin` adopts in the same call is not passed to `outside`: `program`'s committed value does not have
+the adopt yet, so `outside` would adopt it again (review).
+
+`test_meta_delete_then_apply_again` does the raw delete and the new apply in one turn, then waits until install has
+the program's current revision and the graph has caught up. It checks one cell `twice` in `program` and `twice = 2`.
+Control (no fix): it failed with the same `key.startsWith` error.
