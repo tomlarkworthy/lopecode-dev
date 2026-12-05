@@ -1059,13 +1059,13 @@ Each rule below was added for a column that failed. Each column passed after its
    empty). It now returns `source`. The cell's variables may since belong to a later write, or be gone.
 4. **What the cells check against is a sync point too.** An import moved during the install, after the cells were
    compiled, left `d = 2`: `k` pointed at the string module, but `d` was not checked again. No text changed, so no
-   diff saw it. `synced` now asks for a recheck when the cells' outside records (`recs`) differ from what the install
-   compiled against (`R.seen`).
+   diff saw it. `synced` now calls `R.importsMoved`, which asks for a recheck when the module's import records differ
+   from what the install compiled against (`importRecs` against `R.seenImports`, rule 7).
 5. **A graph revision asks for a recheck.** An import moved while the module was idle was never checked again in the
    grid's settle (`idle/late: settled, before the edit: d after the import moved to a string k: 2`). `meta_watch`
    diffs only texts, and the lifecycle's report comes on no event the settle can wait for. `meta_watch` now also
-   calls `R.recheck` for each managed module whose graph record changed. A recheck with unchanged records does
-   nothing (`recheckSkips`).
+   calls `R.importsMoved` for each managed module whose graph record changed. With the import records unchanged it
+   asks for no recheck (rule 7).
 6. **A recheck merges first.** Found by review, not by the grid. With rule 5, a write that changes a text and an import
    in one turn gets a recheck from `meta_watch` that runs before the commit of the text's `put` (the commit is on
    `setTimeout(commit, 0)`, the recheck a microtask on the chain). The recheck then installs the old program, and the
@@ -1081,6 +1081,15 @@ Each rule below was added for a column that failed. Each column passed after its
    4 and 5 now compare `importRecs`: the import and unknown entries only. `R.recheck`, which the lifecycle and the
    core's settle call, still compares the full `recs`. Per-module recheck counts in the grid were 0 or 1 a case with
    either comparison, so no measurement here shows a gain; the narrower comparison is what rules 4 and 5 are for.
+8. **A recheck waits while an edit is staged.** Found by the second review (2026-12-05), PLAUSIBLE, not measured. Rule
+   6 compares the Runtime with `R.snap`, but `outside` moves `R.snap` to the Runtime when it merges. A report followed
+   by an import recheck in one turn passed rule 6's check, and the recheck defined the old program for one turn
+   before the commit's install put the write back. The settled state was right, so the grid cannot see it.
+   `meta_route` now marks a module in `R.staged` when it calls `put`, `drop`, `insert` or `adopt`; `schedule` clears
+   the mark at the commit, and a recheck of a marked module does nothing. Every one of those actions makes a new
+   revision (`bump`), so each mark is cleared at a commit. A failed recheck now adopts the Runtime, as a failed run
+   does; before, a write made during it was in `R.snap` and not in `program`, and the next install deleted it (also
+   from the review, not measured).
 
 **The grid is gated** (`&meta_grid_tests` in the hash). With the grid on, four full runs went from 546 / 9 / 1 to
 553 / 10 / 1: the 8 grid tests of that time passed, and `test_ui_button_by_text` failed in 4 of 4 with
@@ -1090,7 +1099,8 @@ at a time through one queue, it failed in 3 of 3. The cause is ui-testing's `set
 is idle for two macrotasks, and the grid keeps the Runtime busy for about 40 s, so a scenario that starts then waits
 past its 10 s limit. ui-testing is a shared module and is not changed here. Without the flag each grid test returns
 `meta_grid_skipped`, which names the flag and this reason; the one queue is kept. Full runs without the flag on the
-notebook: 546 / 9 / 1 (54 skipped, the 10 grid tests among them), the baseline failures, in 3 of 3 runs.
+notebook: 546 / 9 / 1 (54 skipped, the 10 grid tests among them), the baseline failures, in 3 of 3 runs. After the second review's fixes (11 gated tests): 546 or 547 pass, 9 fail, 1 timed out, the baseline failures, in
+3 of 3 runs.
 Command for the grid:
 
 ```
@@ -1103,11 +1113,36 @@ In a bun-verify run whose hash shows soundscript-meta, all of its cells compute,
 time as each other even with `--filter`. A diagnostic that kept the case's module in a global was overwritten by
 whichever case started last: per-module counts need a map keyed by module name.
 
-Results on a copy with `&meta_grid_tests` (2026-12-05): 10 grid tests (8 kinds, 2 conflicts), each 5 moments by 2
-reports, 100 cases, all pass. `--filter test_meta` gives 33 pass and 1 skipped (`test_meta_lane1_follows_a_runtime_edit`,
+**In Chromium the grid's settle returned too early.** The second review ran the grid with `lope-browser-runner.ts`
+and got a failure bun-verify never showed. Three runs (2026-12-05) failed 3, 2 and 2 of 11 tests, all in the
+`during/late` cell, for example:
+
+```
+an outside new cell b: during/late: program n,twice,a, Runtime n,twice,a,b; program keys n,twice,a
+```
+
+In `during` the write's `defineAll` is not awaited, so it can land after the install has ended (`synced`). Then only
+`meta_watch` reports it. The settle waited on `graphCaughtUp()`, which resolves when its own reader gets the
+revision. `meta_watch` is another reader, and its merge is a put that commits on `setTimeout`. So the case read
+`program` before the merge. `meta_watch` now records the revision it handled (`R.watched`), and the settle waits for
+that revision and for the commit of a staged put (`R.staged`), both on events. With that: 11 of 11 in 3 of 3 Chromium
+runs. Control, the staged mark (rule 8) without the new settle: 3 failed in 2 of 2 runs, so the settle is the fix.
+The write was merged in each case once the settle waited, so it was read early, not lost. A caller outside the grid
+that reads `program` right after a raw write has the same window: `meta_route.waitFor` covers an edit, not a report.
+
+Results with `&meta_grid_tests` (2026-12-05): 10 grid tests (8 kinds, 2 conflicts), each 5 moments by 2 reports,
+100 cases, and `test_meta_grid_write_during_recheck`, all pass in bun-verify and in Chromium (`lope-browser-runner.ts
+--run-tests --suite test_meta_grid --test-timeout 400000`, 11 of 11 in 3 of 3 runs). `lope-browser-runner.ts` without
+the flag counts the gated tests as passed: `tools/tools.js` has no skipped state, where bun-verify reads the `skipped:`
+prefix. `--filter test_meta` gives 34 pass and 1 skipped (`test_meta_lane1_follows_a_runtime_edit`,
 which needs `#meta_lane_tests` in the hash); `--filter test_spec` gives 161 pass.
 
-Not covered: an outside write during a recheck (a forced recheck of an unchanged program makes no batch, so the
-install's hooks do not run); a write to another module that this one's readers
+An outside write during a recheck: `test_meta_grid_write_during_recheck` moves an import (so the program is checked
+again and the install has a batch) and redefines `a` in that install's `before` hook, reported late. It passes on a copy
+(2026-12-05). Control: with the recheck's end-of-install base put back to the Runtime (`synced(name, null)`), it failed
+in 2 of 2 runs with `a: program const a = () => 10;, Runtime const a = () => 10;, value 10`. A forced recheck of an
+unchanged program makes no batch, so its install has no moment for a write; that case is not covered.
+
+Not covered: a write to another module that this one's readers
 step changes. The conflict rule for install-time moments is "one of the two"; which one wins there depends on the
 order of the defines and is not decided here.

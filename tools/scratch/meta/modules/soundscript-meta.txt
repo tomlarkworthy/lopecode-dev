@@ -42,7 +42,11 @@ meta_registry = ({
   // name -> key -> text of the install running now (outside's base while it runs); module -> hook (tests)
   inflight: new Map(), hooks: new Map(),
   // name -> the outside records of the module's cells at its last install (R.recheck compares them); its imports alone
-  seen: new Map(), seenImports: new Map()
+  seen: new Map(), seenImports: new Map(),
+  // names with a put, drop, insert or adopt from meta_route that program has not committed yet (cleared at the commit)
+  staged: new Set(),
+  // the graph revision meta_watch last handled, and who waits for one (meta_grid's settle)
+  watched: 0, watchWaiters: []
 })
 
 // %% ojs
@@ -268,6 +272,9 @@ install = {
       if (!m || (R.installed.get(name) ?? 0) < m.revision) return;
       const mod0 = R.modules.get(name);
       if (!mod0 || (!force && recs(mod0) === R.seen.get(name))) { R.recheckSkips++; return; }
+      // an edit or a merged write waits for its commit: that commit's install compiles the module against the imports
+      // as they are then. Installed now, this recheck would define the old program for one turn (review, 2026-12-05)
+      if (R.staged.has(name)) { R.recheckSkips++; return; }
       // an outside write not yet in program (its put waits for the commit): merged, and that commit's install compiles
       // the module. Installed now, this recheck would define the old program again (review, 2026-12-05)
       const snap = R.snap.get(name), now = ss_moduleCells(mod0);
@@ -277,7 +284,15 @@ install = {
         if (R.adopted !== before) return;
       }
       let left = null;
-      try { left = await installOne(m, force); if (left === GONE) left = null; else R.rechecks++; } catch (e) { console.error(e); left = null; }
+      try { left = await installOne(m, force); if (left === GONE) left = null; else R.rechecks++; }
+      catch (e) {
+        console.error(e);
+        left = null;
+        // as runOne: the Runtime was put back, and a write made during this install is in it; program takes it, or the
+        // next install deletes that write (review, 2026-12-05)
+        const mod = R.modules.get(name);
+        if (mod) adopt(name, ss_moduleCells(mod).map((c) => ({ key: c.key, text: c.text })));
+      }
       ss_sweep();
       soundscript.listenerOrderChanged();
       synced(name, left);
@@ -287,6 +302,7 @@ install = {
   };
   const schedule = (program) => {
     R.latest = program;
+    for (const m of program) R.staged.delete(m.name);
     for (const m of program) {
       if ((R.installed.get(m.name) ?? 0) >= m.revision) continue;
       // a module already queued for a revision at or past this one: its run reads R.latest when it starts
@@ -326,14 +342,14 @@ meta_route = {
     R.modules.set(name, module);
     if (seen) return;
     const cells = cellsOf(module);
-    if (cells.length) { R.adopted++; adopt(name, cells); return true; }
+    if (cells.length) { R.adopted++; R.staged.add(name); adopt(name, cells); return true; }
     return false;
   };
   // meta stops holding a module: its state goes, an edit still waiting for its install is told why (runOne finds no
   // entry and tells nobody), and its entry leaves program (kept, it stayed for the page's life). For a disposed module,
   // and for one given a name (it is then the core's: route.of answers null for it)
   const letGo = (name, why) => {
-    for (const map of [R.modules, R.chains, R.queued, R.snap, R.installed, R.seen, R.seenImports, R.keysOf, R.drafts, R.inflight]) map.delete(name);
+    for (const map of [R.modules, R.chains, R.queued, R.snap, R.installed, R.seen, R.seenImports, R.keysOf, R.drafts, R.inflight, R.staged]) map.delete(name);
     R.waiters = R.waiters.filter((w) => { if (w.name !== name) return true; w.reject(new Error(`${name} ${why} before its edit was installed`)); return false; });
     if ((viewof program.value ?? R.latest).some((x) => x.name === name)) forget(name);
   };
@@ -366,6 +382,7 @@ meta_route = {
       // a new cell made beside another (the core's anchor: the cell's last variable) goes after that cell's key
       const beside = own ? null : cell?.variables?.at(-1);
       const after = beside ? ss_moduleCells(module).find((c) => family(module, c.key).includes(beside))?.key : undefined;
+      R.staged.add(name);
       if (after !== undefined) insert(name, after, r.key, source);
       else put(name, own ?? "", r.key, source);
       await done;
@@ -381,6 +398,7 @@ meta_route = {
       const name = ss_moduleName(module);
       if (!begin(name, module)) api.outside(module);
       const done = waitFor(name, revisionOf(name) + 1);
+      R.staged.add(name);
       drop(name, key);
       await done;
     },
@@ -413,6 +431,7 @@ meta_route = {
         if (!cells.length || !managed(module)) return;
         R.modules.set(name, module);
         R.adopted++;
+        R.staged.add(name);
         adopt(name, cells);
         return;
       }
@@ -430,6 +449,7 @@ meta_route = {
       for (const [key, text] of now) if (prev.get(key) !== text && fly?.get(key) !== text && inProg.get(key) !== text) { put(name, inProg.has(key) ? key : "", key, text); edits++; }
       for (const key of prev.keys()) if (!now.has(key) && inProg.has(key) && (!fly || fly.has(key))) { drop(name, key); edits++; }
       if (!edits) return;
+      R.staged.add(name);
       R.modules.set(name, module);
       R.adopted += edits;
       R.snap.set(name, now);
@@ -633,6 +653,9 @@ meta_watch = {
     if (m && meta_route.owns(m)) { meta_route.outside(m); meta_registry.importsMoved?.(ss_moduleName(m)); handed++; }
   }
   next.handed = handed;
+  const R = meta_registry;
+  R.watched = runtimeGraph.rev;
+  R.watchWaiters = R.watchWaiters.filter((w) => { if (w.rev > R.watched) return true; w.resolve(); return false; });
   return next;
 }
 
@@ -720,13 +743,22 @@ meta_grid = {
   const moments = ["idle", "before-apply", "before", "during", "after"], reports = ["now", "late"];
   // settled: the graph has caught up, install has the program's current revision, and the graph has caught up again
   // with no new revision. Bounded by rounds, not time
+  // the graph has every write made before the call, meta_watch has handed that revision to outside, and a merge it
+  // staged has committed. graphCaughtUp alone resolves on its own reader: in Chromium meta_watch's merge of a write
+  // made during an install came after it, and the case read program without the write (during/late, 3 of 3 runs,
+  // 2026-12-05)
+  const caughtUp = async (name) => {
+    const g = await graphCaughtUp();
+    if (R.watched < g.rev) await new Promise((resolve) => R.watchWaiters.push({ rev: g.rev, resolve }));
+    if (R.staged.has(name)) await new Promise((resolve) => viewof program.addEventListener("input", resolve, { once: true }));
+  };
   const settle = async (name) => {
     for (let i = 0; i < 20; i++) {
-      await graphCaughtUp();
+      await caughtUp(name);
       const r = meta_route.revisionOf(name);
       if ((R.installed.get(name) ?? 0) < r) await meta_route.waitFor(name, r);
       await R.chains.get(name);
-      await graphCaughtUp();
+      await caughtUp(name);
       if (meta_route.revisionOf(name) === r && (R.installed.get(name) ?? 0) >= r) return;
     }
     throw new Error("not settled in 20 rounds");
@@ -777,8 +809,8 @@ meta_grid = {
     return problems;
   };
   // every moment and report for one kind of write: the failing cells, or none. One case at a time for the whole grid
-  // (one queue for all its tests): run at once, the grid tests' load put test_ui_button_by_text past its 10 s limit
-  // in 4 of 4 full runs, and with the grid off it passed in 2 of 2 (2026-12-05)
+  // (one queue for all its tests), so a case's timing is its own. The queue did not stop test_ui_button_by_text
+  // passing its 10 s limit in full runs (3 of 3 with it); the hash gate meta_grid_tests did (2026-12-05)
   let queue = Promise.resolve();
   const kind = (k, target = "n") => {
     const mine = queue.then(async () => {
@@ -863,6 +895,46 @@ test_meta_grid_text_and_import = {
   const failed = await meta_grid.kind("both");
   if (failed.length) throw new Error(`an outside import change and redefine of a in one turn: ${failed.join(" | ")}`);
   return `an outside import change and redefine of a in one turn, at ${meta_grid.moments.length} moments, reported now and late: both kept, d rejected`;
+}
+
+// %% ojs
+test_meta_grid_write_during_recheck = {
+  if (!meta_grid_tests) return meta_grid_skipped;
+  // an outside redefine of a made in a recheck's install (before its defines): the import k moved, so d is checked
+  // again; the redefine is reported late. Both are kept: d rejected, a = 11 in program and the Runtime
+  const E = meta_scratch(), name = ss_moduleName(E.m), c = {}, R = meta_registry;
+  const { defineAll, family } = ss_language.meta;
+  try {
+    await ss_language.apply("const a = () => 10;", [], E.at);
+    c.X = meta_scratch(); c.Y = meta_scratch();
+    c.names = ["X", "Y"].map((x) => `meta-grid-${x}-` + Math.random().toString(36).slice(2, 8));
+    runtime.mains.set(c.names[0], c.X.m); runtime.mains.set(c.names[1], c.Y.m);
+    await ss_language.apply("const k = () => 1;", [], c.X.at);
+    await ss_language.apply('const k = () => "s";', [], c.Y.at);
+    E.m.import("k", c.X.m);
+    await ss_language.apply("const d = (k: number) => k + 1;", [], E.at);
+    let wrote = null;
+    R.hooks.set(E.m, { before: async () => {
+      R.hooks.delete(E.m);
+      const fam = family(E.m, "a"), text = "const a = () => 11;";
+      wrote = defineAll(E.m, [{ defs: soundscript.compileCell(text, true, ss_context([text], E.m, "meta grid"), "a"), old: new Set(fam), anchor: fam.at(-1) }]);
+      await wrote;
+    } });
+    E.m._scope.get("k").import("k", "k", c.Y.m);
+    for (let i = 0; i < 20 && wrote === null; i++) { await graphCaughtUp(); await R.chains.get(name); }
+    if (wrote === null) throw new Error("no recheck install ran the hook");
+    for (let i = 0; i < 5; i++) {
+      await graphCaughtUp(); await R.chains.get(name);
+      const r = meta_route.revisionOf(name);
+      if ((R.installed.get(name) ?? 0) < r) await meta_route.waitFor(name, r);
+    }
+    const prog = (viewof program.value ?? []).find((x) => x.name === name)?.cells ?? [];
+    const pa = prog.find((x) => x.key === "a")?.text, ra = ss_moduleCells(E.m).find((x) => x.key === "a")?.text;
+    const d = JSON.stringify(await E.read("d")), a = await E.read("a");
+    if (pa !== "const a = () => 11;" || ra !== pa || a !== 11) throw new Error(`a: program ${pa}, Runtime ${ra}, value ${JSON.stringify(a)}`);
+    if (!/does not check/.test(d)) throw new Error(`d after the import moved: ${d}`);
+    return "a redefine made in a recheck's install was kept (a = 11 in program and the Runtime); d was rejected";
+  } finally { R.hooks.delete(E.m); E.dispose(); c.X?.dispose(); c.Y?.dispose(); for (const n of c.names ?? []) runtime.mains.delete(n); }
 }
 
 // %% ojs
