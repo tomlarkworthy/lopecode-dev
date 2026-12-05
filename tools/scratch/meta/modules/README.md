@@ -970,12 +970,17 @@ a key or the Runtime order was taken as a write of an unchanged list (the test n
 (`c.listRev`), so `runs` could be read one behind `revs`. With the fix,
 on a copy, 5 full runs gave no lp_9 failure.
 
-Two races were seen in full runs only. The first is found (next section). The second is not found:
-- `test_lp_8_one_render_per_layout_change` failed in 1 of 8 full runs before this round, and in none of 12 since, with
-  `0 host renders for one hash change` (the three lp tests that wait for it failed with it). The layout did change. `lp2_host` has no inputs, so the host is not
-  made again, and `lp2_view` is the only cell that writes the host's children. A copy whose failure message gives the
-  run count, `lp2_renderMemo.renders`, whether the host is the same element, and the layout and hash at the start did
-  not fail in 12 runs.
+Two races were seen in full runs only. Both are found: the first in the meta layer (next section), the second in the
+harness:
+- `test_lp_8_one_render_per_layout_change` failed in 1 of 8 full runs with `0 host renders for one hash change` (the
+  three lp tests that wait for it failed with it). The layout did change. The test counts renders with a
+  `MutationObserver` on the host. happy-dom 20.8.4, the DOM of the bun runs, holds an observer's report function only
+  by a `WeakRef` (`MutationObserverListener`), so after a garbage collection the observer gets no records. With
+  `Bun.gc(true)` between two `appendChild` calls, `takeRecords` gives 1 record, then 0. Chromium does not have this
+  fault.
+  Fix, in bun-verify: the capability `mutation-observers-past-gc` keeps the report function on the listener object
+  that the node holds (worktree branch `bun-verify-mo-gc`, `fc04b7ed`, not on `soundscript-experiment`). 4 full runs
+  with it: 546 / 9 / 1, the same 9 failures and 1 timeout as without it.
 
 ### A late outside report dropped the edit made after it (2026-12-05)
 
