@@ -953,7 +953,19 @@ during its turns, so the run itself exercises the case. Graph revisions are page
 module-list run for each revision and at least 5, not exactly 5. Control (the old counting with the second module): the
 test times out every run.
 
-Results on the notebook: bun full with `sse_tests`, `lp_tests` and `ssviz_tests`: 545 / 9 / 1, the baseline. With the fix,
+Results on the notebook: bun full with `sse_tests`, `lp_tests` and `ssviz_tests`: 545 / 9 / 1, the baseline. The command
+(bun-verify from a worktree at 0364f388, which has the boot-wait fix; the lp tests need this view in the hash):
+
+```
+H='#view=S100(@tomlarkworthy/soundscript-meta,@tomlarkworthy/soundscript,@tomlarkworthy/soundscript-spec)'
+NODE_TLS_REJECT_UNAUTHORIZED=0 bun <worktree>/tools/lang-experiment/bun-verify/run.ts $PWD/lopebooks/notebooks/soundscript-meta.html \
+  --all --timeout 180000 --hash "$H&sse_tests&lp_tests&ssviz_tests"
+```
+
+Review of this part found two more page-wide counts in lp_9, both fixed: a write that keeps the sorted names but changes
+a key or the Runtime order was taken as a write of an unchanged list (the test now compares the written list,
+`lp2_counts.list`, name and key in Runtime order), and its `caughtUp` did not wait for the module-list cell
+(`c.listRev`), so `runs` could be read one behind `revs`. With the fix,
 on a copy, 5 full runs gave no lp_9 failure.
 
 Two races, each seen in full runs only, not yet found:
