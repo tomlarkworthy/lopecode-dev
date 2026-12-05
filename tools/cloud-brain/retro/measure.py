@@ -7,11 +7,16 @@
 import json,collections,re,os,sys,datetime,statistics,bisect
 S=os.environ.get("S","/tmp/retro")
 E=json.load(open(S+"/events.json"))
+# a hidden issue's events come to a token without `by` or a body (12, of test issues, on 2026-11-30); the mode token's run crashed on them
+E=[e for e in E if "by" in e]
 try: DEP=json.load(open(S+"/deploys7d.json"))
 except Exception: DEP=None
 args=sys.argv[1:]
 NOW=E[-1]["at"]
 if "--now" in args: NOW=int(datetime.datetime.fromisoformat(args[args.index("--now")+1].replace("Z","+00:00")).timestamp()*1000)
+# --now drops what came after it: until 2026-12-03 its "24h" dollars took in every later cost event too (the 12-01 and 12-02 retros subtracted by hand)
+E=[e for e in E if e["at"]<=NOW]
+if isinstance(DEP,dict) and "lines" in DEP: DEP["lines"]=[l for l in DEP["lines"] if l.get("t",0)<=NOW]
 H=3600000; D1=NOW-24*H; D7=NOW-7*24*H
 def iso(ms): return datetime.datetime.fromtimestamp(ms/1000,datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
 def who(e):
@@ -124,8 +129,35 @@ for w,lo in(("24h",D1),("7d",D7)):
     for e in appr: i=ISSUE.get(e.get("id"),{"title":"","about":""}); P("    ",iso(e["at"]),e["move"],e.get("id"),"|",i["about"],"|",i["title"][:80])
     cm=[e for e in acts if e["type"]=="commented"]; 
     for e in cm: P("    comment",iso(e["at"]),e.get("id"),"|",(e.get("body") or "")[:120].replace("\n"," "))
-    op=[e for e in acts if e["type"]=="opened"]; 
+    op=[e for e in acts if e["type"]=="opened"];
     for e in op: P("    opened",iso(e["at"]),e.get("id"),"|",e.get("kind"),"|",(e.get("title") or "")[:90])
+# The owner mostly acts from his laptop's Claude session under an `out-*` token, not his tab (retro 2026-11-26: the
+# 11-25 report said "0 events in his tab", verdict ok, while he answered on 11-24 and 11-25). An out-* holder is the retro's (or run.sh's)
+# when one of its events is on a retro-YYYY-MM-DD issue; the rest are outside sessions.
+OUT=collections.defaultdict(list)
+for e in E:
+    h=(e["by"].get("holder") or "")
+    if h.startswith("secret:out-"): OUT[h].append(e)
+RETRO_OUT={h for h,L in OUT.items() if any(re.match(r"retro-\d{4}-\d\d-\d\d$",e.get("id") or "") for e in L)}
+P("\n## the owner's outside sessions (out-* holders that are not the retro's)")
+for w,lo in(("24h",D1),("7d",D7)):
+    ev=[e for h,L in OUT.items() if h not in RETRO_OUT for e in L if e["at"]>=lo]
+    word=[e for e in ev if e["type"] in("commented","opened") and re.match(r"\**(The owner|Owner)",e.get("body") or "")]
+    P(w,"events:",len(ev),"sessions:",len({e["by"]["holder"] for e in ev}),"| comments giving his word:",len(word))
+    for e in word: P("    ",iso(e["at"]),e.get("id"),"|",(e.get("body") or "")[:110].replace("\n"," "))
+# needs-owner spans that ended in 7 d: how long an ask waited for him, and who took the label off
+spans=[]
+for id,ev in BYID.items():
+    on=None
+    for e in ev:
+        if e["type"]!="labelled": continue
+        if "needs-owner" in (e.get("add") or []) and on is None: on=e["at"]
+        elif "needs-owner" in (e.get("remove") or []) and on is not None:
+            if e["at"]>=D7: spans.append(((e["at"]-on)/H,id,"retro" if e["by"].get("holder") in RETRO_OUT else who(e)))
+            on=None
+spans=sorted(s for s in spans if s[0]>=0.1)  # a label put on and taken off in one act is no wait
+P("needs-owner spans of 0.1 h or more ended, 7d: n",len(spans),"median h",round(statistics.median([s[0] for s in spans]),1) if spans else None,"| by who ended:",dict(collections.Counter(s[2] for s in spans)))
+P("   ",[(round(s[0],1),s[1],s[2]) for s in spans])
 # ---- 4 dollars
 # A resumed run's usd was its session's total until drain2.ts keyed a run's own cost /run-cost (accept.ts runUsd, retro
 # 2026-10-24): each cost event's usd is replaced by what that run cost, the same reading of the record.
@@ -366,3 +398,41 @@ for e in E:
         if b.startswith("deploy.ts approved with the review key"): kc[x][k]+=1
 for x in ("24h","7d"):
     P(x,"holds:",dict(sorted(hc[x].items())),"| 'owner, other' on a bug or feedback:",sum(v for (r,k),v in hc[x].items() if r=="owner, other" and k in("bug","feedback")),"| review-key approvals by kind:",dict(kc[x]))
+# ---- the daily routines, by UTC day: a day with no issue writes no row and no red, so the canary skipped 4 of 33 days
+# unseen (canary.ts opens 24 h after its last opening, which drifts later each day; retro 2026-12-02, canary-by-utc-date)
+P("\n## daily routines opened, by UTC day: the 7 whole days before now (a letter suffix, as delve-scout-DATEb, counts)")
+today=datetime.datetime.fromtimestamp(NOW/1000,datetime.timezone.utc).date()
+days=[(today-datetime.timedelta(days=n)).isoformat() for n in range(7,0,-1)]
+for pre in ("canary-","delve-scout-","digest-","retro-"):
+    miss=[d for d in days if not any(i==pre+d or re.fullmatch(re.escape(pre+d)+r"(-?[a-z]|-\d)",i) for i in ISSUE)]
+    P(f"  {pre}DATE: {7-len(miss)} of 7 | missing: {miss} | today: {any(i.startswith(pre+today.isoformat()) for i in ISSUE)}")
+# ---- the deployer's asks that reach no one (retro 2026-12-04: the first deploy.self.hold, 32 Workers after a cloudflare-iac
+# patch, opened no deployer-redistil issue: issue.open refused its 553-character title, and the only trace was deploy.issue.none)
+# drain2.ts DMs an ask from the needs-owner label event; until ask-dm-opened-at-needs-owner an issue opened with the label got none
+# (no ask-dm for 8 of 8 in 30 days to 2026-12-05, no DM at all for 5, deployer-redistil-820182d9 among them: retro 2026-12-05)
+P("\n## open issues at needs-owner over 1 h with no DM (no deliver/<id>/ comment since needs-owner was last taken off, as accept.ts ownerAsk covers)")
+nodm=[]
+for i,v in ISSUE.items():
+    if "needs-owner" not in v["labels"] or (state.get(i) in ENDED): continue
+    put=None
+    for e in BYID[i]:
+        if (e["type"]=="opened" and "needs-owner" in (e.get("labels") or [])) or (e["type"]=="labelled" and "needs-owner" in (e.get("add") or [])): put=e
+    if not put or NOW-put["at"]<H: continue
+    off=max([e["seq"] for e in BYID[i] if e["type"]=="labelled" and "needs-owner" in (e.get("remove") or []) and e["seq"]<put["seq"]] or [0])
+    if not any(e["type"]=="commented" and e["seq"]>off and str(e.get("key") or "").startswith(f"deliver/{i}/") for e in BYID[i]):
+        nodm.append((put["at"],i,put["type"]))
+for at,i,t in sorted(nodm): P(f"  {iso(at)} {i} | needs-owner by {t}")
+P("asks with no DM:",len(nodm))
+P("\n## the deployer's asks that reached no one, 7d: issue.open refused, a hold or put-back of itself with no issue, a DM not sent, a Worker's put-back on no issue")
+if DEP:
+    for l in sorted(DEP["lines"],key=lambda l:l["t"]):
+        if l["t"]<D7: continue
+        a=l["at"]; h=(l.get("hash") or "")[:8]
+        if a=="deploy.issue.none" or a=="deploy.dm.none":
+            P(f"  {iso(l['t'])} {a} {l.get('target')} {h} | {(l.get('reason') or '')[:120]}")
+        elif a in("deploy.self.hold","deploy.self.put-back"):
+            i=("deployer-redistil-" if a=="deploy.self.hold" else "fix-tests-brain-deployer-")+h
+            P(f"  {iso(l['t'])} {a} {h} workers {len(l.get('workers') or [])} | issue {i}: {'labels '+str(sorted(ISSUE[i]['labels'])) if i in ISSUE else 'NOT OPENED'}")
+        # a Worker's put-back that no issue's comment carries (a redistil's, which names no issue): retro 2026-12-05, brain-x-polls 12-04 18:20
+        elif a=="deploy.put-back" and not any(e["type"]=="commented" and str(e.get("body") or "").startswith(f"deploy.put-back · {l.get('target')}@{(l.get('hash') or '')[:12]}") for e in E):
+            P(f"  {iso(l['t'])} {a} {l.get('target')} {h} | on no issue: {(l.get('reason') or '')[:120]}")

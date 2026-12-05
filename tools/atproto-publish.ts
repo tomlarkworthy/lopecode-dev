@@ -9,7 +9,10 @@
  * standard.site writers (`publishToStdSite` → `publishStdPub` + `publishStdDoc`,
  * `getStdDoc`) are loaded out of the publisher notebook HTML and run headlessly
  * via tools/notebook-import.ts; at-login's `createAppPasswordSession` + `xrpc`
- * supply the authenticated transport. This tool adds only CI policy: declared
+ * supply the authenticated transport. The runtime's builtins are the real
+ * @observablehq/stdlib `Library` (at-login has a `mutable` cell), read from the
+ * vendored `@tomlarkworthy/observablehq-stdlib-5-8-8` attachment in
+ * `@tomlarkworthy_stdlib-table.html` beside the publisher. This tool adds only CI policy: declared
  * rkeys, the idempotence gate, refuse-to-create, carry-forward defaults, and the
  * pre-write CAS check.
  *
@@ -50,8 +53,9 @@
  */
 
 import { readFileSync, existsSync, writeFileSync, mkdtempSync, readdirSync } from "node:fs";
-import { join, resolve, basename } from "node:path";
+import { join, resolve, basename, dirname } from "node:path";
 import { tmpdir } from "node:os";
+import { gunzipSync } from "node:zlib";
 import { DOMParser } from "linkedom";
 import { importNotebookModule } from "./notebook-import.ts";
 import { extractModuleContent } from "./channel/sync-module.ts";
@@ -128,6 +132,15 @@ async function loadPublisher(publisherPath: string) {
   const awPath = write("@tomlarkworthy/at-write", "at-write.js");
   const alPath = write("@tomlarkworthy/at-login", "at-login.js");
 
+  const stdlibHtml = join(dirname(publisherPath), "@tomlarkworthy_stdlib-table.html");
+  if (!existsSync(stdlibHtml)) throw new Error(`${stdlibHtml}: not found (the vendored stdlib)`);
+  const stdlibId = "@tomlarkworthy/observablehq-stdlib-5-8-8/observablehq-stdlib-5.8.8.js.gz";
+  const stdlibB64 = extractModuleContent(readFileSync(stdlibHtml, "utf8"), stdlibId);
+  if (stdlibB64 === null) throw new Error(`${stdlibHtml} has no block id="${stdlibId}"`);
+  const stdlibPath = join(dir, "observablehq-stdlib.mjs");
+  writeFileSync(stdlibPath, gunzipSync(Buffer.from(stdlibB64.trim(), "base64")));
+  const { Library } = await import(stdlibPath);
+
   const at = await importNotebookModule(atPath);
   const decodeBase64 = await at.value("decodeBase64");
   const textBytes = await at.value("textBytes");
@@ -142,6 +155,7 @@ async function loadPublisher(publisherPath: string) {
   // token refresh mid-run does not throw (there is no browser localStorage here).
   const mem = new Map<string, string>();
   const al = await importNotebookModule(alPath, {
+    builtins: new Library(),
     overrides: {
       safeStorage: {
         getItem: (k: string) => (mem.has(k) ? mem.get(k)! : null),

@@ -453,6 +453,44 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   taken. 97k subagent tokens, 4m14s. What the author had not seen: the owner's act it gave (`deploy-deployer.ts --set
   ownerDm=…`) is refused by the tool, which took four keys only, so no command could set the DM address (fixed in
   cloud-brain-dev `8aa3e51`); and the fix's `issue.hold` is the calendar hold `AGENTS.md` 57 names, argued around unquoted.
+- 2026-11-25 `plan/retros/2026-11-25.md`, authored by the spawning session: FIX, 7 findings (all confirmed), all taken.
+  118.6k subagent tokens, 4m31s. What the author had not seen: the policy (seq 28403) takes a project from `building` to
+  `spec` in three moves (`close`, `reopen`, `spec`), so "no move" was false in the report, in two tracker comments and in
+  the two briefs already pushed (corrected in cloud-brain-dev `704d4af`); and the review it blamed had named the return as
+  the owner's in a note.
+- 2026-11-26 `plan/retros/2026-11-26.md`, authored by the spawning session: BLOCK, 5 findings (4 confirmed, 1 plausible), all
+  taken. 101k subagent tokens, 4m00s. What the author had not seen: the new `needs-owner` span tally in `measure.py` counted
+  5 of the retro's own label removals as the owner's (fixed: 30 his, 5 the retro's), and the report said three earlier
+  reports gave a bare "0 events in his tab" where two had named his laptop sessions.
+- 2026-11-27 `plan/retros/2026-11-27.md`, authored by the spawning session: BLOCK, 7 findings, all confirmed and taken.
+  79.8k subagent tokens, 5m10s. What the author had not seen: the `DRAIN_RESUMES_MAX` bound had fired 8 times on 11-07,
+  not once, in the author's own query output, which was the stated reason for leaving `ownersAct` unchanged; two
+  placeholders were in the committed draft; one wait was 4.4 d, not 5.0.
+- 2026-11-28 `plan/retros/2026-11-28.md`, with the retro's paragraph in `knowledge/calling-a-cloud-brain-from-this-checkout.md`
+  and `brief.md`, authored by the spawning session: FIX, 5 findings, all confirmed and taken. 117.5k subagent tokens, 5m14s.
+  What the author had not seen: the new `run.sh` summarize step's spend reached no cost event (one is now written, role
+  `summarizer`), a revoke justified by a 7 d count the tool itself marked sampled, and 18 dry-run answer files left beside
+  the journal the brief points the next run at.
+- 2026-11-29 `plan/retros/2026-11-29.md`, authored by the spawning session: FIX, 8 findings (7 confirmed, 1 plausible),
+  all taken, 2 already fixed in the draft before the report came. 109k subagent tokens, 11m32s. What the author had not
+  seen: the 7 d call count was said to have dropped an 11-21 spike that is the 11-22 bucket and still in the window, and
+  the `arxiv` zeros were put down to a holiday on the wrong day.
+- 2026-11-30 `plan/retros/2026-11-30.md`, with cloud-brain-dev `9b7ab00` and `suite.sh`, authored by the spawning session: FIX, 7
+  findings, all confirmed and taken. 133k subagent tokens, 6m53s. What the author had not seen: the 15 h before a hand-back
+  was mostly a wait for the next drain pass (due 06:35, ran 19:34), not for the deployer's hash to move; and the count of
+  self-approvals left out two refused at the day's cap (13, not 11), a figure already posted on the tracker.
+- 2026-11-30 `plan/retros/2026-11-30-2.md` (the trial retro on the loop machine), authored by the spawning session: FIX, 5
+  findings, all confirmed and taken. 95.6k subagent tokens, 3m30s. What the author had not seen: the DM / no-DM split of
+  owner asks gave no method, and the reviewer's own reading got 33 DM spans where the report had 13 (the four open asks hold
+  either way); the Cloudflare figures it called unexplained were run 1 summing across the period's restart on the 19th; and
+  a tracker comment said two retros a day follow from both of the owner's acts, where only one of them does that.
+- 2026-12-01 `plan/retros/2026-12-01.md`, authored by the spawning session: BLOCK, 10 findings (8 confirmed, 2 plausible),
+  all taken. 124.5k subagent tokens, 5m49s. What the author had not seen: the diagnosis called the scout's figures flat
+  where the goal's 7-day callers had risen 4 to 11 and substance 23 to 38 in the same week (the issue it filed said the
+  same; corrected on the tracker); the brief-size table's stated method gave other numbers than the one used.
+- 2026-12-02 `plan/retros/2026-12-02.md`, authored by the spawning session: FIX, 6 findings, all confirmed and taken.
+  103.6k subagent tokens, 4m50s. What the author had not seen: the posted tracker comment said 11-30 run 2's suite had 0
+  fails where it had 2 (corrected on the tracker, #56818), and the secret check's 2 matching lines were 6.
 - 2026-12-02 `lopebooks/notebooks/@tomlarkworthy_stdlib-table.html`, module `@tomlarkworthy/stdlib-table` (new spike, authored by the spawning session): BLOCK, 6 findings (5 confirmed, 1 plausible). 5 taken (title and section md cells with the table moved to the top, `<title>` set by hand because the export kept the copied notebook's, Copy cell keeps `dataName`, "N of M rows" when truncated, null/NaN shown empty and the footer in the theme font); 1 stated in the prose rather than fixed (stdlib is imported from jsdelivr, so the page fails offline; vendoring left for later). 82k subagent tokens, 2m53s. What the author had not seen: Copy cell dropped the `{dataName}` option, so a pasted cell copied a broken one. Found while fixing, not by the reviewer: `new Event(...)` bound `Event` as a cell input, and after a reload `dataTable` never computed; now `window.Event`.
 - 2026-12-02 `lopebooks/notebooks/@tomlarkworthy_stdlib-table.html`, modules observablehq-stdlib-5-8-8 and stdlib-table (whole) and
   sticky (changes since lopebooks HEAD): FIX, 6 findings (5 confirmed, 1 plausible), all 6 taken. 91k subagent tokens, 3m16s. What the
@@ -518,3 +556,16 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   a first install has no `R.snap`, so `gone()` missed a dispose there (control after the fix: 5 variables defined),
   and the intro still called the S12 timeouts a race not yet found. The author's first test of that case disposed
   the module before counting, so its control passed.
+- 2026-12-03 `plan/retros/2026-12-03.md`, authored by the spawning session: FIX, 7 findings, all checked and taken.
+  125k subagent tokens, 4m35s. What the author had not seen: `--verify` without `--settings` covers the build check
+  that refused the owner but not `--set`'s binding check (a note added on the tracker, #57130), and the days at
+  `needs-owner` were days since the issue was opened (13.3 d where the label had been on 10.4 d).
+- 2026-12-04 `plan/retros/2026-12-04.md`, authored by the spawning session: FIX, 5 findings, all confirmed and taken.
+  119.9k subagent tokens, 4m33s. What the author had not seen: the sweep count was the log's 7-day total (44, where the
+  hold's sweep had 39, also on the tracker; corrected #58292), section 4 recommended a rollback without saying what it
+  undoes, and two quoted test results had no saved output. Re-running them to save them showed the 6 timeouts pass alone
+  at the default limit, so they fail under load.
+- 2026-12-05 `plan/retros/2026-12-05.md`, authored by the spawning session: BLOCK, 6 findings (5 confirmed, 1 plausible),
+  all taken. 89k subagent tokens, 3m11s. What the author had not seen: its "8 of 8 issues opened at `needs-owner` got no
+  DM" counted `ask-dm` keys only, and 3 of the 8 had a held, review or token DM (also on the tracker; corrected #59378);
+  a test time quoted from the run cut at 900 s beside the counts of the 1,800 s run.

@@ -912,10 +912,12 @@
   },
   "@tomlarkworthy/stdlib-table": {
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_stdlib-table.html",
+    "lopecode": "lopecode/notebooks/@tomlarkworthy_stdlib-table.html",
     "upstream": "@tomlarkworthy/data-cell"
   },
   "@tomlarkworthy/observablehq-stdlib-5-8-8": {
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_stdlib-table.html",
+    "lopecode": "lopecode/notebooks/@tomlarkworthy_stdlib-table.html",
     "upstream": null
   }
 }

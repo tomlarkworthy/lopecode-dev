@@ -41,6 +41,25 @@ test("brain.ts curl: a refusal's status is on stderr too, and its body is JSON",
   expect(r.err).toBe(" [403]\n");
 });
 
+// A bare method is the kernel's xrpc path, and curl's own failure is brain.ts's exit code (retro 2026-12-01: `curl lease.get`
+// sent "https://HOSTlease.get", printed " [000]" and an empty body, exit 0).
+test("brain.ts curl: a bare method goes to /xrpc/com.lopecode.brain.<method>", async () => {
+  const seen: string[] = [];
+  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => { const u = new URL(req.url); seen.push(u.pathname + u.search); return Response.json({ held: false }); } });
+  try {
+    const r = await run(["bun", brainTs, "curl", "lease.get?x=1"], { BRAIN_BASE: "no-such-brain-for-tests", BRAIN_URL: `http://127.0.0.1:${s.port}` });
+    expect(seen).toEqual(["/xrpc/com.lopecode.brain.lease.get?x=1"]);
+    expect(JSON.parse(r.out)).toEqual({ held: false });
+    expect(r.code).toBe(0);
+  } finally { s.stop(true); }
+});
+
+test("brain.ts curl: a call curl cannot make is a nonzero exit", async () => {
+  const r = await run(["bun", brainTs, "curl", "http://127.0.0.1:9/x"], { BRAIN_BASE: "no-such-brain-for-tests" });
+  expect(r.err).toBe(" [000]\n");
+  expect(r.code).not.toBe(0);
+});
+
 // issue-as.sh names cb4 itself. A curl first on PATH sends each call to the local server with the real curl
 // and every other argument as given, so the -w of the script is the one that runs.
 const issueAsRig = () => {
