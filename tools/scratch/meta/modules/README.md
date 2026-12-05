@@ -1008,3 +1008,106 @@ the adopt yet, so `outside` would adopt it again (review).
 `test_meta_delete_then_apply_again` does the raw delete and the new apply in one turn, then waits until install has
 the program's current revision and the graph has caught up. It checks one cell `twice` in `program` and `twice = 2`.
 Control (no fix): it failed with the same `key.startsWith` error.
+
+### Outside writes: the merge rules and the grid that tested them (2026-12-05)
+
+The Runtime takes uncoordinated writes by design: raw `define` and `delete`, other tools, the core. The meta layer is
+the opt-in model over that part, so merging an outside write into `program` is its job. Until now holes in the merge
+were found one at a time, by load in full runs (the late report above, the restore after a dispose, the settle as a
+second writer). `meta_grid` tests the merge case by case instead.
+
+The grid: a module with `n = 1`, `twice = n * 2` and `a = 10` gets an edit through `apply`. An outside write is made at
+one moment of that edit:
+- writes: delete `a`; redefine `a` (core `defineAll`); add `b`; rename `a` to `c`; a JavaScript variable; move the import `k`
+  that a cell `d` reads from a module where `k` is a number to one where it is a string; that import move and the
+  redefine of `a` in one turn; the delete of `a` and the add of `b` at one moment;
+- moments: idle (written and settled before the edit), before-apply (written, not yet reported), and in the edit's
+  install: `before` its defines, `during` the core's `defineAll` (`tx.live`), `after` its defines;
+- reports: at once (`outside(module)` after the write), or late (left to `meta_watch` and the lifecycle).
+
+The edit is `n = 2` (independent), or `a = 12` for the two conflict columns (redefine, delete). A case passes
+when, once all is settled, program and the Runtime hold the same cells in the same order with the same texts, the
+values match, and the edit and the write are both kept. In a conflict, the winner is one of the two writes. When the
+write came before the edit (idle, before-apply), the edit wins. For the import change, `d` must be rejected. Settled
+is counted in rounds, not time: the graph caught up, install at the program's revision, the module's chain done, the
+graph caught up with no new revision.
+
+The first run, before any fix, had 4 columns (delete, redefine, add, JavaScript variable). It failed 3 of them
+(delete, redefine, add) in every install-time case with a late report:
+
+```
+an outside delete of a: before/late: program keys n,twice,a; program n,twice,a, Runtime n,twice
+an outside redefine of a: during/late: a: program const a = () => 10;, Runtime const a = () => 11;
+an outside new cell b: after/late: program keys n,twice,a; program n,twice,a, Runtime n,twice,a,b
+```
+
+Each rule below was added for a column that failed. Each column passed after its rule was added:
+
+1. **The base is what the install left.** At the end of an install, `R.snap`, the base of the next outside diff, was
+   the Runtime at that moment. An outside write made during the install was in it, so a later report found no
+   difference and the write was lost. Now the base is the cells the install compiled (`left`, from `installOne`). If
+   the Runtime differs from it when the install ends, `outside` runs at once (`synced`).
+2. **Two cells never have one key.** With rule 1, an add reported at once was put twice: once by the report, once by
+   the sync at the end. The second put read `program`'s committed value, which did not have the first put yet.
+   `program` then held `b` twice:
+   `after/now: program keys n,twice,a,b,b; program n,twice,a,b,b, Runtime n,twice,a,b`. `withCell` now replaces the
+   cell under the key when no cell is under the old key, so one Runtime cell reported twice is one cell in `program`.
+   (The core does not replace on a reused name: an edit that takes another cell's name is stored as `<name> (2)` and
+   rejected, S1.6.)
+3. **`apply` returns the text it stored.** In conflict cases, `apply` returned the outside write's text
+   (`apply returned "const a = () => 11;"`) or threw the null key (an outside delete after its defines left `family`
+   empty). It now returns `source`. The cell's variables may since belong to a later write, or be gone.
+4. **What the cells check against is a sync point too.** An import moved during the install, after the cells were
+   compiled, left `d = 2`: `k` pointed at the string module, but `d` was not checked again. No text changed, so no
+   diff saw it. `synced` now asks for a recheck when the cells' outside records (`recs`) differ from what the install
+   compiled against (`R.seen`).
+5. **A graph revision asks for a recheck.** An import moved while the module was idle was never checked again in the
+   grid's settle (`idle/late: settled, before the edit: d after the import moved to a string k: 2`). `meta_watch`
+   diffs only texts, and the lifecycle's report comes on no event the settle can wait for. `meta_watch` now also
+   calls `R.recheck` for each managed module whose graph record changed. A recheck with unchanged records does
+   nothing (`recheckSkips`).
+6. **A recheck merges first.** Found by review, not by the grid. With rule 5, a write that changes a text and an import
+   in one turn gets a recheck from `meta_watch` that runs before the commit of the text's `put` (the commit is on
+   `setTimeout(commit, 0)`, the recheck a microtask on the chain). The recheck then installs the old program, and the
+   commit's install puts the write back. The recheck now compares the Runtime with `R.snap`, as `runOne` does, and
+   when they differ merges and leaves the install to the commit. The column `test_meta_grid_text_and_import` makes
+   such a write. The review expected only an extra install. The control showed a lost write: without the rule, the
+   outside redefine of `a` was lost (`a = 10, not 11`) in `idle/late` and `before-apply/late`, in 2 of 2 runs; with
+   it, in 0 of 2.
+7. **Only the module's own imports ask for a recheck.** `recs` lists every SoundScript module of the page by name and
+   key (`o.mod`), for example `["~spec-s12-a","deur0t.wwii0d.c17"]` in the records of a grid module that names no such
+   module. With rules 4 and 5 comparing `recs`, each module a test made anywhere asked every managed module for a
+   recheck. A change in another module reaches its readers through that module's install (the readers step), so rules
+   4 and 5 now compare `importRecs`: the import and unknown entries only. `R.recheck`, which the lifecycle and the
+   core's settle call, still compares the full `recs`. Per-module recheck counts in the grid were 0 or 1 a case with
+   either comparison, so no measurement here shows a gain; the narrower comparison is what rules 4 and 5 are for.
+
+**The grid is gated** (`&meta_grid_tests` in the hash). With the grid on, four full runs went from 546 / 9 / 1 to
+553 / 10 / 1: the 8 grid tests of that time passed, and `test_ui_button_by_text` failed in 4 of 4 with
+`ui.serial: scenario still running after 10000ms`. It passed in every earlier run. Rule 7 did not change that (4 of 4
+again). With the grid tests returning at once and every rule kept, it passed in 2 of 2; with the grid cases run one
+at a time through one queue, it failed in 3 of 3. The cause is ui-testing's `settle`: it waits until the whole Runtime
+is idle for two macrotasks, and the grid keeps the Runtime busy for about 40 s, so a scenario that starts then waits
+past its 10 s limit. ui-testing is a shared module and is not changed here. Without the flag each grid test returns
+`meta_grid_skipped`, which names the flag and this reason; the one queue is kept. Full runs without the flag on the
+notebook: 546 / 9 / 1 (54 skipped, the 10 grid tests among them), the baseline failures, in 3 of 3 runs.
+Command for the grid:
+
+```
+H='#view=S100(@tomlarkworthy/soundscript-meta,@tomlarkworthy/soundscript,@tomlarkworthy/soundscript-spec)'
+NODE_TLS_REJECT_UNAUTHORIZED=0 bun <worktree>/tools/lang-experiment/bun-verify/run.ts $PWD/lopebooks/notebooks/soundscript-meta.html \
+  --all --filter test_meta --timeout 300000 --hash "$H&meta_grid_tests"
+```
+
+In a bun-verify run whose hash shows soundscript-meta, all of its cells compute, so the grid tests run at the same
+time as each other even with `--filter`. A diagnostic that kept the case's module in a global was overwritten by
+whichever case started last: per-module counts need a map keyed by module name.
+
+Results on a copy with `&meta_grid_tests` (2026-12-05): 10 grid tests (8 kinds, 2 conflicts), each 5 moments by 2
+reports, 100 cases, all pass. `--filter test_meta` gives 33 pass and 1 skipped (`test_meta_lane1_follows_a_runtime_edit`,
+which needs `#meta_lane_tests` in the hash); `--filter test_spec` gives 161 pass.
+
+Not covered: an outside write during a recheck (a forced recheck of an unchanged program makes no batch, so the
+install's hooks do not run); a write to another module that this one's readers
+step changes. The conflict rule for install-time moments is "one of the two"; which one wins there depends on the
+order of the defines and is not decided here.

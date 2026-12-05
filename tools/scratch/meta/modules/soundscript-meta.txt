@@ -1,7 +1,7 @@
 // %% ojs
 md`# SoundScript meta: the program as state
 
-An experiment, started 2026-12-02 from the spec \`plan/specs/soundscript-meta.html\`. A managed module's source is held in \`program\`, a SoundScript state cell. An edit is the action \`put\` and a deletion the action \`drop\`. A write made outside \`install\` (a raw \`variable.delete()\`, another tool) reaches \`meta_route.outside\` two ways: from the core's \`ss_lifecycle\`, and from \`meta_watch\`, which reads each revision of [ss-graph](#view=S100(@tomlarkworthy/ss-graph))'s \`runtimeGraph\`. \`outside\` diffs the module's SoundScript cells against what the last install left there (\`meta_registry.snap\`) and applies the difference as \`put\` and \`drop\`; a module not yet in \`program\` is taken whole by \`adopt\`. Before a module's first install ends, \`outside\` waits for it. Each commits once and moves the module's revision on. \`install\` is the one writer of a managed module's variables: it compiles each module whose revision moved from its source in \`program\`, and defines the cells whose compiled form differs in one step.
+An experiment, started 2026-12-02 from the spec \`plan/specs/soundscript-meta.html\`. A managed module's source is held in \`program\`, a SoundScript state cell. An edit is the action \`put\` and a deletion the action \`drop\`. A write made outside \`install\` (a raw \`variable.delete()\`, another tool) reaches \`meta_route.outside\` two ways: from the core's \`ss_lifecycle\`, and from \`meta_watch\`, which reads each revision of [ss-graph](#view=S100(@tomlarkworthy/ss-graph))'s \`runtimeGraph\`. \`outside\` diffs the module's SoundScript cells against what the last install compiled (\`meta_registry.snap\`) and applies the difference as \`put\` and \`drop\`; a module not yet in \`program\` is taken whole by \`adopt\`. An install ends by merging a write made while it ran, and by asking for a recheck when an import its cells read moved; \`apply\` and \`remove\` merge an unreported write before their edit; \`meta_watch\` asks for a recheck on each graph revision of a managed module. \`meta_grid\` tests these rules: 8 kinds of outside write at 5 moments of an edit, each reported at once or late (the \`test_meta_grid_*\` cells, run with \`&meta_grid_tests\` in the hash). Before a module's first install ends, \`outside\` waits for it. Each commits once and moves the module's revision on. \`install\` is the one writer of a managed module's variables: it compiles each module whose revision moved from its source in \`program\`, and defines the cells whose compiled form differs in one step.
 
 Managed modules, in this first step: a module is managed once an edit was routed to it (\`apply\`, \`remove\`; \`meta_route.owns\`). Those are modules with no name (\`ss_moduleName\` gives \`~…\`) that host SoundScript and are not engine instances, which covers the modules the spec's tests make. A \`~\` module that SoundScript reached some other way stays with the core's lifecycle. Named modules keep the core's own apply and lifecycle.
 
@@ -24,7 +24,8 @@ Every test that failed here and passed in soundscript.html under bun-verify pass
 meta_registry = ({
   // the Runtime module behind each managed module's name; the revision installed; edits waiting for an install
   modules: new Map(), installed: new Map(), installsOf: new Map(), runsOf: new Map(), chains: new Map(), adopted: 0, waiters: [], latest: [], installs: 0, batches: 0,
-  // the SoundScript cells (key -> text) each install left in the Runtime: an outside write is the difference from it
+  // the SoundScript cells (key -> text) the last install compiled, or the Runtime after a failed install or an outside
+  // merge: an outside write is the difference from it
   snap: new Map(),
   // modules an outside write reached before their first install: looked at again when that install ends
   deferred: new Set(), outside: null,
@@ -40,8 +41,8 @@ meta_registry = ({
   queued: new Map(),
   // name -> key -> text of the install running now (outside's base while it runs); module -> hook (tests)
   inflight: new Map(), hooks: new Map(),
-  // name -> the outside records of the module's cells at its last install (R.recheck compares them)
-  seen: new Map()
+  // name -> the outside records of the module's cells at its last install (R.recheck compares them); its imports alone
+  seen: new Map(), seenImports: new Map()
 })
 
 // %% ojs
@@ -57,6 +58,11 @@ install = {
   const { defineAll, same, family } = ss_language.meta;
   // what a module's cells check against: each outside name with the type key and status it was resolved to
   const recs = (r) => JSON.stringify(ss_outside(r).flatMap((o) => (o.imp ? [[o.name, o.imp.key ?? null, o.imp.why ?? null]] : o.mod ? [[o.name, o.mod.key]] : o.unknown ? [[o.name, "unknown"]] : [])));
+  // the records of the module's own imports and unknown names. recs also lists every SoundScript module of the page by
+  // name (o.mod), so a module made anywhere changes it; another module's change reaches this one through that
+  // module's install (its readers step). A recheck asked for on each install and graph revision compared recs, and
+  // compiled every managed module again each time a test made a module (test_ui_button_by_text then ran past its limit)
+  const importRecs = (r) => JSON.stringify(ss_outside(r).flatMap((o) => (o.imp ? [[o.name, o.imp.key ?? null, o.imp.why ?? null]] : o.unknown ? [[o.name, "unknown"]] : [])));
   const GONE = Symbol("disposed");
   const installOne = async (m, recompile = false) => {
     const module = R.modules.get(m.name);
@@ -94,11 +100,15 @@ install = {
       return null;
     };
     let prevVar = null, run = null;
+    // what this install leaves: each cell of m that compiles to variables, with its text. The base of the next outside
+    // diff, so an outside write made while it ran is not taken for its work
+    const left = new Map();
     for (const c of m.cells) {
       const before = was.get(c.id);
       const from = before !== undefined && before !== c.key && !keys.has(before) && family(module, before).length ? before : c.key;
       if (from !== c.key) renamedFrom.add(from);
       const defs = soundscript.compileCell(c.text, true, ctx, c.key), fam = family(module, from);
+      if (defs.length) left.set(c.key, c.text);
       // a draft entry (the editor's overlay) for this text goes on its new definition, as the core's apply does (S8.8)
       const draft = R.drafts.get(m.name)?.get(c.key);
       const entry = draft && draft.text === c.text ? { name: c.key, entry: draft.entry } : null;
@@ -120,6 +130,7 @@ install = {
     // type it was not checked for. A reader managed by meta keeps its texts, so this is not an outside write to it
     const readers = [];
     R.seen.set(m.name, recs(module));
+    R.seenImports.set(m.name, importRecs(module));
     if (batches.length) {
       const counted = (k) => { ss_language.counts.readers[k]++; ss_language.countsOf(module).readers[k]++; };
       const others = [...ss_outside.readersOf(module)].filter((r) => r !== module && (!ss_outside.viaWorker(module) || ss_outside.instantiatesOnPage(r, module)));
@@ -169,6 +180,28 @@ install = {
     R.keysOf.set(m.name, new Map(m.cells.map((c) => [c.id, c.key])));
     R.drafts.delete(m.name);
     R.batches += batches.length;
+    return left;
+  };
+  // the end of an install or a recheck: the base of outside's diff is what the install left (base), or the Runtime
+  // after a failed install, which program has adopted. An outside write made while it ran differs from the base: it
+  // is merged now, as its report may have come during the install (when the base was older) or come later. The
+  // Runtime as the base took such a write for the install's work, and it was lost (test_meta_grid_*, 2026-12-05)
+  const synced = (name, base) => {
+    const mod = R.modules.get(name);
+    if (!mod) { R.inflight.delete(name); return; }
+    const now = new Map(ss_moduleCells(mod).map((c) => [c.key, c.text]));
+    R.snap.set(name, base ?? now);
+    R.inflight.delete(name);
+    const differs = base && (now.size !== base.size || [...now].some(([k, t]) => base.get(k) !== t));
+    if (R.deferred.delete(mod) || differs) R.outside?.(mod);
+    // an import moved while it ran, after it compiled the cells: compiled again on the chain. No report asked for this:
+    // meta_watch diffs texts only (test_meta_grid_import)
+    R.importsMoved(name);
+  };
+  // a recheck when the module's imports differ from what its last install compiled against
+  R.importsMoved = (name) => {
+    const mod = R.modules.get(name);
+    if (mod && R.seenImports.has(name) && importRecs(mod) !== R.seenImports.get(name)) R.recheck(name);
   };
   // a waiter is told by the install of a program at or past its revision; m is the program module that install handled
   const tell = (name, m, error) => {
@@ -196,7 +229,8 @@ install = {
         if (R.adopted !== before) return;
       }
     }
-    try { if ((await installOne(m)) === GONE) return; R.installed.set(name, m.revision); R.installs++; R.installsOf.set(name, (R.installsOf.get(name) ?? 0) + 1); tell(name, m, null); }
+    let left = null;
+    try { left = await installOne(m); if (left === GONE) return; R.installed.set(name, m.revision); R.installs++; R.installsOf.set(name, (R.installsOf.get(name) ?? 0) + 1); tell(name, m, null); }
     catch (e) {
       R.installed.set(name, m.revision);
       tell(name, m, e);
@@ -208,12 +242,9 @@ install = {
     // what ss_lifecycle does after a SoundScript change: listeners and events no variable holds are stopped
     ss_sweep();
     soundscript.listenerOrderChanged();
-    const mod = R.modules.get(name);
-    if (mod) R.snap.set(name, new Map(ss_moduleCells(mod).map((c) => [c.key, c.text])));
     // the base moves from the texts installed to what they left, in one step: an outside report between the two
     // would diff against the snapshot before this install and revert a commit made while it ran (a reviewer's trace)
-    R.inflight.delete(name);
-    if (mod && R.deferred.delete(mod)) R.outside?.(mod);
+    synced(name, left);
   };
   // a change of what the module's cells check against, with no change of their texts (an import made, redefined or
   // removed; a cell in another language added, renamed or deleted): the installed program is compiled again on the
@@ -237,12 +268,19 @@ install = {
       if (!m || (R.installed.get(name) ?? 0) < m.revision) return;
       const mod0 = R.modules.get(name);
       if (!mod0 || (!force && recs(mod0) === R.seen.get(name))) { R.recheckSkips++; return; }
-      try { if ((await installOne(m, force)) !== GONE) R.rechecks++; } catch (e) { console.error(e); }
+      // an outside write not yet in program (its put waits for the commit): merged, and that commit's install compiles
+      // the module. Installed now, this recheck would define the old program again (review, 2026-12-05)
+      const snap = R.snap.get(name), now = ss_moduleCells(mod0);
+      if (snap && R.outside && (now.length !== snap.size || now.some((c) => snap.get(c.key) !== c.text))) {
+        const before = R.adopted;
+        R.outside(mod0);
+        if (R.adopted !== before) return;
+      }
+      let left = null;
+      try { left = await installOne(m, force); if (left === GONE) left = null; else R.rechecks++; } catch (e) { console.error(e); left = null; }
       ss_sweep();
       soundscript.listenerOrderChanged();
-      const mod = R.modules.get(name);
-      if (mod) R.snap.set(name, new Map(ss_moduleCells(mod).map((c) => [c.key, c.text])));
-      R.inflight.delete(name);
+      synced(name, left);
     });
     R.chains.set(name, next);
     return next;
@@ -295,7 +333,7 @@ meta_route = {
   // entry and tells nobody), and its entry leaves program (kept, it stayed for the page's life). For a disposed module,
   // and for one given a name (it is then the core's: route.of answers null for it)
   const letGo = (name, why) => {
-    for (const map of [R.modules, R.chains, R.queued, R.snap, R.installed, R.seen, R.keysOf, R.drafts, R.inflight]) map.delete(name);
+    for (const map of [R.modules, R.chains, R.queued, R.snap, R.installed, R.seen, R.seenImports, R.keysOf, R.drafts, R.inflight]) map.delete(name);
     R.waiters = R.waiters.filter((w) => { if (w.name !== name) return true; w.reject(new Error(`${name} ${why} before its edit was installed`)); return false; });
     if ((viewof program.value ?? R.latest).some((x) => x.name === name)) forget(name);
   };
@@ -335,7 +373,9 @@ meta_route = {
       variables[OVERLAY]?.clear();
       const next = family(module, r.key);
       variables.splice(0, variables.length, ...next);
-      return ss_language.decompile(next);
+      // the text this edit stored. A later write (an outside write during this install, or after it) may have changed
+      // the cell since, or deleted it: its variables are then that write's, or none (test_meta_grid_conflict_*)
+      return source;
     },
     remove: async (module, key) => {
       const name = ss_moduleName(module);
@@ -516,11 +556,15 @@ type Program = readonly MetaModule[];
 const program = (): StateCell<Program> => state([]);
 
 // %% ss
-// The module's cells with the cell under old replaced by key and text (it keeps its id), or that cell added last.
+// The module's cells with the cell under old replaced by key and text (it keeps its id); with no cell under old, the
+// cell under key replaced, or a new cell added last. Two cells never have one key, as in the Runtime: two puts of one new
+// cell (an outside write reported twice before program committed the first) give one cell
 const withCell = () => (cells: readonly MetaCell[], old: string, key: string, text: string, revision: number): readonly MetaCell[] =>
   cells.some((c) => c.key === old)
     ? cells.map((c) => (c.key === old ? { id: c.id, key, text } : c))
-    : [...cells, { id: key + "@" + String(revision), key, text }];
+    : cells.some((c) => c.key === key)
+      ? cells.map((c) => (c.key === key ? { id: c.id, key, text } : c))
+      : [...cells, { id: key + "@" + String(revision), key, text }];
 
 // %% ss
 // The program with one module's cells changed by f and its revision moved on; a module not yet in it is added.
@@ -584,7 +628,9 @@ meta_watch = {
     next.set(k, rec);
     if (last.get(k) === rec) continue;
     const m = graph_door.module(k);
-    if (m && meta_route.owns(m)) { meta_route.outside(m); handed++; }
+    // a change outside the texts (an import moved) shows in no text diff: a recheck when the module's imports differ
+    // from what its last install compiled against (test_meta_grid_import)
+    if (m && meta_route.owns(m)) { meta_route.outside(m); meta_registry.importsMoved?.(ss_moduleName(m)); handed++; }
   }
   next.handed = handed;
   return next;
@@ -611,6 +657,228 @@ test_meta_outside_write_while_install_pending = {
     if ((await E.read("n")) !== 5) throw new Error("the pending edit n = 5 was lost");
     return "a delete made while an install was pending was adopted after it; the pending edit n = 5 was kept";
   } finally { E.dispose(); }
+}
+
+// %% ojs
+meta_grid = {
+  // Outside writes against meta's edits, at each moment of an install. A module with cells n = 1, twice = n * 2 and
+  // a = 10 gets an edit (n = 2) through apply, and an outside write at one moment:
+  //   idle: before the edit, and settled; before-apply: just before the edit, not yet reported;
+  //   before / during / after: in the install of the edit (before its defines, inside the core's defineAll, after them).
+  // The write is reported to outside at once ("now"), or left to the graph and the lifecycle ("late").
+  // The model: when all is settled, the edit and the write are both kept, and program and the Runtime hold the same
+  // cells in the same order. A conflict (the edit is a = 12, on the cell the write changes): program and the Runtime
+  // agree, and a is one of the two writes; the edit, when the write came before it (idle, before-apply).
+  const R = meta_registry;
+  const { defineAll, family } = ss_language.meta;
+  const compiled = (m, key, text) => soundscript.compileCell(text, true, ss_context([text], m, "meta grid"), key);
+  const writes = {
+    delete: { write: (E) => { for (const v of family(E.m, "a")) v.delete(); }, keys: ["n", "twice"], values: {} },
+    redefine: {
+      write: (E) => { const fam = family(E.m, "a"); return defineAll(E.m, [{ defs: compiled(E.m, "a", "const a = () => 11;"), old: new Set(fam), anchor: fam.at(-1) }]); },
+      keys: ["n", "twice", "a"], values: { a: 11 }
+    },
+    add: {
+      write: (E) => defineAll(E.m, [{ defs: compiled(E.m, "b", "const b = () => 20;"), old: new Set(), anchor: null }]),
+      keys: ["n", "twice", "a", "b"], values: { a: 10, b: 20 }
+    },
+    // a text and an import in one turn: the import write of the import column, then a's redefine
+    both: {
+      setup: (E, c) => writes.import.setup(E, c),
+      write: async (E, c) => { writes.import.write(E, c); await writes.redefine.write(E, c); },
+      check: (E, c) => writes.import.check(E, c),
+      teardown: (c) => writes.import.teardown(c),
+      keys: ["n", "twice", "a", "d"], values: { a: 11 }
+    },
+    // two writes at one moment: a deleted, then b added
+    two: {
+      write: async (E, c) => { writes.delete.write(E, c); await writes.add.write(E, c); },
+      keys: ["n", "twice", "b"], values: { b: 20 }
+    },
+    rename: {
+      write: (E) => { const fam = family(E.m, "a"); return defineAll(E.m, [{ defs: compiled(E.m, "c", "const c = () => 10;"), old: new Set(fam), anchor: fam.at(-1) }]); },
+      keys: ["n", "twice", "c"], values: { c: 10 }
+    },
+    js: { write: (E) => { E.m.variable({}).define("js1", [], () => 1); }, keys: ["n", "twice", "a"], values: { a: 10, js1: 1 } },
+    // d reads the import k, a number in X; the write points the import at Y, where k is a string: d no longer checks
+    import: {
+      setup: async (E, c) => {
+        c.X = meta_scratch(); c.Y = meta_scratch();
+        c.names = ["X", "Y"].map((x) => `meta-grid-${x}-` + Math.random().toString(36).slice(2, 8));
+        runtime.mains.set(c.names[0], c.X.m); runtime.mains.set(c.names[1], c.Y.m);
+        await ss_language.apply("const k = () => 1;", [], c.X.at);
+        await ss_language.apply('const k = () => "s";', [], c.Y.at);
+        E.m.import("k", c.X.m);
+        await ss_language.apply("const d = (k: number) => k + 1;", [], E.at);
+      },
+      write: (E, c) => { E.m._scope.get("k").import("k", "k", c.Y.m); },
+      check: async (E) => { const d = JSON.stringify(await E.read("d")); return /does not check/.test(d) ? null : `d after the import moved to a string k: ${d}`; },
+      teardown: (c) => { c.X?.dispose(); c.Y?.dispose(); for (const n of c.names ?? []) runtime.mains.delete(n); },
+      keys: ["n", "twice", "a", "d"], values: { a: 10 }
+    }
+  };
+  const moments = ["idle", "before-apply", "before", "during", "after"], reports = ["now", "late"];
+  // settled: the graph has caught up, install has the program's current revision, and the graph has caught up again
+  // with no new revision. Bounded by rounds, not time
+  const settle = async (name) => {
+    for (let i = 0; i < 20; i++) {
+      await graphCaughtUp();
+      const r = meta_route.revisionOf(name);
+      if ((R.installed.get(name) ?? 0) < r) await meta_route.waitFor(name, r);
+      await R.chains.get(name);
+      await graphCaughtUp();
+      if (meta_route.revisionOf(name) === r && (R.installed.get(name) ?? 0) >= r) return;
+    }
+    throw new Error("not settled in 20 rounds");
+  };
+  const run = async (kind, moment, report, target = "n") => {
+    const W = writes[kind], E = meta_scratch(), name = ss_moduleName(E.m), problems = [], c = {};
+    try {
+      for (const t of ["const n = () => 1;", "const twice = (n: number) => n * 2;", "const a = () => 10;"]) await ss_language.apply(t, [], E.at);
+      await W.setup?.(E, c);
+      await settle(name);
+      let done = null;
+      const write = () => (done ??= Promise.resolve(W.write(E, c)).then(() => { if (report === "now") R.outside(E.m); }));
+      if (moment === "idle") { await write(); await settle(name); const p = await W.check?.(E, c); if (p) problems.push(`settled, before the edit: ${p}`); }
+      if (moment === "before-apply") await write();
+      if (moment === "before") R.hooks.set(E.m, { before: async () => { R.hooks.delete(E.m); await write(); } });
+      if (moment === "during") R.hooks.set(E.m, { during: () => { R.hooks.delete(E.m); write(); } });
+      if (moment === "after") R.hooks.set(E.m, { after: async () => { R.hooks.delete(E.m); await write(); } });
+      const editText = target === "n" ? "const n = () => 2;" : "const a = () => 12;";
+      let text;
+      try { text = await ss_language.apply(editText, family(E.m, target), E.at); } catch (e) { problems.push(`apply threw: ${e.message}`); }
+      if (text !== undefined && text !== editText) problems.push(`apply returned ${JSON.stringify(text)}`);
+      if (done === null) problems.push("the write was not made");
+      await done;
+      await settle(name);
+      const prog = (viewof program.value ?? []).find((x) => x.name === name)?.cells ?? [];
+      const rt = ss_moduleCells(E.m);
+      const pk = prog.map((c) => c.key), rk = rt.map((c) => c.key);
+      if (JSON.stringify(pk) !== JSON.stringify(rk)) problems.push(`program ${pk}, Runtime ${rk}`);
+      for (const c of prog) { const r = rt.find((x) => x.key === c.key); if (r && r.text !== c.text) problems.push(`${c.key}: program ${c.text}, Runtime ${r.text}`); }
+      if (target === "n") {
+        if (JSON.stringify([...pk].sort()) !== JSON.stringify([...W.keys].sort())) problems.push(`program keys ${pk}`);
+        for (const [k, v] of Object.entries({ n: 2, twice: 4, ...W.values })) { const got = await E.read(k); if (got !== v) problems.push(`${k} = ${JSON.stringify(got)}, not ${v}`); }
+        const p = await W.check?.(E, c);
+        if (p) problems.push(p);
+      } else {
+        // a conflict: a is the edit's or the write's, and its value is its text's
+        const a = prog.find((c) => c.key === "a")?.text ?? null, got = await E.read("a");
+        const edit = "const a = () => 12;", outside = kind === "delete" ? null : kind === "redefine" ? "const a = () => 11;" : "const a = () => 10;";
+        if (a !== edit && a !== outside) problems.push(`a is ${a}: neither the edit nor the write`);
+        if ((moment === "idle" || moment === "before-apply") && a !== edit) problems.push(`the write came first and a is ${a}, not the edit`);
+        const want = a === null ? undefined : Number(a.match(/=> (\d+)/)[1]);
+        if (want !== undefined && got !== want) problems.push(`a = ${JSON.stringify(got)}, its text ${a}`);
+        if (a === null && E.m._scope.get("a")?._type === 1) problems.push("a is deleted in program and defined in the Runtime");
+        for (const [k, v] of Object.entries({ n: 1, twice: 2 })) { const g = await E.read(k); if (g !== v) problems.push(`${k} = ${JSON.stringify(g)}, not ${v}`); }
+      }
+    } catch (e) { problems.push(`case threw: ${e.message}`); }
+    finally { R.hooks.delete(E.m); E.dispose(); W.teardown?.(c); }
+    return problems;
+  };
+  // every moment and report for one kind of write: the failing cells, or none. One case at a time for the whole grid
+  // (one queue for all its tests): run at once, the grid tests' load put test_ui_button_by_text past its 10 s limit
+  // in 4 of 4 full runs, and with the grid off it passed in 2 of 2 (2026-12-05)
+  let queue = Promise.resolve();
+  const kind = (k, target = "n") => {
+    const mine = queue.then(async () => {
+      const failed = [];
+      for (const m of moments) for (const r of reports) { const p = await run(k, m, r, target); if (p.length) failed.push(`${m}/${r}: ${p.join("; ")}`); }
+      return failed;
+    });
+    queue = mine.catch(() => {});
+    return mine;
+  };
+  return { kind, run, moments, reports, kinds: Object.keys(writes) };
+}
+
+// %% ojs
+viewof meta_grid_tests = Inputs.toggle({
+  label: "run the outside-write grid (test_meta_grid_*)",
+  value: /[#&]meta_grid_tests\b/.test(window.location.hash)
+})
+
+// %% ojs
+meta_grid_skipped = "skipped: run with &meta_grid_tests in the hash. The grid keeps the Runtime busy for about 40 s, and ui-testing's settle waits for an idle Runtime: test_ui_button_by_text then ran past its 10 s limit in 3 of 3 full runs (2026-12-05)"
+
+// %% ojs
+test_meta_grid_delete = {
+  if (!meta_grid_tests) return meta_grid_skipped;
+  const failed = await meta_grid.kind("delete");
+  if (failed.length) throw new Error(`an outside delete of a: ${failed.join(" | ")}`);
+  return `an outside delete of a, at ${meta_grid.moments.length} moments, reported now and late: edit and delete both kept`;
+}
+
+// %% ojs
+test_meta_grid_redefine = {
+  if (!meta_grid_tests) return meta_grid_skipped;
+  const failed = await meta_grid.kind("redefine");
+  if (failed.length) throw new Error(`an outside redefine of a: ${failed.join(" | ")}`);
+  return `an outside redefine of a, at ${meta_grid.moments.length} moments, reported now and late: edit and redefine both kept`;
+}
+
+// %% ojs
+test_meta_grid_add = {
+  if (!meta_grid_tests) return meta_grid_skipped;
+  const failed = await meta_grid.kind("add");
+  if (failed.length) throw new Error(`an outside new cell b: ${failed.join(" | ")}`);
+  return `an outside new cell b, at ${meta_grid.moments.length} moments, reported now and late: edit and b both kept`;
+}
+
+// %% ojs
+test_meta_grid_rename = {
+  if (!meta_grid_tests) return meta_grid_skipped;
+  const failed = await meta_grid.kind("rename");
+  if (failed.length) throw new Error(`an outside rename of a to c: ${failed.join(" | ")}`);
+  return `an outside rename of a to c, at ${meta_grid.moments.length} moments, reported now and late: edit and rename both kept`;
+}
+
+// %% ojs
+test_meta_grid_two_writes = {
+  if (!meta_grid_tests) return meta_grid_skipped;
+  const failed = await meta_grid.kind("two");
+  if (failed.length) throw new Error(`an outside delete of a and new cell b at one moment: ${failed.join(" | ")}`);
+  return `an outside delete of a and new cell b at one moment, at ${meta_grid.moments.length} moments, reported now and late: the edit and both writes kept`;
+}
+
+// %% ojs
+test_meta_grid_js = {
+  if (!meta_grid_tests) return meta_grid_skipped;
+  const failed = await meta_grid.kind("js");
+  if (failed.length) throw new Error(`an outside JavaScript variable: ${failed.join(" | ")}`);
+  return `an outside JavaScript variable, at ${meta_grid.moments.length} moments, reported now and late: edit and variable both kept`;
+}
+
+// %% ojs
+test_meta_grid_import = {
+  if (!meta_grid_tests) return meta_grid_skipped;
+  const failed = await meta_grid.kind("import");
+  if (failed.length) throw new Error(`an outside import change: ${failed.join(" | ")}`);
+  return `an outside import change (k from a number to a string), at ${meta_grid.moments.length} moments, reported now and late: d checked again and rejected; the edit kept`;
+}
+
+// %% ojs
+test_meta_grid_text_and_import = {
+  if (!meta_grid_tests) return meta_grid_skipped;
+  const failed = await meta_grid.kind("both");
+  if (failed.length) throw new Error(`an outside import change and redefine of a in one turn: ${failed.join(" | ")}`);
+  return `an outside import change and redefine of a in one turn, at ${meta_grid.moments.length} moments, reported now and late: both kept, d rejected`;
+}
+
+// %% ojs
+test_meta_grid_conflict_redefine = {
+  if (!meta_grid_tests) return meta_grid_skipped;
+  const failed = await meta_grid.kind("redefine", "a");
+  if (failed.length) throw new Error(`an outside redefine of a against an edit of a: ${failed.join(" | ")}`);
+  return `an outside redefine of a (11) against an edit of a (12), at ${meta_grid.moments.length} moments, reported now and late: program and Runtime agree; the edit wins when the write came first`;
+}
+
+// %% ojs
+test_meta_grid_conflict_delete = {
+  if (!meta_grid_tests) return meta_grid_skipped;
+  const failed = await meta_grid.kind("delete", "a");
+  if (failed.length) throw new Error(`an outside delete of a against an edit of a: ${failed.join(" | ")}`);
+  return `an outside delete of a against an edit of a (12), at ${meta_grid.moments.length} moments, reported now and late: program and Runtime agree; the edit wins when the delete came first`;
 }
 
 // %% ojs
