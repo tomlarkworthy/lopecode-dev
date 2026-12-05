@@ -904,10 +904,11 @@ baseline set.
 (`consumersOf`) and the cells on the page that instantiate it (`instantiatorsOf`, the S12 gate). For a module that meta
 manages, the core compiled and defined its cells beside `install`.
 `test_meta_core_settle_leaves_a_managed_module_alone` makes a managed module import `k` from a named module and
-edits `k`. Control (core without the patch): `the core compiled the managed module 1 times; d 3`.
+edits `k`. Control (core without the patch): `the core compiled the managed module 1 times; d 3`. Only the compile
+count catches the defect: `d` follows `k` through the Runtime import either way, so its check confirms the setup only.
 
 `tools/scratch/meta/redo/sweepfix/recompile-managed.py` (core): `recompileNow` counts a managed module as skipped and
-waits for `meta.recheck(module)`. Three steps were needed. The S12 window tests found the first two:
+waits for `meta.recheck(module)`. Three steps were needed. `test_spec_S12_window_outside_here` and `_worker` found all three:
 1. `R.recheck` skipped a module whose outside records had not changed. A change to one of the module's own
    JavaScript cells (`raw` in `test_spec_S12_window_outside_*`) is not in those records, so the module was never compiled
    again and `ln` was never rejected. A recheck the core asks for is forced.
@@ -923,8 +924,8 @@ a module disposed while the install ran got its old variables back.
 `test_meta_failed_install_after_dispose_puts_nothing_back` disposes the module in the fault check that runs after
 the first batch is defined. Control (the old catch): `1 variables put back after the dispose: n`.
 
-Read and left as they are: `core-now.js:851` (lint watch) and `:974` (`ss_instance`) make a new module after their
-`realize`, so nothing can dispose it while they wait. The core's own apply (`defineAll` at line 1579) has no `live`, but
+Read and left as they are: `core-now.js:974` (`ss_instance`) makes its module after its `realize`. `:851` (lint watch)
+makes its module just before its `realize`, but no map or registry holds it, so nothing can dispose it while it waits. The core's own apply (`defineAll` at line 1579) has no `live`, but
 it writes only named modules, and nothing on the page disposes a named module. The hang seen once with a named module:
 every waiter is answered by `tell` or rejected by `letGo`, and a dispose reaches `letGo` through `outside`. No path
 leaves a waiter unanswered.
