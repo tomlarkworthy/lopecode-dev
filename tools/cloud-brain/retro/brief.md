@@ -27,12 +27,15 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
     It answered 200 on 2026-11-30 for `issue.sync`, `issue.queue`, `logs.deploys`, `usage.account`, `fly.status`, `lease.get`,
     `loop.status`, `knowledge.list`, `static.list` and `static.get`; `loop.work` did not answer in 8 s (use `loop.status`).
     Refused: `quota.get` and `delegation.list` (403; a request that named them was refused with 400); `browser.all`,
-    `container.all` and `config.get` (401, the owner's own session only, whatever the token names); `metric.query` (401
-    by its rule: `core.calls` is not a token's); `getSource` (not named); `logs.query` (403 with no `worker=brain-x-NAME`,
-    and with one every filter is 400 and a grouped count answered `aggregates: []`, run 2026-11-30 20:29). So
-    `idle-tokens.py` does not run, and the calls by method and status, the 5xx of the logs, `quota.get`'s spend of the day
-    and the browsers and containers left running are not read: write "not read" beside each in the report, and ask for no
-    broader token. Hidden issues' events come with no `by`; `measure.py` drops them. `pull-sync.py`'s `config.get` fails too:
+    `container.all` and `config.get` (401, the owner's own session only, whatever the token names); `getSource` (not named);
+    `logs.query` (403 with no `worker=brain-x-NAME`, and with one every filter is 400 and a grouped count answered
+    `aggregates: []`, run 2026-11-30 20:29). So `idle-tokens.py` does not run, and `quota.get`'s spend of the day and the
+    browsers and containers left running are not read: write "not read" beside each in the report, and ask for no
+    broader token. **`metric.query?metric=core.calls` is yours since 2026-12-05** (the owner's word): a `rule.put` on
+    `com.lopecode.brain.metric.query` adds `caller.token == "retro-3e8c" && request.params.metric == "core.calls"`, so the
+    calls by method and status and their latency (`&percentiles=50,95,99&step=…`) are read with `--as retro`, in this mode
+    as in the owner's. The rule names the token `retro-3e8c`: if the token is made again under another name, the read is 401
+    again; say so in the report's section for the owner. Not tested with the token when written (its value is on the loop machine). Hidden issues' events come with no `by`; `measure.py` drops them. `pull-sync.py`'s `config.get` fails too:
     `budgetUsd None` means not read. Of the health check only `lease.get` is yours (`--as retro`); `redistil` is the owner's.
     Call with `BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl <path> --as retro`; `RETRO_AS=retro` is set, so
     `pull-sync.py` reads with it. It is not the owner: the owner's acts are his, and you list each one
@@ -82,7 +85,8 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
      `cloud-brain-dev`, by `tools/cloud-brain/retro/suite.sh` (as the user `retro`, in a clone of its own: as root in the
      submodule 7 tests failed every day from 11-10 to 11-28 that pass in the loop's sandbox). Calls: `metric.query?metric=core.calls&by=method` and `&by=status` over 7 d (Analytics
      Engine, not sampled): the count, the share that is not 2xx, and the methods with the most total time, with mean
-     and max ms.
+     and max ms. Latency: `&by=method&percentiles=50,95,99&step=604800000` over 4 weeks; name each method whose p50 or
+     p95 rose against the week before.
    - **Security** (line 1): `S=<dir> python3 tools/cloud-brain/retro/idle-tokens.py` lists each delegation alive with
      no end, its calls in the 7 days the logs keep, and the files that name it. In the mode `owner`, revoke one that is
      `idle` and that no file names (`brain.ts token revoke`); list the rest for the owner. In the mode `token` neither this list nor
