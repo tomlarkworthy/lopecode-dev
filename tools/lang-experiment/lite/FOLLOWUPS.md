@@ -68,9 +68,10 @@ Recorded 2026-12-02, with the commit that deleted the old lint worker.
   - Fix: no store to a lane with a request in its instance (the lane gets it before its next request), and no send of
     an epoch the engines have. `test_checker_lint_client_one_answer` failed 3 of 3 before and passes 3 of 3 after.
     The memo row failed 5 of 8 forced runs before and 0 of 13 after.
-  - Open: the row "the warm-up checked the checker in a fresh worker" failed 1 of 13 forced runs after the fix and 0
-    of 8 before. It did not come back in 6 more runs with logging. Both lanes start right after a restart in that
-    row, which is where the fix acts, so a cause in the fix is not ruled out.
+  - The row "the warm-up checked the checker in a fresh worker" failed 1 of 13 forced runs after the fix. Probable
+    cause, found 2026-12-05 and fixed in the core: a refused lane start read the settle of the lint page after the
+    core had deleted it (the settle ended 6 to 120 ms before the refusal reached the start's catch). Forced on the old
+    notebook the fault lands in this row. Not shown: that the run of 2026-12-04 had this cause.
   - Open by design: a checker definition forwarded while a request is in the instance gives a second answer with
     equal diagnostics.
   - Not examined: an instance that outlives its client.
@@ -135,10 +136,14 @@ Seen 2026-12-03 as one slow step of the apply queue; measured 2026-12-04 on a co
 
 - At start-up nothing of the checker or the runtime is held until `ss_language` sets `ss_sent.lint.client`
   (`holdOf` holds them only when the client is set).
-- A lane start that is refused because the lint page is checked again now waits for that settle and starts once
-  more. This is done for lane 0 only. The whole-check lane (`startWhole`) does not read the settle; a refusal there
-  fails that lane as before and its checks go to lane 0. No run showed that lane refused.
-- A second refusal after the settle is covered by a test with a faked refusal only.
+- A lane start that is refused because the lint page is checked again waits for that settle and starts once more.
+  Since 2026-12-05 the settle stays stored until a lane-0 start takes it; before, it was deleted when it ended, and a
+  refusal that arrived later failed the lane (`test_ss_refusal_settle_outlives_it`). Only lane 0 reads it: the
+  whole-check lane instantiates a `~whole-N` module, which is never deferred.
+- Open: a leftover settle that no start takes stays stored; a later real error then gets one more start before it
+  fails. Not tested.
+- Open: why the lifecycle defers the lint page with key null about 1 s after a restart, and what the second deferred
+  module is.
 - The wait that the editor sees during a settle is not timed.
 - The row "forced: at boot 28 test cells are pending" of the scratch harness `.scratch/verify-lf.ts` fails in every
   run. It is a fault of that harness's forcing, not of the page.
