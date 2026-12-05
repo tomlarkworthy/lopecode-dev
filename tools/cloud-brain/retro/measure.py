@@ -409,7 +409,7 @@ for pre in ("canary-","delve-scout-","digest-","retro-"):
 # ---- the deployer's asks that reach no one (retro 2026-12-04: the first deploy.self.hold, 32 Workers after a cloudflare-iac
 # patch, opened no deployer-redistil issue: issue.open refused its 553-character title, and the only trace was deploy.issue.none)
 # drain2.ts DMs an ask from the needs-owner label event; until ask-dm-opened-at-needs-owner an issue opened with the label got none
-# (8 of 8 in 30 days to 2026-12-05, deployer-redistil-820182d9 among them: retro 2026-12-05)
+# (no ask-dm for 8 of 8 in 30 days to 2026-12-05, no DM at all for 5, deployer-redistil-820182d9 among them: retro 2026-12-05)
 P("\n## open issues at needs-owner over 1 h with no DM (no deliver/<id>/ comment since needs-owner was last taken off, as accept.ts ownerAsk covers)")
 nodm=[]
 for i,v in ISSUE.items():

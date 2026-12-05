@@ -507,3 +507,7 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   hold's sweep had 39, also on the tracker; corrected #58292), section 4 recommended a rollback without saying what it
   undoes, and two quoted test results had no saved output. Re-running them to save them showed the 6 timeouts pass alone
   at the default limit, so they fail under load.
+- 2026-12-05 `plan/retros/2026-12-05.md`, authored by the spawning session: BLOCK, 6 findings (5 confirmed, 1 plausible),
+  all taken. 89k subagent tokens, 3m11s. What the author had not seen: its "8 of 8 issues opened at `needs-owner` got no
+  DM" counted `ask-dm` keys only, and 3 of the 8 had a held, review or token DM (also on the tracker; corrected #59378);
+  a test time quoted from the run cut at 900 s beside the counts of the 1,800 s run.
