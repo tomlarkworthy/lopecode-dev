@@ -929,3 +929,38 @@ makes its module just before its `realize`, but no map or registry holds it, so 
 it writes only named modules, and nothing on the page disposes a named module. The hang seen once with a named module:
 every waiter is answered by `tell` or rejected by `letGo`, and a dispose reaches `letGo` through `outside`. No path
 leaves a waiter unanswered.
+
+### An editor shown alone was empty; lp_9 counted other tests' modules (2026-12-05)
+
+**ss-editor.** `cellEditor` made its shell only when a pane's attach called `placed()`. A cell that shows
+`cellEditor(v)` by itself (ss-editor's own example, `cellEditor(title_variable, { pinned: true })`) got an empty host:
+in Chromium it was in the document with 0 children and 0 px high (`tools/scratch/meta/redo/integ2/title-editor-probe.ts`).
+Another session found the same defect in its editor-5 fork through annotate's pencil editor. Now `cellEditor` mounts at once
+unless it is called with `lazy: true`, which `auto_attach` passes. After: 1 child, 705 px high.
+`test_sse_cell_editor_mounts_unless_lazy` waits with `editorWhen` for the shell of `cellEditor(v)` and checks that a lazy
+host has none. Control (no mount at once): the test times out, as no shell is made and no editor event comes. A timeout
+is a weak failure, but it is the absence the test is about. A first version waited with a `MutationObserver` on the host;
+in bun it never fired, and the test timed out with the fix too.
+
+**ss-lopepage.** In full bun runs `test_lp_9_counts_per_graph_revision` (and `test_lp_10`, which waits for it) failed in
+4 of 5 full runs before the fix (3 timed out, 1 failed with `1 lp_modules writes`), on the notebook with and without the
+ss-editor change. Filtered,
+it passed. It counted `lp_modules` writes for the whole page and waited for `moduleWrites === w0 + 1`. Other tests add
+named modules meanwhile (`runtime.mains.set` in the meta and S12 tests), so the count went past `w0 + 1` and the wait
+never ended. Now `lp2_add_module_sync` records the names it wrote (`lp2_counts.names`), and the test counts only the
+writes that add or remove its own module, and writes of an unchanged list. It also adds and removes a second module
+during its turns, so the run itself exercises the case. Graph revisions are page-wide too: the test checks one
+module-list run for each revision and at least 5, not exactly 5. Control (the old counting with the second module): the
+test times out every run.
+
+Results on the notebook: bun full with `sse_tests`, `lp_tests` and `ssviz_tests`: 545 / 9 / 1, the baseline. With the fix,
+on a copy, 5 full runs gave no lp_9 failure.
+
+Two races, each seen in full runs only, not yet found:
+- `test_spec_S12_10` failed with `null is not an object (evaluating 'key.startsWith')` in 2 of 8 full runs (the 6 S12 tests
+  that wait for it failed with it). Both runs had round 9's core patch; one had the ss-editor change, one did not. 5 runs of a
+  runner that prints the stack (`run-diag.ts`, a scratch copy of bun-verify's `run.ts`) did not show it.
+  `keyOfVariable` never gives `null`, so a caller passes a null key to `family` or `variableName`. The test does a raw
+  `ln.delete()` on a module that meta manages and given a `~spec-…` name in `runtime.mains`, then applies `ln` again.
+- `test_lp_8_one_render_per_layout_change` failed once in 8 full runs with `0 host renders for one hash change`. The
+  layout did change. `lp2_host` has no inputs, so the host is not made again.
