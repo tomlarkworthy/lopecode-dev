@@ -651,6 +651,8 @@ async function editorOn(page: Page, label: string, module: string, cell: string,
     try {
       // a host's hotbar is made when its cell comes near the view, so the wait scrolls to it, as a person does
       const host = await until(() => { const h = editors?.get(inc); if (h && !h.querySelector(".hotbar")) h.scrollIntoView({ block: "center" }); return h?.querySelector(".hotbar") && h; }, `an editor beside ${cell}`);
+      // a pinned editor is open already (2026-12-05): close it, so the editor read here is one this click opens
+      if (/close$/.test(host.querySelector(".hotbar").textContent)) { await until(() => host.querySelector(".cm-editor"), "the pinned editor built"); host.querySelector(".hotbar").dispatchEvent(new MouseEvent("click", { bubbles: true })); await until(() => !host.querySelector(".cm-editor"), `${cell}'s pinned editor closed`); }
       host.querySelector(".hotbar").dispatchEvent(new MouseEvent("click", { bubbles: true }));
       const cm = await until(() => host.querySelector(".cm-editor"), `CodeMirror for ${cell}`);
       await until(() => (cm.querySelector(".cm-content")?.textContent ?? "").trim(), "source in the editor");
@@ -848,7 +850,8 @@ async function pickRejected(file: string) {
       if (!host.querySelector(".hotbar")) { host.scrollIntoView({ block: "center" }); return false; }
       host.setAttribute("data-verify", "pick-check"); host.scrollIntoView({ block: "center" }); return true; }, null, { timeout: 180000 });
     const host = page.locator(`[data-verify="pick-check"]`), s0 = await at();
-    if (!(await host.locator(".cm-editor").count())) await host.locator(".hotbar").first().click();
+    // a bar that reads "close" is an editor open or opening (pinned); click only one that reads "edit"
+    if (!/close$/.test((await host.locator(".hotbar").first().textContent()) ?? "")) await host.locator(".hotbar").first().click();
     await host.locator(".cm-editor").first().waitFor({ timeout: 10000 });
     const text = () => editorText(host), t0 = await text();
     await host.locator("select.e5-cell-language").first().selectOption("ss");
@@ -1736,8 +1739,9 @@ async function openEditor(page: Page, module: string, cell: string) {
   const tag = await tagEditor(page, module, cell);
   if (!tag) return null;
   const host = page.locator(`[data-verify="${tag}"]`);
-  // a saved file keeps an editor open if it was open when saved; the hotbar would close it
-  if (!(await host.locator(".cm-editor").count())) await host.locator(".hotbar").first().click();
+  // a pinned editor (or one open when the file was saved) is opening already: its bar reads "close" before its CodeMirror
+  // exists, and a click then would close it. Click only a bar that reads "edit"
+  if (!/close$/.test((await host.locator(".hotbar").first().textContent()) ?? "")) await host.locator(".hotbar").first().click();
   await host.locator(".cm-editor").first().waitFor({ timeout: 10000 });
   await page.waitForFunction((t) => (document.querySelector(`[data-verify="${t}"] .cm-content`)?.textContent ?? "").trim().length > 0, tag, { timeout: 10000 });
   return host;
@@ -2744,7 +2748,8 @@ async function commandGuard(page: Page, label: string, module: string, cell: str
     const editors = () => editorsMap;
     const open = async (v: any) => {
       const host = await until(() => { const h = editors()?.get(v); if (h && !h.querySelector(".hotbar")) h.scrollIntoView({ block: "center" }); return h?.querySelector(".hotbar") && h; }, `an editor bar beside ${v._name}`);
-      if (!host.querySelector(".toolbar")?.offsetParent) host.querySelector(".hotbar").dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      // a bar that reads "close" belongs to an editor that is open or opening (pinned); a click would close it
+      if (!host.querySelector(".toolbar")?.offsetParent && !/close$/.test(host.querySelector(".hotbar").textContent)) host.querySelector(".hotbar").dispatchEvent(new MouseEvent("click", { bubbles: true }));
       await until(() => host.querySelector(".toolbar")?.offsetParent, `the toolbar of ${v._name}`);
       return host;
     };
@@ -2932,10 +2937,11 @@ async function tryIts(page: Page, firstOnly = false) {
   await until(page, async () => (await valueOf(page, TUTORIAL, "area")) === 320000);
   const after800 = { area: await valueOf(page, TUTORIAL, "area"), aspect: await valueOf(page, TUTORIAL, "aspect"), half: await valueOf(page, TUTORIAL, "half"), test_half: await valueOf(page, TUTORIAL, "test_half") };
   report(after800.area === 320000 && after800.aspect === "2.00" && after800.half === 160000, `try (first cell): width 800 updates area, aspect, half: ${JSON.stringify(after800)}`);
-  const shown800 = () => page.evaluate(() => ({ listing: document.querySelector(".lite-listing")?.textContent ?? "", line: document.querySelector('.lp2-pane .observablehq[cell="width"]')?.textContent ?? "" }));
-  await until(page, async () => { const x = await shown800(); return /\(\) => 800;/.test(x.listing) && x.line === "width = 800"; });
+  // width's own editor is the only place its code is shown (2026-12-05; before, section 1's listing)
+  const shown800 = async () => ({ code: await editorText(width), line: await page.evaluate(() => document.querySelector('.lp2-pane .observablehq[cell="width"]')?.textContent ?? "") });
+  await until(page, async () => { const x = await shown800(); return /\(\) => 800;/.test(x.code) && x.line === "width = 800"; });
   const s800 = await shown800();
-  report(/const width = \(\) => 800;/.test(s800.listing) && s800.line === "width = 800", `try (first cell): after the edit the listing shows the new source and width's line its value: ${JSON.stringify(s800.line)}`);
+  report(/const width = \(\) => 800;/.test(s800.code) && s800.line === "width = 800", `try (first cell): after the edit width's editor shows the new source and width's line its value: ${JSON.stringify(s800.line)}`);
   // the cells outside the broken part do not run again while it is broken and repaired
   const OUTSIDE = ["height", "scale", "samples", "histogram", "count", "increment", "app"];
   const outsideRuns = () => page.evaluate(([c, t, names]) => { const m = (window as any).__ojs_runtime.mains.get(t); return Object.fromEntries((names as string[]).map((n) => [n, m._scope.get(n)._version])); }, [CORE, TUTORIAL, OUTSIDE] as const);
@@ -3127,8 +3133,9 @@ async function tryIts(page: Page, firstOnly = false) {
   } else report(false, "try: no editor for breakout step");
 }
 // At phone width the page does not scroll sideways, and every cell of the tutorial computes without error
-// Each lesson cell of the tutorial is in a listing as its typed source, decompiled from the live
-// definition, and on the page as its own cell; the first listing is in view at 1280×800. Then the page is
+// Each lesson cell of the tutorial is on the page as its own cell, and its code is visible: in its own editor, open
+// without a click once it is near the view (editor-5's per-cell option pinned, 2026-12-05), or in a listing; the first
+// code (myCell's editor) is open at load and in view at 1280×800. Then the page is
 // rendered in the dark default theme and in the light "air" theme: the two differ and every kind of
 // text the page draws reads at 4.5:1 or more against what is behind it.
 async function cardsAndThemes() {
@@ -3163,9 +3170,10 @@ async function cardsAndThemes() {
     }
     const pane = document.querySelector('.lp2-pane[data-module="@tomlarkworthy/soundscript-tutorial"]')!;
     const listings = [...pane.querySelectorAll(".lite-listing")].map((l) => l.textContent ?? "");
-    // each lesson cell's live source is in a listing, and its own cell is on the page as any cell is. myCell, the
-    // introduction's cell (2026-12-05), has no listing: its own editor shows its source
-    const missing = want.filter(({ key, text }) => key !== "myCell" && !listings.some((l) => l.includes(text))).map((w) => w.key);
+    // myCell's editor is open at load, before any scroll or click
+    const hostOf = (key: string) => [...rt._variables].find((v: any) => v._name === "editors")?._value?.get(mod._scope.get(`viewof ${key}`) ?? mod._scope.get(key));
+    const firstOpen = !!hostOf("myCell")?.querySelector(".cm-editor");
+    const firstTop = Math.round(hostOf("myCell")?.querySelector(".cm-editor")?.getBoundingClientRect().top ?? 1e9);
     // a state cell is drawn by its handle variable, viewof <name>, as Observable draws a viewof cell
     const node = (key: string) => (pane.querySelector(`.observablehq[cell="${key}"]`) ?? pane.querySelector(`.observablehq[cell="viewof ${key}"]`)) as HTMLElement | null;
     const hidden = want.filter(({ key }) => !node(key)?.offsetParent).map((w) => w.key);
@@ -3176,14 +3184,47 @@ async function cardsAndThemes() {
     // the kinds the normal Inspector cannot read are drawn as one line or, an element, mounted
     const line = (key: string) => (node(key)?.textContent ?? "").trim();
     const kinds = { increment: line("increment"), setN: line("setN"), scale: line("scale"), Badge: line("Badge"), app: !!node("app")?.querySelector(":scope .ss-view button") };
-    const first = pane.querySelector(".lite-listing") as HTMLElement;
-    return { n: want.length, missing, hidden, nobar, rejected, kinds, listings: listings.length, introTop: Math.round(node("myCell")?.getBoundingClientRect().top ?? 1e9), firstText: (first?.textContent ?? "").slice(0, 120) };
+    return { n: want.length, want, hidden, nobar, rejected, kinds, listings, firstOpen, firstTop };
   }, TUTORIAL);
-  report(c.n >= 31 && c.missing.length === 0 && c.hidden.length === 0 && c.rejected.length === 0, `cells: ${c.n} lesson cells each, myCell aside, in one of ${c.listings} listings as its live source (missing ${JSON.stringify(c.missing)}) and on the page as its own cell in edit mode (not shown ${JSON.stringify(c.hidden)}); every one that does not check names its rule (${JSON.stringify(c.rejected)})`);
+  // each lesson cell's code is visible as its live source: its editor, scrolled near as a reader scrolls, opens without
+  // a click and holds the decompiled definition; else a listing of the tutorial pane holds it
+  const EDITOR_WAIT = 15000;
+  const shownBy: Record<string, string> = {}, missing: string[] = [];
+  for (const [i, { key, text }] of c.want.entries()) {
+    // by index: a name such as $ss$type$Line is not a safe attribute selector
+    const tag = `pin-${i}`;
+    // the host is read again on every frame: auto_attach can replace a cell's host (a cell's node drawn again), and the
+    // reader sees the new one; a host seen to change is counted
+    const open = await page.waitForFunction(([T, key, tag]) => {
+      const w = window as any, rt = w.__ojs_runtime, mod = rt.mains.get(T);
+      const host = [...rt._variables].find((v: any) => v._name === "editors")?._value?.get(mod._scope.get(`viewof ${key}`) ?? mod._scope.get(key));
+      if (!host?.isConnected) return false;
+      w.__pinHosts ??= {}; (w.__pinHosts[key] ??= new Set()).add(host);
+      const r = host.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight) host.scrollIntoView({ block: "center" });
+      if (!host.querySelector(".cm-editor")) return false;
+      host.setAttribute("data-verify", tag);
+      return true;
+    }, [TUTORIAL, key, tag], { timeout: EDITOR_WAIT, polling: "raf" }).then(() => true, () => false);
+    const doc = open ? await editorText(page.locator(`[data-verify="${tag}"]`)) : null;
+    if (doc === text) shownBy[key] = "editor";
+    else if (c.listings.some((l: string) => l.includes(text))) shownBy[key] = "listing";
+    else missing.push(`${key} (${open ? "editor differs: " + JSON.stringify(String(doc).slice(0, 60)) : "no open editor: " + JSON.stringify(await page.evaluate(([T, key]) => {
+      const rt = (window as any).__ojs_runtime, mod = rt.mains.get(T);
+      const h = [...rt._variables].find((v: any) => v._name === "editors")?._value?.get(mod._scope.get(`viewof ${key}`) ?? mod._scope.get(key));
+      const r = h?.getBoundingClientRect();
+      return h ? { connected: h.isConnected, bar: h.querySelector(".hotbar")?.textContent ?? null, top: Math.round(r.top), height: Math.round(r.height), minHeight: h.style.minHeight, hosts: (window as any).__pinHosts?.[key]?.size ?? 0 } : "no host";
+    }, [TUTORIAL, key]))})`);
+  }
+  const byEditor = Object.values(shownBy).filter((x) => x === "editor").length;
+  const replaced = await page.evaluate(() => Object.entries((window as any).__pinHosts ?? {}).filter(([, s]: any) => s.size > 1).map(([k]) => k));
+  console.log(`  cells: hosts replaced while the row waited: ${JSON.stringify(replaced)}`);
+  // 48 SoundScript cells as of 2026-12-05; each is shown by its editor or a listing
+  report(c.n >= 48 && byEditor + Object.values(shownBy).filter((x) => x === "listing").length === c.n && missing.length === 0 && c.hidden.length === 0 && c.rejected.length === 0, `cells: ${c.n} lesson cells each show their live source, ${byEditor} in their own editor opened without a click and ${c.n - byEditor - missing.length} in a listing (missing ${JSON.stringify(missing)}), and are on the page as their own cell in edit mode (not shown ${JSON.stringify(c.hidden)}); every one that does not check names its rule (${JSON.stringify(c.rejected)})`);
   report(c.nobar.length === 0, `cells: every lesson cell has a visible edit bar (without one: ${JSON.stringify(c.nobar)})`);
   report(c.kinds.increment === "increment = ƒ action()" && c.kinds.setN === "setN = ƒ action(number)" && c.kinds.scale === "scale = ƒ (n: number, by: number) => number" && /^Badge = ƒ \(p: /.test(c.kinds.Badge) && c.kinds.app, `cells: values drawn by the language: ${JSON.stringify(c.kinds)} (the language drew them ${plainMs} ms after the page was ready, ${drawnBy === null ? null : Math.round(drawnBy)} ms after navigation)`);
-  // the first code on the page is the introduction's myCell (2026-12-05; before, section 1's listing)
-  report(/^\/\/ A cell is an exported function/.test(c.firstText) && c.introTop > 0 && c.introTop < 800, `cells: myCell is at y ${c.introTop} of an 800 px window; the first listing is section 1's (${JSON.stringify(c.firstText.slice(0, 40))})`);
+  // the first code on the page is the introduction's myCell, in its own editor, open at load (2026-12-05; before, section 1's listing)
+  report(c.firstOpen && c.firstTop > 0 && c.firstTop < 800, `cells: myCell's editor is open at load without a click (${c.firstOpen}) and its code is at y ${c.firstTop} of an 800 px window`);
   // the Breakout board follows the column width after play has re-run its view cell
   const boardW = () => page.evaluate(() => Math.round(document.querySelector(".lite-game > div > div")!.getBoundingClientRect().width));
   const w0 = await boardW();
@@ -3197,7 +3238,8 @@ async function cardsAndThemes() {
   await page.waitForFunction((w0) => Math.round(document.querySelector(".lite-game > div > div")!.getBoundingClientRect().width) === w0, w0, { timeout: 5000 }).catch(() => {});
   const w2 = await boardW();
   report(w0 === 640 && w1 <= 468 && w2 === 640, `breakout: the board is ${w0} px at 1280, ${w1} px at 500 after play and pause, ${w2} px at 1280 again`);
-  await page.evaluate(() => document.querySelector(".lite-listing")!.scrollIntoView({ block: "start" }));
+  // the first code on the page: myCell's editor
+  await page.evaluate(() => document.querySelector('.lp2-pane[data-module="@tomlarkworthy/soundscript-tutorial"] .cell-editor .cm-editor')?.scrollIntoView({ block: "start" }));
   const shoot = () => page.screenshot();
   const darkFetches = network.filter((u) => u.startsWith(THEME_BASE));
   report(darkFetches.length === 0, `themes: the default (dark) theme is complete from the file, with no stylesheet requested from the network (${JSON.stringify(darkFetches)})`);
@@ -3808,6 +3850,8 @@ if (!uiOnly && !speedOnly && !exportOnly && !process.argv.includes("--no-variant
       const langs = langsV.find((v: any) => v._value)?._value ?? await langsV[0]._module.value("cellLanguagesRef");
       out.registeredAtOpen = langs.current.map((l: any) => l.id);
       const host = find("editors")._value.get(inc);
+      // a pinned editor is open already (2026-12-05): close it, so the editor read here is one this click opens
+      if (/close$/.test(host.querySelector(".hotbar").textContent)) { await until(() => host.querySelector(".cm-editor"), "the pinned editor built"); host.querySelector(".hotbar").dispatchEvent(new MouseEvent("click", { bubbles: true })); await until(() => !host.querySelector(".cm-editor"), "width's pinned editor closed"); }
       host.querySelector(".hotbar").dispatchEvent(new MouseEvent("click", { bubbles: true }));
       const EditorView = find("EditorView")._value, codemirror = find("codemirror")._value;
       const view = () => { const cm = host.querySelector(".cm-editor"); return cm && EditorView.findFromDOM(cm); };
@@ -3859,6 +3903,8 @@ if (!uiOnly && !speedOnly && !exportOnly && !process.argv.includes("--no-variant
     try {
       const mod = rt.mains.get(tut), inc = find("area", mod);
       const host = await until(() => { const h = find("editors")?._value?.get(inc); if (h && !h.querySelector(".hotbar")) h.scrollIntoView({ block: "center" }); return h?.querySelector(".hotbar") && h; }, "an editor bar beside area");
+      // a pinned editor is open already (2026-12-05): close it, so the editor read here is one this click opens, with the fault in place
+      if (/close$/.test(host.querySelector(".hotbar").textContent)) { await until(() => host.querySelector(".cm-editor"), "the pinned editor built"); host.querySelector(".hotbar").dispatchEvent(new MouseEvent("click", { bubbles: true })); await until(() => !host.querySelector(".cm-editor"), "area's pinned editor closed"); }
       host.querySelector(".hotbar").dispatchEvent(new MouseEvent("click", { bubbles: true }));
       const EditorView = find("EditorView")._value, codemirror = find("codemirror")._value;
       const view = () => { const cm = host.querySelector(".cm-editor"); return cm && EditorView.findFromDOM(cm); };
