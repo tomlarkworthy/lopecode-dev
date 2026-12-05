@@ -973,14 +973,19 @@ on a copy, 5 full runs gave no lp_9 failure.
 Two races were seen in full runs only. Both are found: the first in the meta layer (next section), the second in the
 harness:
 - `test_lp_8_one_render_per_layout_change` failed in 1 of 8 full runs with `0 host renders for one hash change` (the
-  three lp tests that wait for it failed with it). The layout did change. The test counts renders with a
-  `MutationObserver` on the host. happy-dom 20.8.4, the DOM of the bun runs, holds an observer's report function only
-  by a `WeakRef` (`MutationObserverListener`), so after a garbage collection the observer gets no records. With
-  `Bun.gc(true)` between two `appendChild` calls, `takeRecords` gives 1 record, then 0. Chromium does not have this
-  fault.
+  three lp tests that wait for it failed with it), and in none of the 12 full runs after. The layout did change. The
+  test counts renders with a `MutationObserver` on the host. happy-dom 20.8.4, the DOM of the bun runs, holds an
+  observer's report function only by a `WeakRef` (`MutationObserverListener`), so after a garbage collection the
+  observer gets no records. With `Bun.gc(true)` between two `appendChild` calls, `takeRecords` gives 1 record, then 0.
+  Chromium does not have this fault (not run in Chromium; the DOM standard keeps an observer while it observes).
   Fix, in bun-verify: the capability `mutation-observers-past-gc` keeps the report function on the listener object
-  that the node holds (worktree branch `bun-verify-mo-gc`, `fc04b7ed`, not on `soundscript-experiment`). 4 full runs
-  with it: 546 / 9 / 1, the same 9 failures and 1 timeout as without it.
+  that the node holds (worktree branch `bun-verify-mo-gc`, not on `soundscript-experiment`). Control, with a full GC
+  every 50 ms (`run.ts --filter test_lp --gc 50`, `&lp_tests` in the hash): without the capability `test_lp_8` failed
+  with the same message in 4 of 8 runs, with it in 0 of 8. Full runs on the notebook of lopebooks `5c652f6d`: 546 / 9 / 1
+  in 4 runs without the capability and in 4 runs with it, the same 9 failures and 1 timeout. 546 is the baseline 545
+  above plus `test_meta_delete_then_apply_again`, added in the next section.
+  Not run again: the first version of `test_sse_cell_editor_mounts_unless_lazy` above, whose `MutationObserver` never
+  fired in bun.
 
 ### A late outside report dropped the edit made after it (2026-12-05)
 
