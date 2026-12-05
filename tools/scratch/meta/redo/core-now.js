@@ -1350,7 +1350,7 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
     // client is not told of the edit, so it stays out of step. A recompile sends only its own definitions
     const coreHere = module === ss_checkerModule || module === ss_runtimeModule;
     // a recompile (no apply checked its instantiators) of a module with instantiators is held as an outside edit
-    const hold0 = ss_sent.holdOf(), hold = (n) => hold0(n) && !ss_sent.releases(n, module), holdsHere = tx === null && !coreHere && batches.some((b) => b.defs.length) && hold(ss_moduleName(module), module);
+    const hold0 = ss_sent.holdOf(), hold = (n) => hold0(n) && !ss_sent.releases(n, module), holdsHere = (tx === null || !!tx.recompile) && !coreHere && batches.some((b) => b.defs.length) && hold(ss_moduleName(module), module);
     const extra = ss_sent.take(hold);
     const mine = new Set([...(holdsHere ? [] : [[module, batches]]), ...others.map((o) => [o.module, o.batches])].flatMap(([m, bs]) => [...bs.flatMap((b) => b.defs.map((d) => `${ss_moduleName(m)}\u0000${d.name}`)), ...gone.get(m).map((n) => `${ss_moduleName(m)}\u0000${n}`)]));
     const notMine = (n) => (extra.get(n) ?? []).some((d) => !mine.has(`${n}\u0000${d.name ?? d.import.local}`));
@@ -1621,6 +1621,9 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
     return !!f && f.stamp === ss_memoStamp() && f.outside === JSON.stringify(ss_outside(module)) && ss_defsOf.same(f.defs, defs);
   };
   const recompileNow = async (module, skip, settling = false) => {
+    // a module the meta layer manages has one writer, its install: what the module checks against changed, so meta checks it
+    // again; settle waits for that (ss_sent's gate sends an instantiated module's edit once its instantiators are settled)
+    { const meta = route.of?.(module); if (meta && meta.owns(module)) { count(module, "recompile", "skipped"); await meta.recheck?.(module); return 0; } }
     // window: the checker or the runtime while their edit is held is compiled once the verdict is known (a check here
     // would take the page thread for the whole checker, ~7 s)
     if (ss_sent.lint.holding?.() && (module === ss_checkerModule || module === ss_runtimeModule)) { ss_sent.lint.afterHold(() => settle(module).catch((e) => console.error(e))); count(module, "recompile", "skipped"); return 0; }

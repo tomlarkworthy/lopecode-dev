@@ -897,3 +897,34 @@ Results: Chromium at 300 s, S12 20 of 20 including cleanup (before: 6 failures, 
 `test_spec_S11_10` failure in that run did not repeat: S11 in bun gave 25 + 1 skip twice on the fixed copy and twice
 on the notebook before the fix. bun full at 180 s: 502 / 12 / 1 against 501 / 12 / 1 before the fix, the same
 baseline set.
+
+### The core's settle was a second writer of a managed module (2026-12-05)
+
+`recompileNow` did not ask `route.of`. `settle` reaches the modules that import from a changed module
+(`consumersOf`) and the cells on the page that instantiate it (`instantiatorsOf`, the S12 gate). For a module that meta
+manages, the core compiled and defined its cells beside `install`.
+`test_meta_core_settle_leaves_a_managed_module_alone` makes a managed module import `k` from a named module and
+edits `k`. Control (core without the patch): `the core compiled the managed module 1 times; d 3`.
+
+`tools/scratch/meta/redo/sweepfix/recompile-managed.py` (core): `recompileNow` counts a managed module as skipped and
+waits for `meta.recheck(module)`. Three steps were needed. The S12 window tests found the first two:
+1. `R.recheck` skipped a module whose outside records had not changed. A change to one of the module's own
+   JavaScript cells (`raw` in `test_spec_S12_window_outside_*`) is not in those records, so the module was never compiled
+   again and `ln` was never rejected. A recheck the core asks for is forced.
+2. The core held a recompile's edit from the engines (`holdsHere` applies only with `tx === null`). Install passes a
+   transaction. A forced recheck marks it `recompile`, and `defineAll` holds it the same way.
+3. `ss_sent`'s gate sends an instantiated module's edit when `settle` of each instantiator ends. `recompileNow`
+   returned before meta's recheck had run, so the engine got the new `out` while `ln` was still compiled ok
+   (`the instance computed [{"out":{"value":30}}]`). `recompileNow` now waits for the recheck. This cannot deadlock:
+   install does not wait for the core's queue.
+
+Also: when `defineAll` throws, `installOne`'s catch puts the old variables back only while `alive()` holds. Before,
+a module disposed while the install ran got its old variables back.
+`test_meta_failed_install_after_dispose_puts_nothing_back` disposes the module in the fault check that runs after
+the first batch is defined. Control (the old catch): `1 variables put back after the dispose: n`.
+
+Read and left as they are: `core-now.js:851` (lint watch) and `:974` (`ss_instance`) make a new module after their
+`realize`, so nothing can dispose it while they wait. The core's own apply (`defineAll` at line 1579) has no `live`, but
+it writes only named modules, and nothing on the page disposes a named module. The hang seen once with a named module:
+every waiter is answered by `tell` or rejected by `letGo`, and a dispose reaches `letGo` through `outside`. No path
+leaves a waiter unanswered.
