@@ -408,7 +408,7 @@ for pre in ("canary-","delve-scout-","digest-","retro-"):
     P(f"  {pre}DATE: {7-len(miss)} of 7 | missing: {miss} | today: {any(i.startswith(pre+today.isoformat()) for i in ISSUE)}")
 # ---- the deployer's asks that reach no one (retro 2026-12-04: the first deploy.self.hold, 32 Workers after a cloudflare-iac
 # patch, opened no deployer-redistil issue: issue.open refused its 553-character title, and the only trace was deploy.issue.none)
-P("\n## the deployer's asks that reached no one, 7d: issue.open refused, a hold or put-back of itself with no issue, a DM not sent")
+P("\n## the deployer's asks that reached no one, 7d: issue.open refused, a hold or put-back of itself with no issue, a DM not sent, a Worker's put-back on no issue")
 if DEP:
     for l in sorted(DEP["lines"],key=lambda l:l["t"]):
         if l["t"]<D7: continue
@@ -418,3 +418,6 @@ if DEP:
         elif a in("deploy.self.hold","deploy.self.put-back"):
             i=("deployer-redistil-" if a=="deploy.self.hold" else "fix-tests-brain-deployer-")+h
             P(f"  {iso(l['t'])} {a} {h} workers {len(l.get('workers') or [])} | issue {i}: {'labels '+str(sorted(ISSUE[i]['labels'])) if i in ISSUE else 'NOT OPENED'}")
+        # a Worker's put-back that no issue's comment carries (a redistil's, which names no issue): retro 2026-12-05, brain-x-polls 12-04 18:20
+        elif a=="deploy.put-back" and not any(e["type"]=="commented" and str(e.get("body") or "").startswith(f"deploy.put-back · {l.get('target')}@{(l.get('hash') or '')[:12]}") for e in E):
+            P(f"  {iso(l['t'])} {a} {l.get('target')} {h} | on no issue: {(l.get('reason') or '')[:120]}")
