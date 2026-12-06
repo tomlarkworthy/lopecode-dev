@@ -126,4 +126,4 @@ if (adds.length) {
 const doWrite = write && changed && !skipped && (!rejected || argv.includes("--allow-rejected"));
 out(`${cells.length} cells, ${n} definitions, ${changed} not canonical, ${rejected} newly rejected, ${skipped} skipped${doWrite ? "; written" : write && changed ? "; NOT written" : ""}`);
 if (doWrite) writeFileSync(jsPath, js);
-process.exit(skipped || rejected ? 2 : 0);
+process.exit(skipped || (rejected && !argv.includes("--allow-rejected")) ? 2 : 0);

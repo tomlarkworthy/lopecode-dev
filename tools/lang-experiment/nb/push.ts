@@ -1,4 +1,4 @@
-// bun tools/lang-experiment/nb/push.ts <module> [--no-verify] [--timeout <ms>]
+// bun tools/lang-experiment/nb/push.ts <module> [--no-verify] [--timeout <ms>] [--toolchain-on-disk] [--allow-rejected]
 // --timeout: bun-verify's per-test limit (its default when not given)
 // The loop after an edit of modules/<module>.js (a lope-sync checkout): normalise -> jstrip -> a temp copy of the notebook with
 // the block -> the memo step on the copy (only when the checker or runtime block changed) -> bun-verify on the copy
@@ -32,7 +32,10 @@ if (now !== co.baseSha) fail("module", `the notebook's ${mod} moved since checko
 out(`== ${mod}  notebook ${sha(NOTEBOOK)}  spec ${sha(SPEC)}`);
 
 // 1. normalise (a module with no SoundScript cell passes through; the near-miss guard runs on every module)
-const n = run([join(import.meta.dir, "normalise.ts"), js, "--module", mod, "--write"]);
+// --toolchain-on-disk: compile with the checker of the notebook on disk, not lopebooks HEAD's (a module edit that needs
+// a checker change pushed but not committed); --allow-rejected: let normalise write a cell that is rejected on purpose
+const n = run([join(import.meta.dir, "normalise.ts"), js, "--module", mod, "--write",
+  ...(argv.includes("--toolchain-on-disk") ? ["--toolchain", NOTEBOOK] : []), ...(argv.includes("--allow-rejected") ? ["--allow-rejected"] : [])]);
 out(`normalise: ${last(n.text)}`);
 if (n.code) fail("normalise", n.text.split("\n").filter((l) => /^(REFUSED|SKIP)|rejected/.test(l)).join("\n  ") || `exit ${n.code}`);
 

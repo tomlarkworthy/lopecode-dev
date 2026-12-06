@@ -330,6 +330,17 @@ reports `string is not assignable to number` at that line. The handler is now re
 `intrinsics.ts`, 39 lines), so a typo in an attribute is `excess-property`, and `<C …/>` as a
 call of the component `C` with one props object (`infer.ts` `jsx()`, 43 lines). Event props are
 `Action`s and receive data (`PointerData`, the input's value as a string), never a DOM `Event`.
+Since 2026-12-06 the tag set is open (spec S6.21; checker cell `ixJsxOpen`). `IntrinsicElements`
+declares only `button`, `input` and `canvas`, whose props stay closed. Any other lowercase tag takes
+`CommonProps` and one optional prop per other attribute: `on` and an upper-case letter is an `Action`
+(`onInput`/`onChange` `Action<[string]>`, the four `onPointer*` `Action<[PointerData]>`, any other
+`Action<[]>`); any other attribute is `string | number | boolean`. A denied tag (`script`, `iframe`,
+`form`, ...) is `banned-element`; a lowercase `on…` name and `srcdoc`, `action`, `formaction`,
+`innerHTML`, `outerHTML`, `dangerouslySetInnerHTML` are `banned-attribute` (`JSX_DENY`). The
+renderer refuses the same (`RENDER_DENY`): a denied tag is an empty `span`, no `on*` attribute is
+written, a URL attribute keeps only http, https, mailto, blob, relative and `data:image/` values, and
+`svg` subtrees are created in the SVG namespace. The frozen checker (`infer/frozen`) still has the
+closed set (FOLLOWUPS.md section 12).
 At run time `lite/jsx/lower.ts` (58 lines) rewrites the JSX to `h(...)` calls and leaves the types in
 place, so the existing harness (`run.ts` `loadPort`) runs the result. `h.ts` (12 lines) builds frozen
 element values. `render.ts` (56 lines; 75 after the 2026-11-14 memoisation work below), which is
@@ -347,11 +358,11 @@ shell, still reads `live.pointer` and `live.finished` (`shell.ts:789,824,831,839
 and `sequence` are stand-ins, and the WebGL half of `canvas` was not attempted.
 
 **`fixtures/lite-jsx/reject-jsx`**: 11 cells rejected; `ok_all` and the 5 support cells accepted. A string where a number is
-declared, a misspelled event prop, an undeclared element, a handler that is not an `Action`, a handler
+declared, a misspelled event prop, a denied element (`<script />`, `banned-element`), a handler that is not an `Action`, a handler
 with the wrong argument type, wrong and missing component props, a component that does not return
 `Elem`, a `Mut` placed in JSX (`mut-escape`, "placed in JSX"), an undeclared component
 (`free-name`), an object as a child. `ok_all` covers a fragment, `map` into children, a
-conditional child and an inline `action`.
+conditional child, an inline `action`, and two undeclared tags (`<textarea>`, `<ul><li>`).
 
 **Gaps it found.**
 - **Closed by the reducer version.** The first version needed an alias cell (`turnNow = (turn) => turn`)
@@ -372,8 +383,8 @@ conditional child and an inline `action`.
   fixture; the port's `resetPicture` keeps it (`ports/suminagashi/cells.ts:73-77`).
 - **`params_view` is not ported.** It builds 19 ranges from the keys of `defaults`, which needs a
   typed mapping over a record's keys (`keyof`, missing, see `NOTES-reflection.md`).
-- **The event decoders are trust surface.** The six event props are decoded in `render.ts`, which
-  is not checked.
+- **The event decoders are trust surface.** The seven listed event props are decoded in `render.ts`,
+  which is not checked; any other `on[A-Z]` event gives no data.
 - **No TypeScript cross-check.** The oracle harness reads only `cells.ts`, so `oracle.ts` reports
   the two JSX fixtures as `n/a (.tsx)`. lite's JSX rules have been compared with nothing.
 - **Parsing.** JSX is parsed only in a `cells.tsx` (`parse(src, { jsx: true })`). In a `.ts`, `<T>(x)`

@@ -15,6 +15,7 @@ import { cells as rtCells } from "../../rt.ts";
 const { typeKey, shapeOf, NUM, STR, BIGINT, NULL, UNDEF, VOID, NEVER, UNKNOWN, OBJECT, ERR, BOOL, SYMBOL, union, members, show, subst, instantiate, widen, hasTv, named, arr, isNamed, isPrimitive, lit, unwrap, propT, tpNames, cloneProblemWith, inexact, UNDEF_FIX, forgotWith, extraParamsWith, jsonGapWith, plainWith, ALLOWED_GLOBALS, PRELUDE_FNS } = await rtCells();
 const KIND_9 = new Map<string, Ty>([["string", STR], ["number", NUM], ["boolean", BOOL], ["bigint", BIGINT], ["undefined", UNDEF],
   ["symbol", SYMBOL], ["function", { k: "fn", tps: [], ps: [], rest: NEVER, ret: UNKNOWN }]]);
+const JSX_DENY = { tags: ["script", "style", "link", "meta", "base", "iframe", "frame", "frameset", "object", "embed", "portal", "form", "set", "animate", "animatemotion", "animatetransform"], attrs: ["srcdoc", "action", "formaction", "innerhtml", "outerhtml", "dangerouslysetinnerhtml"] };
 const PROTO_NAMES_6 = new Set(["__proto__", "constructor", "toString", "toLocaleString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]);
 // Bidirectional type checker for one cell: expressions, statements, flow narrowing, generic calls.
 // Records facts (expression types, identifier bindings, resolved call signatures, member flags) that
@@ -837,6 +838,23 @@ export class Checker {
   // JSX is checked as the call it lowers to: an intrinsic tag against IntrinsicElements[tag], a
   // component as a call with one props object. Synthetic nodes reuse the original positions, and the
   // attribute expressions are the original nodes, so ownership facts land on the real tree.
+  jsxOpen(at: Node, tag: string, obj: Node, all: Node[], env: Env): Ty {
+    if (JSX_DENY.tags.includes(tag.toLowerCase())) { this.err(at, "banned-element", `<${tag}> is not allowed: the renderer does not create it`); this.infer(obj, env); return ERR; }
+    const common = named("CommonProps"), base = this.reg.expand(common);
+    if (base.k !== "rec") return ERR;
+    const act = (i: string, m: string): Ty => this.reg.member(named(i), m)?.t ?? ERR;
+    const extra: [string, any][] = [];
+    for (const a of all) {
+      if (a.type !== "Property" || a.key.type !== "Identifier" || base.props.has(a.key.name)) continue;
+      const n: string = a.key.name, low = n.toLowerCase();
+      let t: Ty = union([STR, NUM, BOOL]);
+      if (/^on[A-Z]/.test(n)) t = n === "onInput" || n === "onChange" ? act("InputProps", "onInput") : n.startsWith("onPointer") ? act("CanvasProps", "onPointerDown") : act("ButtonProps", "onClick");
+      else if (low.startsWith("on") || JSX_DENY.attrs.includes(low)) { this.err(a, "banned-attribute", `attribute ${n} is not allowed: the renderer does not set it`); t = UNKNOWN; }
+      extra.push([n, { t, opt: true }]);
+    }
+    this.check(obj, env, extra.length ? ({ k: "rec", props: new Map([...base.props, ...extra]) } as Ty) : common);
+    return named("Elem");
+  }
   jsx(e: Node, env: Env): Ty {
     const ELEM = named("Elem");
     const at = (n: Node, extra: object) => ({ start: n.start, end: n.end, loc: n.loc, ...extra }) as Node;
@@ -871,7 +889,8 @@ export class Checker {
     if (name.type !== "JSXIdentifier") { this.unsupported(name, "member or namespaced element name"); return ERR; }
     if (/^[a-z]/.test(name.name)) {
       const p = this.reg.member(named("IntrinsicElements"), name.name);
-      if (!p) { this.err(name, "no-member", `<${name.name}> is not a declared element`); this.infer(obj, env); return ERR; }
+      // DELIBERATE CHANGE (2026-12-06): the open tag set (checker cell ixJsxOpen, spec S6.21)
+      if (!p) return this.jsxOpen(name, name.name, obj, props, env);
       this.check(obj, env, p.t);
       return ELEM;
     }

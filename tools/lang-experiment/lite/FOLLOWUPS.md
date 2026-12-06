@@ -251,14 +251,11 @@ that were accepted.
 - Accepted, not solved: a URL attribute (`href`, `src`, ...) and CSS `url()` in `style` make network requests
   without the `fetch` capability. The renderer drops a URL whose scheme is not http, https, mailto or blob
   (`data:` only for `data:image/`), but it does not ask for `fetch`.
-- In the notebook since 2026-12-06: the renderer half (soundscript-runtime: SVG namespace, generic `on[A-Z]`
-  events, `onChange`, no `on*` attribute, denied tags as an empty span, denied attributes, URL schemes, `select`
-  value; rows in render.test.ts). Not in the notebook: the checker half (`ixJsxOpen`, `JSX_DENY`, `JSX_DECLS`,
-  `cpJsxOptions`), prepared in modules/@tomlarkworthy/soundscript-checker.js. It must land with the tutorial
-  change (`<blink>` is accepted by the new checker). `nb/push.ts` cannot push that tutorial change: its normalise
-  step compiles with lopebooks HEAD's checker and refuses an edit of a cell that is rejected on purpose
-  (progress.txt section ad).
-- A `</script>` in an example file or in a module's text ends its HTML block. The banned-tag example must be
-  `<script />` (self-closing) or another denied tag.
-- The frozen reference checker (infer/frozen) still has the closed tag set: diff.ts parity for an undeclared tag
-  is not kept until it is ported.
+- In the notebook since 2026-12-06: the checker (`ixJsxOpen`, `JSX_DENY`), the renderer (`RENDER_DENY`,
+  `attrRefused`), spec S6.21, and the tutorial's `<script />` case (progress.txt section ad).
+- The two deny tables are copies: `JSX_DENY` (checker), `RENDER_DENY` (runtime) and `JSX_DENY` in
+  infer/frozen/infer.ts. No test compares them.
+- A `</script>` in an example file or in a module's text ends its HTML block. The banned-tag example is
+  `<script />`.
+- infer/frozen has the rule (ported 2026-12-06). diff.ts was run on the probe file only (15 cells SAME), not on
+  the corpus.

@@ -240,7 +240,7 @@ export function completionsAt(cells: readonly string[], at: number, offset: numb
     const tag = tagAt(before);
     if (tag) {
       const reg = new Registry();
-      const p = reg.member(named("IntrinsicElements"), tag);
+      const p = reg.member(named("IntrinsicElements"), tag) ?? { t: named("CommonProps") };
       if (!p) return none();
       const have = new Set([...before.slice(before.lastIndexOf("<" + tag)).matchAll(/\s([\w-]+)=/g)].map((m) => m[1]));
       const opts = memberNames(reg, reg.expand(p.t)).filter((n) => n !== "children" && !have.has(n)).map((n) => {
