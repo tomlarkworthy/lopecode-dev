@@ -569,3 +569,7 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   all taken. 89k subagent tokens, 3m11s. What the author had not seen: its "8 of 8 issues opened at `needs-owner` got no
   DM" counted `ask-dm` keys only, and 3 of the 8 had a held, review or token DM (also on the tracker; corrected #59378);
   a test time quoted from the run cut at 900 s beside the counts of the 1,800 s run.
+- 2026-12-06 `plan/retros/2026-12-06.md`, authored by the spawning session: FIX, 8 findings and 4 smaller, all confirmed and
+  taken. 110k subagent tokens, 4m20s. What the author had not seen: a fix for two of the stale refusals it called uncovered
+  had landed at 17:46 the day before (`8bfc080`), the 11 "same class" issues were mostly timers the proposed check cannot
+  catch, and the issue it filed named a test file and a commit that do not hold the 38 cells (corrected on the tracker, #61341).
