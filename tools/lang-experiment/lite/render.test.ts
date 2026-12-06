@@ -57,7 +57,7 @@ function simulate(old: readonly Drawn[], kids: readonly Kid[], ops: readonly Chi
     eq(S.childOps(pOld, pNow), [{ op: "reuse", old: 0, kid: 0 }, { op: "text", old: 2, text: "c" }, { op: "replace", old: 3, kid: 3 }, { op: "replace", old: 4, kid: 4 }, { op: "remove", old: 5 }])
       && eq(S.childOps([], [tx("a")]), [{ op: "create", kid: 0 }, { op: "place", kid: 0 }]));
   ok("keepsNode: an element node of the same tag only", S.keepsNode(el("p"), el("p")) && !S.keepsNode(el("p"), el("div")) && !S.keepsNode(tx("p"), tx("p")) && !S.keepsNode({ k: "other" }, el("p")));
-  ok("drawnTag: a fragment is a span drawn with display: contents", eq(S.drawnTag(""), { tag: "span", fragment: true }) && eq(S.drawnTag("div"), { tag: "div", fragment: false }));
+  ok("drawnTag: a fragment is a span drawn with display: contents; a denied tag an empty span", eq(S.drawnTag(""), { tag: "span", fragment: true, banned: false }) && eq(S.drawnTag("div"), { tag: "div", fragment: false, banned: false }) && eq(S.drawnTag("Script"), { tag: "span", fragment: false, banned: true }));
 }
 
 // props
@@ -114,6 +114,41 @@ const doc = win.document as unknown as Document;
   let thrown = "none", html = "";
   try { html = (create(doc, h("ul", null, h("li", { key: Symbol("k") }, "a"), h("li", { key: "b" }, "b"))) as any).outerHTML; } catch (e) { thrown = String(e); }
   ok("defect 4: a symbol key does not throw; it is keyed by its text", thrown === "none" && html === "<ul><li>a</li><li>b</li></ul>", { thrown, html });
+}
+// the open tag set (2026-12-06)
+{
+  const SVG = "http://www.w3.org/2000/svg";
+  const n = create(doc, h("svg", { viewBox: "0 0 10 10" }, h("circle", { r: 2 }), h("foreignObject", null, h("p", null, "x")))) as any;
+  const [c, fo] = [...n.childNodes] as any[];
+  ok("open tags: svg and its children are SVG elements, viewBox keeps its case, foreignObject's children are HTML",
+    n.namespaceURI === SVG && c.namespaceURI === SVG && fo.namespaceURI === SVG && fo.firstChild.namespaceURI === "http://www.w3.org/1999/xhtml" && n.getAttribute("viewBox") === "0 0 10 10",
+    [n.namespaceURI, c.namespaceURI, fo.firstChild?.namespaceURI, n.outerHTML]);
+}
+{
+  const got: unknown[][] = [];
+  const n = create(doc, h("div", { onKeyDown: (...a: unknown[]) => got.push(a) })) as any;
+  n.dispatchEvent(new win.Event("keydown") as any);
+  ok("open tags: an event prop that DOM_EVENTS does not list calls its action with no arguments", got.length === 1 && got[0]!.length === 0, got);
+}
+{
+  const n = create(doc, h("div", { onclick: "alert(1)", ONCLICK: "alert(1)", srcdoc: "<b>", title: "t" })) as any;
+  ok("open tags: an on* name that is not an event and a denied attribute are not set", n.outerHTML === `<div title="t"></div>` && n.__listening.size === 0, n.outerHTML);
+}
+{
+  const n = create(doc, h("a", { href: " JaVaScript:alert(1)" }, h("img", { src: "data:image/png;base64,AA" }), h("img", { src: "data:text/html,x" }), h("img", { src: "/rel.png" }))) as any;
+  const imgs = [...n.childNodes] as any[];
+  ok("open tags: a javascript: href and a non-image data: src are dropped; data:image/ and a relative URL are kept",
+    !n.hasAttribute("href") && imgs[0].getAttribute("src") === "data:image/png;base64,AA" && !imgs[1].hasAttribute("src") && imgs[2].getAttribute("src") === "/rel.png", n.outerHTML);
+}
+{
+  const n = create(doc, h("select", { value: "b" }, h("option", { value: "a" }, "A"), h("option", { value: "b" }, "B"))) as any;
+  ok("open tags: a select's value is applied after its options", n.value === "b", n.value);
+}
+{
+  const n = create(doc, h("div", null, h("script", null, "alert(1)"), h("sCrIpT", null, "alert(2)"), h("iframe", { src: "https://x" }))) as any;
+  ok("open tags: a denied tag (any case) is drawn as an empty span", n.outerHTML === "<div><span></span><span></span><span></span></div>", n.outerHTML);
+  patch(n, h("div", null, h("script", null, "alert(3)"), h("sCrIpT", null, "x"), h("iframe", { src: "https://y" })));
+  ok("open tags: a denied tag stays empty on patch", n.outerHTML === "<div><span></span><span></span><span></span></div>", n.outerHTML);
 }
 await win.happyDOM.close();
 console.log(`${pass} pass, ${fail} fail`);
