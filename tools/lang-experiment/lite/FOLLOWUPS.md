@@ -259,3 +259,18 @@ that were accepted.
   `<script />`.
 - infer/frozen has the rule (ported 2026-12-06). diff.ts was run on the probe file only (15 cells SAME), not on
   the corpus.
+
+## 13. A view's event handler commits and computes at once, 2026-12-06
+
+`commitNow` (soundscript-runtime) runs in the renderer's listener after a view's handler returns: the handler's calls
+commit together, and `computeAtEnd` runs one compute pass of the page's Runtime before the event's task ends. Every
+other caller keeps the `setTimeout(commit, 0)` commit and the frame's compute.
+- Private API: `computeAtEnd` reads the bootloader's `window.__ojs_runtime` and uses the Runtime 6 fields
+  `_computing` (set to its own pass, so a told generator is pulled again after this pass, not after a frame) and
+  `_computeNow`. A Runtime upgrade can break it; the symptom is the old one-frame lag, and
+  `test_runtime_view_updated_by_the_end_of_the_event` fails.
+- An engine instance in the page has its own Runtime, which `computeAtEnd` does not find: its views keep frame timing.
+- A commit while another `_computeNow` waits in its `defer(3)` loses `_computing` to that pass: it falls back to a
+  frame. Not seen; not tested.
+- Two renderer listeners on one event (a bubbling click) each commit after their own handler: two passes.
+- A handler that throws commits nothing at once; its calls that finished commit at the task's commit, as before.

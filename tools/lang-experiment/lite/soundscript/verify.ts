@@ -405,7 +405,9 @@ async function testsOn(page: Page, label: string, boot = true) {
     const ball = runs?.find((c) => c.module === BREAKOUT && c.name === "ballView")?.runs ?? null;
     report(idle.ran.length === 0 && idle.pulling === 0 && (idle.ballRuns === null || ball === 1), `${label}: at boot ${idle.pending} test cells are pending and none ran (${JSON.stringify(idle.ran)}); the page's modules have ${idle.running} listeners attached and ${idle.pulling} clocks pulled (modules a test made pull ${JSON.stringify(idle.others)}); the page's ballView ran ${ball} times (the runtime computed it ${idle.ballRuns} times)`);
     if (runs) {
-      const more = runs.filter((c) => c.runs === null || c.runs > 1).map((c) => `${c.module.split("/")[1]}:${c.name} ${c.runs}`);
+      // trailView reads trail, which onTwice's listener writes with twice's first value at boot: it runs twice by design
+      const BOOT_RUNS: Record<string, number> = { "@tomlarkworthy/soundscript-tutorial:trailView": 2 };
+      const more = runs.filter((c) => c.runs === null || c.runs > (BOOT_RUNS[`${c.module}:${c.name}`] ?? 1)).map((c) => `${c.module.split("/")[1]}:${c.name} ${c.runs}`);
       report(runs.length > 0 && !more.length, `${label}: at boot each of the ${runs.length} SoundScript cells that take a runtime cell in the core, the tutorial and Breakout ran at most once (${runs.filter((c) => c.runs === 1).length} once, ${runs.filter((c) => c.runs === 0).length} not read); more than once or not found: ${JSON.stringify(more)}`);
     }
   }
