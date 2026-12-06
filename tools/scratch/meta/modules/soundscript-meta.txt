@@ -1,7 +1,7 @@
 // %% ojs
 md`# SoundScript meta: the program as state
 
-An experiment, started 2026-12-02 from the spec \`plan/specs/soundscript-meta.html\`. A managed module's source is held in \`program\`, a SoundScript state cell. An edit is the action \`put\` and a deletion the action \`drop\`. A write made outside \`install\` (a raw \`variable.delete()\`, another tool) reaches \`meta_route.outside\` two ways: from the core's \`ss_lifecycle\`, and from \`meta_watch\`, which reads each revision of [ss-graph](#view=S100(@tomlarkworthy/ss-graph))'s \`runtimeGraph\`. \`outside\` diffs the module's SoundScript cells against what the last install compiled (\`meta_registry.snap\`) and applies the difference as \`put\` and \`drop\`; a module not yet in \`program\` is taken whole by \`adopt\`. An install ends by merging a write made while it ran, and by asking for a recheck when an import its cells read moved; \`apply\` and \`remove\` merge an unreported write before their edit; \`meta_watch\` asks for a recheck on each graph revision of a managed module. \`meta_grid\` tests these rules: 8 kinds of outside write at 5 moments of an edit, each reported at once or late (the \`test_meta_grid_*\` cells, run with \`&meta_grid_tests\` in the hash). Before a module's first install ends, \`outside\` waits for it. Each commits once and moves the module's revision on. \`install\` is the one writer of a managed module's variables: it compiles each module whose revision moved from its source in \`program\`, and defines the cells whose compiled form differs in one step.
+An experiment, started 2026-12-02 from the spec \`plan/specs/soundscript-meta.html\`. A managed module's source is held in \`program\`, a SoundScript state cell. An edit is the action \`put\` and a deletion the action \`drop\`. A write made outside \`install\` (a raw \`variable.delete()\`, another tool) reaches \`meta_route.outside\` two ways: from the core's \`ss_lifecycle\`, and from \`meta_watch\`, which reads each revision of [ss-graph](#view=S100(@tomlarkworthy/ss-graph))'s \`runtimeGraph\`. \`outside\` diffs the module's SoundScript cells against what the last install compiled (\`meta_registry.snap\`) and applies the difference as \`put\` and \`drop\`; a module not yet in \`program\` is taken whole by \`adopt\`. An install ends by merging a write made while it ran, and by asking for a recheck when an import its cells read moved; \`apply\` and \`remove\` merge an unreported write before their edit; \`meta_watch\` asks for a recheck on each graph revision of a managed module. \`meta_grid\` tests these rules: 8 kinds of outside write at 5 moments of an edit, each reported at once or late (the \`test_meta_grid_*\` cells). Before a module's first install ends, \`outside\` waits for it. Each commits once and moves the module's revision on. \`install\` is the one writer of a managed module's variables: it compiles each module whose revision moved from its source in \`program\`, and defines the cells whose compiled form differs in one step.
 
 Managed modules, in this first step: a module is managed once an edit was routed to it (\`apply\`, \`remove\`; \`meta_route.owns\`). Those are modules with no name (\`ss_moduleName\` gives \`~…\`) that host SoundScript and are not engine instances, which covers the modules the spec's tests make. A \`~\` module that SoundScript reached some other way stays with the core's lifecycle. Named modules keep the core's own apply and lifecycle.
 
@@ -360,6 +360,24 @@ meta_route = {
     waitFor,
     // the core's settle of a module meta manages (what its cells check against changed): checked again on its chain
     recheck: (module) => R.recheck(ss_moduleName(module), true),
+    // resolves when every write to the module made before the call is in program and installed: the graph has it, it
+    // is reported here (meta_watch may not have run, or may not be computed at all), and a merge it staged has
+    // committed and installed. waitFor covers an edit; this covers a raw write (test_meta_settled_after_a_raw_write)
+    settled: async (module) => {
+      const name = ss_moduleName(module);
+      for (let i = 0; i < 20; i++) {
+        await graphCaughtUp();
+        if (!owns(module)) return;
+        api.outside(module);
+        R.importsMoved?.(name);
+        if (R.staged.has(name)) await new Promise((resolve) => viewof program.addEventListener("input", resolve, { once: true }));
+        const r = revisionOf(name);
+        if ((R.installed.get(name) ?? 0) < r) await waitFor(name, r);
+        await R.chains.get(name);
+        if (!R.staged.has(name) && revisionOf(name) === r && (R.installed.get(name) ?? 0) >= r) return;
+      }
+      throw new Error(`${name} not settled in 20 rounds`);
+    },
     revisionOf,
     apply: async (source, variables = [], cell) => {
       const { moduleOf, family, ownKey } = ss_language.meta;
@@ -637,6 +655,9 @@ import {runtime} from "@tomlarkworthy/runtime-sdk"
 import {runtimeGraph, graph_door, graphCaughtUp} from "@tomlarkworthy/ss-graph"
 
 // %% ojs
+import {ui} from "@tomlarkworthy/ui-testing"
+
+// %% ojs
 meta_watch = {
   // R8 through the graph: each revision in which a managed module's record changed hands that module to outside,
   // a microtask and one commit after the write, where ss_lifecycle's onCodeChange came 60-600 ms later
@@ -657,6 +678,25 @@ meta_watch = {
   R.watched = runtimeGraph.rev;
   R.watchWaiters = R.watchWaiters.filter((w) => { if (w.rev > R.watched) return true; w.resolve(); return false; });
   return next;
+}
+
+// %% ojs
+test_meta_settled_after_a_raw_write = {
+  // a raw redefine that nobody reports: program lacks it when read at once, and has it after meta_route.settled
+  const E = meta_scratch();
+  try {
+    await ss_language.apply("const a = () => 10;", [], E.at);
+    const name = ss_moduleName(E.m), text = "const a = () => 11;";
+    const fam = ss_language.meta.family(E.m, "a");
+    await ss_language.meta.defineAll(E.m, [{ defs: soundscript.compileCell(text, true, ss_context([text], E.m, "settled test"), "a"), old: new Set(fam), anchor: fam.at(-1) }]);
+    const progA = () => (viewof program.value ?? []).find((m) => m.name === name)?.cells.find((c) => c.key === "a")?.text;
+    const early = progA();
+    if (early !== "const a = () => 10;") throw new Error(`read at once, program has ${early}: the test does not show the window`);
+    await meta_route.settled(E.m);
+    const late = progA(), a = await E.read("a");
+    if (late !== text || a !== 11) throw new Error(`after settled: program ${late}, a = ${JSON.stringify(a)}`);
+    return "program had a = 10 at once, a = 11 after meta_route.settled; the value is 11";
+  } finally { E.dispose(); }
 }
 
 // %% ojs
@@ -809,13 +849,17 @@ meta_grid = {
     return problems;
   };
   // every moment and report for one kind of write: the failing cells, or none. One case at a time for the whole grid
-  // (one queue for all its tests), so a case's timing is its own. The queue did not stop test_ui_button_by_text
-  // passing its 10 s limit in full runs (3 of 3 with it); the hash gate meta_grid_tests did (2026-12-05)
+  // (one queue for all its tests), and each case one turn of ui-testing's serial queue: a ui scenario waits for an
+  // idle Runtime, and with the grid running beside it test_ui_button_by_text ran past its 10 s limit (3 of 3 full
+  // runs, 2026-12-05). As a turn, no case runs while a scenario does
   let queue = Promise.resolve();
   const kind = (k, target = "n") => {
     const mine = queue.then(async () => {
       const failed = [];
-      for (const m of moments) for (const r of reports) { const p = await run(k, m, r, target); if (p.length) failed.push(`${m}/${r}: ${p.join("; ")}`); }
+      for (const m of moments) for (const r of reports) {
+        const p = await ui.serial(() => run(k, m, r, target), { timeout: 120000 });
+        if (p.length) failed.push(`${m}/${r}: ${p.join("; ")}`);
+      }
       return failed;
     });
     queue = mine.catch(() => {});
@@ -825,17 +869,7 @@ meta_grid = {
 }
 
 // %% ojs
-viewof meta_grid_tests = Inputs.toggle({
-  label: "run the outside-write grid (test_meta_grid_*)",
-  value: /[#&]meta_grid_tests\b/.test(window.location.hash)
-})
-
-// %% ojs
-meta_grid_skipped = "skipped: run with &meta_grid_tests in the hash. The grid keeps the Runtime busy for about 40 s, and ui-testing's settle waits for an idle Runtime: test_ui_button_by_text then ran past its 10 s limit in 3 of 3 full runs (2026-12-05)"
-
-// %% ojs
 test_meta_grid_delete = {
-  if (!meta_grid_tests) return meta_grid_skipped;
   const failed = await meta_grid.kind("delete");
   if (failed.length) throw new Error(`an outside delete of a: ${failed.join(" | ")}`);
   return `an outside delete of a, at ${meta_grid.moments.length} moments, reported now and late: edit and delete both kept`;
@@ -843,7 +877,6 @@ test_meta_grid_delete = {
 
 // %% ojs
 test_meta_grid_redefine = {
-  if (!meta_grid_tests) return meta_grid_skipped;
   const failed = await meta_grid.kind("redefine");
   if (failed.length) throw new Error(`an outside redefine of a: ${failed.join(" | ")}`);
   return `an outside redefine of a, at ${meta_grid.moments.length} moments, reported now and late: edit and redefine both kept`;
@@ -851,7 +884,6 @@ test_meta_grid_redefine = {
 
 // %% ojs
 test_meta_grid_add = {
-  if (!meta_grid_tests) return meta_grid_skipped;
   const failed = await meta_grid.kind("add");
   if (failed.length) throw new Error(`an outside new cell b: ${failed.join(" | ")}`);
   return `an outside new cell b, at ${meta_grid.moments.length} moments, reported now and late: edit and b both kept`;
@@ -859,7 +891,6 @@ test_meta_grid_add = {
 
 // %% ojs
 test_meta_grid_rename = {
-  if (!meta_grid_tests) return meta_grid_skipped;
   const failed = await meta_grid.kind("rename");
   if (failed.length) throw new Error(`an outside rename of a to c: ${failed.join(" | ")}`);
   return `an outside rename of a to c, at ${meta_grid.moments.length} moments, reported now and late: edit and rename both kept`;
@@ -867,7 +898,6 @@ test_meta_grid_rename = {
 
 // %% ojs
 test_meta_grid_two_writes = {
-  if (!meta_grid_tests) return meta_grid_skipped;
   const failed = await meta_grid.kind("two");
   if (failed.length) throw new Error(`an outside delete of a and new cell b at one moment: ${failed.join(" | ")}`);
   return `an outside delete of a and new cell b at one moment, at ${meta_grid.moments.length} moments, reported now and late: the edit and both writes kept`;
@@ -875,7 +905,6 @@ test_meta_grid_two_writes = {
 
 // %% ojs
 test_meta_grid_js = {
-  if (!meta_grid_tests) return meta_grid_skipped;
   const failed = await meta_grid.kind("js");
   if (failed.length) throw new Error(`an outside JavaScript variable: ${failed.join(" | ")}`);
   return `an outside JavaScript variable, at ${meta_grid.moments.length} moments, reported now and late: edit and variable both kept`;
@@ -883,7 +912,6 @@ test_meta_grid_js = {
 
 // %% ojs
 test_meta_grid_import = {
-  if (!meta_grid_tests) return meta_grid_skipped;
   const failed = await meta_grid.kind("import");
   if (failed.length) throw new Error(`an outside import change: ${failed.join(" | ")}`);
   return `an outside import change (k from a number to a string), at ${meta_grid.moments.length} moments, reported now and late: d checked again and rejected; the edit kept`;
@@ -891,7 +919,6 @@ test_meta_grid_import = {
 
 // %% ojs
 test_meta_grid_text_and_import = {
-  if (!meta_grid_tests) return meta_grid_skipped;
   const failed = await meta_grid.kind("both");
   if (failed.length) throw new Error(`an outside import change and redefine of a in one turn: ${failed.join(" | ")}`);
   return `an outside import change and redefine of a in one turn, at ${meta_grid.moments.length} moments, reported now and late: both kept, d rejected`;
@@ -899,7 +926,6 @@ test_meta_grid_text_and_import = {
 
 // %% ojs
 test_meta_grid_write_during_recheck = {
-  if (!meta_grid_tests) return meta_grid_skipped;
   // an outside redefine of a made in a recheck's install (before its defines): the import k moved, so d is checked
   // again; the redefine is reported late. Both are kept: d rejected, a = 11 in program and the Runtime
   const E = meta_scratch(), name = ss_moduleName(E.m), c = {}, R = meta_registry;
@@ -939,7 +965,6 @@ test_meta_grid_write_during_recheck = {
 
 // %% ojs
 test_meta_grid_conflict_redefine = {
-  if (!meta_grid_tests) return meta_grid_skipped;
   const failed = await meta_grid.kind("redefine", "a");
   if (failed.length) throw new Error(`an outside redefine of a against an edit of a: ${failed.join(" | ")}`);
   return `an outside redefine of a (11) against an edit of a (12), at ${meta_grid.moments.length} moments, reported now and late: program and Runtime agree; the edit wins when the write came first`;
@@ -947,7 +972,6 @@ test_meta_grid_conflict_redefine = {
 
 // %% ojs
 test_meta_grid_conflict_delete = {
-  if (!meta_grid_tests) return meta_grid_skipped;
   const failed = await meta_grid.kind("delete", "a");
   if (failed.length) throw new Error(`an outside delete of a against an edit of a: ${failed.join(" | ")}`);
   return `an outside delete of a against an edit of a (12), at ${meta_grid.moments.length} moments, reported now and late: program and Runtime agree; the edit wins when the delete came first`;

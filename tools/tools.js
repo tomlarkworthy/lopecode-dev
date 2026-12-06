@@ -97,6 +97,13 @@ export async function runTestVariables({ testTimeout, filterStr, force }) {
     }
   }
 
+  // A test that returns a string starting "skipped:" did not run (a gate it names); bun-verify reads it the same way
+  const settled = (name, moduleName, value) => {
+    const m = typeof value === 'string' ? /^\s*skipped\s*:\s*(.*)$/is.exec(value) : null;
+    if (m) return { state: 'skipped', name, module: moduleName, reason: m[1].trim().slice(0, 200) };
+    return { state: 'passed', name, module: moduleName, value: value === undefined ? 'undefined' : String(value).slice(0, 200) };
+  };
+
   // Find test variables
   const testVars = [];
   for (const variable of runtime._variables) {
@@ -131,12 +138,7 @@ export async function runTestVariables({ testTimeout, filterStr, force }) {
       // Check if already has value or error - resolve immediately
       if (v._value !== undefined) {
         clearTimeout(timeoutId);
-        results.set(fullName, {
-          state: 'passed',
-          name,
-          module: moduleName,
-          value: v._value === undefined ? 'undefined' : String(v._value).slice(0, 200)
-        });
+        results.set(fullName, settled(name, moduleName, v._value));
         resolve();
         return;
       }
@@ -162,12 +164,7 @@ export async function runTestVariables({ testTimeout, filterStr, force }) {
       v._observer = {
         fulfilled: (value) => {
           clearTimeout(timeoutId);
-          results.set(fullName, {
-            state: 'passed',
-            name,
-            module: moduleName,
-            value: value === undefined ? 'undefined' : String(value).slice(0, 200)
-          });
+          results.set(fullName, settled(name, moduleName, value));
           resolve();
           if (oldObserver?.fulfilled) oldObserver.fulfilled(value);
         },
@@ -204,8 +201,9 @@ export async function runTestVariables({ testTimeout, filterStr, force }) {
   const passed = tests.filter(t => t.state === 'passed').length;
   const failed = tests.filter(t => t.state === 'failed').length;
   const timeout_count = tests.filter(t => t.state === 'timeout').length;
+  const skipped = tests.filter(t => t.state === 'skipped').length;
 
-  return { tests, summary: { total: tests.length, passed, failed, timeout: timeout_count } };
+  return { tests, summary: { total: tests.length, passed, failed, timeout: timeout_count, skipped } };
 }
 
 /**
@@ -543,6 +541,7 @@ export function generateTAPReport(tests) {
   let testIndex = 0;
   let passed = 0;
   let failed = 0;
+  let skippedCount = 0;
 
   // Sort by module then name
   const sortedTests = [...tests].sort((a, b) => {
@@ -558,6 +557,9 @@ export function generateTAPReport(tests) {
     if (test.state === 'passed') {
       output += `ok ${testIndex} - ${fullName}\n`;
       passed++;
+    } else if (test.state === 'skipped') {
+      output += `ok ${testIndex} - ${fullName} # SKIP ${test.reason || ''}\n`;
+      skippedCount++;
     } else if (test.state === 'timeout') {
       output += `not ok ${testIndex} - ${fullName} # TIMEOUT\n`;
       failed++;
@@ -575,6 +577,7 @@ export function generateTAPReport(tests) {
   output += `# tests ${totalTests}\n`;
   output += `# pass ${passed}\n`;
   output += `# fail ${failed}\n`;
+  if (skippedCount) output += `# skip ${skippedCount}\n`;
 
   return { output, passed, failed, total: totalTests };
 }

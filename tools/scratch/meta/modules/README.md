@@ -1091,23 +1091,35 @@ Each rule below was added for a column that failed. Each column passed after its
    does; before, a write made during it was in `R.snap` and not in `program`, and the next install deleted it (also
    from the review, not measured).
 
-**The grid is gated** (`&meta_grid_tests` in the hash). With the grid on, four full runs went from 546 / 9 / 1 to
-553 / 10 / 1: the 8 grid tests of that time passed, and `test_ui_button_by_text` failed in 4 of 4 with
+**The grid runs in every test run, as turns of ui-testing's queue.** With the grid on, four full runs went from
+546 / 9 / 1 to 553 / 10 / 1: the 8 grid tests of that time passed, and `test_ui_button_by_text` failed in 4 of 4 with
 `ui.serial: scenario still running after 10000ms`. It passed in every earlier run. Rule 7 did not change that (4 of 4
 again). With the grid tests returning at once and every rule kept, it passed in 2 of 2; with the grid cases run one
-at a time through one queue, it failed in 3 of 3. The cause is ui-testing's `settle`: it waits until the whole Runtime
-is idle for two macrotasks, and the grid keeps the Runtime busy for about 40 s, so a scenario that starts then waits
-past its 10 s limit. ui-testing is a shared module and is not changed here. Without the flag each grid test returns
-`meta_grid_skipped`, which names the flag and this reason; the one queue is kept. Full runs without the flag on the
-notebook: 546 / 9 / 1 (54 skipped, the 10 grid tests among them), the baseline failures, in 3 of 3 runs. After the second review's fixes (11 gated tests): 546 or 547 pass, 9 fail, 1 timed out, the baseline failures, in
-3 of 3 runs.
-Command for the grid:
+at a time through a queue of the grid's own, it failed in 3 of 3. The cause is ui-testing's `settle`: it waits until
+the whole Runtime is idle for two macrotasks, and the grid keeps the Runtime busy for about 40 s, so a scenario that
+starts then waits past its 10 s limit. ui-testing is a shared module and is not changed here.
+
+From 2026-12-05 to 2026-12-06 the grid was gated behind `&meta_grid_tests`. The gate is gone: each case now runs as a
+turn of ui-testing's own queue (`ui.serial(() => run(...), { timeout: 120000 })`), through its public API. A scenario's
+10 s timer starts when its turn starts, and no case runs during a scenario. Full runs with the grid on (2026-12-06):
+558 or 559 pass, 9 fail, 1 timed out, the baseline failures, in 3 of 3 runs. Command for the grid alone:
 
 ```
 H='#view=S100(@tomlarkworthy/soundscript-meta,@tomlarkworthy/soundscript,@tomlarkworthy/soundscript-spec)'
 NODE_TLS_REJECT_UNAUTHORIZED=0 bun <worktree>/tools/lang-experiment/bun-verify/run.ts $PWD/lopebooks/notebooks/soundscript-meta.html \
-  --all --filter test_meta --timeout 300000 --hash "$H&meta_grid_tests"
+  --all --filter test_meta_grid --timeout 300000 --hash "$H"
 ```
+
+The baseline failures (9 fail, 1 timed out) are all in shared modules and none is in soundscript-meta (2026-12-06):
+- 7 are ui-testing tests. In ui-testing's own notebook under bun-verify, 4 of them fail at once on happy-dom's form
+  inputs (a range reads `NaN`, a select `null`); on this page 3 of those first wait out the 10 s limit, because
+  `--all` keeps the Runtime computing. 2 more look the module up by name and fail in every notebook where ui-testing
+  is not a main (`ui: no module "@tomlarkworthy/ui-testing"`). In Chromium (`lope-browser-runner.ts --suite test_ui_`)
+  only those 2 fail.
+- `editable-md` (an escape), `runtime-sdk` (`test_persistentId`) and `tests` (`test_tests_example`, a timeout).
+
+The page goes idle in Chromium: `redo/integ2/idle-probe.ts` counted 0 Runtime compute passes in 20 s, 120 s after
+boot with the full-run hash.
 
 In a bun-verify run whose hash shows soundscript-meta, all of its cells compute, so the grid tests run at the same
 time as each other even with `--filter`. A diagnostic that kept the case's module in a global was overwritten by
@@ -1129,12 +1141,16 @@ that revision and for the commit of a staged put (`R.staged`), both on events. W
 runs. Control, the staged mark (rule 8) without the new settle: 3 failed in 2 of 2 runs, so the settle is the fix.
 The write was merged in each case once the settle waited, so it was read early, not lost. A caller outside the grid
 that reads `program` right after a raw write has the same window: `meta_route.waitFor` covers an edit, not a report.
+For that caller, `meta_route.settled(module)` (2026-12-06) waits for the graph, reports the module to `outside`
+itself (so it does not need `meta_watch` to be computed), and waits for the staged merge's commit and install.
+`test_meta_settled_after_a_raw_write` makes a raw redefine of `a` that nobody reports: `program` has `a = 10` when read
+at once and `a = 11` after `settled`.
 
-Results with `&meta_grid_tests` (2026-12-05): 10 grid tests (8 kinds, 2 conflicts), each 5 moments by 2 reports,
-100 cases, and `test_meta_grid_write_during_recheck`, all pass in bun-verify and in Chromium (`lope-browser-runner.ts
---run-tests --suite test_meta_grid --test-timeout 400000`, 11 of 11 in 3 of 3 runs). `lope-browser-runner.ts` without
-the flag counts the gated tests as passed: `tools/tools.js` has no skipped state, where bun-verify reads the `skipped:`
-prefix. `--filter test_meta` gives 34 pass and 1 skipped (`test_meta_lane1_follows_a_runtime_edit`,
+Results (2026-12-05): 10 grid tests (8 kinds, 2 conflicts), each 5 moments by 2 reports, 100 cases, and
+`test_meta_grid_write_during_recheck`, all pass in bun-verify and in Chromium (`lope-browser-runner.ts --run-tests
+--suite test_meta_grid --test-timeout 400000`, 11 of 11 in 3 of 3 runs). `tools/tools.js` now reads the `skipped:`
+prefix as bun-verify does (state `skipped`, a TAP `# SKIP`); before, `lope-browser-runner.ts` counted a skipped test as
+passed (2026-12-06). With the gate gone (2026-12-06), `--filter test_meta` gives 35 pass and 1 skipped (`test_meta_lane1_follows_a_runtime_edit`,
 which needs `#meta_lane_tests` in the hash); `--filter test_spec` gives 161 pass.
 
 An outside write during a recheck: `test_meta_grid_write_during_recheck` moves an import (so the program is checked

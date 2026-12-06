@@ -329,8 +329,9 @@ async function runNotebook(options: Options): Promise<void> {
       const passed = tests.filter((t: any) => t.state === "passed").length;
       const failed = tests.filter((t: any) => t.state === "failed").length;
       const timeout = tests.filter((t: any) => t.state === "timeout").length;
+      const skipped = tests.filter((t: any) => t.state === "skipped").length;
       console.error(
-        `Found ${tests.length} test(s): ${passed} passed, ${failed} failed, ${timeout} timeout`
+        `Found ${tests.length} test(s): ${passed} passed, ${failed} failed, ${timeout} timeout, ${skipped} skipped`
       );
 
       if (options.outputFormat === "json") {
