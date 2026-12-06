@@ -2991,13 +2991,14 @@ async function tryIts(page: Page, firstOnly = false) {
     `try (first cell): width back to 640 and area and aspect as they were: every cell ok, area ${await valueOf(page, TUTORIAL, "area")}, count ${count0} -> ${await valueOf(page, TUTORIAL, "count")} throughout${notOk(back).length ? "; not ok " + JSON.stringify(notOk(back)) : ""}`);
 
   // section 2: label: string in doubled, in the box
-  const box = page.locator(".lite-box textarea").first();
+  const box = page.locator(`xpath=//h3[normalize-space()="A parameter cannot have the wrong type"]/following::*[contains(concat(" ", normalize-space(@class), " "), " lite-box ")][1]//descendant-or-self::textarea`).first();
   const before = await rowText(page, ".lite-lesson table", "doubled");
   const src = await box.inputValue();
   await box.fill(src.replace("(label: number) => label * 2", "(label: string) => label * 2"));
   await until(page, async () => (await rowText(page, ".lite-lesson table", "doubled")) !== before);
   const after = await rowText(page, ".lite-lesson table", "doubled");
-  report(/\[inject-type\]/.test(before ?? "") && /\[type\]/.test(after ?? "") && /label \* 2/.test(after ?? "") && !/inject-type/.test(after ?? ""), `try (section 2): doubled with label: string: before ${JSON.stringify(before)}; after ${JSON.stringify(after)}`);
+  // the box's source keeps its comment "// [inject-type] ...", so read the rule of the diagnostic line only
+  report(/line \d+ \[inject-type\]/.test(before ?? "") && /line \d+ \[type\]/.test(after ?? "") && /label \* 2/.test(after ?? "") && !/line \d+ \[inject-type\]/.test(after ?? ""), `try (section 2): doubled with label: string: before ${JSON.stringify(before)}; after ${JSON.stringify(after)}`);
   await box.fill(src);
 
   // section 3: twoNames with done as a copy

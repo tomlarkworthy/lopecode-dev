@@ -85,13 +85,13 @@ const bricksView = (bricks: readonly Brick[], box) => (
 const paddleView = (paddle: number, box) => <div style={box(paddle - 24, 220, 48, 6, "#ddd")} />;
 const ballView = (ball: Ball, box) => <div style={box(ball.x - 4, ball.y - 4, 8, 8, "#fff") + ";border-radius:4px"} />;
 
-const app = (bricksView: Elem, paddleView: Elem, ballView: Elem, status: string, playing: boolean, aim, toggle, reset) => (
+const app = (bricksView: Elem, paddleView: Elem, ballView: Elem, status: string, playing: boolean, aim, toggle, reset, play) => (
   <div>
     <div style="position:relative;width:320px;height:240px;background:#111;overflow:hidden">
       {bricksView}
       {paddleView}
       {ballView}
-      <canvas width={320} height={240} style="position:absolute;left:0;top:0" onPointerMove={aim} />
+      <canvas width={320} height={240} style="position:absolute;left:0;top:0" onPointerMove={aim} onPointerDown={play} />
     </div>
     <output>{status}</output>{" "}
     <button onClick={toggle}>{playing ? "pause" : "play"}</button> <button onClick={reset}>new game</button>
@@ -110,3 +110,6 @@ const test_replay = (start: () => World, step) => {
   if (a.score !== b.score || a.ball.x !== b.ball.x || a.ball.y !== b.ball.y || a.lives !== 3) throw new Error(`replay differs or lost a life: ${a.score} ${b.score} ${a.lives}`);
   return `${24 - a.bricks.length} bricks in 600 frames, score ${a.score}, lives ${a.lives}`;
 };
+
+// A press on the playing field starts the game. It does not pause it.
+const play = (playing: State<boolean>) => action((p: PointerData) => playing.set(true));

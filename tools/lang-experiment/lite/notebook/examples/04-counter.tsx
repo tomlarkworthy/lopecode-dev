@@ -19,3 +19,19 @@ const app = (count: number, saved: number, increment: Action<[]>, clear: Action<
     <output>{count}</output> <button onClick={save}>save</button> <span>saved {saved}</span>
   </div>
 );
+
+const twice = (count: number) => count * 2;
+
+// The state that keeps the values.
+const trail = () => state<readonly number[]>([]);
+
+// The action that writes the state.
+const remember = (trail: State<readonly number[]>) => action((n: number) => { trail.set([...read(trail), n]); });
+
+// An events cell at the end of the chain. It runs again when twice changes, and yields the new value.
+const twiceEvents = function* (twice: number) { yield twice; };
+
+// A listener. The runtime calls remember one time for each value that twiceEvents yields.
+const onTwice = (twiceEvents: Events<number>, remember: Action<[number]>) => on(twiceEvents, remember);
+
+const trailView = (trail: readonly number[]) => <p>Values of twice so far: {trail.join(", ")}</p>;
