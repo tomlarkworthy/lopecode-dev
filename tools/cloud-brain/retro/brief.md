@@ -35,7 +35,7 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
     `com.lopecode.brain.metric.query` adds `caller.token == "retro-3e8c" && request.params.metric == "core.calls"`, so the
     calls by method and status and their latency (`&percentiles=50,95,99&step=…`) are read with `--as retro`, in this mode
     as in the owner's. The rule names the token `retro-3e8c`: if the token is made again under another name, the read is 401
-    again; say so in the report's section for the owner. Not tested with the token when written (its value is on the loop machine). Hidden issues' events come with no `by`; `measure.py` drops them. `pull-sync.py`'s `config.get` fails too:
+    again; say so in the report's section for the owner. It answered 200 with the token on 2026-12-06 (`calls.py`). Hidden issues' events come with no `by`; `measure.py` drops them. `pull-sync.py`'s `config.get` fails too:
     `budgetUsd None` means not read. Of the health check only `lease.get` is yours (`--as retro`); `redistil` is the owner's.
     Call with `BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl <path> --as retro`; `RETRO_AS=retro` is set, so
     `pull-sync.py` reads with it. It is not the owner: the owner's acts are his, and you list each one
@@ -83,10 +83,10 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
      `knowledge/calling-a-cloud-brain-from-this-checkout.md`; `brain.ts redistil`); errors and failures in the logs
      (`logs.*`); deploys put back, on probation, or held and never shipped (`logs.deploys`); tests red on `main` of
      `cloud-brain-dev`, by `tools/cloud-brain/retro/suite.sh` (as the user `retro`, in a clone of its own: as root in the
-     submodule 7 tests failed every day from 11-10 to 11-28 that pass in the loop's sandbox). Calls: `metric.query?metric=core.calls&by=method` and `&by=status` over 7 d (Analytics
-     Engine, not sampled): the count, the share that is not 2xx, and the methods with the most total time, with mean
-     and max ms. Latency: `&by=method&percentiles=50,95,99&step=604800000` over 4 weeks; name each method whose p50 or
-     p95 rose against the week before.
+     submodule 7 tests failed every day from 11-10 to 11-28 that pass in the loop's sandbox). Calls (`core.calls`, Analytics
+     Engine, not sampled): `S=<dir> python3 tools/cloud-brain/retro/calls.py` prints the count, the share that is not 2xx,
+     the 5xx by worker and method, the methods with the most total time, and p50/p95 by method week on week over 4 weeks
+     (`<` marks a rise); name each method it marks. Its header has `metric.query`'s parameters.
    - **Security** (line 1): `S=<dir> python3 tools/cloud-brain/retro/idle-tokens.py` lists each delegation alive with
      no end, its calls in the 7 days the logs keep, and the files that name it. In the mode `owner`, revoke one that is
      `idle` and that no file names (`brain.ts token revoke`); list the rest for the owner. In the mode `token` neither this list nor
