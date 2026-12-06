@@ -848,7 +848,7 @@ export class Checker {
       if (a.type !== "Property" || a.key.type !== "Identifier" || base.props.has(a.key.name)) continue;
       const n: string = a.key.name, low = n.toLowerCase();
       let t: Ty = union([STR, NUM, BOOL]);
-      if (/^on[A-Z]/.test(n)) t = n === "onInput" || n === "onChange" ? act("InputProps", "onInput") : n.startsWith("onPointer") ? act("CanvasProps", "onPointerDown") : act("ButtonProps", "onClick");
+      if (/^on[A-Z]/.test(n)) t = n === "onInput" || n === "onChange" ? act("InputProps", "onInput") : /^onPointer(Down|Move|Up|Cancel)$/.test(n) ? act("CanvasProps", "onPointerDown") : act("ButtonProps", "onClick");
       else if (low.startsWith("on") || JSX_DENY.attrs.includes(low)) { this.err(a, "banned-attribute", `attribute ${n} is not allowed: the renderer does not set it`); t = UNKNOWN; }
       extra.push([n, { t, opt: true }]);
     }
