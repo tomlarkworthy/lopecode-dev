@@ -30,7 +30,8 @@ retry.
    `--run-tests` skips a module that is not booted and reports a throwing test as a timeout, so a
    clean run is not proof the module has passing tests. A module with no `test_*` cells is a
    finding when its prose makes claims a test could check. So is a `test_*` cell behind a gate
-   that returns a value without running (`if (!runTests) return "not run"`): it counts as a pass.
+   that returns a value without running (`if (!runTests) return "not run"`): it counts as a pass, unless
+   the value starts `skipped:`, which `--run-tests` reports as skipped (since 2026-12-06).
    If the browser cannot launch, load the `--get-module` output headless instead (save it with
    an `.mjs` name, `tools/notebook-import.ts` `importNotebookModule`), and list everything
    rendered under `Not reviewed`.

@@ -46,7 +46,9 @@ meta_registry = ({
   // names with a put, drop, insert or adopt from meta_route that program has not committed yet (cleared at the commit)
   staged: new Set(),
   // the graph revision meta_watch last handled, and who waits for one (meta_grid's settle)
-  watched: 0, watchWaiters: []
+  watched: 0, watchWaiters: [],
+  // tests: modules meta_watch does not hand to outside (as on a page where meta_watch is not computed)
+  unwatched: new WeakSet()
 })
 
 // %% ojs
@@ -360,15 +362,18 @@ meta_route = {
     waitFor,
     // the core's settle of a module meta manages (what its cells check against changed): checked again on its chain
     recheck: (module) => R.recheck(ss_moduleName(module), true),
-    // resolves when every write to the module made before the call is in program and installed: the graph has it, it
-    // is reported here (meta_watch may not have run, or may not be computed at all), and a merge it staged has
-    // committed and installed. waitFor covers an edit; this covers a raw write (test_meta_settled_after_a_raw_write)
+    // for a module meta owns or adopts here: resolves when every write to it made before the call is in program and
+    // installed. The graph has it, it is reported (here too: on this page the core's lifecycle reports first, so this
+    // report is a fallback, not measured), and a merge staged for it has committed and installed. waitFor covers an
+    // edit; this covers a raw write. With graphCaughtUp() alone, program lacked the write in 3 of 4 Chromium runs
+    // (test_meta_settled_after_a_raw_write, 2026-12-06)
     settled: async (module) => {
       const name = ss_moduleName(module);
       for (let i = 0; i < 20; i++) {
         await graphCaughtUp();
-        if (!owns(module)) return;
+        // a managed module not yet meta's is adopted here; one that is neither has nothing to settle
         api.outside(module);
+        if (!owns(module)) return;
         R.importsMoved?.(name);
         if (R.staged.has(name)) await new Promise((resolve) => viewof program.addEventListener("input", resolve, { once: true }));
         const r = revisionOf(name);
@@ -671,7 +676,7 @@ meta_watch = {
     const m = graph_door.module(k);
     // a change outside the texts (an import moved) shows in no text diff: a recheck when the module's imports differ
     // from what its last install compiled against (test_meta_grid_import)
-    if (m && meta_route.owns(m)) { meta_route.outside(m); meta_registry.importsMoved?.(ss_moduleName(m)); handed++; }
+    if (m && meta_route.owns(m) && !meta_registry.unwatched.has(m)) { meta_route.outside(m); meta_registry.importsMoved?.(ss_moduleName(m)); handed++; }
   }
   next.handed = handed;
   const R = meta_registry;
@@ -682,9 +687,11 @@ meta_watch = {
 
 // %% ojs
 test_meta_settled_after_a_raw_write = {
-  // a raw redefine that nobody reports: program lacks it when read at once, and has it after meta_route.settled
+  // a raw redefine that the test does not report (meta_watch skips this module; the core's lifecycle still reports it):
+  // program lacks it when read at once, and has it after meta_route.settled
   const E = meta_scratch();
   try {
+    meta_registry.unwatched.add(E.m);
     await ss_language.apply("const a = () => 10;", [], E.at);
     const name = ss_moduleName(E.m), text = "const a = () => 11;";
     const fam = ss_language.meta.family(E.m, "a");

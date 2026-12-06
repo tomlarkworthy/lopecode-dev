@@ -1111,11 +1111,16 @@ NODE_TLS_REJECT_UNAUTHORIZED=0 bun <worktree>/tools/lang-experiment/bun-verify/r
 ```
 
 The baseline failures (9 fail, 1 timed out) are all in shared modules and none is in soundscript-meta (2026-12-06):
-- 7 are ui-testing tests. In ui-testing's own notebook under bun-verify, 4 of them fail at once on happy-dom's form
-  inputs (a range reads `NaN`, a select `null`); on this page 3 of those first wait out the 10 s limit, because
-  `--all` keeps the Runtime computing. 2 more look the module up by name and fail in every notebook where ui-testing
-  is not a main (`ui: no module "@tomlarkworthy/ui-testing"`). In Chromium (`lope-browser-runner.ts --suite test_ui_`)
-  only those 2 fail.
+- 7 are ui-testing tests:
+  - 4 fail in ui-testing's own notebook under bun-verify too, on happy-dom's form inputs (a range reads `NaN`, a
+    select `null`): `test_ui_byLabel_on_an_in_memory_form`, `test_ui_scenario_restores_what_it_touched`,
+    `test_ui_set_range_awaits_downstream`, `test_ui_text_then_select`. On this page the middle two first wait out the
+    10 s limit, because `--all` keeps the Runtime computing.
+  - `test_ui_toggle_off_zeroes_total` passes in ui-testing's own notebook under bun-verify and in Chromium on this
+    page, and times out on this page under bun-verify, in every full run. Not investigated further.
+  - 2 look ui-testing up by name and fail in every notebook where it is not a main
+    (`ui: no module "@tomlarkworthy/ui-testing"`): `test_ui_ambiguous_name_asks_for_scope`,
+    `test_ui_unknown_cell_is_a_clear_error`. In Chromium (`lope-browser-runner.ts --suite test_ui_`) only these 2 fail.
 - `editable-md` (an escape), `runtime-sdk` (`test_persistentId`) and `tests` (`test_tests_example`, a timeout).
 
 The page goes idle in Chromium: `redo/integ2/idle-probe.ts` counted 0 Runtime compute passes in 20 s, 120 s after
@@ -1141,10 +1146,20 @@ that revision and for the commit of a staged put (`R.staged`), both on events. W
 runs. Control, the staged mark (rule 8) without the new settle: 3 failed in 2 of 2 runs, so the settle is the fix.
 The write was merged in each case once the settle waited, so it was read early, not lost. A caller outside the grid
 that reads `program` right after a raw write has the same window: `meta_route.waitFor` covers an edit, not a report.
-For that caller, `meta_route.settled(module)` (2026-12-06) waits for the graph, reports the module to `outside`
-itself (so it does not need `meta_watch` to be computed), and waits for the staged merge's commit and install.
-`test_meta_settled_after_a_raw_write` makes a raw redefine of `a` that nobody reports: `program` has `a = 10` when read
-at once and `a = 11` after `settled`.
+For that caller, `meta_route.settled(module)` (2026-12-06) waits for the graph, reports the module to `outside`, and
+waits for the staged merge's commit and install. `test_meta_settled_after_a_raw_write` makes a raw redefine of `a`
+that the test does not report, with `meta_watch` told to skip the module (`R.unwatched`): `program` has `a = 10` when
+read at once and `a = 11` after `settled`. Controls in Chromium (2026-12-06):
+
+```
+settled                     a = 11 in program in 8 of 8 runs
+graphCaughtUp() alone       a = 10 in program in 3 of 4 runs (the merge staged, not committed)
+settled without its report  passed 4 of 4: the core's lifecycle (runtime-sdk _check_for_code_change) merged it first
+```
+
+So the wait is what the test shows; the report in `settled` is a fallback for a page where neither `meta_watch` nor the
+lifecycle reports, which no test here makes. In the first runs of the `graphCaughtUp()` arm the throwing test showed
+as a timeout in `lope-browser-runner.ts`, not as a failure; returned as a value, it read `program const a = () => 10;`.
 
 Results (2026-12-05): 10 grid tests (8 kinds, 2 conflicts), each 5 moments by 2 reports, 100 cases, and
 `test_meta_grid_write_during_recheck`, all pass in bun-verify and in Chromium (`lope-browser-runner.ts --run-tests

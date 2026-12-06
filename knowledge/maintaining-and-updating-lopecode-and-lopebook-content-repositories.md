@@ -591,6 +591,10 @@ bun tools/lope-browser-runner.ts notebook.html --get-cell myVariable
 
 Exit codes: `0` = passed, `1` = failed, `2` = error
 
+A test whose value is a string starting `skipped:` (a gate that did not run, with its reason) is reported as skipped
+since 2026-12-06: TAP `ok N - name # SKIP reason`, a `# skip N` line, state `skipped` in `--json`. A skip does not change
+the exit code. bun-verify reads the same prefix.
+
 ## Verifying Exports
 
 ```bash
