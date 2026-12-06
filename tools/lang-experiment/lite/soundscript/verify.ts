@@ -3138,7 +3138,7 @@ async function tryIts(page: Page, firstOnly = false) {
 // At phone width the page does not scroll sideways, and every cell of the tutorial computes without error
 // Each lesson cell of the tutorial is on the page as its own cell, and its code is visible: in its own editor, open
 // without a click once it is near the view (editor-5's per-cell option pinned, 2026-12-05), or in a listing; the first
-// code (myCell's editor) is open at load and in view at 1280×800. Then the page is
+// code (myCell's editor) is open at load and within 1200 px of the top. Then the page is
 // rendered in the dark default theme and in the light "air" theme: the two differ and every kind of
 // text the page draws reads at 4.5:1 or more against what is behind it.
 async function cardsAndThemes() {
@@ -3227,7 +3227,8 @@ async function cardsAndThemes() {
   report(c.nobar.length === 0, `cells: every lesson cell has a visible edit bar (without one: ${JSON.stringify(c.nobar)})`);
   report(c.kinds.increment === "increment = ƒ action()" && c.kinds.setN === "setN = ƒ action(number)" && c.kinds.scale === "scale = ƒ (n: number, by: number) => number" && /^Badge = ƒ \(p: /.test(c.kinds.Badge) && c.kinds.app, `cells: values drawn by the language: ${JSON.stringify(c.kinds)} (the language drew them ${plainMs} ms after the page was ready, ${drawnBy === null ? null : Math.round(drawnBy)} ms after navigation)`);
   // the first code on the page is the introduction's myCell, in its own editor, open at load (2026-12-05; before, section 1's listing)
-  report(c.firstOpen && c.firstTop > 0 && c.firstTop < 800, `cells: myCell's editor is open at load without a click (${c.firstOpen}) and its code is at y ${c.firstTop} of an 800 px window`);
+  // 1200: the contents list (2026-12-06, asked for by the owner) is between the introduction and myCell, so the code is on the second screen
+  report(c.firstOpen && c.firstTop > 0 && c.firstTop < 1200, `cells: myCell's editor is open at load without a click (${c.firstOpen}) and its code is at y ${c.firstTop}, within 1200 px of the top`);
   // the Breakout board follows the column width after play has re-run its view cell
   const boardW = () => page.evaluate(() => Math.round(document.querySelector(".lite-game > div > div")!.getBoundingClientRect().width));
   const w0 = await boardW();
