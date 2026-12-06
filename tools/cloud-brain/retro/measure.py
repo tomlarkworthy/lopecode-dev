@@ -36,7 +36,7 @@ for e in E:
 LOOP_ABOUT={"cloud-brain-dev","brain-x-loop","brain-x-issues","brain-x-fly","brain-x-git","issue-loop","loop","issues","dev","tools","rules"}
 OWNERS={"brain-core","brain-db","brain-deployer","brain-x-deployer","brain-x-kernel","brain-kernel","deployer","owners"}
 LOOP_RE=re.compile(r"\b(drain|loop|triag|approver|reviewer|writer|run\.ts|ship\.ts|push\.ts|tracker|brief|persona|worktree|landing|unstick|orchestrat|redo|token|retro|post.?mortem)\b",re.I)
-DOC_RE=re.compile(r"\b(docs?|document|reference|knowledge|record|readme|wiki|spec|philosophy|llms\.txt)\b",re.I)
+DOC_RE=re.compile(r"\b(docs?|document|reference|knowledge|record|readme|wiki|philosophy|llms\.txt)\b",re.I)
 def klass(i):
     a=i["about"]; t=i["title"]
     # a title word ("token", "reviewer") does not make a service's own issue the factory's (delve-invite-request, mcp-kernel-oauth)
