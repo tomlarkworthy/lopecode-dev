@@ -114,14 +114,14 @@ lat=[]
 for id,i in ISSUE.items():
     ev=BYID.get(id,[])
     passes=[e for e in ev if e["type"]=="reviewed" and e["verdict"]=="pass"]
-    lives=[e for e in ev if e["type"]=="commented" and (e["key"].startswith("ship-") or "live" in e["key"] or "deployed" in (e.get("body") or "")[:40].lower()) and ("deployed the patch" in (e.get("body") or "") or "live" in e["key"] or "Deployed by ship.ts" in (e.get("body") or ""))]
+    # "live" in the key matched every drain2 DM ("deliver/…"): until 12-07 this list was pass to first DM (retro 2026-12-07)
+    lives=[e for e in ev if e["type"]=="commented" and passes and e["at"]>=passes[0]["at"] and ((e.get("body") or "").startswith("Deployed by") or "deployed the patch" in (e.get("body") or ""))]
     if passes and lives and passes[0]["at"]>=D7:
         h=(min(l["at"] for l in lives)-passes[0]["at"])/H; lat.append((round(h,1),id,i["about"]))
 lat.sort()
 P("  n=",len(lat),"median h=",round(statistics.median([x[0] for x in lat]),1) if lat else None,"max=",lat[-1] if lat else None); P("  ",lat)
-# The list above holds only issues that went live. A passed patch held at the owner or at the deployer's cap of 3 own-path
-# deploys a UTC day never enters it: on 12-07 it read median 0.1 h, max 4.7 h, while 8 open issues had waited 1 to 81 h
-# since their pass (retro 2026-12-07).
+# A passed patch held at the owner or at the deployer's cap of 3 own-path deploys a UTC day is in no list above: on 12-07,
+# 8 open issues had waited 1 to 81 h since their pass, 5 of them counted above as live in under 0.5 h by a DM (retro 2026-12-07).
 STATE={}
 for e in E:
     if e["type"]=="moved" and e.get("id"): STATE[e["id"]]=e.get("to")
