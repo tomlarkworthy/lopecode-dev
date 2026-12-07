@@ -573,3 +573,7 @@ Append one line per run: date, target, verdict, findings confirmed / declined.
   taken. 110k subagent tokens, 4m20s. What the author had not seen: a fix for two of the stale refusals it called uncovered
   had landed at 17:46 the day before (`8bfc080`), the 11 "same class" issues were mostly timers the proposed check cannot
   catch, and the issue it filed named a test file and a commit that do not hold the 38 cells (corrected on the tracker, #61341).
+- 2026-12-07 `plan/retros/2026-12-07.md`, authored by the spawning session: BLOCK, 6 findings, all confirmed and taken.
+  106.8k subagent tokens, 4m20s. What the author had not seen: `measure.py`'s pass-to-live list matched `"live"` in a
+  comment's key, which every DM key (`deliver/…`) contains, so it measured pass to the first DM and counted 5 of the 8
+  held issues the report called invisible as live in under 0.5 h (fixed, `de145c6c`); and a quoted table cut without saying so.
