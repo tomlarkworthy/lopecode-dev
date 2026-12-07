@@ -119,6 +119,26 @@ for id,i in ISSUE.items():
         h=(min(l["at"] for l in lives)-passes[0]["at"])/H; lat.append((round(h,1),id,i["about"]))
 lat.sort()
 P("  n=",len(lat),"median h=",round(statistics.median([x[0] for x in lat]),1) if lat else None,"max=",lat[-1] if lat else None); P("  ",lat)
+# The list above holds only issues that went live. A passed patch held at the owner or at the deployer's cap of 3 own-path
+# deploys a UTC day never enters it: on 12-07 it read median 0.1 h, max 4.7 h, while 8 open issues had waited 1 to 81 h
+# since their pass (retro 2026-12-07).
+STATE={}
+for e in E:
+    if e["type"]=="moved" and e.get("id"): STATE[e["id"]]=e.get("to")
+held=[]
+for id,i in ISSUE.items():
+    if STATE.get(id) in ("done","closed","rejected","reverted"): continue
+    ev=BYID.get(id,[]); ps=[e for e in ev if e["type"]=="reviewed" and e.get("verdict")=="pass"]
+    if not ps: continue
+    after=[e for e in ev if e["seq"]>ps[-1]["seq"] and e["type"]=="commented"]
+    if any((e.get("body") or "").startswith("Deployed by") for e in after): continue
+    no=[e for e in ev if e["type"]=="commented" and (e.get("body") or "").startswith("deploy.ts did not deploy")]
+    if not ({"deploy-held","waiting-deploy"}&i["labels"]) and not (no and no[-1]["seq"]>ps[-1]["seq"]): continue
+    m=re.search(r"patch [0-9a-f]{64}: (.{0,100})",no[-1]["body"]) if no else None
+    held.append((round((NOW-ps[-1]["at"])/H,1),id,i["about"],",".join(sorted(x for x in i["labels"] if x.startswith(("needs-","waiting-")))),m.group(1) if m else ""))
+held.sort(reverse=True)
+P("open issues whose last pass is not live (a held deploy, or deploy.ts refused it since):",len(held),"| at needs-owner:",sum(1 for h in held if "needs-owner" in h[3]),"| hours since the pass, max:",held[0][0] if held else None)
+for h in held: P(f"  {h[0]:6} h  {h[1]:40} {h[2]:16} {h[3]:24} {h[4]}")
 # ---- 3 owner acts
 P("\n## the owner's acts (by.tab true)")
 for w,lo in(("24h",D1),("7d",D7)):
