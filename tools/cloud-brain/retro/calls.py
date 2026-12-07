@@ -27,6 +27,12 @@ for name,c in (("7d",st),("24h",st24)):
     print(f"{name}: calls {n}, not 2xx {no} ({100*no/max(n,1):.2f} %), 5xx {sum(v for k,v in c.items() if k>=500)}; by status {dict(sorted(c.items()))}")
 print("calls by 24 h from until-7 d (not UTC days):",dict(sorted(byday.items())),"| sampled",w.get("sampled"))
 print("5xx, 7d, by worker, method, status:"); [print(f"  {v:6} {k}") for k,v in bad.most_common(10)]
+# brain-core's (unknown) 501s, about 250 a day all week, were 214 of 220 from anonymous callers on 12-06: XRPC's answer to an
+# unknown method, not a fault of the Brain's own callers (retro 2026-12-07). So the 5xx of 24 h by caller too.
+c=q("5xx24h",by="worker,method,status,caller",since=until-D,until=until,step=D); b5=collections.Counter()
+for r in c["series"]:
+    if r["status"]>=500: b5[(r["worker"],r["method"],r["status"],r.get("caller") or "")]+=r["n"]
+print("5xx, 24h, by worker, method, status, caller:"); [print(f"  {v:6} {k}") for k,v in b5.most_common(10)]
 print("methods by total time, 7d:"); [print(f"  {k:34} n {n:7}  total {s/1000:7.0f} s  mean {s/n:6.0f} ms  max {mx} ms") for k,(n,s,mx) in sorted(m.items(),key=lambda kv:-kv[1][1])[:12]]
 p=q("pct",by="method",percentiles="50,95,99",step=7*D,since=until-28*D,until=until)
 ts=sorted({r["t"] for r in p["series"]}); last,prev=ts[-1],ts[-2]; by=collections.defaultdict(dict)
