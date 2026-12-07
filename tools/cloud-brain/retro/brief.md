@@ -167,7 +167,7 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
   `timeout 900 bun test tests/`. On 2026-11-21 the run waited about 10 h on a `bun` that grew to 3.5 GB until the
   OOM killer ended it, and wrote no cost and no close of its own. That `bun` was `test.ts brain-deployer` (issue
   `test-ts-importers-one-process-memory`): on 2026-11-22 it reached 2.7 GB of the old retro machine's 3.9 GB in 135 s, where
-  `test.ts brain-x-canary` ended in under 5 s. Do not run `test.ts brain-deployer`. The loop machine has 7.9 GB, and nothing else runs while you do. A test run that hits the
+  `test.ts brain-x-canary` ended in under 5 s. Do not run `test.ts brain-deployer`. The loop machine has had 3.9 GB since the owner's resize to 4096 MB on 2026-12-06 (`free -m` 3,918 on 12-07; 7.9 GB before), and nothing else runs while you do. A test run that hits the
   limit is a finding:
   write its name and the limit in the report and go on. `run.sh` kills the whole agent 5 minutes after the limit your prompt names.
 - Commit your edits as you make them. What is left uncommitted at the end is not pushed: `run.sh` names it in
