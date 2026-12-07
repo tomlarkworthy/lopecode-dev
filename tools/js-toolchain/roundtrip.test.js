@@ -1,6 +1,7 @@
 import {test, expect, describe} from "bun:test";
 import {transpileJavaScript, detranspileJavaScript} from "./transpile.js";
 import {compile, decompile} from "./compile.js";
+import {dedollar, redollar} from "./observable-imports.js";
 import {
   trimNL, expressionCells, programCellsSingle, programCellsMulti,
   sideEffectCells, commentCells, adversarial, importsIdentity, observableImports
@@ -83,6 +84,38 @@ describe("reactive Observable imports (kind B): compile/decompile identity", () 
     expect(cells[1]._name).toBe("viewof chart");
     expect(cells[1]._definition).toBe(`(_, v) => v.import("viewof chart", _)`);
   });
+  test("a $ outside a leading viewof$/mutable$ stays in the runtime name (notebook-kit 2.12)", () => {
+    const cells = compile(`import {a$b, viewof$$x} from "observable:@user/nb"`);
+    expect(cells.map((c) => c._name)).toEqual(["module @user/nb", "a$b", "viewof$x"]);
+    expect(cells[1]._definition).toBe(`(_, v) => v.import("a$b", _)`);
+  });
+  test("a binding stored by the pre-2.12 dedollar (`a b`) decompiles to `a$b`", () => {
+    const cells = compile(`import {a$b} from "observable:@user/nb"`);
+    const legacy = [cells[0], {...cells[1], _name: "a b", _definition: `(_, v) => v.import("a b", _)`}];
+    expect(decompile(legacy)).toBe(`import {a$b} from "observable:@user/nb"`);
+  });
+});
+
+// Cases from notebook-kit 7976ac4, src/javascript/imports/observable.test.ts.
+describe("dedollar matches notebook-kit 2.12; redollar inverts it", () => {
+  const cases = {
+    "viewof$foo": "viewof foo", "viewof$a": "viewof a", "viewof$$foo": "viewof$foo", "viewof$$$foo": "viewof$$foo",
+    "mutable$foo": "mutable foo", "mutable$a": "mutable a", "mutable$$foo": "mutable$foo", "mutable$$$foo": "mutable$$foo"
+  };
+  const unchanged = [
+    "viewof$", "viewof$$", "viewof$$$", "$viewof", "mutable$", "mutable$$", "mutable$$$", "$mutable",
+    "view$foo", "view$a", "view$$foo", "view$$$foo", "$", "$$", "$$$", "$_", "$$_", "_$", "_$$", "__$", "__$$", "a$b"
+  ];
+  for (const [input, want] of Object.entries(cases))
+    test(input, () => {
+      expect(dedollar(input)).toBe(want);
+      expect(redollar(want)).toBe(input);
+    });
+  for (const input of unchanged)
+    test(input, () => {
+      expect(dedollar(input)).toBe(input);
+      expect(redollar(input)).toBe(input);
+    });
 });
 
 describe("ts mode is intentionally unsupported in-browser", () => {

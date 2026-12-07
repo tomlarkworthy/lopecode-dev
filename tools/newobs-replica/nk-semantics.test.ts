@@ -1,4 +1,4 @@
-// Exercises @tomlarkworthy/notebook-kit-semantics headlessly, against the REAL notebook-kit 2.5.6.
+// Exercises @tomlarkworthy/notebook-kit-semantics headlessly, against the REAL notebook-kit (vendor/notebook-kit, 2.12.0).
 //
 // The fixture's point is to produce genuine Notebook Kit variables, so a hand-rolled stand-in for
 // `kit` would test nothing. `vendor/notebook-kit` is the actual source and bun imports its
@@ -19,10 +19,10 @@ import { define } from "../../vendor/notebook-kit/src/runtime/define.ts";
 
 const kit = { transpileJavaScript, transpileObservable, define };
 
-// A DOM is required, not a convenience. define.ts:71-73 calls clear(state) for every cell without
-// autodisplay and clear() reads `state.root.childNodes` (display.ts:48); the ojs single-output cells
+// A DOM is required, not a convenience. define.ts:74-76 calls clear(state) for every cell without
+// autodisplay and clear() reads `state.root.childNodes` (display.ts:128); the ojs single-output cells
 // DO set autodisplay, so observe().fulfilled runs display() -> isDisplayable(), which needs the
-// `Element` and `Text` constructors as globals (display.ts:40). Detached nodes suffice throughout.
+// `Element` and `Text` constructors as globals (display.ts:111-113). Detached nodes suffice throughout.
 const window = new Window();
 for (const k of ["Element", "Text", "Node", "HTMLElement", "DocumentFragment"]) {
   (globalThis as any)[k] = (window as any)[k];
@@ -88,7 +88,7 @@ test("14 document nodes become 34 runtime variables", async () => {
 });
 
 test("multi-output nodes emit a `cell <id>` holder named after the document node", () => {
-  // define.ts:45 — `const vid = output ?? (outputs.length ? `cell ${id}` : null)`. The ids in
+  // define.ts:48 — `const vid = output ?? (outputs.length ? `cell ${id}` : null)`. The ids in
   // nkFixtureDoc are deliberately non-contiguous so a holder named after the wrong thing shows up.
   for (const want of ["cell 11", "a", "b", "cell 12", "p", "r", "cell 13", "m", "cell 14", "one", "two", "three"]) {
     expect(names).toContain(want);
@@ -101,12 +101,12 @@ test("multi-output nodes emit a `cell <id>` holder named after the document node
 });
 
 test("autoview and automutable emit the shapes cell-map-2 groups on", () => {
-  // define.ts:76-88. autoview adds `view` from `viewof$view`; automutable emits FOUR variables, and
+  // define.ts:78-91. autoview adds `view` from `viewof$view`; automutable emits FOUR variables, and
   // both the spaced and the `$` spelling of mutable are live at once — which is why groupCells has
   // to match /^(mutable|initial)[$ ]/ rather than either spelling alone.
   expect(names).toContain("viewof$view");
   expect(names).toContain("view");
-  expect(names).toContain("mutable q"); // initial value, spaced (from the ojs transpiler's output)
+  expect(names).toContain("initial q"); // initial value, spaced (from the ojs transpiler's output; `mutable q` before 2.12)
   expect(names).toContain("cell 23"); // the Mutator holder
   expect(names).toContain("mutable$q"); // the mutator itself
   expect(names).toContain("q"); // the live value

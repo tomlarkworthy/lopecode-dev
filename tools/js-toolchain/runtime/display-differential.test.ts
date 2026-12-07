@@ -1,4 +1,4 @@
-// Differential test of js-toolchain's defineCell against notebook-kit 2.5.6's own define.
+// Differential test of js-toolchain's defineCell against vendor/notebook-kit's own define (2.12.0).
 //
 // Reference arm: vendor/notebook-kit define with its observer at construction, one DefineState per
 // cell as vite/observable.ts:222-240 builds them, `display` on for js cells only.
@@ -73,7 +73,7 @@ let sdkObserve: any;
 
 beforeAll(async () => {
   console.error = () => {};
-  jt = await importNotebookModule(MODULE, { overrides: { nkRuntime } });
+  jt = await importNotebookModule(MODULE, { overrides: { nkRuntime, nkDisplayStates: new WeakMap() } });
   sdk = await importNotebookModule("modules/@tomlarkworthy/runtime-sdk.js", {
     overrides: { no_observer: Symbol("no-observer"), trace_variable: undefined, "mutable trace_history": { value: [] } }
   });
@@ -117,6 +117,26 @@ test("attachDisplay attaches notebook-kit's observer once for two panes, and det
   d2();
   expect([attaches, cancels]).toEqual([1, 1]);
   rt.dispose();
+});
+
+test("a definition saved before notebook-kit 2.12 (`mutable q`) defines and renders as the 2.12 one (`initial q`)", async () => {
+  const d = transpile({ id: 1, mode: "ojs", value: "mutable q = 10" });
+  expect(d.output).toBe("initial q");
+  const run = async (def: any) => {
+    const rt = new Runtime();
+    const vars = jt.defineCell(rt.module(), def);
+    const detach = jt.attachDisplay(vars[0], sdkObserve);
+    await settle();
+    const out = { names: vars.map((v: any) => v._name), root: snap(jt.displayStateOf(vars[0]).root) };
+    detach();
+    rt.dispose();
+    return out;
+  };
+  const current = await run(d);
+  const legacy = await run({ ...d, output: "mutable q" });
+  expect(current.names).toEqual(["q", "initial q", "cell 1", "mutable$q"]);
+  expect(legacy.names).toEqual(["q", "mutable q", "cell 1", "mutable$q"]);
+  expect(legacy.root).toEqual(current.root);
 });
 
 // Redefinition has no notebook-kit counterpart (vite/observable.ts only ever defines), so it is
@@ -184,7 +204,7 @@ describe("mutation controls", () => {
       expect(src.includes(from)).toBe(true);
       const path = `${dir}/${label.replace(/\W+/g, "-")}.js`;
       writeFileSync(path, src.replace(from, to));
-      const mod = await importNotebookModule(path, { overrides: { nkRuntime } });
+      const mod = await importNotebookModule(path, { overrides: { nkRuntime, nkDisplayStates: new WeakMap() } });
       const mjt = { defineCell: await mod.value("defineCell"), displayStateOf: await mod.value("displayStateOf"), attachDisplay: await mod.value("attachDisplay") };
       let mismatches = await redefineMismatches(mjt).catch(() => 1);
       for (const sc of SCENARIOS) {

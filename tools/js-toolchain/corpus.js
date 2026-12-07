@@ -80,7 +80,7 @@ export const importsIdentity = [
 
 // Reactive Observable imports (kind B). compile->decompile identity only (these do not go
 // through the kind-A transpile wrapper); they become lopecode `module X` + `@variable`/v.import
-// cells. `viewof$x`/`mutable$x` dedollar to `viewof x`/`mutable x` and back.
+// cells. `viewof$x`/`mutable$x` dedollar to `viewof x`/`mutable x` and back; any other `$` is kept.
 export const observableImports = [
   `import {foo} from "observable:@user/nb"`,
   `import {foo, bar} from "observable:@user/nb"`,
@@ -88,5 +88,8 @@ export const observableImports = [
   `import {viewof$chart} from "observable:@user/nb"`,
   `import {mutable$state, foo} from "observable:@user/nb"`,
   `import {a} from "observable:@alice/one"\nimport {b, c as d} from "observable:@bob/two"`,
-  `import {x} from "observable:d/0123456789abcdef@408"`
+  `import {x} from "observable:d/0123456789abcdef@408"`,
+  `import {a$b, $c, d$} from "observable:@user/nb"`,
+  `import {viewof$$x, mutable$a$b, view$z} from "observable:@user/nb"`,
+  `import {a$b as c$d} from "observable:@user/nb"`
 ];

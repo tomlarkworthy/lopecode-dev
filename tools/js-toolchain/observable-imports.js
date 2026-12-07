@@ -12,7 +12,7 @@
 //
 // These are truly reactive: when the source variable recomputes, importers update. `viewof`/
 // `mutable` variables travel as `viewof$foo` in the ES specifier and dedollar to `viewof foo`
-// at runtime (mirrors notebook-kit src/javascript/imports/observable.ts). Namespace and
+// at runtime; any other `$` is kept (mirrors notebook-kit 2.12 src/javascript/imports/observable.ts). Namespace and
 // default imports are not supported (matches notebook-kit).
 //
 // This is import kind B; kind A (npm:/jsr:/relative ES modules, kept verbatim and resolved by
@@ -28,20 +28,16 @@ export function isObservableSpecifier(spec) {
 }
 const toNotebookId = (spec) => (spec.startsWith("observable:") ? spec.slice("observable:".length) : spec);
 
-// "viewof$foo" -> "viewof foo", "$$" -> "$" (port of notebook-kit dedollar).
+// "viewof$foo" -> "viewof foo", "viewof$$foo" -> "viewof$foo", "a$b" unchanged (port of notebook-kit 2.12 dedollar).
 export function dedollar(input) {
-  let dollars = 0, out = "";
-  for (let i = 0; i < input.length; i++) {
-    if (input[i] === "$") { dollars++; continue; }
-    if (dollars > 0) { out += (dollars === 1 ? " " : "$".repeat(dollars - 1)); dollars = 0; }
-    out += input[i];
-  }
-  if (dollars > 0) out += (dollars === 1 ? " " : "$".repeat(dollars - 1));
-  return out;
+  const match = /^(viewof|mutable)([$]+)([^$].*)$/.exec(input);
+  return match ? `${match[1]}${match[2].length > 1 ? match[2].slice(1) : " "}${match[3]}` : input;
 }
-// Inverse: " " -> "$", literal "$" -> "$$".
+// Inverse of dedollar. A space anywhere else is from the pre-2.12 rule, which mapped every "$".
 export function redollar(input) {
-  return input.replace(/\$/g, "$$$$").replace(/ /g, "$");
+  const match = /^(viewof|mutable)( |[$]+)([^$ ][^ ]*)$/.exec(input);
+  if (match) return `${match[1]}$${match[2] === " " ? "" : match[2]}${match[3]}`;
+  return input.includes(" ") ? input.replace(/\$/g, "$$$$").replace(/ /g, "$") : input;
 }
 
 // COMPILE — returns a cell array if `source` is an observable-import-only cell, else null.
