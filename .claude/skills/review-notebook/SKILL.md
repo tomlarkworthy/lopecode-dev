@@ -61,3 +61,16 @@ Scope: <whole | changes since <git ref> in <repo path>>
 ## Runs
 
 Append one line per run to `runs.md` beside this file: date, target, verdict, findings confirmed / declined.
+- 2026-12-06 `lopebooks/notebooks/soundscript.html`, checker, runtime, spec and tutorial, the day's changes (open JSX tag set,
+  early commit, contents list): FIX, 6 findings, 3 fixed, 1 declined in part, 2 left to the owner. 149k subagent tokens, 5m10s.
+  What the author had not seen: every attribute that begins `onPointer` was typed as a pointer handler, not the four real names.
+- 2026-12-07 `lopebooks/notebooks/@tomlarkworthy_notebook-kit.html`, module `@tomlarkworthy/js-toolchain`, the uncommitted diff
+  (notebook-kit 2.12 names): FIX, 2 findings, both taken (lopebooks `d894bb0b`). 95k subagent tokens, 3m35s. What the author had
+  not seen: `defineCell` handed the bundled 2.5.6 `observe` the name `initial q`, so the label of a mutable cell would read
+  `initial q =`, which neither kit version shows.
+- 2026-12-07 `lopebooks/notebooks/soundscript.html`, checker, commit `7ea2b421` (four message fixes): FIX, 1 finding, taken
+  (`584509d7`). 104k subagent tokens, 3m51s. The new report-once step dropped a missing-property message when the same literal
+  also had a property of the wrong type; no test combined the two.
+- 2026-12-07 the same notebook, checker and spec, commit `584509d7` (spread of a union, `Readonly<T>`): FIX, 3 findings (2
+  confirmed, 1 plausible), all taken (`f748eecd`). 109k subagent tokens, 6m40s. Commit language in the spec, a part count that
+  grows as a product, and a Map member whose advice was lost beside `undefined`. `f748eecd` itself was not reviewed again.
