@@ -212,6 +212,10 @@ Runs on 2026-11-22 against the scrap notebook:
 
 **Not yet known:**
 - **Publishing.** The scrap notebook shows `publish_version: null`, and nothing here publishes.
+  Since 2026-12-07 `lope-push-ws.js` reads `publish_version` after every push (old site:
+  `GET /document/<slug>`; new site: the `/d/<id>` page) and prints
+  `draft vN, published vM: click Publish on observablehq.com` when they differ. A numeric
+  `publish_version` from the new site has not been seen yet.
 - **Attachments: captured 2026-12-02, not yet in a tool.** Uploading
   `observablehq-stdlib-5.8.8.js.gz` (17,404 bytes) through the Files panel ("Attach files", a
   file chooser with no `input[type=file]` in the DOM until clicked) of `98ac73b4e2b81285` made

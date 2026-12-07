@@ -98,6 +98,7 @@ nonzero when a notebook's copy differs from the tagged set.
 | **Get a module `.js` to edit** | `lope-sync.ts checkout` (never grep for a copy) | Instant |
 | **Check a working copy is still fresh** | `lope-sync.ts status` | ~1s |
 | **Find modules whose copies have drifted** | `lope-sync.ts audit [--module X]` | ~1s |
+| **Change which modules a notebook boots** | `lope-sync.ts mains list\|add\|remove <nb.html> [@a/b] [--before @c/d]` — edits `bootconf.json` `mains` only; never edit it with a regex (exporter-3 carries a copy of the block) | Instant |
 | **Check the corpus for broken notebooks (no browser)** | `lope-preflight.ts [--baseline f] [--boot]` — module graph + per-cell dep skew (`unused-dep`/`undeclared-ref`). Also a prek pre-commit hook in both content repos, judged against `tools/preflight-baseline.json`, scoped to the notebooks being committed | ~7s / ~60min |
 | **Push a canonical out to every stale consumer** | `sync-module.ts --all-canonical` (verify direction first) | ~30s |
 | Is a minority canonical ahead or behind? | `triage/cellwise.ts --all-minority` (asks Observable; compares cells, deps and imported symbols) | ~15s whole corpus |

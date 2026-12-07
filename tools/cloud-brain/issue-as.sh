@@ -29,6 +29,9 @@
 # line, the whole still one JSON value, whose first key, `short`, says that it was cut, what was left out and how the
 # whole is read (R1 of plan/cloud-brain-answers-cut-and-not-said.md: an answer that was cut says so). An answer with no `events` (another method, a refusal) is printed as it came.
 # tests/tools/issue-as-short.test.ts; records/writer-brief-and-tool-output-smaller.md.
+# An out- token whose minting session is recorded in cb4-agent-sessions.json (brain.ts agent-token out, since 2026-12-07) is sent
+# only from that session ($CLAUDE_CODE_SESSION_ID): another is exit 2, nothing sent. ISSUE_AS_ANY_SESSION=1 sends anyway. A token
+# with no recorded session is sent, with one line on stderr.
 D="$(cd "$(dirname "$0")" && pwd)"
 DIR="${BRAIN_STATE_DIR:-}"
 if [ -z "$DIR" ]; then
@@ -76,9 +79,20 @@ PY
 [ $? -eq 3 ] && exit 3; fi
 tok=$(python3 - "$1" "$DIR" <<'PY'
 import json, os, sys
+name = sys.argv[1]
+# An out- token is its session's: cb4-agent-sessions.json names the session that made it (brain.ts agent-token out).
+if name.startswith("out-") and not os.environ.get("ISSUE_AS_ANY_SESSION"):
+    p = os.path.join(sys.argv[2], "cb4-agent-sessions.json")
+    made = json.load(open(p)).get(name) if os.path.exists(p) else None
+    mine = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not made:
+        print("issue-as.sh: %s has no recorded session (made before 2026-12-07, or outside Claude Code); sent" % name, file=sys.stderr)
+    elif made != mine:
+        print("issue-as.sh: %s was made by session %s, not this one (%s); nothing was sent. Make your own: BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts agent-token out \"<what for>\". ISSUE_AS_ANY_SESSION=1 sends anyway." % (name, made, mine or "no CLAUDE_CODE_SESSION_ID"), file=sys.stderr)
+        sys.exit(1)
 for f in ("cb4-issues-tokens.json", "cb4-agent-tokens.json"):
     p = os.path.join(sys.argv[2], f)
-    t = json.load(open(p)).get(sys.argv[1]) if os.path.exists(p) else None
+    t = json.load(open(p)).get(name) if os.path.exists(p) else None
     if isinstance(t, str) and t:
         print(t)
         sys.exit(0)

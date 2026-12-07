@@ -130,28 +130,34 @@ export async function runTestVariables({ testTimeout, filterStr, force }) {
     const fullName = `${moduleName}#${name}`;
 
     const p = new Promise((resolve) => {
-      const timeoutId = setTimeout(() => {
-        results.set(fullName, { state: 'timeout', name, module: moduleName });
-        resolve();
-      }, testTimeout);
-
-      // Check if already has value or error - resolve immediately
-      if (v._value !== undefined) {
+      // Later events overwrite earlier ones until every test has settled, so a test that throws
+      // and then passes once an input moves ends as passed.
+      const finish = (result) => {
         clearTimeout(timeoutId);
-        results.set(fullName, settled(name, moduleName, v._value));
+        results.set(fullName, result);
         resolve();
+      };
+      const fail = (error) => finish({ state: 'failed', name, module: moduleName, error: error?.message || String(error) });
+      let earlierError;
+      const timeoutId = setTimeout(() => earlierError !== undefined
+        ? fail(earlierError)
+        : finish({ state: 'timeout', name, module: moduleName }), testTimeout);
+
+      if (v._value !== undefined) {
+        finish(settled(name, moduleName, v._value));
         return;
       }
-      if (v._error !== undefined) {
-        clearTimeout(timeoutId);
-        results.set(fullName, {
-          state: 'failed',
-          name,
-          module: moduleName,
-          error: v._error?.message || String(v._error)
-        });
-        resolve();
-        return;
+      // The runtime keeps no _error field, and an already-reachable variable that rejected never calls
+      // a newly installed observer (_dirty only recomputes on a reachability rise), so it was reported
+      // as a timeout. Read the rejection off _promise. It is not final: a test waiting on a generator
+      // throws until an input moves, and recomputing at once still throws, so keep waiting and fail
+      // with this error at the deadline if nothing newer arrives.
+      if (v._version > 0) {
+        const version = v._version;
+        v._promise.then(
+          (value) => { if (v._version === version) finish(settled(name, moduleName, value)); },
+          (error) => { if (v._version === version) earlierError = error; }
+        );
       }
 
       // Installing the observer below is what makes the variable reachable. _computeNow only
@@ -163,20 +169,11 @@ export async function runTestVariables({ testTimeout, filterStr, force }) {
       const oldObserver = v._observer;
       v._observer = {
         fulfilled: (value) => {
-          clearTimeout(timeoutId);
-          results.set(fullName, settled(name, moduleName, value));
-          resolve();
+          finish(settled(name, moduleName, value));
           if (oldObserver?.fulfilled) oldObserver.fulfilled(value);
         },
         rejected: (error) => {
-          clearTimeout(timeoutId);
-          results.set(fullName, {
-            state: 'failed',
-            name,
-            module: moduleName,
-            error: error?.message || String(error)
-          });
-          resolve();
+          fail(error);
           if (oldObserver?.rejected) oldObserver.rejected(error);
         },
         pending: () => {

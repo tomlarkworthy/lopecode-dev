@@ -29,9 +29,13 @@
  *   bun tools/lope-preflight.ts --json out.json        # write a baseline
  *   bun tools/lope-preflight.ts --baseline out.json    # gate: only NEW findings fail
  *   bun tools/lope-preflight.ts --update-baseline out.json <notebook.html>...
- *                                                      # merge those notebooks' findings into
- *                                                      # an existing baseline (never clobbers
- *                                                      # entries this run did not check)
+ *                                                      # rewrite only those notebooks' keys;
+ *                                                      # every other entry stays byte-for-byte.
+ *                                                      # A named path that no longer exists
+ *                                                      # has its key removed. With no paths,
+ *                                                      # the whole corpus is rechecked and keys
+ *                                                      # of deleted notebooks are dropped, but
+ *                                                      # only under a repo dir that is present
  *   bun tools/lope-preflight.ts --boot                 # also really boot each notebook
  *   bun tools/lope-preflight.ts <notebook.html> ...    # specific files, verbose
  *
@@ -533,6 +537,58 @@ export function checkHtml(html: string): Problem[] {
   return [...uniq.values()];
 }
 
+// ---------------------------------------------------------- baseline merge
+
+/**
+ * Merge one run's findings into an existing baseline. Only `targets` keys change:
+ * untouched entries keep their position, field order and problem order, so a
+ * no-op update is byte-identical. A target with no findings, or listed in
+ * `gone`, loses its key. `sweep` is the set of keys eligible for removal because
+ * their file is missing — the caller passes it only for a whole-corpus run whose
+ * repo directory was actually present (a worktree with uninitialised submodules
+ * once lost 235 entries to an unconditional sweep).
+ */
+export function mergeBaseline(
+  base: Record<string, Problem[]>,
+  report: Record<string, Problem[]>,
+  targets: string[],
+  gone: string[] = [],
+  sweep: string[] = [],
+): { out: Record<string, Problem[]>; added: number; changed: number; removed: number } {
+  const same = (a: Problem[] = [], b: Problem[] = []) =>
+    a.length === b.length && a.every((p, i) => p.kind === b[i].kind && p.detail === b[i].detail);
+  const norm = (ps: Problem[]) =>
+    [...ps].sort((a, b) => (a.kind + a.detail).localeCompare(b.kind + b.detail))
+      .map((p) => ({ detail: p.detail, kind: p.kind }));
+
+  const next = new Map<string, Problem[] | null>();
+  let added = 0, changed = 0, removed = 0;
+  for (const rel of targets) {
+    const found = report[rel] ? norm(report[rel]) : null;
+    if (!found) { if (rel in base) { next.set(rel, null); removed++; } continue; }
+    if (!(rel in base)) added++;
+    else if (!same(base[rel], found)) changed++;
+    else continue;
+    next.set(rel, found);
+  }
+  for (const rel of [...gone, ...sweep]) {
+    if (rel in base && next.get(rel) !== null) { next.set(rel, null); removed++; }
+  }
+
+  // Existing keys keep their order; a new key goes before the first existing key
+  // that sorts after it, so a sorted file stays sorted.
+  const fresh = [...next].filter(([k, v]) => v && !(k in base)).map(([k]) => k).sort();
+  const out: Record<string, Problem[]> = {};
+  let fi = 0;
+  for (const k of Object.keys(base)) {
+    while (fi < fresh.length && fresh[fi] < k) { out[fresh[fi]] = next.get(fresh[fi])!; fi++; }
+    if (next.has(k)) { const v = next.get(k); if (v) out[k] = v; }
+    else out[k] = base[k];
+  }
+  for (; fi < fresh.length; fi++) out[fresh[fi]] = next.get(fresh[fi])!;
+  return { out, added, changed, removed };
+}
+
 // ------------------------------------------------------------------------ CLI
 
 if (!import.meta.main) { /* imported for checkHtml; skip the CLI */ } else {
@@ -545,15 +601,28 @@ const baselineUpdate = flagVal("--update-baseline");
 const doBoot = argv.includes("--boot");
 const bootTimeout = Number(flagVal("--timeout") ?? 20000);
 const explicit = argv.filter((a) => a.endsWith(".html"));
+if (argv.includes("--update-baseline") &&
+    (!baselineUpdate || baselineUpdate.startsWith("--") || baselineUpdate.endsWith(".html"))) {
+  console.error("usage: --update-baseline <baseline.json> [notebook.html ...] — the baseline file comes first");
+  process.exit(2);
+}
+// repo notebook dirs actually enumerated; only these may have deleted keys swept
+const scannedDirs: string[] = [];
 
 const targets = explicit.length
   ? explicit.map((p) => relative(ROOT, resolve(p)))
   : REPOS.flatMap((repo) => {
       const dir = join(ROOT, repo, "notebooks");
       if (!existsSync(dir)) return [];
-      return readdirSync(dir).filter((f) => f.endsWith(".html")).sort()
-        .map((f) => relative(ROOT, join(dir, f)));
+      const files = readdirSync(dir).filter((f) => f.endsWith(".html")).sort();
+      if (files.length) scannedDirs.push(relative(ROOT, dir));
+      return files.map((f) => relative(ROOT, join(dir, f)));
     });
+const gone = targets.filter((rel) => !existsSync(join(ROOT, rel)));
+if (gone.length && !baselineUpdate) {
+  for (const rel of gone) console.error(`no such notebook: ${rel}`);
+  process.exit(1);
+}
 
 const report: Record<string, Problem[]> = {};
 const byKind = new Map<string, number>();
@@ -561,7 +630,7 @@ const add = (rel: string, p: Problem) => {
   (report[rel] ??= []).push(p);
   byKind.set(p.kind, (byKind.get(p.kind) ?? 0) + 1);
 };
-for (const rel of targets) for (const p of checkNotebook(rel)) add(rel, p);
+for (const rel of targets) if (!gone.includes(rel)) for (const p of checkNotebook(rel)) add(rel, p);
 
 // --- optional second layer: really boot each notebook -----------------------
 // Reuses bulk-smoke-test-worker.js verbatim (one boot implementation, not two).
@@ -585,7 +654,7 @@ if (doBoot) {
           done();
         });
     });
-  const queue = [...targets];
+  const queue = targets.filter((rel) => !gone.includes(rel));
   let bootDone = 0;
   await Promise.all(Array.from({ length: 4 }, async () => {
     for (let rel = queue.shift(); rel; rel = queue.shift()) {
@@ -607,31 +676,15 @@ if (jsonOut) {
 // --- baseline maintenance ---------------------------------------------------
 // `--json` writes a WHOLE baseline, so pointing it at the committed one over a handful of
 // notebooks destroys the other ~240 entries. This merges instead: only the notebooks this run
-// actually looked at are rewritten, plus any whose file has since been deleted.
+// looked at are rewritten. Keys of deleted notebooks are swept only on a whole-corpus run, and
+// only under a repo dir that was present and non-empty.
 if (baselineUpdate) {
   const base: Record<string, Problem[]> = existsSync(baselineUpdate)
     ? JSON.parse(readFileSync(baselineUpdate, "utf8"))
     : {};
-  const same = (a: Problem[] = [], b: Problem[] = []) =>
-    a.length === b.length && a.every((p, i) => p.kind === b[i].kind && p.detail === b[i].detail);
-  const sortProblems = (ps: Problem[]) =>
-    [...ps].sort((a, b) => (a.kind + a.detail).localeCompare(b.kind + b.detail));
-
-  let added = 0, changed = 0, removed = 0;
-  for (const rel of targets) {
-    const found = report[rel] ? sortProblems(report[rel]) : null;
-    if (!found) { if (rel in base) { delete base[rel]; removed++; } continue; }
-    if (!(rel in base)) added++;
-    else if (!same(base[rel], found)) changed++;
-    base[rel] = found;
-  }
-  // a notebook deleted since the last baseline can never be re-checked, so sweep it here
-  for (const rel of Object.keys(base))
-    if (!existsSync(resolve(ROOT, rel))) { delete base[rel]; removed++; }
-
-  const out: Record<string, Problem[]> = {};
-  for (const k of Object.keys(base).sort())
-    out[k] = base[k].map((p) => ({ detail: p.detail, kind: p.kind }));
+  const sweep = explicit.length ? [] : Object.keys(base).filter((rel) =>
+    scannedDirs.includes(dirname(rel)) && !existsSync(resolve(ROOT, rel)));
+  const { out, added, changed, removed } = mergeBaseline(base, report, targets, gone, sweep);
   writeFileSync(baselineUpdate, JSON.stringify(out, null, 1) + "\n");
   console.log(`updated ${baselineUpdate}: ${added} added, ${changed} changed, ${removed} removed, ${Object.keys(out).length} total`);
   process.exit(0);

@@ -53,6 +53,8 @@ import {
   isNextCookiesFile,
   loadNextCookies,
   fetchNextNotebook,
+  fetchNextNotebookPage,
+  notebookIdFromTarget,
   connectNext,
 } from './observable-next.js';
 
@@ -657,6 +659,34 @@ async function extractCookies(options) {
 
 // --- Observable API ---
 
+// A push edits the draft. A notebook in unpublished-edits mode stays at its old publish_version
+// until the owner clicks Publish (2026-09-28, @tomlarkworthy/slides: pushed to 91, served 89).
+export function publishNote(draft, published) {
+  if (draft == null || draft === published) return null;
+  return `draft v${draft}, published ${published == null ? 'none' : `v${published}`}: click Publish on observablehq.com`;
+}
+
+/** publish_version of the target: the /d/<id> page on the new site, GET /document/<slug> on the old. */
+export async function readPublishedVersion(slug, cookies, options = {}) {
+  if (options.next) {
+    return (await fetchNextNotebookPage(notebookIdFromTarget(slug), cookies)).publish_version ?? null;
+  }
+  const headers = { 'Origin': 'https://observablehq.com' };
+  if (cookies?.I && cookies?.T) headers.Cookie = `I=${cookies.I}; T=${cookies.T}`;
+  const resp = await fetch(`https://api.observablehq.com/document/${slug}`, { headers });
+  if (!resp.ok) throw new Error(`GET /document/${slug}: ${resp.status}`);
+  return (await resp.json()).publish_version ?? null;
+}
+
+async function reportPublishState(slug, cookies, draft, options) {
+  try {
+    const note = publishNote(draft, await readPublishedVersion(slug, cookies, options));
+    if (note) log(note);
+  } catch (err) {
+    log(`could not read the published version (${err.message}); check observablehq.com for an unpublished draft`);
+  }
+}
+
 // --next (or a cookies file holding D/sesh) selects the new site's HTTP edits route.
 const getNotebook = (slug, cookies, options) =>
   options.next ? fetchNextNotebook(slug, cookies) : fetchNotebook(slug, cookies);
@@ -838,6 +868,7 @@ async function removeNodesViaWS(targetUrl, nodeIds, options) {
   } finally {
     conn.ws.close();
   }
+  await reportPublishState(slug, cookies, version, options);
 }
 
 async function pushViaWS(decompiled, targetUrl, options) {
@@ -857,6 +888,7 @@ async function pushViaWS(decompiled, targetUrl, options) {
   let conn = await connect(notebookId, cookies, docVersion, options);
   log(`Connected at version ${conn.version}`);
 
+  let finalVersion = null;
   try {
     let { version, subversion } = conn;
 
@@ -973,9 +1005,11 @@ async function pushViaWS(decompiled, targetUrl, options) {
     }
 
     log(`Push complete! Final version: ${version}`);
+    finalVersion = version;
   } finally {
     conn.ws.close();
   }
+  await reportPublishState(slug, cookies, finalVersion, options);
 }
 
 /**

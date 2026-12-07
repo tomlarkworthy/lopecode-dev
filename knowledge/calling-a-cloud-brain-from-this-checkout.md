@@ -440,3 +440,25 @@ with a `subdomain` in the state file it is not read.
 `loop-agents`: `agent-token --parent fly-agents list` on the laptop is the tokens the machine made, whose values
 the laptop does not keep. On 2026-10-13 13:11 UTC it answered `no token "fly-agents" is kept` here: the token
 had not been made.
+
+## The commands and changes of 2026-12-07
+
+Kept here, after the part the Brain's search keeps (`tests/tools/ac-5-prose-names-the-two-shapes.test.ts` holds the section above under 15,000 characters). Each was run that day against cb4 or a local stand-in.
+
+| Command | Use |
+|---|---|
+| `curl … --allow-fail` | Since 2026-12-07 a status that is not 2xx is exit 22 (curl `--fail`'s code); `--allow-fail` gives exit 0 as before. A path that is not first is exit 2. |
+| `token which <method>` | The names of the kept tokens whose scope reaches the method, from `delegation.list`. No value is printed. |
+| `work [--as NAME] <work.ts args>` | `cloud-brain-dev/work.ts` (`./work.ts` in a work clone) with `BRAIN_TOKEN` from a kept token and `BRAIN` set to the Brain's address. |
+| `exec '<sh command>' [--timeout 55]` | `fly.exec` with the owner's session: the loop machine's stdout, stderr and exit code. Exit 255 when the call failed. |
+| `status [--since 8h] [--project P]` | Read methods only: pending `infra.approvalRequests` with the `deploy.reason` logged with the request (there is one for a deploy of the deployer; for a service it is logged at the approval, so none is shown), the `jobs.*` topics, P's open issues, and the waiting/approved/self.live/put-back lines of `logs.deploys`. |
+
+- With no `BRAIN_BASE`, `brain.ts` uses the one state file in `.emitted` (a `<base>.json` with `subdomain` or `recoveryKey`).
+  With more than one it is exit 1. This checkout has three: `set BRAIN_BASE (found: cb1, cb3, cb4)`. Until then the default was `cb1`.
+  `BRAIN_BASE=https://cb4.endpointservices.workers.dev` is also accepted.
+- `curl` exit 22: an overnight poll, as reported to the session that made the change, ran for 6 hours and read `412 machine not running` as exit 0. `/no-such-path` now gives ` [404]`, exit 22.
+- The "JSONDecodeError: Extra data" on the stdout of `curl`: with `--retry`, curl wrote the body of each try, for example `{"error":"Busy"}{"ok":true}`
+  from a stand-in that answered 503 and then 200. `library-homes.ts` and `library-backfill.ts` pass `--retry 2`. Now the body
+  of the last try alone reaches stdout. A path given after a flag also gave two bodies, because curl took it as a second address; that is now exit 2.
+- `agent-token out` records `$CLAUDE_CODE_SESSION_ID` in `.emitted/cb4-agent-sessions.json`. `issue-as.sh` refuses an `out-` token
+  made by another session (exit 2). `ISSUE_AS_ANY_SESSION=1` sends anyway. A token with no record is sent, with one line on stderr.

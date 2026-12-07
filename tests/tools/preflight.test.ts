@@ -3,7 +3,10 @@
 //
 //   bun test tests/tools/preflight.test.ts
 import { test, expect } from "bun:test";
-import { checkHtml } from "../../tools/lope-preflight.ts";
+import { checkHtml, mergeBaseline } from "../../tools/lope-preflight.ts";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative, resolve } from "node:path";
 import { placeBefore } from "../../tools/lope-fix-attachment-order.ts";
 
 const kinds = (html: string) => checkHtml(html).map((p) => p.kind);
@@ -170,3 +173,70 @@ test("a define on a module built inside a cell body is not that block's export",
     mod("@a/importer", importerOf("@a/b", "galaxyMap"));
   expect(kinds(html)).toEqual(["missing-export"]);
 });
+
+// ------------------------------------------------------------ --update-baseline
+
+// Deliberately non-canonical: unsorted keys, `kind` before `detail`, and a key whose
+// notebook does not exist. Only the named targets may change.
+const P = (kind: string, detail: string) => ({ kind, detail });
+const messy = () => ({
+  "z/nb.html": [P("syntax", "b"), P("duplicate", "a")],
+  "ghost/deleted.html": [P("syntax", "x")],
+  "a/nb.html": [P("unused-dep", "u")],
+});
+
+test("mergeBaseline rewrites only target keys and keeps every other entry as it was", () => {
+  const base = messy();
+  const { out, added, changed, removed } = mergeBaseline(base, { "m/new.html": [P("syntax", "n")] }, ["m/new.html"]);
+  expect([added, changed, removed]).toEqual([1, 0, 0]);
+  // ghost kept; untouched entries keep key order, field order and problem order
+  // (the new key goes before the first existing key that sorts after it: "z/nb.html")
+  expect(JSON.stringify(out)).toBe(JSON.stringify({
+    "m/new.html": [{ detail: "n", kind: "syntax" }],
+    "z/nb.html": base["z/nb.html"],
+    "ghost/deleted.html": base["ghost/deleted.html"],
+    "a/nb.html": base["a/nb.html"],
+  }));
+});
+
+test("mergeBaseline: an unchanged target is a byte-identical no-op", () => {
+  const base = messy();
+  const { out, changed } = mergeBaseline(base, { "a/nb.html": [P("unused-dep", "u")] }, ["a/nb.html"]);
+  expect(changed).toBe(0);
+  expect(JSON.stringify(out)).toBe(JSON.stringify(base));
+});
+
+test("mergeBaseline removes a key only for a clean target, a named gone path, or the sweep list", () => {
+  expect(Object.keys(mergeBaseline(messy(), {}, ["a/nb.html"]).out)).toEqual(["z/nb.html", "ghost/deleted.html"]);
+  expect(Object.keys(mergeBaseline(messy(), {}, ["ghost/deleted.html"], ["ghost/deleted.html"]).out))
+    .toEqual(["z/nb.html", "a/nb.html"]);
+  expect(Object.keys(mergeBaseline(messy(), {}, [], [], ["ghost/deleted.html"]).out)).toEqual(["z/nb.html", "a/nb.html"]);
+});
+
+test("mergeBaseline puts a new key in sorted position in a sorted file", () => {
+  const base = { "a.html": [P("x", "1")], "c.html": [P("x", "3")] };
+  expect(Object.keys(mergeBaseline(base, { "b.html": [P("x", "2")] }, ["b.html"]).out)).toEqual(["a.html", "b.html", "c.html"]);
+});
+
+test("--update-baseline with a path keeps entries for notebooks missing on disk", () => {
+  const ROOT = resolve(import.meta.dir, "../..");
+  const dir = mkdtempSync(join(tmpdir(), "preflight-baseline-"));
+  const nb = join(dir, "n.html");
+  writeFileSync(nb, boot(["@a/b"]) + mod("@a/b", "function define({"));
+  const rel = relative(ROOT, nb);
+  const basePath = join(dir, "baseline.json");
+  const base = { "lopecode/notebooks/ghost-deleted.html": [{ detail: "x", kind: "syntax" }] };
+  writeFileSync(basePath, JSON.stringify(base, null, 1) + "\n");
+  const r = Bun.spawnSync(["bun", join(ROOT, "tools/lope-preflight.ts"), "--update-baseline", basePath, nb],
+    { cwd: ROOT, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  expect(r.exitCode).toBe(0);
+  expect(r.stdout.toString()).toContain("1 added, 0 changed, 0 removed");
+  const out = JSON.parse(readFileSync(basePath, "utf8"));
+  expect(out["lopecode/notebooks/ghost-deleted.html"]).toEqual(base["lopecode/notebooks/ghost-deleted.html"]);
+  expect(out[rel].map((p: any) => p.kind)).toContain("syntax");
+  // a notebook path in the baseline slot is refused, not overwritten with JSON
+  const bad = Bun.spawnSync(["bun", join(ROOT, "tools/lope-preflight.ts"), "--update-baseline", nb],
+    { cwd: ROOT, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  expect(bad.exitCode).toBe(2);
+  expect(readFileSync(nb, "utf8")).toContain("function define({");
+}, 30_000);

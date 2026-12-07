@@ -42,6 +42,8 @@
  *   bun tools/lope-sync.ts init-canonical [--write]       bootstrap canonical.json
  *   bun tools/lope-sync.ts spec-sync [--check] [--rebuild]  sibling .json specs
  *   bun tools/lope-sync.ts hash-mains [--write]   declare modules only the boot hash holds
+ *   bun tools/lope-sync.ts mains list|add|remove <notebook.html> [<@a/b>] [--before <@c/d>]
+ *                                                 edit bootconf.json's `mains` in place
  */
 import { readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, rmSync, realpathSync } from "fs";
 import { join, resolve, relative, dirname, basename } from "path";
@@ -701,8 +703,16 @@ function cmdHashMains(paths: string[], write: boolean): number {
  *
  * Default scope is deliberately narrow, because the hook runs on every commit:
  * it restamps hashes for modules present in BOTH the spec and the HTML, resyncs
- * `bootconf` from the HTML block, and only reports modules the spec has never
- * heard of.
+ * `bootconf` from the HTML block, and adds an entry for each `@tomlarkworthy/`
+ * module the HTML embeds and the spec lacks.
+ *
+ * The add is insert-only: the new entries come from `lope-reader <nb>
+ * --compute-imports` (one notebook, ~2s, run only when an entry is missing) and
+ * no existing entry is changed — so existing entries' `dependedBy` does not gain
+ * the new module; `--rebuild` regenerates those. A module the regeneration does
+ * not return stays unlisted and fails the hook. Entries the spec has and the
+ * HTML lacks are left alone. `--check` never boots the runtime and only reports
+ * unlisted modules.
  *
  * `bootconf` is in the default path because it is the half of the spec other
  * tools *read*: `lope-jumpgate.js` takes `mains` and `hash` from it to decide
@@ -745,7 +755,20 @@ function freshSpecsByNotebook(dir: string): Map<string, any> {
   return byName;
 }
 
-function cmdSpecSync(paths: string[], check: boolean, rebuild = false): number {
+function freshSpecForNotebook(html: string): any | null {
+  const out = execFileSync(
+    "bun",
+    [join(ROOT, "tools", "lope-reader.ts"), html, "--compute-imports"],
+    { cwd: ROOT, maxBuffer: 512 << 20, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+  );
+  const spec = JSON.parse(out);
+  return spec?.modules ? spec : null;
+}
+
+export function cmdSpecSync(
+  paths: string[], check: boolean, rebuild = false,
+  regenOne: (html: string) => any | null = freshSpecForNotebook
+): number {
   const targets = paths.length
     ? paths.map((p) => resolve(p))
     : REPOS.flatMap((r) => {
@@ -839,17 +862,31 @@ function cmdSpecSync(paths: string[], check: boolean, rebuild = false): number {
       if (!actual || !entry) continue;
       if (entry.hash !== actual) { entry.hash = actual; touched++; }
     }
-    // Modules in the HTML the spec has never heard of — `--rebuild` adds them.
-    for (const mod of blocks.keys()) {
-      if (mod.startsWith("@tomlarkworthy/") && !(mod in spec.modules)) {
-        unlisted.push(`${relative(ROOT, specPath)}  lacks  ${mod}`);
+    // Modules in the HTML the spec has never heard of. Insert-only: no existing
+    // entry changes. `--check` stays read-only and does not boot the runtime.
+    const lacking = [...blocks.keys()].filter((mod) => mod.startsWith("@tomlarkworthy/") && !(mod in spec.modules));
+    let addedHere = 0;
+    if (lacking.length && !check && !rebuild) {
+      let fresh: any = null;
+      try { fresh = regenOne(html)?.modules ?? null; }
+      catch (e: any) { console.error(`  ! regenerating ${relative(ROOT, html)} failed: ${String(e?.message ?? e).split("\n")[0]}`); }
+      for (const mod of lacking) {
+        const entry = fresh?.[mod];
+        if (!entry) continue;
+        spec.modules[mod] = { ...entry, hash: blocks.get(mod) };
+        addedHere++;
       }
     }
+    for (const mod of lacking) {
+      if (!(mod in spec.modules)) unlisted.push(`${relative(ROOT, specPath)}  lacks  ${mod}`);
+    }
+    if (addedHere) { touched++; addedEntries += addedHere; }
     if (!touched) continue;
     changedEntries += touched;
     changedFiles++;
     if (bootconfFixed) bootconfFiles++;
-    const what = `${touched - (bootconfFixed ? 1 : 0)} hash(es)${bootconfFixed ? " + bootconf" : ""}`;
+    const hashes = touched - (bootconfFixed ? 1 : 0) - (addedHere ? 1 : 0);
+    const what = `${hashes} hash(es)${bootconfFixed ? " + bootconf" : ""}${addedHere ? ` + ${addedHere} module entr(ies) added` : ""}`;
     if (check) {
       console.error(`  STALE ${relative(ROOT, specPath)} (${what})`);
     } else {
@@ -859,7 +896,10 @@ function cmdSpecSync(paths: string[], check: boolean, rebuild = false): number {
   }
 
   if (unlisted.length) {
-    console.error(`\n  ${unlisted.length} module(s) embedded but absent from the spec — add them with: bun tools/lope-sync.ts spec-sync --rebuild`);
+    console.error(
+      `\n  ${unlisted.length} module(s) embedded but absent from the spec` +
+      (check ? ` — spec-sync without --check adds them` : ` and could not be added — try: bun tools/lope-sync.ts spec-sync --rebuild`)
+    );
     for (const u of unlisted.slice(0, 10)) console.error(`    ${u}`);
     if (unlisted.length > 10) console.error(`    … ${unlisted.length - 10} more`);
   }
@@ -869,7 +909,8 @@ function cmdSpecSync(paths: string[], check: boolean, rebuild = false): number {
     if (missingSpec.length > 10) console.error(`    … ${missingSpec.length - 10} more`);
   }
 
-  if (!changedFiles && !createdFiles && !missingSpec.length) { console.log("  specs up to date"); return 0; }
+  const unaddable = check ? 0 : unlisted.length;
+  if (!changedFiles && !createdFiles && !missingSpec.length && !unaddable) { console.log("  specs up to date"); return 0; }
   const parts: string[] = [];
   if (createdFiles) parts.push(`${createdFiles} spec(s) ${check ? "missing" : "created"}`);
   if (changedFiles) {
@@ -1153,6 +1194,125 @@ export function cmdStage(moduleId: string, notebook: string): number {
   return 0;
 }
 
+// --------------------------------------------------------------------- mains
+//
+// Edits `mains` in the notebook's bootconf.json block. A regex over the HTML once
+// matched the bootconf template inside exporter-3's own source and edited that
+// instead; the block is located with blockSpans, and only the bytes of the `mains`
+// array value are replaced, so every other key keeps its formatting.
+
+/** [start, end) of the value of a top-level key in a JSON object text, or null.
+ *  Assumes `text` already parsed as JSON. */
+export function jsonTopLevelValueSpan(text: string, key: string): [number, number] | null {
+  const ws = (i: number) => { while (/\s/.test(text[i] ?? "")) i++; return i; };
+  const skipString = (i: number) => {
+    for (i++; text[i] !== '"'; i += text[i] === "\\" ? 2 : 1);
+    return i + 1;
+  };
+  const skipValue = (i: number): number => {
+    if (text[i] === '"') return skipString(i);
+    if (text[i] === "{" || text[i] === "[") {
+      let depth = 0;
+      for (;;) {
+        const c = text[i];
+        if (c === '"') { i = skipString(i); continue; }
+        if (c === "{" || c === "[") depth++;
+        else if (c === "}" || c === "]") { depth--; if (!depth) return i + 1; }
+        i++;
+      }
+    }
+    while (i < text.length && !/[\s,}\]]/.test(text[i])) i++;
+    return i;
+  };
+  let i = ws(0);
+  if (text[i] !== "{") return null;
+  i = ws(i + 1);
+  while (text[i] === '"') {
+    const kEnd = skipString(i);
+    const k = JSON.parse(text.slice(i, kEnd));
+    const vStart = ws(ws(kEnd) + 1);
+    const vEnd = skipValue(vStart);
+    if (k === key) return [vStart, vEnd];
+    i = ws(vEnd);
+    if (text[i] === ",") i = ws(i + 1);
+  }
+  return null;
+}
+
+/** Serialise `items` in the layout of `prev`, an array literal: one item per line
+ *  with prev's indents if prev spans lines, otherwise inline. */
+function formatLike(prev: string, items: string[]): string {
+  const nl = prev.indexOf("\n");
+  if (nl < 0 || !items.length) return JSON.stringify(items);
+  const lead = (from: number) => { let j = from; while (prev[j] === " " || prev[j] === "\t") j++; return prev.slice(from, j); };
+  const itemIndent = lead(nl + 1);
+  const closeIndent = lead(prev.lastIndexOf("\n") + 1);
+  return "[\n" + items.map((m) => itemIndent + JSON.stringify(m)).join(",\n") + "\n" + closeIndent + "]";
+}
+
+type MainsEdit = { op: "list" } | { op: "add"; module: string; before?: string } | { op: "remove"; module: string };
+
+export function cmdMains(path: string, edit: MainsEdit): number {
+  if (!path.endsWith(".html") || !existsSync(path)) { console.error(`No such notebook: ${path}`); return 1; }
+  const html = readFileSync(path, "utf8");
+  const all = blocks(html);
+  const parsed = all
+    .filter((b) => b.id === "bootconf.json")
+    .flatMap((b) => { try { return [{ b, conf: JSON.parse(b.content.trim()) }]; } catch { return []; } });
+  if (!parsed.length) { console.error(`${path} has no parseable top-level bootconf.json block`); return 1; }
+  if (parsed.length > 1) {
+    console.error(`${path} has ${parsed.length} parseable top-level bootconf.json blocks — refusing to pick one`);
+    return 1;
+  }
+  const { b, conf } = parsed[0];
+  if (!Array.isArray(conf.mains)) { console.error(`${path}: bootconf.json has no "mains" array`); return 1; }
+  const mains: string[] = conf.mains;
+
+  if (edit.op === "list") {
+    for (const m of mains) console.log(m);
+    return 0;
+  }
+
+  let next: string[];
+  if (edit.op === "add") {
+    if (mains.includes(edit.module)) { console.log(`${edit.module} already in mains — nothing to do`); return 0; }
+    // An unembedded main turns a lazy pane-open into a boot-time fetch (see hash-mains).
+    if (!all.some((x) => x.id === edit.module)) {
+      console.error(`${edit.module} has no block in ${path} — insert the module first (sync-module --insert-ok)`);
+      return 1;
+    }
+    if (edit.before !== undefined) {
+      const at = mains.indexOf(edit.before);
+      if (at < 0) { console.error(`--before ${edit.before} is not in mains: ${JSON.stringify(mains)}`); return 1; }
+      next = [...mains.slice(0, at), edit.module, ...mains.slice(at)];
+    } else {
+      next = [...mains, edit.module];
+    }
+  } else {
+    if (!mains.includes(edit.module)) { console.log(`${edit.module} not in mains — nothing to do`); return 0; }
+    next = mains.filter((m) => m !== edit.module);
+  }
+
+  // Splice within the raw block text so the exporter's whitespace survives.
+  const raw = html.slice(b.start, b.end);
+  const bodyStart = raw.indexOf(">") + 1;
+  const bodyEnd = raw.lastIndexOf("</script>");
+  const body = raw.slice(bodyStart, bodyEnd);
+  const span = jsonTopLevelValueSpan(body, "mains");
+  if (!span) { console.error(`${path}: could not locate the "mains" value in bootconf.json`); return 1; }
+  const newBody = body.slice(0, span[0]) + formatLike(body.slice(span[0], span[1]), next) + body.slice(span[1]);
+  const expected = JSON.stringify({ ...conf, mains: next });
+  if (JSON.stringify(JSON.parse(newBody)) !== expected) {
+    console.error(`${path}: spliced bootconf does not round-trip — refusing to write`);
+    return 1;
+  }
+  const out = html.slice(0, b.start) + raw.slice(0, bodyStart) + newBody + raw.slice(bodyEnd) + html.slice(b.end);
+  guardedWrite(path, html, out, "", `mains ${edit.op}(${edit.module})`);
+  console.log(`mains: ${JSON.stringify(mains)} -> ${JSON.stringify(next)}`);
+  console.log(`then: bun tools/lope-sync.ts spec-sync ${path}`);
+  return 0;
+}
+
 // ---------------------------------------------------------------------- CLI
 
 if (import.meta.main) {
@@ -1163,7 +1323,7 @@ if (import.meta.main) {
     const i = argv.indexOf(n);
     return i >= 0 ? argv[i + 1] : undefined;
   };
-  const positional = argv.slice(1).filter((a, i, arr) => !a.startsWith("--") && !(i > 0 && arr[i - 1].startsWith("--") && ["--repo", "--module"].includes(arr[i - 1])));
+  const positional = argv.slice(1).filter((a, i, arr) => !a.startsWith("--") && !(i > 0 && arr[i - 1].startsWith("--") && ["--repo", "--module", "--before"].includes(arr[i - 1])));
 
   let code = 0;
   switch (cmd) {
@@ -1201,6 +1361,15 @@ if (import.meta.main) {
       if (!positional[0] || !positional[1]) { console.error("Usage: lope-sync rm-block <notebook.html> <id> [--write] [--all]"); code = 1; break; }
       code = cmdRmBlock(positional[0], positional[1], flag("--write"), flag("--all"));
       break;
+    case "mains": {
+      const [op, nb, mod] = positional;
+      if (op === "list" && nb) { code = cmdMains(nb, { op: "list" }); break; }
+      if (op === "add" && nb && mod) { code = cmdMains(nb, { op: "add", module: mod, before: opt("--before") }); break; }
+      if (op === "remove" && nb && mod) { code = cmdMains(nb, { op: "remove", module: mod }); break; }
+      console.error("Usage: lope-sync mains list <notebook.html> | add <notebook.html> <@a/b> [--before <@c/d>] | remove <notebook.html> <@a/b>");
+      code = 1;
+      break;
+    }
     case "stage":
       if (!opt("--module") || !opt("--notebook")) { console.error("Usage: lope-sync stage --module <@a/b> --notebook <notebook.html>"); code = 1; break; }
       code = cmdStage(opt("--module")!, opt("--notebook")!);
@@ -1218,7 +1387,8 @@ if (import.meta.main) {
         "  bun tools/lope-sync.ts init-canonical [--write]\n" +
         "  bun tools/lope-sync.ts ls-blocks <notebook.html> [--json]\n" +
         "  bun tools/lope-sync.ts rm-block <notebook.html> <id> [--write] [--all]\n" +
-        "  bun tools/lope-sync.ts stage --module <@a/b> --notebook <notebook.html>"
+        "  bun tools/lope-sync.ts stage --module <@a/b> --notebook <notebook.html>\n" +
+        "  bun tools/lope-sync.ts mains list|add|remove <notebook.html> [<@a/b>] [--before <@c/d>]"
       );
       code = 1;
   }

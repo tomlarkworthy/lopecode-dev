@@ -134,8 +134,9 @@ bun tools/channel/sync-module.ts --all-canonical --write --carry-deps
 # 4. gate: non-zero exit only for findings that were NOT there before
 bun tools/lope-preflight.ts --baseline tools/preflight-baseline.json
 
-# 5. carrying a module in leaves the sibling .json spec incomplete, which blocks
-#    the pre-commit hook. --rebuild adds the missing entries (one runtime boot).
+# 5. carrying a module in leaves the sibling .json spec incomplete. Since 2026-12-07
+#    the pre-commit hook adds the missing entries itself and asks for a re-stage;
+#    --rebuild also refreshes every entry's dependedBy (one runtime boot).
 bun tools/lope-sync.ts spec-sync --rebuild
 ```
 

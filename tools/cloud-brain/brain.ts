@@ -7,22 +7,46 @@
  *   bun tools/cloud-brain/brain.ts saw [name…]   # seen.json: the hash each seed here is built on, sent as `was` by apply and remove; with names, record what runs now (after comparing its source with the emitted record, or merging it). A Worker with no entry: its first apply is refused and says what to compare
  *   bun tools/cloud-brain/brain.ts state | confirm <worker> | approval on|off | approve | rollback | remove <name>
  *   bun tools/cloud-brain/brain.ts redistil | distil | bindings | shell [SHELL.html [VERIFY.html]]   # shell: posts .emitted/verify.html (infra.shell?name=verify, the page of a deploy's test run) and then .emitted/shell.html, with the recovery key; neither when one is not there. redistil: each Worker against its source, "same" when healthy; --apply deploys the ones that differ and moves the seen.json entry of each one whose entry was the hash before; a call deploys config.redistilApplyMax of them (2), prints "left: N", the ones it left, and the deployer's tick deploys those, one bounded call a minute (deploy.redistil.tick in logs.deploys)
- *   bun tools/cloud-brain/brain.ts curl <path> [--owner] [-X POST -d '{}']   # the kernel; <path> is /…, https://…, or a bare method (lease.get?…) for /xrpc/com.lopecode.brain.<method>; the exit code is curl's; --owner or --other sends a minted session as Authorization: Bearer. stdout is the body alone; the status, ` [200]`, is on stderr
+ *   bun tools/cloud-brain/brain.ts curl <path> [--owner] [--allow-fail] [-X POST -d '{}']   # the kernel; <path> is /…, https://…, or a bare method (lease.get?…) for /xrpc/com.lopecode.brain.<method>, and comes first (exit 2 otherwise); --owner or --other sends a minted session as Authorization: Bearer. stdout is the body alone; the status, ` [200]`, is on stderr. Exit: curl's when curl fails, 22 for an HTTP status not 2xx (0 with --allow-fail), 2 when curl made more than one transfer. With --retry the body of the last try alone reaches stdout
  *   bun tools/cloud-brain/brain.ts curl <path> --as NAME [-X POST -d '{}']       # the same call with the token NAME of .emitted/<base>-tokens.json, -issues-tokens.json or -agent-tokens.json. A token is not the owner present; an agent's writes go this way
  *   bun tools/cloud-brain/brain.ts token NAME <method…> [--daily=USD] [--delegate] | token list | token revoke NAME   # token.create as the owner; the value goes to .emitted/<base>-tokens.json (mode 600) and is not printed. --delegate: a token that makes tokens inside its own methods (delegation.create with the cap delegate)
  *   bun tools/cloud-brain/brain.ts agent-token <role> [what for] | agent-token list | agent-token revoke NAME   # a token for one agent or session, for issue.*, 48 hours: a child of the token loop-agents, which the owner makes once (token loop-agents 'issue.*' --delegate). --parent NAME before the rest: a child of the kept token NAME in the place of loop-agents (`agent-token --parent fly-agents list`: the tokens the machine on Fly.io made, which this checkout ends by name and whose values it does not keep). role: orch impl rev spec over dig appr out (appr: one run of an approver, plan/cloud-brain-approver-persona.md). stdout is the name, <role>-<6 hex>; the value goes to .emitted/<base>-agent-tokens.json (mode 600), where issue-as.sh reads it. plan/cloud-brain-record-names-token-not-agent.md
+ *   bun tools/cloud-brain/brain.ts token which <method>                        # the names of the kept tokens whose scope reaches <method>, one a line (scopes from delegation.list; values never printed)
+ *   bun tools/cloud-brain/brain.ts work [--as NAME] <work.ts args…>            # cloud-brain-dev's work.ts (./work.ts in a work clone) with BRAIN_TOKEN from the kept token NAME (or BRAIN_TOKEN_NAME) and BRAIN this base's address; BRAIN=<short name> is looked up in its state file
+ *   bun tools/cloud-brain/brain.ts exec '<sh command>' [--timeout 55]          # fly.exec with the owner's session: sh -c on the loop's machine as root, its stdout and stderr, and its exit code (255 when the call failed); timeout 1 to 60 s
+ *   bun tools/cloud-brain/brain.ts status [--since 8h] [--project P]           # pending infra.approvalRequests with their deploy.reason, the jobs.* topics, P's open issues, and the waiting/approved/self.live/put-back lines of logs.deploys; reads only
  *   bun tools/cloud-brain/brain.ts session [did]                               # mint a session token for the owner, or for another DID
  *   bun tools/cloud-brain/brain.ts page up [--minutes N] [--token LOPE-…] [--url https://…] [--keep] | page state | page down   # the Brain's page in a browser of the cluster, signed in and paired with a channel on this machine
  * State (recovery key, deployer key, session tokens) is in .emitted/<base>.json, git-ignored. The Cloudflare token is never printed.
+ * BRAIN_BASE is the base (cb4) or the Brain's address (https://cb4.…, whose first label is the base). Unset: the one state file of
+ * .emitted (a <base>.json with a subdomain or a recovery key), or with none BRAIN_URL's first label; else exit 1, `set BRAIN_BASE (found: …)`.
+ * agent-token out records $CLAUDE_CODE_SESSION_ID in .emitted/<base>-agent-sessions.json; issue-as.sh refuses that token to another session.
  * BRAIN_STATE_DIR=<another checkout>/tools/cloud-brain/.emitted reads and writes the state, the tokens, the emitted records and
  * the Cloudflare token of that checkout: how a brain.ts changed in a worktree, which has none, is run without copying it. seen.json stays this checkout's.
  */
-import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync, rmdirSync, renameSync, chmodSync } from "node:fs";
-import { resolve } from "node:path";
-const BASE = process.env.BRAIN_BASE || "cb1";
+import { existsSync, readFileSync, writeFileSync, statSync, mkdirSync, rmdirSync, renameSync, chmodSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
+import { resolve, join } from "node:path";
+import { tmpdir } from "node:os";
 const OWNER = "did:plc:j7nm3lrd5h7fm3sfhcv3lhfv";
 const STATE = process.env.BRAIN_STATE_DIR ? resolve(process.env.BRAIN_STATE_DIR) : resolve(import.meta.dir, ".emitted");
 const E = (f: string) => resolve(STATE, f);
+// A state file is <base>.json with a subdomain or a recovery key; the other .json files of .emitted are emitted records.
+const stateBases = () => (existsSync(STATE) ? readdirSync(STATE) : []).filter((f) => /^[a-z][a-z0-9]{1,30}\.json$/.test(f)).filter((f) => {
+  try { const j = JSON.parse(readFileSync(E(f), "utf8")); return !!j && typeof j === "object" && ("subdomain" in j || "recoveryKey" in j); } catch { return false; }
+}).map((f) => f.slice(0, -5)).sort();
+// BRAIN_BASE is a short name (cb4) or the Brain's address; an address names its base by the first label of its host.
+const hostBase = (u: string) => { try { return new URL(u).hostname.split(".")[0]; } catch { return ""; } };
+const GIVEN = process.env.BRAIN_BASE || "";
+const BASE_URL = /^https?:\/\//.test(GIVEN) ? GIVEN.replace(/\/+$/, "") : "";
+const BASE = ((): string => {
+  if (BASE_URL) return hostBase(BASE_URL) || (console.error(`BRAIN_BASE=${GIVEN} is no address`), process.exit(1));
+  if (GIVEN) return GIVEN;
+  const found = stateBases();
+  if (found.length === 1) return found[0];
+  if (!found.length && process.env.BRAIN_URL && hostBase(process.env.BRAIN_URL)) return hostBase(process.env.BRAIN_URL);
+  console.error(`set BRAIN_BASE (found: ${found.join(", ") || "no state file in " + STATE})`);
+  process.exit(1);
+})();
 // Read when a command sends it, so one that does not (curl, token, saw) starts in a checkout that has no such file.
 const cfToken = () => readFileSync(resolve(STATE, "../../scratch/cloud-brain-experiments/.cf-token"), "utf8").trim();
 const statePath = E(BASE + ".json");
@@ -35,10 +59,14 @@ const keepTokens = (t: any) => writeFileSync(E(BASE + "-tokens.json"), JSON.stri
 const keptToken = (t: any, name: string): string => (Object.hasOwn(t, name) && typeof t[name] === "string" ? t[name] : "");
 // Tokens made by agent-token, one for each agent or session: { name: value }, the same shape, in a file of their own.
 const AGENTS = BASE + "-agent-tokens.json";
+// Every kept token, as curl --as reads them: the owner's file wins a name over the issue loop's and the agents'.
+const keptTokens = (): any => ({ ...tokens(AGENTS), ...tokens(BASE + "-issues-tokens.json"), ...tokens() });
 // Two agents make or end a token at once, so the file is read and written while a directory beside it is held
 // (milliseconds: no call to the Brain is made inside). One left by a process that died is taken after 10 s; one
 // that cannot be removed (it is not empty: something else wrote into it) is an error at once, and so is 400 tries.
-const changeAgentTokens = async (change: (t: any) => void) => {
+// The Claude Code session that made an out- token: { name: session id }, beside the tokens and under their lock. issue-as.sh reads it.
+const SESSIONS = BASE + "-agent-sessions.json";
+const changeAgentTokens = async (change: (t: any, s: any) => void) => {
   const lock = E(AGENTS + ".lock"), file = E(AGENTS);
   for (let i = 0; ; i++) {
     try { mkdirSync(lock); break; } catch (e: any) {
@@ -52,11 +80,12 @@ const changeAgentTokens = async (change: (t: any) => void) => {
     }
   }
   try {
-    const t = tokens(AGENTS);
-    change(t);
+    const t = tokens(AGENTS), s = tokens(SESSIONS), was = JSON.stringify(s);
+    change(t, s);
     writeFileSync(file + ".tmp", JSON.stringify(t, null, 1), { mode: 0o600 });
     chmodSync(file + ".tmp", 0o600);
     renameSync(file + ".tmp", file);
+    if (JSON.stringify(s) !== was) writeFileSync(E(SESSIONS), JSON.stringify(s, null, 1), { mode: 0o600 });
   } finally { rmdirSync(lock); }
 };
 const hex = (n = 32) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -125,11 +154,15 @@ const sameDigest = (a: any, b: any) => JSON.stringify(Object.entries(a).sort()) 
 // brainUrl: a field of the state file that only a test writes, to put a local stand-in in the kernel's place.
 // BRAIN_URL: the address where there is no state file to read `subdomain` from (the loop's machine on Fly.io, whose
 // run.sh sets it): https and a host, or a local stand-in. With a state file it is not read.
+// noAddressOk: "" where there is no address, in place of the exit (brain.ts work, whose work.ts has its own fallbacks).
+let noAddressOk = false;
 const B = () => {
   if (/^http:\/\/127\.0\.0\.1:\d+$/.test(st.brainUrl ?? "")) return st.brainUrl;
+  if (BASE_URL) return BASE_URL;
   if (st.subdomain) return `https://${BASE}.${st.subdomain}.workers.dev`;
   const u = process.env.BRAIN_URL || "";
   if (/^(https:\/\/[a-z0-9.-]+|http:\/\/127\.0\.0\.1:\d+)$/.test(u)) return u;
+  if (noAddressOk) return "";
   console.log(`no address for ${BASE}: ${statePath} has no subdomain, and BRAIN_URL is ${u ? "not https://HOST" : "not set"}`);
   process.exit(1);
 };
@@ -514,7 +547,28 @@ else if (cmd === "approval" || cmd === "approve" || cmd === "rollback") {
   // cb4's issue record: an agent calls with a token, and may use the owner's session to make one.
   const asOwner = (m: string, body?: any) => callAs(st.session, m, body);
   const kept = tokens();
-  if (args[0] === "list") {
+  if (args[0] === "which") {
+    // The kept tokens whose scope reaches a method. The files keep values only, so the scopes are the Brain's delegation.list.
+    if (!args[1] || args.length > 2) { console.log("token which <method>"); process.exit(2); }
+    const m = full(args[1]), names = Object.keys(keptTokens());
+    const scopes = new Map<string, any>();
+    const take = (r: { status: number; body: any }) => { for (const d of r.status === 200 ? r.body.delegations || [] : []) if (!scopes.has(d.name)) scopes.set(d.name, d); return r.status; };
+    if (st.session) { const s = take(await asOwner("delegation.list")); if (s !== 200) console.error(`delegation.list with the owner's session answered ${s}`); }
+    else console.error("no owner session in the state file: the scopes of the owner's own tokens are not read");
+    const parent = keptToken(tokens(), "loop-agents");
+    if (parent) { const s = take(await callAs(parent, "delegation.list")); if (s !== 200) console.error(`delegation.list as loop-agents answered ${s}: the agents' tokens are not read`); }
+    const reaches = (s: string) => s === "*" || s === m || (s.endsWith(".*") && m.startsWith(s.slice(0, -1)));
+    const unknown: string[] = [], ended: string[] = [];
+    for (const n of names.sort()) {
+      const d = scopes.get(n);
+      if (!d) { unknown.push(n); continue; }
+      if (!(d.scope || []).some(reaches)) continue;
+      if (d.until && d.until < Date.now()) { ended.push(n); continue; }
+      console.log(n);
+    }
+    if (ended.length) console.error(`ended, and reaching ${m}: ${ended.join(" ")}`);
+    if (unknown.length) console.error(`kept, with no delegation the Brain lists (revoked, or another parent's): ${unknown.length}`);
+  } else if (args[0] === "list") {
     const r = await asOwner("token.list");
     console.log(JSON.stringify({ kept: Object.keys(kept), brain: r.body }));
   } else if (args[0] === "revoke" && args[1]) {
@@ -578,7 +632,7 @@ else if (cmd === "approval" || cmd === "approve" || cmd === "rollback") {
     }
     const took = Date.now() - from;
     if (status !== 401) stop(`${status}: "${name}" still answers a read of issue.policy after its revoke, on read ${reads}, ${took} ms after. Its entry is kept`);
-    try { await changeAgentTokens((t) => { delete t[name]; }); } catch (e: any) { stop(`"${name}" is revoked and its value is refused (401), and its entry could not be removed (${e.message}). When that is mended: agent-token revoke ${name}`); }
+    try { await changeAgentTokens((t, s) => { delete t[name]; delete s[name]; }); } catch (e: any) { stop(`"${name}" is revoked and its value is refused (401), and its entry could not be removed (${e.message}). When that is mended: agent-token revoke ${name}`); }
     // With no row there was nothing to revoke: the line says so, and its time is counted from the first read.
     console.log(row
       ? `401: "${name}" is revoked and its value is refused, on read ${reads} of issue.policy, ${took} ms after the revoke. Its entry is gone: issue-as.sh ${name} is exit 2`
@@ -589,22 +643,138 @@ else if (cmd === "approval" || cmd === "approve" || cmd === "rollback") {
     const r = await callAs(parent, "delegation.create", { name, holder: { secret: true }, scope: [full("issue.*")], until, note });
     if (r.status !== 200 || !r.body.secret) refused(r);
     // A value that cannot be kept is of no use to anyone: the child is ended.
-    try { await changeAgentTokens((t) => { t[name] = r.body.secret; }); } catch (e: any) { await callAs(parent, "delegation.revoke", { id: r.body.id }); stop(`"${name}" was made and could not be kept (${e.message}); it is revoked`); }
+    const session = role === "out" ? process.env.CLAUDE_CODE_SESSION_ID || "" : "";
+    try { await changeAgentTokens((t, s) => { t[name] = r.body.secret; if (session) s[name] = session; }); } catch (e: any) { await callAs(parent, "delegation.revoke", { id: r.body.id }); stop(`"${name}" was made and could not be kept (${e.message}); it is revoked`); }
     // stdout is the name alone, so N=$(brain.ts agent-token impl <issue>) reads it.
-    console.error(`made "${name}" (${note}) under ${OF} for issue.*, until ${iso(until)}; call with: issue-as.sh ${name} <method>, and end it with: agent-token revoke ${name}`);
+    console.error(`made "${name}" (${note}) under ${OF} for issue.*, until ${iso(until)}${session ? `, for session ${session}` : ""}; call with: issue-as.sh ${name} <method>, and end it with: agent-token revoke ${name}`);
     console.log(name);
   }
 } else if (cmd === "curl") {
-  const as = args.indexOf("--as"), name = as < 0 ? "" : args[as + 1];
-  const path = args[0], rest = args.slice(1).filter((a, i) => a !== "--owner" && a !== "--other" && i + 1 !== as && i + 1 !== as + 1);
-  const have = name ? { ...tokens(AGENTS), ...tokens(BASE + "-issues-tokens.json"), ...tokens() } : {};
+  // --allow-fail: exit 0 on an HTTP status that is not 2xx, as before 2026-12-07; without it that is exit 22, curl --fail's code.
+  const allowFail = args.includes("--allow-fail"), a = args.filter((x) => x !== "--allow-fail");
+  const as = a.indexOf("--as"), name = as < 0 ? "" : a[as + 1];
+  const path = a[0];
+  // A path after a flag was a second address to curl: two transfers, two bodies on stdout ("Extra data" to a JSON parser).
+  if (!path || path.startsWith("-")) { console.error("brain.ts curl <path> [--owner | --other | --as NAME] [--allow-fail] [curl args]: the path comes first"); process.exit(2); }
+  const rest = a.slice(1).filter((x, i) => x !== "--owner" && x !== "--other" && i + 1 !== as && i + 1 !== as + 1);
+  const have = name ? keptTokens() : {};
   if (as >= 0 && !name) { console.log("--as needs a name: curl <path> --as NAME"); process.exit(1); }
   if (as >= 0 && !keptToken(have, name)) { console.log(`no token "${name}" is kept; make one with: token ${name} <method…>, or for an agent's tracker calls: agent-token <role>`); process.exit(1); }
-  const bearer = name ? keptToken(have, name) : args.includes("--owner") && st.session ? st.session : args.includes("--other") && st.otherSession ? st.otherSession : "";
+  const bearer = name ? keptToken(have, name) : a.includes("--owner") && st.session ? st.session : a.includes("--other") && st.otherSession ? st.otherSession : "";
+  // curl's -d strips newlines from an @file; a static.put of markdown was served as one line (2026-11-13).
+  const sent = rest.map((x) => (x === "-d" ? "--data-binary" : x));
   // The bearer goes to curl on stdin (-H @-), not in its arguments, which ps and pgrep -af print (retro 2026-11-20).
   // A bare method (`lease.get?x=1`) is the kernel's xrpc path; until 2026-12-01 it was appended to the host as given, and curl's
   // failure (" [000]", exit 3) came out as exit 0 with an empty body (retro 2026-12-01).
   const url = path.startsWith("http") ? path : B() + (path.startsWith("/") ? path : "/xrpc/com.lopecode.brain." + path);
-  const p = Bun.spawn(["curl", "-s", "-m", "30", "-w", "%{stderr} [%{http_code}]\n", ...(bearer ? ["-H", "@-"] : []), ...rest, url], { stdin: bearer ? new Blob([`authorization: Bearer ${bearer}\n`]) : "inherit", stdout: "inherit", stderr: "inherit" });
+  // With --retry curl writes each try's body to stdout, a 503's before the 200's; a file of its own it empties before a retry.
+  const own = sent.includes("--retry") && !sent.some((x) => x === "-o" || x.startsWith("--output"));
+  const dir = own ? mkdtempSync(join(tmpdir(), "brain-curl-")) : "", body = dir && join(dir, "body");
+  const p = Bun.spawn(["curl", "-s", "-m", "30", "-w", "%{stderr} [%{http_code}]\n", ...(bearer ? ["-H", "@-"] : []), ...sent, ...(body ? ["-o", body] : []), url], { stdin: bearer ? new Blob([`authorization: Bearer ${bearer}\n`]) : "inherit", stdout: "inherit", stderr: "pipe" });
+  // stderr is passed on as it comes, and read for the status curl writes there.
+  let err = "";
+  const dec = new TextDecoder();
+  for await (const c of p.stderr as any) { process.stderr.write(c); err += dec.decode(c, { stream: true }); }
+  const code = await p.exited;
+  if (dir) { try { if (existsSync(body)) await Bun.write(Bun.stdout, Bun.file(body)); } finally { rmSync(dir, { recursive: true, force: true }); } }
+  const codes = [...err.matchAll(/^ \[(\d{3})\]$/gm)].map((m) => Number(m[1]));
+  if (codes.length > 1) { console.error(`brain.ts curl: curl made ${codes.length} transfers, so stdout has ${codes.length} bodies: an argument was read as a second address`); process.exit(2); }
+  if (code !== 0) process.exit(code);
+  const status = codes[0] ?? 0;
+  process.exit(status >= 200 && status < 300 || allowFail ? 0 : 22);
+} else if (cmd === "work") {
+  // cloud-brain-dev's work.ts with a kept token and the Brain's address: --as NAME (or BRAIN_TOKEN_NAME) in place of BRAIN_TOKEN_FILE.
+  const as = args.indexOf("--as"), name = as < 0 ? process.env.BRAIN_TOKEN_NAME || "" : args[as + 1] || "";
+  if (as >= 0) args.splice(as, 2);
+  if (as >= 0 && !name) { console.error("--as needs a name: work --as NAME <work.ts args>"); process.exit(2); }
+  const env: Record<string, string | undefined> = { ...process.env };
+  if (name) {
+    const v = keptToken(keptTokens(), name);
+    if (!v) { console.error(`no token "${name}" is kept; one that names git.work: token ${name} git.work`); process.exit(2); }
+    env.BRAIN_TOKEN = v;
+    delete env.BRAIN_TOKEN_FILE;
+  }
+  // BRAIN is work.ts's address: a short name is looked up in its state file; with none, this base's address.
+  const given = process.env.BRAIN || "";
+  if (given && !/^https?:\/\//.test(given)) {
+    const f = E(given + ".json"), sub = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")).subdomain : "";
+    if (!sub) { console.error(`BRAIN=${given}: ${f} has no subdomain`); process.exit(2); }
+    env.BRAIN = `https://${given}.${sub}.workers.dev`;
+  } else if (!given) { noAddressOk = true; const a = B(); if (a) env.BRAIN = a; }
+  // The clone's own work.ts when run inside one (it reads its directory), else cloud-brain-dev's, for `open`.
+  const script = existsSync(resolve("work.ts")) ? resolve("work.ts") : resolve(import.meta.dir, "../../cloud-brain-dev/work.ts");
+  const p = Bun.spawn(["bun", script, ...args], { env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
   process.exit(await p.exited);
+} else if (cmd === "exec") {
+  // One command on the loop's machine as root: fly.exec with the owner's session. Exit is the command's, 255 when the call failed.
+  const ti = args.indexOf("--timeout"), timeout = ti < 0 ? 55 : Number(args[ti + 1]);
+  if (ti >= 0) args.splice(ti, 2);
+  if (args.length !== 1 || !Number.isInteger(timeout) || timeout < 1 || timeout > 60) { console.error("brain.ts exec '<sh command>' [--timeout 1-60, 55 when not given]"); process.exit(2); }
+  if (!st.session) { console.error(`no owner session in ${statePath}: brain.ts session`); process.exit(255); }
+  const r = await fetch(B() + "/xrpc/com.lopecode.brain.fly.exec", { method: "POST", headers: { authorization: "Bearer " + st.session, "content-type": "application/json" }, body: JSON.stringify({ command: ["sh", "-c", args[0]], timeout }), signal: AbortSignal.timeout((timeout + 20) * 1000) }).catch((e) => { console.error(`fly.exec: ${e.message}`); process.exit(255); });
+  const text = await r.text();
+  let d: any = null;
+  try { d = JSON.parse(text); } catch {}
+  if (r.status !== 200 || !d || typeof d.exit_code !== "number") { console.error(`fly.exec ${r.status}: ${text.slice(0, 600)}`); process.exit(255); }
+  if (d.stdout) await Bun.write(Bun.stdout, d.stdout);
+  if (d.stderr) process.stderr.write(d.stderr);
+  process.exit(d.exit_code || (d.exit_signal ? 128 + d.exit_signal : 0));
+} else if (cmd === "status") {
+  // One look at how the Brain is doing, with the owner's session and read methods only.
+  const flag = (n: string, d: string) => { const i = args.indexOf("--" + n); return i < 0 ? d : args[i + 1] || ""; };
+  const span = /^(\d+)([mhd])$/.exec(flag("since", "8h")), project = flag("project", "");
+  if (!span) { console.error("brain.ts status [--since 8h|90m|2d] [--project P]"); process.exit(2); }
+  if (!st.session) { console.error(`no owner session in ${statePath}: brain.ts session`); process.exit(1); }
+  const now = Date.now(), since = now - Number(span[1]) * { m: 6e4, h: 36e5, d: 864e5 }[span[2] as "m" | "h" | "d"];
+  const q = (m: string) => callAs(st.session, m);
+  const hm = (t: number) => new Date(t).toISOString().slice(5, 16).replace("T", " ") + "Z";
+  const failed = (what: string, r: { status: number; body: any }) => console.log(`  not read: ${what} answered ${r.status} ${JSON.stringify(r.body).slice(0, 160)}`);
+  console.log(`${BASE} at ${hm(now)}, since ${hm(since)}`);
+
+  const reqs = await q("infra.approvalRequests");
+  const pending = reqs.status === 200 ? (reqs.body.requests || []).filter((x: any) => x.status === "pending") : [];
+  // logs.deploys keeps 7 days; the span reaches back to the oldest pending request, for its deploy.reason.
+  const from = Math.max(now - 7 * 864e5 + 6e4, Math.min(since, ...pending.map((x: any) => Number(x.at) - 6e5)));
+  const dl = await q(`logs.deploys?from=${from}&to=${now}`);
+  const lines: any[] = dl.status === 200 ? dl.body.lines || [] : [];
+  const moduleOf = (w: string) => (w === "brain-x-page" ? "@tomlarkworthy/cloud-brain" : "@tomlarkworthy/" + w.replace(/^brain-x-/, "brain-"));
+
+  console.log(`\napproval requests (infra.approvalRequests): ${reqs.status === 200 ? pending.length + " pending" : ""}`);
+  if (reqs.status !== 200) failed("infra.approvalRequests", reqs);
+  for (const x of pending) {
+    // A request carries no reason. The deployer's own path logs deploy.reason with the hold; a service's is logged at the apply after approval.
+    const near = lines.filter((l) => l.at === "deploy.reason" && (l.targets || []).includes(moduleOf(x.worker)) && l.t <= x.at + 6e4 && l.t >= x.at - 18e4).sort((l1, l2) => l2.t - l1.t)[0];
+    console.log(`  ${x.id} ${x.worker} ${String(x.hash).slice(0, 12)} at ${hm(x.at)} tests ${x.tests ?? "-"}  ${near ? String(near.reason).slice(0, 140) : "(no deploy.reason with the request: a service's is logged when it is approved)"}`);
+  }
+
+  console.log("\njob topics (topic.list, topic.subs, topic.read):");
+  const tl = await q("topic.list");
+  if (tl.status !== 200) failed("topic.list", tl);
+  const topics: any[] = tl.status === 200 ? tl.body.topics || [] : [];
+  for (const t of topics.filter((t) => /^jobs\.[^.]+$/.test(t.topic))) {
+    const subs = await q(`topic.subs?topic=${encodeURIComponent(t.topic)}`);
+    const s = subs.status === 200 ? (subs.body.subs || [])[0] : null;
+    const f = topics.find((x) => x.topic === t.topic + ".failed");
+    console.log(`  ${t.topic}: last ${t.last}${s ? `, pushed to ${s.position} (${t.last - s.position} waiting), status ${s.status}${s.error ? " " + String(s.error).slice(0, 100) : ""}, tries ${s.tries}, dropped ${s.dropped}` : ", no subscription"}; ${t.topic}.failed: last ${f ? f.last : "none"}`);
+    if (!f || !f.last) continue;
+    const r = await q(`topic.read?topic=${encodeURIComponent(f.topic)}&after=${Math.max(0, f.last - 20)}&limit=20`);
+    for (const e of r.status === 200 ? (r.body.entries || []).filter((e: any) => e.at >= since) : []) console.log(`    failed ${hm(e.at)} seq ${e.seq} ${String(e.key).slice(0, 100)}`);
+  }
+
+  console.log(`\nopen issues${project ? ` of ${project} (issue.list?parent=)` : ""}:`);
+  if (!project) console.log("  not read: no --project");
+  else {
+    const r = await q(`issue.list?parent=${encodeURIComponent(project)}&limit=500`);
+    if (r.status !== 200) failed("issue.list", r);
+    else {
+      const open = (r.body.issues || []).filter((i: any) => !i.closed);
+      console.log(`  ${open.length} open of ${r.body.total}${r.body.more ? " (more: true, not all were answered)" : ""}`);
+      for (const i of open) console.log(`  ${i.id} ${i.state} ${(i.labels || []).join(",")}  ${String(i.title || "").slice(0, 100)}`);
+    }
+  }
+
+  console.log(`\ndeploys (logs.deploys: waiting, approved, self.live, put-back):`);
+  if (dl.status !== 200) failed("logs.deploys", dl);
+  for (const l of lines.filter((l) => l.t >= since && ["deploy.waiting", "deploy.approved", "deploy.self.live", "deploy.put-back"].includes(l.at)))
+    console.log(`  ${hm(l.t)} ${l.at.slice(7).padEnd(9)} ${l.target} ${String(l.hash || "").slice(0, 12)}${l.by ? " by " + l.by : ""}${l.issue ? " " + l.issue : ""}${l.reason ? " " + String(l.reason).slice(0, 120) : ""}`);
 } else console.log("unknown command");
