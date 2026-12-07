@@ -135,7 +135,7 @@ bun tools/channel/sync-module.ts --all-canonical --write --carry-deps
 bun tools/lope-preflight.ts --baseline tools/preflight-baseline.json
 
 # 5. carrying a module in leaves the sibling .json spec incomplete. Since 2026-12-07
-#    the pre-commit hook adds the missing entries itself and asks for a re-stage;
+#    the pre-commit hook adds the missing `@tomlarkworthy/` entries itself and asks for a re-stage;
 #    --rebuild also refreshes every entry's dependedBy (one runtime boot).
 bun tools/lope-sync.ts spec-sync --rebuild
 ```

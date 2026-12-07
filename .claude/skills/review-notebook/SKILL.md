@@ -11,7 +11,7 @@ what the file fails to say. This skill hands the saved file to one subagent that
 
 Ported 2026-10-07 from `~/dev/taktile/.claude/commands/review-pr.md`, which spawns fresh-context
 reviewers on a PR. **Unverified here:** no measurement in this repo yet of what the reviewer finds
-that the author missed. The first runs should record that in `Runs` below.
+that the author missed. The first runs should record that in `runs.md`.
 
 ## Arguments
 

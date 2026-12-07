@@ -443,7 +443,7 @@ had not been made.
 
 ## The commands and changes of 2026-12-07
 
-Kept here, after the part the Brain's search keeps (`tests/tools/ac-5-prose-names-the-two-shapes.test.ts` holds the section above under 15,000 characters). Each was run that day against cb4 or a local stand-in.
+Kept here, after the part the Brain's search keeps (`tests/tools/ac-5-prose-names-the-two-shapes.test.ts` holds `## An answer that was cut, and a list that is not whole` within the first 15,000 characters; the Brain's search keeps the first 16,000). Each was run that day against cb4 or a local stand-in.
 
 | Command | Use |
 |---|---|
