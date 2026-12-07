@@ -341,11 +341,12 @@ renderer refuses the same (`RENDER_DENY`): a denied tag is an empty `span`, no `
 written, a URL attribute keeps only http, https, mailto, blob, relative and `data:image/` values, and
 `svg` subtrees are created in the SVG namespace. The frozen checker (`infer/frozen`) still has the
 closed set (FOLLOWUPS.md section 12).
-At run time `lite/jsx/lower.ts` (58 lines) rewrites the JSX to `h(...)` calls and leaves the types in
-place, so the existing harness (`run.ts` `loadPort`) runs the result. `h.ts` (12 lines) builds frozen
-element values. `render.ts` (56 lines; 75 after the 2026-11-14 memoisation work below), which is
-unchecked, patches DOM nodes in place when the tag is unchanged, keeps one listener per event, and
-swaps the Action behind it.
+At run time the checker cell `lowerJsx` (55 lines, in `@tomlarkworthy/soundscript-checker`) rewrites
+the JSX to `h(...)` calls and leaves the types in place. The runtime cell `h` (6 lines, in
+`@tomlarkworthy/soundscript-runtime`) builds frozen element values. The renderer cells of the same
+module (`create`, `patch`, `applyProp`), which are unchecked, patch DOM nodes in place when the tag is
+unchanged, keep one listener per event, and swap the Action behind it. Until 2026-11 these were the
+files `lite/jsx/lower.ts`, `h.ts` and `render.ts`; the notebook is now their only source.
 
 **What moved from `ports/suminagashi/shell.ts` into checked cells.** Seven of the eight `*_view` widget cells
 (all but `params_view`) and the event half of `canvas`. The handler cell `pointerDown` depends on `tool`
