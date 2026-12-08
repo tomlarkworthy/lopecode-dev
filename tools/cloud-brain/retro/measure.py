@@ -208,6 +208,17 @@ for e in E:
     if e["type"]=="cost" and e["at"]>=D7-24*H and not str(e.get("id","")).startswith("test-retro-cost-"):
         k=iso(e["at"])[:10]; _day[k]+=e.get("usd") or 0; _dn[k]+=1
 P("   by UTC day, usd (runs); brain-x-loop budgetUsd",BUDGET,"(not enforced):"," ".join(f"{k[5:]} {round(v,2)} ({_dn[k]}){' OVER' if BUDGET and v>BUDGET else ''}" for k,v in sorted(_day.items())))
+# Spend after an issue's first pass is deploy and rework: brain-deployer's was 69 % of its 140 USD in 7 d, cloud-brain-dev's 19 %,
+# the deployer's own path refusing at its cap and going stale (retro 2026-12-08, deployer-own-path-order).
+_p0={}
+for e in E:
+    if e["type"]=="reviewed" and "pass" in str(e.get("verdict")): _p0.setdefault(e.get("id"),e["at"])
+_ap=collections.defaultdict(lambda:[0.0,0.0,0])
+for e in E:
+    if e["type"]=="cost" and e["at"]>=D7 and not str(e.get("id","")).startswith("test-retro-cost-"):
+        a=_ap[ISSUE.get(e.get("id"),{}).get("about") or "?"]; u=e.get("usd") or 0; a[0]+=u
+        if e.get("id") in _p0 and e["at"]>_p0[e["id"]]: a[1]+=u; a[2]+=1
+P("   7d usd after the issue's first passing review, by about (usd, after, share, runs after):",[(k,round(v[0],2),round(v[1],2),f"{100*v[1]/v[0]:.0f}%",v[2]) for k,v in sorted(_ap.items(),key=lambda x:-x[1][1])[:6] if v[0]])
 # ---- 5 retries, rework, stuck
 P("\n## retries, run-stops, rework, stuck")
 for w,lo in(("24h",D1),("7d",D7)):
