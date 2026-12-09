@@ -2,9 +2,9 @@
 # Build thetarot.online from scratch: base notebook -> inject module+deck -> re-export
 # through exporter-3 (prerender, cell-map) -> patch head metadata.
 #
-#   bash tools/tarot-build.sh [--assets]     # --assets also re-encodes the deck
+#   bash tools/tarot/tarot-build.sh [--assets]     # --assets also re-encodes the deck
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 BASE=lopecode/notebooks/quick_start.html
 WORK=lopebooks/notebooks/@tomlarkworthy_tarot.html
@@ -13,9 +13,9 @@ HASH='#view=S100(@tomlarkworthy/tarot)'
 
 if [[ "${1:-}" == "--assets" ]]; then
   echo "== re-encoding deck =="
-  node tools/tarot-build-assets.mjs
-  node tools/tarot-verify-assets.mjs
-  node tools/tarot-og-image.mjs
+  node tools/tarot/tarot-build-assets.mjs
+  node tools/tarot/tarot-verify-assets.mjs
+  node tools/tarot/tarot-og-image.mjs
 fi
 
 echo "== 1/6 seeding from $BASE =="
@@ -28,7 +28,7 @@ cp "$BASE" "$WORK"
 
 echo "== 2/6 injecting module + 80 attachments =="
 node --check modules/@tomlarkworthy/tarot.js
-node tools/tarot-inject.mjs "$WORK"
+node tools/tarot/tarot-inject.mjs "$WORK"
 
 echo "== 3/6 refreshing exporter-3 to canonical =="
 # quick_start carries exporter-3 10d706c73268, which emits userBlocks BEFORE bootconf and
@@ -50,9 +50,9 @@ bun scratch/rmbt/save-in-place.ts --in "$WORK" --out "$TMP" --hash "$HASH" --set
 cp "$TMP" "$WORK"
 
 echo "== 5/6 hoisting the deck's code ahead of its scans =="
-node tools/tarot-hoist-deck.mjs "$WORK"
+node tools/tarot/tarot-hoist-deck.mjs "$WORK"
 
 echo "== 6/6 patching head metadata =="
-node tools/tarot-patch-head.mjs "$WORK"
+node tools/tarot/tarot-patch-head.mjs "$WORK"
 
 ls -l "$WORK" | awk '{printf "\nbuilt %s  %.2f MB\n", $9, $5/1048576}'

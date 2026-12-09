@@ -2,7 +2,7 @@
 // file-attachment blocks (a module placed ahead of its own attachments loses them silently
 // under a streaming load — the generated loader calls contentSync synchronously).
 // tarot-deck is the one exception, and it is undone after the export rather than here:
-// see tools/tarot-hoist-deck.mjs.
+// see tools/tarot/tarot-hoist-deck.mjs.
 //
 // The split is the point. @tomlarkworthy/tarot is the landing page and is two cells plus an
 // import; @tomlarkworthy/tarot-app is the interface and reading logic (deck.json + velvet,

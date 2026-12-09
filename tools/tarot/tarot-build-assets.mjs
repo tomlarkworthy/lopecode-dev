@@ -4,7 +4,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
-const ROOT = new URL('..', import.meta.url).pathname;
+const ROOT = new URL('../..', import.meta.url).pathname;
 const SCRATCH = path.join(ROOT, 'scratch/tarot-deck');
 const OUT = path.join(ROOT, 'data/tarot');
 const QUALITY = 25;   // full 350x600; visually indistinguishable at display size, 1.40MB total

@@ -13,7 +13,7 @@
 // code block first. Local, this file only — exporter-3 is untouched. Re-run by tarot-build.sh
 // on every build; a save-in-place from the browser undoes it until the next build.
 //
-//   node tools/tarot-hoist-deck.mjs [notebook.html]
+//   node tools/tarot/tarot-hoist-deck.mjs [notebook.html]
 import fs from 'fs';
 
 const NOTEBOOK = process.argv[2] || 'lopebooks/notebooks/@tomlarkworthy_tarot.html';
