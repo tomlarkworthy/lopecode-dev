@@ -54,7 +54,7 @@ fails and the other 18 pass; the tool was put back with `git checkout`.
 
 - Whether the three patterns of `resolvesContentAtBoot` miss a module that does read its blocks
   at boot by another spelling. The tests hold the patterns as written, not their completeness.
-- `placeBefore` (`tools/lope-fix-attachment-order.ts`) does not read `resolvesContentAtBoot`: its
+- `placeBefore` (`tools/repair/lope-fix-attachment-order.ts`) does not read `resolvesContentAtBoot`: its
   test moves a block ahead of a `function define(){}` module, the case preflight no longer
   reports. Whether that tool, run on thetarot.online's notebook, would undo the hoist was not run.
 - `lope-preflight.ts` was not run over the corpus: the tool did not change.

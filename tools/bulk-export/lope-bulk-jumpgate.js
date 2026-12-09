@@ -7,7 +7,7 @@
  * captured to the output directory. Everything else runs untouched.
  *
  * Usage:
- *   node tools/lope-bulk-jumpgate.js --spec <path|json> --output <dir> [options]
+ *   node tools/bulk-export/lope-bulk-jumpgate.js --spec <path|json> --output <dir> [options]
  *
  * Options:
  *   --spec <path|json>   Export spec: path to JSON file, or inline JSON string (required)
@@ -28,10 +28,10 @@
  *
  * Examples:
  *   # Export from a spec file
- *   node tools/lope-bulk-jumpgate.js --spec export_spec.json --output ./exported
+ *   node tools/bulk-export/lope-bulk-jumpgate.js --spec export_spec.json --output ./exported
  *
  *   # Inline spec for a single notebook
- *   node tools/lope-bulk-jumpgate.js --output ./exported \
+ *   node tools/bulk-export/lope-bulk-jumpgate.js --output ./exported \
  *     --spec '{"additionalMains":["@tomlarkworthy/lopepage"],"notebooks":[{"name":"@tomlarkworthy/lopecode-tour"}]}'
  *
  * Exit codes:
@@ -41,14 +41,14 @@
  */
 
 import { chromium } from 'playwright';
-import { chromeOptions } from './lib/playwright-chrome.js';
+import { chromeOptions } from '../lib/playwright-chrome.js';
 import { execFileSync } from 'child_process';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const projectRoot = resolve(__dirname, '..');
+const projectRoot = resolve(__dirname, '..', '..');
 
 // --- Arg parsing ---
 
@@ -82,7 +82,7 @@ function parseArgs(argv) {
 lope-bulk-jumpgate.js - Bulk export Observable notebooks
 
 Usage:
-  node tools/lope-bulk-jumpgate.js --spec <path|json> --output <dir> [options]
+  node tools/bulk-export/lope-bulk-jumpgate.js --spec <path|json> --output <dir> [options]
 
 Options:
   --spec <path|json>   Export spec JSON file or inline JSON (required)
@@ -295,7 +295,7 @@ if (downloadPromises.length > 0) {
 // --compute-imports needs to boot @tomlarkworthy/observablejs-toolchain via
 // lope-runtime (~3s); manifest mode amortizes that boot across the whole batch.
 const htmlFiles = downloadedFiles.filter(f => f.endsWith('.html'));
-const lopeReaderPath = resolve(__dirname, 'lope-reader.ts');
+const lopeReaderPath = resolve(__dirname, '..', 'lope-reader.ts');
 try {
   const manifestStr = execFileSync(
     'bun',

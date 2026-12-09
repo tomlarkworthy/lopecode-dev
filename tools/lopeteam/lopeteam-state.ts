@@ -19,7 +19,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 
-const ROOT = join(dirname(new URL(import.meta.url).pathname), "..");
+const ROOT = join(dirname(new URL(import.meta.url).pathname), "..", "..");
 const baseDir = (slug: string) => join(ROOT, ".claude", "lopeteam", slug);
 
 type Item = {

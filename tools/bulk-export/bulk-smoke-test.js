@@ -5,7 +5,7 @@
  * Runs each notebook in a subprocess (via lope-runtime.js/Node) for isolation.
  *
  * Usage:
- *   node tools/bulk-smoke-test.js <dir> [--json] [--timeout <ms>]
+ *   node tools/bulk-export/bulk-smoke-test.js <dir> [--json] [--timeout <ms>]
  */
 
 import fs from 'fs';
@@ -27,7 +27,7 @@ for (let i = 0; i < args.length; i++) {
 }
 
 if (!dir) {
-  console.error('Usage: node tools/bulk-smoke-test.js <dir>');
+  console.error('Usage: node tools/bulk-export/bulk-smoke-test.js <dir>');
   process.exit(2);
 }
 

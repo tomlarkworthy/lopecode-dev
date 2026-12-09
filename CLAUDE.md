@@ -43,7 +43,6 @@ lopecode-dev/
 │   ├── notebook-import.ts      # Import one module's cells into a node script (headless runtime, no copy)
 │   ├── lope-browser-runner.ts          # One-off runtime execution (Playwright)
 │   ├── lope-jumpgate.js        # Automated jumpgate export (Playwright); drives lopecode/notebooks/jumpgates.html
-│   ├── lope-bulk-jumpgate.js   # Bulk export driver; drives lopecode/notebooks/jumpgates.html
 │   ├── channel/sync-module.ts   # Corpus tool: push a module into notebook HTML
 │   │                            # (the channel SERVER itself lives in lopecode-plugin)
 │   ├── staging/                 # Bulk export staging artifacts
@@ -111,9 +110,9 @@ nonzero when a notebook's copy differs from the tagged set.
 | Push cells to ObservableHQ | `node --experimental-vm-modules tools/lope-push-ws.js` | ~5s |
 | Push file attachments to ObservableHQ | `node tools/lope-push-files.js` (names are one-shot per document) | ~1s each |
 | **Ship the knowledge docs into the notebook wiki** | `sync-wiki.ts` — pushes every `scope: in-notebook` doc into `@tomlarkworthy/markdown-wiki`; no args = check, exit 1 on drift | ~3s |
-| Bulk export notebooks | `lope-bulk-jumpgate.js` | ~7s each |
-| Smoke test notebooks in Node.js | `bulk-smoke-test.js` | ~5s each |
-| QC bulk exports against reference | `bulk-export-qc.js` | Instant |
+| Bulk export notebooks | `bulk-export/lope-bulk-jumpgate.js` | ~7s each |
+| Smoke test notebooks in Node.js | `bulk-export/bulk-smoke-test.js` | ~5s each |
+| QC bulk exports against reference | `bulk-export/bulk-export-qc.js` | Instant |
 | Claude <-> notebook channel | `lopecode-plugin/src/lopecode-channel.ts` | Real-time |
 | Claude <-> notebook channel (npm) | `bunx @lopecode/channel` | Real-time |
 | Create new notebook with pairing | See `knowledge/live-collaboration-with-claude-code-pairing.md` § "Creating a New Notebook" | ~2min |
@@ -227,7 +226,7 @@ bun test lopecode-plugin/tests/lopecode-channel.test.ts
 15. **Writing style** - Terse and factual, do not use hyperbole, metaphors or similes in public facing documentation. **Before writing or substantially editing any doc** — `knowledge/*.md`, `plan/*.md`, notebook `md` cells, a README, a PR body — invoke the `document` skill. It carries the house standard (evidence-first, drawn from the hand-written docs) and the specific failure modes of unaided LLM prose here.
 16. **Be terse in comments** - Default to no comment. When one is warranted (non-obvious *why*), keep it to one short line.
 17. **Never copy notebook code into scripts — import it.** When a node/bun tool needs logic that already lives in a notebook module (a metric, a parser, a formula, a transform), do **not** reimplement or copy it — that copy silently drifts from the canonical source (observed: a hand-copied `code-metrics` formula diverged on cyclomatic complexity). Reuse the real cell instead. Three paths, lightest first:
-   - **One module's cells/functions** → `bun tools/notebook-import.ts` (`importNotebookModule(jsPath, { overrides })`) — loads the module into a headless `@observablehq/runtime`, `await m.value("cellName")` returns the cell's value (a function cell gives you a reusable function; a data cell gives computed data). `overrides` inject deps a cell needs (a `require`-based or browser-only builtin, or a feeder input). No browser, no DOM. See `tools/code-metrics-cli.ts` for a worked example (it feeds `allCells` and reads the real `metricsRows`).
+   - **One module's cells/functions** → `bun tools/notebook-import.ts` (`importNotebookModule(jsPath, { overrides })`) — loads the module into a headless `@observablehq/runtime`, `await m.value("cellName")` returns the cell's value (a function cell gives you a reusable function; a data cell gives computed data). `overrides` inject deps a cell needs (a `require`-based or browser-only builtin, or a feeder input). No browser, no DOM. See `tools/cw-metrics/code-metrics-cli.ts` for a worked example (it feeds `allCells` and reads the real `metricsRows`).
    - **A whole notebook** (needs importmap / file attachments) → `tools/lope-runtime.js` `loadNotebook()`.
    - **Full browser fidelity** (real DOM/APIs) → drive it in Playwright like `tools/lope-jumpgate.js` and read `__ojs_runtime` cell values via `page.evaluate`.
 18. **A fresh agent reviews what you write, always.** After authoring or substantially editing a notebook module, a spec notebook or a doc (`knowledge/*.md`, `plan/*.md`, a README), run `/review-notebook <path>` before reporting the work done. It spawns one subagent with no context from this session; the session that wrote a file cannot see what the file fails to say. Save or `export_notebook` first (the reviewer reads the file on disk), carry on while it runs, then verify and act on each finding and report what was done with it. No change is too small to skip it. `/qa-notebook` is the separate browser pass and does not replace it.

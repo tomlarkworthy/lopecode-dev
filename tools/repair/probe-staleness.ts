@@ -7,7 +7,7 @@
  * reports drift relative to the locally recorded `observable_version`.
  *
  * Usage:
- *   bun tools/probe-staleness.ts [--dir <path>]... [--concurrency <n>] [--json]
+ *   bun tools/repair/probe-staleness.ts [--dir <path>]... [--concurrency <n>] [--json]
  *
  * Exit code is always 0 — drift is informational, not failure.
  */
@@ -50,7 +50,7 @@ function parseArgs(argv: string[]) {
       console.log(`probe-staleness.ts — report Observable drift per notebook
 
 Usage:
-  bun tools/probe-staleness.ts [--dir <path>]... [--concurrency <n>] [--json]
+  bun tools/repair/probe-staleness.ts [--dir <path>]... [--concurrency <n>] [--json]
 
 Defaults to scanning lopecode/notebooks and lopebooks/notebooks.`);
       process.exit(0);

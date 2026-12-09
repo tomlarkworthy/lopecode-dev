@@ -10,14 +10,14 @@
  * The same placement rule applies when injecting a module during a resync sweep, so
  * `placeBefore` is exported rather than inlined.
  *
- *   bun tools/lope-fix-attachment-order.ts                    # report, whole corpus
- *   bun tools/lope-fix-attachment-order.ts --write            # rewrite in place
- *   bun tools/lope-fix-attachment-order.ts --write <f.html> …
+ *   bun tools/repair/lope-fix-attachment-order.ts                    # report, whole corpus
+ *   bun tools/repair/lope-fix-attachment-order.ts --write            # rewrite in place
+ *   bun tools/repair/lope-fix-attachment-order.ts --write <f.html> …
  */
 import { readFileSync, writeFileSync, readdirSync, existsSync } from "fs";
 import { join, resolve, relative } from "path";
 
-const ROOT = resolve(import.meta.dir, "..");
+const ROOT = resolve(import.meta.dir, "../..");
 const REPOS = ["lopecode", "lopebooks"];
 
 type Span = { id: string; attrs: string; start: number; end: number };

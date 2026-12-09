@@ -70,7 +70,7 @@ The spec's `bootconf` is kept in step with the HTML by the `lope-spec-sync` pre-
 
 Jumpgate writes per-module upstream URLs to the `.json` spec file as `"upstreams"`, a `host → module → url` map (currently only `observablehq.com` is populated). For the single-source case the map has one entry; for multi-source bundles it records every primary. `lope-push-ws.js` reads `upstreams["observablehq.com"][--module]` as a default `--target`, so pushes don't need an explicit URL after the first jumpgate. Older specs that only have a top-level `"observablehq.com"` string are still honored as a fallback.
 
-Alongside the URL, jumpgate records `"observable_version"` (monotonic integer from Observable's `version`) and `"observable_update_time"` (ISO timestamp from `update_time`). These are the local "last-known-good" pointers for drift detection — `bun tools/probe-staleness.ts` walks every spec, fetches the current document via `https://api.observablehq.com/document/<author>/<slug>` in parallel, and reports any local version that's behind the remote. Specs missing these fields (older exports) show as `unknown:` until re-jumpgated.
+Alongside the URL, jumpgate records `"observable_version"` (monotonic integer from Observable's `version`) and `"observable_update_time"` (ISO timestamp from `update_time`). These are the local "last-known-good" pointers for drift detection — `bun tools/repair/probe-staleness.ts` walks every spec, fetches the current document via `https://api.observablehq.com/document/<author>/<slug>` in parallel, and reports any local version that's behind the remote. Specs missing these fields (older exports) show as `unknown:` until re-jumpgated.
 
 Exit codes: `0` = success, `1` = failure
 
@@ -318,19 +318,19 @@ found 7 dangling entries nobody had noticed: `blank-notebook` (lives in `quick_s
 
 ### Bulk Export with lope-bulk-jumpgate.js
 
-`tools/lope-bulk-jumpgate.js` exports multiple notebooks in one run. It drives the `@tomlarkworthy/bulk-jumpgate` module (embedded in `lopecode/notebooks/jumpgates.html` alongside `@tomlarkworthy/jumpgate`) headlessly via Playwright — each notebook gets its own fresh runtime that's disposed after export, keeping memory bounded.
+`tools/bulk-export/lope-bulk-jumpgate.js` exports multiple notebooks in one run. It drives the `@tomlarkworthy/bulk-jumpgate` module (embedded in `lopecode/notebooks/jumpgates.html` alongside `@tomlarkworthy/jumpgate`) headlessly via Playwright — each notebook gets its own fresh runtime that's disposed after export, keeping memory bounded.
 
 ```bash
 # Export from a spec file
-node tools/lope-bulk-jumpgate.js --spec export_spec.json --output ./exported
+node tools/bulk-export/lope-bulk-jumpgate.js --spec export_spec.json --output ./exported
 
 # Inline spec for a single notebook
-node tools/lope-bulk-jumpgate.js \
+node tools/bulk-export/lope-bulk-jumpgate.js \
   --spec '{"additionalMains":["@tomlarkworthy/lopepage"],"notebooks":[{"name":"@tomlarkworthy/lopecode-tour"}]}' \
   --output ./exported
 
 # With debugging
-node tools/lope-bulk-jumpgate.js --spec export_spec.json --output ./exported --verbose --headed
+node tools/bulk-export/lope-bulk-jumpgate.js --spec export_spec.json --output ./exported --verbose --headed
 ```
 
 | Arg | Default | Description |

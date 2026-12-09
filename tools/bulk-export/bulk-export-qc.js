@@ -6,7 +6,7 @@
  * Reports: missing exports, size changes, module differences.
  *
  * Usage:
- *   node tools/bulk-export-qc.js --exported <dir> --reference <dir> [--spec <path>] [--json]
+ *   node tools/bulk-export/bulk-export-qc.js --exported <dir> --reference <dir> [--spec <path>] [--json]
  *
  * Options:
  *   --exported <dir>    Directory with newly exported files

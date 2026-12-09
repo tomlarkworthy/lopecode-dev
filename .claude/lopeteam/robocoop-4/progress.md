@@ -10,7 +10,7 @@ One entry per round. Newest at the bottom.
 ## Round 2
 - accepted: 0
 - emptyStreak: 2
-- note: Code-quality axis finally run via tools/code-metrics-cli.ts: 86 cells, 40 MI<65, 11 CC>=10. Top offenders logged.
+- note: Code-quality axis finally run via tools/cw-metrics/code-metrics-cli.ts: 86 cells, 40 MI<65, 11 CC>=10. Top offenders logged.
 
 ## Round 3
 - accepted: 2

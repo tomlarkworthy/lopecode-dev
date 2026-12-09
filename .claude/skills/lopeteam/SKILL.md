@@ -27,7 +27,7 @@ So the four axes are a **joint optimization**, not four independent checklists: 
 
 ## State and rubrics
 
-- **Team state** (this skill): `.claude/lopeteam/<slug>/` via `tools/lopeteam-state.ts` — `backlog.json`, `lessons.md`, `progress.md`. `<slug>` = notebook basename (e.g. `editor-5` for `@tomlarkworthy_editor-5.html`).
+- **Team state** (this skill): `.claude/lopeteam/<slug>/` via `tools/lopeteam/lopeteam-state.ts` — `backlog.json`, `lessons.md`, `progress.md`. `<slug>` = notebook basename (e.g. `editor-5` for `@tomlarkworthy_editor-5.html`).
 - **Rubrics + reports** (shared with qa-notebook): `.claude/skills/qa-notebook/qa/` — `general.md` (14 universal criteria), `per-notebook/<slug>.md`, `reports/`. Critics score against these.
 
 Axis → criteria mapping: functional ← #1–5, #8, #9, #14, #16 · code-quality ← #6, #7, #15 · robustness (shared) ← #10, #11, #16 · aesthetics ← #12, #14 (role prompt for subjective polish) · performance ← #13, #14. (#14 = responsive, visible feedback — reactive/spatio-visual, no silent long ops, created artifacts surface in place. #15 = dataflow rerunnability — recomputing any cell/subset leaves the program consequentially-equivalent; out-of-model effects torn down via the invalidation promise. #16 = no errored cells, FORCE-COMPUTED — a passive `_error` scan false-passes because unobserved cells haven't run; observe every cell, or open every pane, before claiming zero errors.)
@@ -37,7 +37,7 @@ Axis → criteria mapping: functional ← #1–5, #8, #9, #14, #16 · code-quali
 ### 0. Set up
 
 1. Resolve the target HTML path and `<slug>`. Read its sibling `bootconf.json` for the intended hash layout.
-2. `bun tools/lopeteam-state.ts init <slug>`.
+2. `bun tools/lopeteam/lopeteam-state.ts init <slug>`.
 3. Read existing state so you don't redo work: `lopeteam-state.ts lessons <slug>`, `list <slug>`, and `.claude/skills/qa-notebook/qa/per-notebook/<slug>.md` if present.
 4. **Read the rubric**: `.claude/skills/qa-notebook/qa/general.md`. Re-read every run; do not trust memory.
 5. Get a pairing token (`get_pairing_token`), build the `file://` URL from `bootconf.json` with `&cc=TOKEN` appended, `open_url` it, wait for connected, `reply` a one-line hello.
@@ -63,7 +63,7 @@ Each **round**:
 
 ### 2. Termination — dry
 
-After each round, `bun tools/lopeteam-state.ts dry <slug>` (exit 0 = dry/stop, exit 2 = continue; threshold 2 = two consecutive 0-accepted rounds, backlog-empty counts as 0-accepted). When dry, stop the loop. A bare safety cap also applies: if you somehow exceed ~12 rounds, stop and report regardless — the dry signal should fire long before that.
+After each round, `bun tools/lopeteam/lopeteam-state.ts dry <slug>` (exit 0 = dry/stop, exit 2 = continue; threshold 2 = two consecutive 0-accepted rounds, backlog-empty counts as 0-accepted). When dry, stop the loop. A bare safety cap also applies: if you somehow exceed ~12 rounds, stop and report regardless — the dry signal should fire long before that.
 
 ### 3. Wrap up
 

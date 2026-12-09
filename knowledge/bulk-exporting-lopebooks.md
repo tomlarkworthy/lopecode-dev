@@ -14,19 +14,19 @@ The `lopebooks` repository contains ~21 notebooks that can be bulk-exported from
 
 ```bash
 # Export all lopebooks notebooks
-node tools/lope-bulk-jumpgate.js \
+node tools/bulk-export/lope-bulk-jumpgate.js \
   --spec lopebooks/export_spec.json \
   --output tools/bulk-export-staging \
   --timeout 1800000
 
 # Run QC comparison against existing notebooks
-node tools/bulk-export-qc.js \
+node tools/bulk-export/bulk-export-qc.js \
   --exported tools/bulk-export-staging \
   --reference lopebooks/notebooks \
   --spec lopebooks/export_spec.json
 
 # Smoke test exported notebooks (Node.js, no browser)
-node tools/bulk-smoke-test.js tools/bulk-export-staging --timeout 20000
+node tools/bulk-export/bulk-smoke-test.js tools/bulk-export-staging --timeout 20000
 ```
 
 ## Export Spec Format
@@ -91,7 +91,7 @@ When adding new shims, check npm first (e.g., `fake-indexeddb`) rather than writ
 
 ## QC Tool
 
-`tools/bulk-export-qc.js` compares exported files against reference:
+`tools/bulk-export/bulk-export-qc.js` compares exported files against reference:
 - Reports missing exports, size changes >20%, suspiciously small files
 - Identifies orphan files (in reference but not in spec)
 - Use `--json` for machine-readable output
@@ -99,8 +99,8 @@ When adding new shims, check npm first (e.g., `fake-indexeddb`) rather than writ
 ## Workflow for Updating lopebooks
 
 1. Edit notebook source on ObservableHQ.com
-2. Run bulk export: `node tools/lope-bulk-jumpgate.js --spec lopebooks/export_spec.json --output tools/bulk-export-staging --timeout 1800000`
-3. Run QC: `node tools/bulk-export-qc.js --exported tools/bulk-export-staging --reference lopebooks/notebooks --spec lopebooks/export_spec.json`
-4. Optionally smoke test: `node tools/bulk-smoke-test.js tools/bulk-export-staging`
+2. Run bulk export: `node tools/bulk-export/lope-bulk-jumpgate.js --spec lopebooks/export_spec.json --output tools/bulk-export-staging --timeout 1800000`
+3. Run QC: `node tools/bulk-export/bulk-export-qc.js --exported tools/bulk-export-staging --reference lopebooks/notebooks --spec lopebooks/export_spec.json`
+4. Optionally smoke test: `node tools/bulk-export/bulk-smoke-test.js tools/bulk-export-staging`
 5. Review QC report, then copy successful exports: `cp tools/bulk-export-staging/*.html lopebooks/notebooks/`
 6. Commit to lopebooks submodule

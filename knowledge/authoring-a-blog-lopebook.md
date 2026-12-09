@@ -58,9 +58,9 @@ The coding-harness template carries robocoop-4 + just-bash + butter-synth demo b
 
 ```
 # 1. compute what's unreachable from mains (dry run, prints the kill list)
-python3 tools/compute-orphans.py lopebooks/notebooks/@tomlarkworthy_<slug>.html
+python3 tools/repair/compute-orphans.py lopebooks/notebooks/@tomlarkworthy_<slug>.html
 # 2. strip the @tomlarkworthy/* orphans (NOT the @observablehq/* infra — those load via importmap)
-python3 tools/strip-orphans.py lopebooks/notebooks/@tomlarkworthy_<slug>.html @tomlarkworthy/robocoop-4 @tomlarkworthy/just-bash ...
+python3 tools/repair/strip-orphans.py lopebooks/notebooks/@tomlarkworthy_<slug>.html @tomlarkworthy/robocoop-4 @tomlarkworthy/just-bash ...
 # 3. verify: no new orphans, then boot in a headless browser and check qa_console_logs errors === []
 ```
 

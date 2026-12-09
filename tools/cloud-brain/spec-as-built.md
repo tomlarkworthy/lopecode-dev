@@ -5003,7 +5003,7 @@ Not done, with the reason:
 Not tried: the tests in a browser (nothing in the notebook changed, and the tool does not run
 there); `bun test` of the new test file (it was run with `node --test`); a generator test cell;
 a cell redefined while `runTests` waits, which is what the follow to a replaced promise is for;
-`tools/bulk-smoke-test.js`, whose worker calls `runTests` (`bulk-smoke-test-worker.js` line 37)
+`tools/bulk-export/bulk-smoke-test.js`, whose worker calls `runTests` (`bulk-smoke-test-worker.js` line 37)
 and so gets the change; the pairing channel's `run_tests` (the channel server is another
 repository and was not read).
 

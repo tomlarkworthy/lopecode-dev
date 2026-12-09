@@ -9,8 +9,8 @@ import {spawnSync} from "node:child_process";
 // than trusting whatever was left on disk.
 const gen = spawnSync("python3", ["tools/corepox/corepox-art-import.py"], {encoding: "utf8"});
 if (gen.status !== 0) { console.error(gen.stderr); process.exit(1); }
-const parts = JSON.parse(fs.readFileSync("tools/parts.json","utf8"));
-const refs = JSON.parse(fs.readFileSync("tools/refs.json","utf8"));
+const parts = JSON.parse(fs.readFileSync("tools/corepox/parts.json","utf8"));
+const refs = JSON.parse(fs.readFileSync("tools/corepox/refs.json","utf8"));
 const noAnim = (s) => s.replace(/animation:[^;"]*;?/g, "");
 const MAP = {Brain:[1,1], Engine:[1,2], Lazer:[1,3], LaserTurret2:[4,4], Radar:[2,3]};
 const b = await chromium.launch(); const p = await b.newPage();

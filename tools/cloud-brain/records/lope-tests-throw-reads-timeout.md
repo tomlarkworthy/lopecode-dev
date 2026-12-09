@@ -70,5 +70,5 @@ review did not ask for it.
   counted 735 distinct names of 735 in cloud-brain).
 - A pair where one definition is in another module: those have different `fullName`s and are not
   duplicates to the runtime.
-- `tools/bulk-smoke-test.js` and the channel's `run_tests`, as in round 1.
+- `tools/bulk-export/bulk-smoke-test.js` and the channel's `run_tests`, as in round 1.
 - A browser. Nothing in a notebook changed.

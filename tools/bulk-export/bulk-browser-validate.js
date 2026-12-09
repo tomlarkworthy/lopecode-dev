@@ -6,7 +6,7 @@
  * Checks for Observable runtime cell errors after page load.
  *
  * Usage:
- *   node tools/bulk-browser-validate.js <dir> [--timeout <ms>] [--json] [--settle <ms>]
+ *   node tools/bulk-export/bulk-browser-validate.js <dir> [--timeout <ms>] [--json] [--settle <ms>]
  *
  * Output: JSONL to stdout, progress to stderr
  */
@@ -29,7 +29,7 @@ for (let i = 0; i < args.length; i++) {
 }
 
 if (!dir) {
-  console.error('Usage: node tools/bulk-browser-validate.js <dir> [--timeout <ms>] [--settle <ms>] [--json]');
+  console.error('Usage: node tools/bulk-export/bulk-browser-validate.js <dir> [--timeout <ms>] [--settle <ms>] [--json]');
   process.exit(2);
 }
 

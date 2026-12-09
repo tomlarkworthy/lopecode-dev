@@ -2148,7 +2148,7 @@ The findings below (spotted before the census) are subsumed by #1–#3 above and
 ### 9.3 Refactoring (no behaviour change)
 
 - **`svgLens` is the monolith §2.4 warned about, now worse:** MI 0, 527 LOC, cyclomatic 197, 36 inputs
-  (`tools/code-metrics-cli.ts`, 2026-07-24). It owns `affContext`, `commandEnv`, the whole `node.*`
+  (`tools/cw-metrics/code-metrics-cli.ts`, 2026-07-24). It owns `affContext`, `commandEnv`, the whole `node.*`
   method surface, the writer wiring and the ctx facade. Extract the cohesive pieces it already names —
   `affContext`, `commandEnv`/`commandPlan`, the `node.*` command methods — into their own cells, the
   way the tools and commands were extracted from it earlier. Target: no cell over ~150 LOC.

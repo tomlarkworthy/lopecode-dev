@@ -246,12 +246,13 @@ For notebooks that don't already include `@tomlarkworthy/claude-code-pairing`, y
 
 ### Step 1: Inject the pairing module
 
-The pairing module source lives at `tools/claude-code-pairing.js`. Use `sync-module.ts` to inject it:
+Check out the pairing module from its declared canonical, then use `sync-module.ts` to inject it. (Until 2026-12-09 this step used `tools/claude-code-pairing.js`, an April 2026 copy that `sync-module` refuses because it is not the canonical.)
 
 ```bash
+bun tools/lope-sync.ts checkout @tomlarkworthy/claude-code-pairing
 bun tools/channel/sync-module.ts \
   --module @tomlarkworthy/claude-code-pairing \
-  --source tools/claude-code-pairing.js \
+  --source modules/@tomlarkworthy/claude-code-pairing.js \
   --target path/to/notebook.html
 ```
 

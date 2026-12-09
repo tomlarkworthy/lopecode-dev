@@ -4,7 +4,7 @@
  * Outputs JSON result as LAST LINE of stderr (tagged with __RESULT__).
  */
 
-import { loadNotebook } from './lope-runtime.js';
+import { loadNotebook } from '../lope-runtime.js';
 import { basename } from 'path';
 
 const filePath = process.argv[2];

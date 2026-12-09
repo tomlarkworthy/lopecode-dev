@@ -7,7 +7,7 @@ import { checkHtml, mergeBaseline } from "../../tools/lope-preflight.ts";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
-import { placeBefore } from "../../tools/lope-fix-attachment-order.ts";
+import { placeBefore } from "../../tools/repair/lope-fix-attachment-order.ts";
 
 const kinds = (html: string) => checkHtml(html).map((p) => p.kind);
 const boot = (mains: string[]) =>

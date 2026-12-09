@@ -92,7 +92,7 @@ test("chromeOptions: {} when Playwright's own build is there, else executablePat
 
 // The launchers the guides name. One that launches without the helper fails on a machine whose cache lacks the
 // build of tools/node_modules, as all of them did on 2026-10-11.
-const launchers = ["test-annotate.js", "lope-browser-runner.ts", "lope-jumpgate.js", "lope-bulk-jumpgate.js", "headless-pairing-host.ts", "lope-load-profiler.ts", "lope-push-ws.js", "cloud-brain/verify-run.ts"];
+const launchers = ["annotate/test-annotate.js", "lope-browser-runner.ts", "lope-jumpgate.js", "bulk-export/lope-bulk-jumpgate.js", "headless-pairing-host.ts", "lope-push-ws.js", "cloud-brain/verify-run.ts"];
 test("each named launcher takes its Chromium from the helper at every launch", () => {
   for (const name of launchers) {
     const text = readFileSync(join(root, "tools", name), "utf8");

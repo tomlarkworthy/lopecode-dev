@@ -11,7 +11,7 @@
 # discs) and the port name labels. The leads that run from the socket position
 # toward the joints are kept -- they are what the doc calls "signal to metal".
 #
-#   python3 tools/corepox/corepox-art-import.py     # writes tools/parts.json + refs.json
+#   python3 tools/corepox/corepox-art-import.py     # writes tools/corepox/parts.json + refs.json
 #   node tools/corepox/corepox-art-check.mjs        # rasterises both frames and diffs
 import re, json, sys
 import xml.etree.ElementTree as ET
@@ -123,7 +123,7 @@ def turret(els):
     return [('g', {'id': 'turret2-base'}, base), ('g', {'id': 'turret2-barrel'}, barrel)]
 parts['LaserTurret2'], refs['LaserTurret2'] = build('5e', 4, 4, turret)
 
-json.dump(parts, open("tools/parts.json", "w"))
-json.dump(refs, open("tools/refs.json", "w"))
+json.dump(parts, open("tools/corepox/parts.json", "w"))
+json.dump(refs, open("tools/corepox/refs.json", "w"))
 for k, v in parts.items():
-    print("%-14s %5d chars of svg -> tools/parts.json" % (k, len(v)))
+    print("%-14s %5d chars of svg -> tools/corepox/parts.json" % (k, len(v)))

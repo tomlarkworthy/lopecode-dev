@@ -3,13 +3,13 @@
 // REUSES @tomlarkworthy/code-metrics verbatim (no copied formulas): we extract each module's cells,
 // feed them to the real `metricsRows` cell via importNotebookModule, and print the result.
 //
-// Usage: bun tools/code-metrics-cli.ts <file.js | glob> [...]   e.g. 'modules/@tomlarkworthy/robocoop-4*.js'
+// Usage: bun tools/cw-metrics/code-metrics-cli.ts <file.js | glob> [...]   e.g. 'modules/@tomlarkworthy/robocoop-4*.js'
 
 import * as acorn from "acorn";
 import * as acornWalk from "acorn-walk";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { importNotebookModule } from "./notebook-import.ts";
+import { importNotebookModule } from "../notebook-import.ts";
 
 const files = process.argv.slice(2);
 if (!files.length) { console.error("usage: code-metrics-cli.ts <file.js> ..."); process.exit(1); }

@@ -133,3 +133,7 @@ tools/scratch/rc5-train/
 
 # Working files of a session; not part of the repo
 /scratch/
+
+# corepox art data written by tools/corepox/corepox-art-import.py
+tools/corepox/parts.json
+tools/corepox/refs.json

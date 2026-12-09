@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Add a local file to a notebook as a module's file attachment.
 //
-//   bun tools/lope-add-attachment.ts <notebook.html> <@user/module> <file> [--name n] [--mime m]
+//   bun tools/repair/lope-add-attachment.ts <notebook.html> <@user/module> <file> [--name n] [--mime m]
 //
 // Writes the `<script type="text/plain" id="@user/module/name" data-mime=…
 // data-encoding="base64">` block IMMEDIATELY BEFORE the module block that owns
@@ -9,7 +9,7 @@
 // hoisted ahead of its attachments boots before they have arrived and the cells
 // that read them silently never render -- no console error, and it always passes
 // from file:// because parsing finishes first. See
-// tools/lope-fix-attachment-order.ts, which repairs the same ordering corpus-wide.
+// tools/repair/lope-fix-attachment-order.ts, which repairs the same ordering corpus-wide.
 //
 // This is half the job. The module's own loader prologue must also declare the
 // name in its `fileAttachments` Map, or `export_notebook` drops the block on the
@@ -17,7 +17,7 @@
 // not from the document.
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
-import { findSpan } from "./lib/notebook-blocks.ts";
+import { findSpan } from "../lib/notebook-blocks.ts";
 
 const [html, moduleId, file] = process.argv.slice(2);
 const arg = (k: string, d: string) => {

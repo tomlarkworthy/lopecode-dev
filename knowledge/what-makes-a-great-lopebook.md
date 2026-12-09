@@ -146,7 +146,7 @@ Notebooks should include `test_*` cells that verify critical functionality. Thes
 
 Before adding a notebook to lopebooks:
 
-- [ ] Opens in browser with zero cell errors (`node tools/bulk-browser-validate.js`)
+- [ ] Opens in browser with zero cell errors (`node tools/bulk-export/bulk-browser-validate.js`)
 - [ ] Works offline (disconnect network and reload)
 - [ ] Default hash URL shows the intended content
 - [ ] File size is justified for the content
