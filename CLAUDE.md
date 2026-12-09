@@ -36,7 +36,7 @@ lopecode-dev/
 │   └── notebooks/               # Published notebook HTML files
 ├── lopebooks/                   # Development/staging content repository (submodule)
 │   └── notebooks/               # Staging notebooks
-├── tools/                       # Agent utilities
+├── tools/                       # Core tools at the top (indexed in tools/README.md); projects in tools/<project>/
 │   ├── lope-runtime.js         # Core library: loadNotebook() -> LopecodeExecution
 │   ├── tools.js                # Shared Observable runtime utilities
 │   ├── lope-reader.ts          # Fast static analysis (no browser, Bun)
@@ -189,7 +189,7 @@ bun test lopecode-plugin/tests/lopecode-channel.test.ts
 4. **Provide precise instructions** - Reference cells by `module.cellName`
 5. **Tests need observation** - Either force reachability or use hash URL with tests module
 6. **Git works** - Despite file sizes, diffs are readable because content is uncompressed
-7. **Keep working files in project** - Avoid `/tmp` directory; use `tools/` for test files to avoid permission prompts
+7. **Keep working files in project** - Avoid `/tmp` directory. A script for one project goes in `tools/<project>/`, a one-off probe in `tools/scratch/`. The top of `tools/` is core tools only, listed in `tools/README.md`; `scripts/commit-guard.sh` refuses a new top-level file the README does not name
 8. **Editing a module — the notebook HTML is the source of truth, the `.js` is a working copy.**
    ```
    bun tools/lope-sync.ts checkout @tomlarkworthy/foo      # from the DECLARED canonical

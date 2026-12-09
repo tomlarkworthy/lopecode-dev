@@ -21,6 +21,9 @@ tools/*.png
 tools/*.json
 tools/*.env
 tools/**/.env
+# secrets keep their ignore rule when a project moves into tools/<project>/
+tools/**/*.env
+tools/**/*cookies*.json
 tools/tmp-export/
 tools/robocoop-4/eval/live/results/
 # ...but the static preflight baseline is the corpus gate's reference point, not an

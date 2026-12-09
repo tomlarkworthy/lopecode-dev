@@ -51,5 +51,16 @@ check "-C form resolves the repo" 2 "$(hook "$(dirname "$R")" "git -C $(basename
 check "chained command finds the commit" 2 "$(hook "$R" "git add cfg && git commit -m x")" "API token"
 check "token in a removed line passes" 0 "$(git -C "$R" commit -qm t; git -C "$R" rm -q cfg; hook "$R" "git commit -m x")" ""
 
+R=$(mkrepo); mkdir -p "$R/tools/proj"; printf '| `core.ts` | x |\n' > "$R/tools/README.md"
+git -C "$R" add tools/README.md; git -C "$R" commit -qm readme
+echo x > "$R/tools/probe-x.ts"; git -C "$R" add tools/probe-x.ts
+check "unlisted top-level tools file blocked" 2 "$(hook "$R" "git commit -m x")" "new top-level file in tools/"
+git -C "$R" rm -q --cached tools/probe-x.ts; echo x > "$R/tools/core.ts"; git -C "$R" add tools/core.ts
+check "tools file named in README passes" 0 "$(hook "$R" "git commit -m x")" ""
+git -C "$R" commit -qm core; echo x > "$R/tools/proj/a.ts"; git -C "$R" add tools/proj/a.ts
+check "tools subdirectory file passes" 0 "$(hook "$R" "git commit -m x")" ""
+git -C "$R" commit -qm proj; echo y >> "$R/tools/core.ts"; git -C "$R" add tools/core.ts
+check "modified core file passes" 0 "$(hook "$R" "git commit -m x")" ""
+
 echo; echo "$PASS passed, $FAIL failed"
 exit $((FAIL > 0 ? 1 : 0))

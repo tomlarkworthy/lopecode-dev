@@ -3,7 +3,9 @@
 #   (a) a gitlink (mode 160000) at a path not declared in .gitmodules
 #       -- a nested repo added by `git add -A`, as in 1a38404;
 #   (b) a blob over $MAX_MB (default 20) -- the 79 MB sketch in the same commit;
-#   (c) an added line carrying an API token (openrouter / anthropic / github).
+#   (c) an added line carrying an API token (openrouter / anthropic / github);
+#   (d) a new file directly in tools/ that tools/README.md does not name -- the
+#       top level is for core tools only (project tools go in tools/<project>/).
 # Git's own hooks are disabled in this checkout (.git/hooks/*.backup), and every
 # agent write already passes through PreToolUse, so the gate lives here.
 #
@@ -54,6 +56,16 @@ for d in "${REPOS[@]}"; do
     set -- $meta
     mode="$2"; sha="$4"; status="$5"
     [ "$status" = "D" ] && continue
+    if [ "$status" = "A" ] && [ -f "$top/tools/README.md" ]; then
+      case "$path" in
+        tools/*/*) ;;
+        tools/*)
+          name="${path#tools/}"
+          grep -qF "\`$name\`" "$top/tools/README.md" || \
+            PROBLEMS+=("$top: '$path' is a new top-level file in tools/ — put it in tools/<project>/ or tools/scratch/, or add it to tools/README.md if it is a core tool")
+          ;;
+      esac
+    fi
     if [ "$mode" = "160000" ]; then
       if ! printf '%s\n' "$declared" | grep -qxF "$path"; then
         PROBLEMS+=("$top: '$path' is staged as a gitlink (nested repo) but is not in .gitmodules — unstage it (git rm --cached $path) or declare it")
