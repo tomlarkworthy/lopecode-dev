@@ -3,10 +3,10 @@
 //   B) notebook-kit (new.observablehq.com viewed notebook): one runtime-level builtin,
 //      registry keyed by resolved href
 // The current implementation only handles (A).
-import { Runtime } from "../vendor/notebook-kit/node_modules/@observablehq/runtime/src/index.js";
+import { Runtime } from "../../vendor/notebook-kit/node_modules/@observablehq/runtime/src/index.js";
 
 globalThis.document = { baseURI: "https://new.observablehq.test/@tomlarkworthy/editor-5" } as any;
-const nk = await import("../vendor/notebook-kit/src/runtime/stdlib/fileAttachment.ts");
+const nk = await import("../../vendor/notebook-kit/src/runtime/stdlib/fileAttachment.ts");
 
 // ---- the module's existing helper, unchanged -------------------------------------
 const getFileAttachmentsMapCurrent = (FileAttachment: any) => {

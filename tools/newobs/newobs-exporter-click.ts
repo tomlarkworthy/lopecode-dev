@@ -1,6 +1,6 @@
 // Click exporter-3's Download button on an Observable-hosted page; report the download,
 // errors, and the state of the export pipeline variables.
-// usage: bun tools/newobs-exporter-click.ts <url> [settleMs] [clickWaitMs]
+// usage: bun tools/newobs/newobs-exporter-click.ts <url> [settleMs] [clickWaitMs]
 import { chromium } from "playwright";
 const url = process.argv[2] ?? "https://observablehq.com/@tomlarkworthy/exporter-3";
 const settle = Number(process.argv[3] ?? 25000);

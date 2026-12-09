@@ -6,7 +6,7 @@
 // stale pin in ANY notebook on the path to @tomlarkworthy/runtime-sdk re-breaks the chain --
 // fixing the pin in the notebook you are viewing is not enough.
 //
-//   bun tools/newobs-pin-audit.ts [slug ...]
+//   bun tools/newobs/newobs-pin-audit.ts [slug ...]
 const FIXED_FROM = 947; // @mootari/access-runtime version that added the duck-typed Mutable box
 
 const DEFAULT_SLUGS = [

@@ -1,19 +1,19 @@
-// Offline replica of new.observablehq.com: load a page built by tools/newobs-replica-build.ts and
+// Offline replica of new.observablehq.com: load a page built by tools/newobs/newobs-replica-build.ts and
 // answer its Observable imports with the bytes observablehq.com/api/import serves (cached in
 // tools/newobs-fixtures/api-import, overridable from tools/newobs-replica/overrides).
 // The page is served from https://<user>.static.observableusercontent.com/__replica/ via request
 // routing, so isOnObservableCom() and document.baseURI match the live worker. LOCAL=1 serves it from
 // http://localhost instead (a notebook-kit page off Observable).
-// usage: bun tools/newobs-replica.ts <site-dir> <page.html> [dump|export|both] [settleMs]
+// usage: bun tools/newobs/newobs-replica.ts <site-dir> <page.html> [dump|export|both] [settleMs]
 //   OUT=<dir> writes dump.json / export.html. HEADED=1 to watch. OFFLINE=1 fails on cache miss.
 import { chromium } from "playwright";
 import { existsSync, mkdirSync } from "fs";
 import { dirname, join, resolve } from "path";
 
 const [siteDir, pageName = "tomlarkworthy_exporter-3.html", mode = "both", settleArg] = process.argv.slice(2);
-if (!siteDir) throw new Error("usage: bun tools/newobs-replica.ts <site-dir> <page.html> [dump|export|both] [settleMs]");
+if (!siteDir) throw new Error("usage: bun tools/newobs/newobs-replica.ts <site-dir> <page.html> [dump|export|both] [settleMs]");
 const settle = Number(settleArg ?? 20000);
-const root = resolve(import.meta.dir, "..");
+const root = resolve(import.meta.dir, "../..");
 const site = resolve(siteDir);
 const cacheDir = join(root, "tools/newobs-fixtures/api-import");
 const overrideDir = join(root, "tools/newobs-replica/overrides");
@@ -52,7 +52,7 @@ if (process.env.LOCAL) {
 } else {
   const html = await Bun.file(join(site, pageName)).text();
   const origin = html.match(/src="(https:\/\/[^/"]+)\/__replica\//)?.[1];
-  if (!origin) throw new Error("page has no absolute __replica script src; rebuild with tools/newobs-replica-build.ts");
+  if (!origin) throw new Error("page has no absolute __replica script src; rebuild with tools/newobs/newobs-replica-build.ts");
   pageUrl = `${origin}/__replica/${pageName}`;
 }
 

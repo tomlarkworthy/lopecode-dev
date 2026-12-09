@@ -1,6 +1,6 @@
 // Dump the viewed notebook's main-module variables as exporter-3 sees them: name, inputs,
 // exporter-3's own classification, and the definition head.
-// usage: bun tools/newobs-main-dump.ts <url> [settleMs] > out.json
+// usage: bun tools/newobs/newobs-main-dump.ts <url> [settleMs] > out.json
 import { chromium } from "playwright";
 const url = process.argv[2] ?? "https://observablehq.com/@tomlarkworthy/exporter-3";
 const settle = Number(process.argv[3] ?? 25000);

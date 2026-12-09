@@ -1,7 +1,7 @@
 // "fork on the latest exporter-3 on new Observable forks to a blank page".
 // Exports G1 from new.observablehq.com via the real actionHandler("tab") path, then boots it as a
 // real blob: (file:// has different origin semantics). HEADED=1 recommended (headless crashes on 2MB+ blobs).
-//   HEADED=1 bun tools/newobs-fork-blank.ts [url]
+//   HEADED=1 bun tools/newobs/newobs-fork-blank.ts [url]
 import { chromium } from "playwright";
 const URL_ = process.argv[2] ?? "https://new.observablehq.com/@tomlarkworthy/exporter-3";
 const browser = await chromium.launch({ headless: !process.env.HEADED, executablePath: process.env.CHROME_BIN, ignoreDefaultArgs: ["--enable-automation"], args: ["--disable-blink-features=AutomationControlled", 
@@ -21,7 +21,7 @@ for (let i = 0; i < 120 && !fr; i++) {
 }
 if (!fr) { console.log("no exporter UI frame"); process.exit(1); }
 console.log("frame", fr.url().slice(0, 100));
-if (process.env.PATCH) await fr.evaluate((src: string) => { (window as any).__PATCH = (0, eval)("(" + src + ")"); }, await Bun.file("tools/newobs-getFileAttachments-patch.js").text());
+if (process.env.PATCH) await fr.evaluate((src: string) => { (window as any).__PATCH = (0, eval)("(" + src + ")"); }, await Bun.file("tools/newobs/newobs-getFileAttachments-patch.js").text());
 out = await fr.evaluate(async () => {
   const rt: any = (window as any).__ojs_runtime;
   const opened: string[] = [];

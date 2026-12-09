@@ -8,8 +8,8 @@
 // Any legacy cell that writes `mutableX.value = ...` then throws
 //   TypeError: Cannot create property 'value' on number '0'
 // which is what breaks @mootari/access-runtime@939 -> @tomlarkworthy/runtime-sdk `runtime`.
-import { Runtime } from "../vendor/notebook-kit/node_modules/@observablehq/runtime/src/index.js";
-import { Mutable } from "../vendor/notebook-kit/src/runtime/stdlib/mutable.ts";
+import { Runtime } from "../../vendor/notebook-kit/node_modules/@observablehq/runtime/src/index.js";
+import { Mutable } from "../../vendor/notebook-kit/src/runtime/stdlib/mutable.ts";
 
 const builtins = { Mutable: () => Mutable };
 
@@ -101,8 +101,8 @@ async function run(label: string, def: any) {
 }
 
 // ---- arms C/D: the REAL modules Observable serves ---------------------------------
-const real939 = (await import("./newobs-fixtures/access-runtime-939.js")).default;
-const real950 = (await import("./newobs-fixtures/access-runtime-950.js")).default;
+const real939 = (await import("../newobs-fixtures/access-runtime-939.js")).default;
+const real950 = (await import("../newobs-fixtures/access-runtime-950.js")).default;
 
 const a = await run("arm A  synthetic legacy `mutable`      ", defineLegacy);
 const b = await run("arm B  synthetic duck-typed box        ", defineFixed);

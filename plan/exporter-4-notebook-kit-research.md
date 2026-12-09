@@ -133,7 +133,7 @@ names. Implement as a single eval that runs against any runtime: the notebook-ki
 Observable page, and a booted lopecode file. Success: the fingerprint of the notebook-kit replica of
 notebook-semantics is reproducible run to run, and differs from the classic fingerprint in exactly
 the ways the wire record lists. Every later experiment reports fingerprint equality or a diff.
-Reuses `tools/newobs-replica.ts` and `tools/newobs-replica-build.ts`.
+Reuses `tools/newobs/newobs-replica.ts` and `tools/newobs/newobs-replica-build.ts`.
 
 **E1. Is the glue catalogue closed?** Across a sample of notebooks (notebook-semantics, exporter-3,
 lopepage, editor-5, svg-lens — chosen for viewof/mutable/import/multi-output density), enumerate
@@ -1528,5 +1528,5 @@ therefore the probe — for every named variable (L252-259).
 ## Worktree notes
 
 - `vendor/notebook-kit` here is a **symlink** to the main checkout (branch `upstream-2.5.6`, version 2.5.6, with `node_modules`). Do not commit it; initialise the submodule properly before any merge.
-- The replica and probe tools were copied in from the main checkout, where they are untracked: `tools/newobs-replica-build.ts`, `tools/newobs-replica.ts`, `tools/newobs-replica/`, `tools/newobs-exporter-*.ts`, `tools/newobs-main-dump.ts`.
+- The replica and probe tools were copied in from the main checkout, where they are untracked: `tools/newobs/newobs-replica-build.ts`, `tools/newobs/newobs-replica.ts`, `tools/newobs-replica/`, `tools/newobs-exporter-*.ts`, `tools/newobs/newobs-main-dump.ts`.
 - Content submodules (`lopecode/`, `lopebooks/`) are **not** initialised here. Initialise them when an experiment needs to modify notebooks.

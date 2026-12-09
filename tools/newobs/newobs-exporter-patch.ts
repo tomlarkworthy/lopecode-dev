@@ -1,6 +1,6 @@
 // In-flight test of an exporter-3 working-copy fix on a live Observable page: redefine the named
 // cells from modules/@tomlarkworthy/exporter-3.js, then click Download and the `downloadable` anchor.
-// usage: bun tools/newobs-exporter-patch.ts <url> [settleMs]   NO_PATCH=1 for the baseline, SAVE_DIR=… keeps html, READ=a,b prints cells
+// usage: bun tools/newobs/newobs-exporter-patch.ts <url> [settleMs]   NO_PATCH=1 for the baseline, SAVE_DIR=… keeps html, READ=a,b prints cells
 import { chromium } from "playwright";
 const url = process.argv[2] ?? "https://observablehq.com/@tomlarkworthy/exporter-3";
 const settle = Number(process.argv[3] ?? 25000);

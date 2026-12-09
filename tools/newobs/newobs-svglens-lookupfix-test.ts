@@ -1,6 +1,6 @@
 // Prove the runtime-sdk lookupVariable name-canonicalisation fix on LIVE new.observablehq svg-lens
 // by rewriting the served runtime-sdk.js in flight. Nothing on Observable changes.
-//   bun tools/newobs-svglens-lookupfix-test.ts [url] [waitMs]
+//   bun tools/newobs/newobs-svglens-lookupfix-test.ts [url] [waitMs]
 //   NO_PATCH=1 ... for the unpatched baseline
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";

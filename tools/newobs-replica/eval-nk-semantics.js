@@ -1,6 +1,6 @@
 // Dump every module's variables from a replica runtime, shaped like the live probe's vars-both.txt
 // so the same variables->cells grouping validator runs against both.
-// usage: EVAL=tools/newobs-replica/eval-nk-semantics.js bun tools/newobs-replica.ts <site> <page> dump
+// usage: EVAL=tools/newobs-replica/eval-nk-semantics.js bun tools/newobs/newobs-replica.ts <site> <page> dump
 async (rt) => {
   if (!rt) return { error: "no __ojs_runtime" };
   const ids = new Map();

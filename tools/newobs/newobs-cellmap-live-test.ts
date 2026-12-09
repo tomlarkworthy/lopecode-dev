@@ -1,6 +1,6 @@
 // Validate the @tomlarkworthy/cell-map importedModule() fix on the LIVE new.observablehq.com
 // by rewriting the served module in flight. Nothing on Observable changes.
-//   bun tools/newobs-cellmap-live-test.ts [url] [waitMs]
+//   bun tools/newobs/newobs-cellmap-live-test.ts [url] [waitMs]
 //   NO_PATCH=1 ... for the unpatched baseline
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";

@@ -1,6 +1,6 @@
 // Validate the @tomlarkworthy/fileattachments fix on the LIVE new.observablehq.com,
 // by rewriting the served module in flight. Nothing on Observable changes.
-//   bun tools/newobs-fileattach-live-test.ts [url] [waitMs]
+//   bun tools/newobs/newobs-fileattach-live-test.ts [url] [waitMs]
 //   NO_PATCH=1 ... to measure the unpatched baseline
 import { chromium } from "playwright";
 

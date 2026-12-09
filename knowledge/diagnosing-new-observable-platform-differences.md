@@ -96,7 +96,7 @@ Tools live in `tools/` (all Playwright, all headless by default, `HEADED=1` to w
 **Since at least 2026-11-07 Observable answers a default Playwright launch with "Failed to verify
 your browser — Code 21"** and no runtime frame is ever found. Launching with
 `ignoreDefaultArgs: ["--enable-automation"]` and `--disable-blink-features=AutomationControlled`
-got through (headed, `tools/newobs-fork-blank.ts`). Every tool in the table above except `newobs-fork-blank.ts` and `newobs-fa-capture.ts` lacks
+got through (headed, `tools/newobs/newobs-fork-blank.ts`). Every tool in the table above except `newobs-fork-blank.ts` and `newobs-fa-capture.ts` lacks
 these flags.
 
 Recommended order:
@@ -165,7 +165,7 @@ Points that make this work:
   "Attempted to assign to readonly property". Assert on behaviour, not the string.
 - `globalThis.document = { baseURI: "…" }` is enough of a DOM stub for the file-attachment code.
 
-Worked examples: `tools/newobs-mutable-repro.ts`, `tools/newobs-fileattach-fix-test.ts`
+Worked examples: `tools/newobs/newobs-mutable-repro.ts`, `tools/newobs/newobs-fileattach-fix-test.ts`
 (the latter runs the *same* function against both platform shapes and asserts old-fails/new-passes).
 
 ## Testing a fix without touching Observable
@@ -236,7 +236,7 @@ own transitive imports. So:
 - On the new site the viewed notebook has **no** resolution context at all (new compiler), so its
   map is never consulted — only the imported notebooks' maps matter.
 - A stale pin anywhere on the path to a shared module re-breaks the whole subtree. Audit the
-  whole path: `bun tools/newobs-pin-audit.ts`.
+  whole path: `bun tools/newobs/newobs-pin-audit.ts`.
 - `newobs-imports.ts` prints `<module> || resolutions: <docId>@<v>` for every fetch, which tells
   you exactly **which** document to go fix.
 
@@ -334,7 +334,7 @@ first. exporter-3 deleted its own copy of the capture and imports
 exporter-3 v17370. Tests: `test_moduleFileAttachment_unwraps_definition_form`,
 `test_fileAttachmentEntries_normalises_every_shape`.
 
-Measured with `tools/newobs-fork-blank.ts` (export through the real `actionHandler("tab")`, boot as
+Measured with `tools/newobs/newobs-fork-blank.ts` (export through the real `actionHandler("tab")`, boot as
 a real `blob:`; `PATCH=1` swaps in `newobs-getFileAttachments-patch.js`, the A/B arm used before
 the fix existed; `BOOT_FILE=` boots a saved HTML; `EVAL=`/`GEN2=1` run code in the child).
 

@@ -1,6 +1,6 @@
 // A/B the @tomlarkworthy/grid-container fix on the LIVE site by redefining the
 // gridContainer variable in the page with the working-copy factory. Nothing is published.
-//   bun tools/newobs-gridcontainer-live-test.ts [url] [waitMs]
+//   bun tools/newobs/newobs-gridcontainer-live-test.ts [url] [waitMs]
 //   NO_PATCH=1 ... for the baseline
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";

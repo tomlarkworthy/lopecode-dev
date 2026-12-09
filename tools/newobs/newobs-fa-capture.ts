@@ -1,6 +1,6 @@
 // What does the live new-site runtime.fileAttachments look like, and does exporter-3's
 // getFileAttachments find js-toolchain's attachment there?
-//   CHROME_BIN=... HEADED=1 bun tools/newobs-fa-capture.ts
+//   CHROME_BIN=... HEADED=1 bun tools/newobs/newobs-fa-capture.ts
 import { chromium } from "playwright";
 const browser = await chromium.launch({ headless: !process.env.HEADED, executablePath: process.env.CHROME_BIN,
   ignoreDefaultArgs: ["--enable-automation"], args: ["--disable-blink-features=AutomationControlled"] });
@@ -11,7 +11,7 @@ for (let i = 0; i < 120 && !fr; i++) {
   for (const f of page.frames()) { try { if (await f.evaluate(() => !!document.querySelector(".moldbook-exporter"))) { fr = f; break; } } catch {} }
   if (!fr) { await page.mouse.wheel(0, 900); await page.waitForTimeout(1000); }
 }
-await fr.evaluate((src: string) => { (window as any).__PATCH = (0, eval)("(" + src + ")"); }, await Bun.file("tools/newobs-getFileAttachments-patch.js").text());
+await fr.evaluate((src: string) => { (window as any).__PATCH = (0, eval)("(" + src + ")"); }, await Bun.file("tools/newobs/newobs-getFileAttachments-patch.js").text());
 const r = await fr.evaluate(() => {
   const rt: any = (window as any).__ojs_runtime;
   const vars = [...rt._variables];

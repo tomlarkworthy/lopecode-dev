@@ -1,5 +1,5 @@
 // Decisive check: on new.observablehq svg-lens, does the drawingCode editor bind a real variable?
-//   bun tools/newobs-svglens-check.ts [url] [waitMs]
+//   bun tools/newobs/newobs-svglens-check.ts [url] [waitMs]
 import { chromium } from "playwright";
 const url = process.argv[2] ?? "https://new.observablehq.com/@tomlarkworthy/svg-lens";
 const waitMs = Number(process.argv[3] ?? 30000);

@@ -1,16 +1,16 @@
 // Build an offline replica page of a notebook as new.observablehq.com views it: every cell of the
 // Observable document transpiled by vendored notebook-kit and defined with its runtime `define`,
 // the same calls vendor/notebook-kit/src/vite/observable.ts emits (no Vite, so cell imports stay runtime imports).
-// usage: bun tools/newobs-replica-build.ts @user/slug [outDir=tools/newobs-replica/site]
+// usage: bun tools/newobs/newobs-replica-build.ts @user/slug [outDir=tools/newobs-replica/site]
 //   OVERRIDE=<json {cellName: source}> replaces named cells' source before transpiling.
 import { existsSync, mkdirSync } from "fs";
 import { join, resolve } from "path";
-import { toNotebook } from "../vendor/notebook-kit/src/lib/notebook.ts";
-import { transpile } from "../vendor/notebook-kit/src/javascript/transpile.ts";
+import { toNotebook } from "../../vendor/notebook-kit/src/lib/notebook.ts";
+import { transpile } from "../../vendor/notebook-kit/src/javascript/transpile.ts";
 
 const [slug, outArg] = process.argv.slice(2);
-if (!slug) throw new Error("usage: bun tools/newobs-replica-build.ts @user/slug [outDir]");
-const root = resolve(import.meta.dir, "..");
+if (!slug) throw new Error("usage: bun tools/newobs/newobs-replica-build.ts @user/slug [outDir]");
+const root = resolve(import.meta.dir, "../..");
 const out = resolve(outArg ?? join(root, "tools/newobs-replica/site"));
 const docCache = join(root, "tools/newobs-fixtures/documents", `${slug}.json`);
 mkdirSync(join(docCache, ".."), { recursive: true });

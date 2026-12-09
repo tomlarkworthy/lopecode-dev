@@ -1,6 +1,6 @@
 // A/B on a live Observable page: export the viewed notebook from (a) the live main module and
 // (b) a fresh legacy Runtime loaded from api.observablehq.com/<notebook>.js?v=4.
-// usage: bun tools/newobs-exporter-freshruntime.ts <url> [settleMs]   SAVE_DIR=… to keep the html
+// usage: bun tools/newobs/newobs-exporter-freshruntime.ts <url> [settleMs]   SAVE_DIR=… to keep the html
 import { chromium } from "playwright";
 const url = process.argv[2] ?? "https://observablehq.com/@tomlarkworthy/exporter-3";
 const settle = Number(process.argv[3] ?? 25000);

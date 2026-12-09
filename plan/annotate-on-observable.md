@@ -6,8 +6,8 @@ things the research had not predicted. The published mirror
 shipped note was adrift at the `page` rung and the boxes piled up in the top-left of the
 viewport. This is what was broken, what a fallback recovers, and what it cost.
 
-Measured with `tools/probe-observable-dom.mjs`, `tools/probe-observable-anchor.mjs` and
-`tools/probe-observable-fallback.mjs` (the last one spikes the proposed rungs standalone in the
+Measured with `tools/newobs/probe-observable-dom.mjs`, `tools/newobs/probe-observable-anchor.mjs` and
+`tools/newobs/probe-observable-fallback.mjs` (the last one spikes the proposed rungs standalone in the
 live page, wired into nothing).
 
 ## 1. What the environment actually is
@@ -114,7 +114,7 @@ to the pane bind to the window instead.
 
 Roughly a half-day including tests. The suite (123 checks) runs against a lopecode page, so rung
 B and the document layer would each want a case there, plus a headless Observable check —
-`tools/probe-observable-fallback.mjs` is already most of one.
+`tools/newobs/probe-observable-fallback.mjs` is already most of one.
 
 ## 7. Recommendation
 
