@@ -348,7 +348,7 @@ error until the notebook is loaded on Observable.
    laziness) or as a real import.
 
 Check for all three at once by booting the published module headlessly, which needs neither the
-Observable page nor a login — see `tools/probe-observable-annotate.mjs`: import
+Observable page nor a login — see `tools/annotate/probe-observable-annotate.mjs`: import
 `https://api.observablehq.com/{slug}.js?v=4` into a bare `@observablehq/runtime` with an
 observer that records `fulfilled` / `rejected` per cell, and expect `errors: 0`.
 

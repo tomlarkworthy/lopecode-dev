@@ -4,7 +4,7 @@
 // caches measure themselves) and the share of the main thread the layer takes under a
 // mutation storm. Never at boot — settle first.
 //
-//   node tools/probe-annotate-perf.mjs [notebook.html] ['#view=...']
+//   node tools/annotate/probe-annotate-perf.mjs [notebook.html] ['#view=...']
 import { chromium } from 'playwright';
 import { resolve } from 'path';
 

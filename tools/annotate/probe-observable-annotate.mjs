@@ -1,6 +1,6 @@
 // Run a published module in a bare Observable runtime and report which cells error — the site's
 // own page is not needed to see that. Defaults to @tomlarkworthy/annotate; pass another slug.
-//   node tools/probe-observable-annotate.mjs @tomlarkworthy/command-palette
+//   node tools/annotate/probe-observable-annotate.mjs @tomlarkworthy/command-palette
 import { chromium } from 'playwright';
 const SLUG = process.argv[2] || '@tomlarkworthy/annotate';
 const browser = await chromium.launch({ headless: true });

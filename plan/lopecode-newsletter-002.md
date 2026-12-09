@@ -168,7 +168,7 @@ has to end up in the runtime.
 ### annotate
 
 `lopebooks/notebooks/@tomlarkworthy_annotate.html`, built 2026-07-27, renamed from annotate-2 on
-2026-08-01. Design: `plan/annotate-design.md`. Suite `tools/test-annotate.js`, 130/130.
+2026-08-01. Design: `plan/annotate-design.md`. Suite `tools/annotate/test-annotate.js`, 130/130.
 
 - An annotation is a variable `annotation_<id>` **in the module it annotates**, and its note is its
   own editable-md cell. No separate storage layer — local-change-history, save-in-place and export

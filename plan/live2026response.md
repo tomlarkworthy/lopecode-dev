@@ -575,7 +575,7 @@ created it (50 modules) and its `upstreams["observablehq.com"]` now names the UR
 no `--target`.
 
 **Publishing found two real defects in `ui-testing`.** Booting the published module in a bare
-runtime (`node tools/probe-observable-annotate.mjs @tomlarkworthy/ui-testing`, the check the pushing
+runtime (`node tools/annotate/probe-observable-annotate.mjs @tomlarkworthy/ui-testing`, the check the pushing
 doc prescribes) reported 64 cells computed and 2 test failures:
 
 ```

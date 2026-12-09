@@ -3,10 +3,10 @@
 // fraction), annotation-as-code-change through the data module, resize invariance,
 // the adrift ladder, teardown, and an export round-trip across a genuine reload.
 //
-//   node tools/test-annotate.js [--headed]
+//   node tools/annotate/test-annotate.js [--headed]
 
 import { chromium } from 'playwright';
-import { chromeOptions } from './lib/playwright-chrome.js';
+import { chromeOptions } from '../lib/playwright-chrome.js';
 import { readFileSync, writeFileSync } from 'fs';
 import { resolve } from 'path';
 

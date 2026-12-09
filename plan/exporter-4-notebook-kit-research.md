@@ -834,7 +834,7 @@ Not done, each for a stated reason:
   `.js?v=4` serves the new prose and `specifierName`. In a bare runtime, all 15 locally defined named
   cells fulfilled, the 6 anonymous cells produced 6 fulfilment events, and there were 0 errors.
 
-  A dead end worth knowing: `tools/probe-observable-annotate.mjs` read `ok: 59` before the md insert
+  A dead end worth knowing: `tools/annotate/probe-observable-annotate.mjs` read `ok: 59` before the md insert
   and then `51`, `55`, `55` after it, with 0 errors every time. Its `ok` counts **fulfilment events
   of named cells** at a fixed 15 s: anonymous cells add nothing, and recomputing cells add again. So
   it cannot tell a lost cell from timing. The distinct-name variant

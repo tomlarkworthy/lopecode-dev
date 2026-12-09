@@ -1,6 +1,6 @@
 # annotate: the cell *is* the API
 
-Built 2026-08-01. Suite: `tools/test-annotate.js`, 121/121.
+Built 2026-08-01. Suite: `tools/annotate/test-annotate.js`, 121/121.
 
 ## 1. The shape
 

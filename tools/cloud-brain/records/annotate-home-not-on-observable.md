@@ -63,9 +63,9 @@ Each after the push.
 | The same address with no login | `version` 605, `publish_version` 605 |
 | Node 562 holds `(kind && kind.home)` and `kindOf(rec.kind)`; node 543 holds `theme-background-raised` | true, true, true |
 | The published module, `api.observablehq.com/@tomlarkworthy/annotate.js?v=4&cb=<ms>` | holds `(kind && kind.home)` and `theme-background-raised`, at 07:39 CEST. The address with no `cb`, which `cellwise-diff` reads, had the change by 08:23 CEST: its diff of `a2Store` then had no line of the change (below) |
-| `tools/probe-observable-annotate.mjs` (the published module in a bare Observable runtime), run from a copy with `executablePath` set to the installed `chromium_headless_shell-1234` (as written it asks for a build that is not installed) | `ok: 42`, `errors: 0`, `PASS` |
+| `tools/annotate/probe-observable-annotate.mjs` (the published module in a bare Observable runtime), run from a copy with `executablePath` set to the installed `chromium_headless_shell-1234` (as written it asks for a build that is not installed) | `ok: 42`, `errors: 0`, `PASS` |
 | `node tools/lope-jumpgate.js --source @tomlarkworthy/annotate --output <scratchpad>/annotate-from-observable.html --pid-ref lopebooks/notebooks/@tomlarkworthy_annotate.html`, 8 s | `Observable v605 @ 2026-10-12T05:38:54.021Z`, exit 0 |
-| `ANNOTATE_NB=<a copy of the canonical notebook with its annotate block replaced by the jumpgated one> node tools/test-annotate.js` | **145 passed of 145**. The two home checks read `{"home":"@tomlarkworthy/annotate-data","inData":true,"inAnchor":false}` |
+| `ANNOTATE_NB=<a copy of the canonical notebook with its annotate block replaced by the jumpgated one> node tools/annotate/test-annotate.js` | **145 passed of 145**. The two home checks read `{"home":"@tomlarkworthy/annotate-data","inData":true,"inAnchor":false}` |
 | The same test on `git -C lopebooks show 34f43bde^:notebooks/@tomlarkworthy_annotate.html`, the copy the issue names | 143 of 145, the two home checks failing with `inAnchor: true`, as the issue says |
 | The same test on the canonical notebook as it is | 145 of 145 |
 

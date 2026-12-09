@@ -1,7 +1,7 @@
 # annotate — design
 
 **Status 2026-07-27: prototype built and verified 30/30** — `lopebooks/notebooks/@tomlarkworthy_annotate.html`,
-suite `tools/test-annotate.js` (real mouse/selection input, resize invariance, orphaning,
+suite `tools/annotate/test-annotate.js` (real mouse/selection input, resize invariance, orphaning,
 export round-trip across a genuine reload). Notes at the end (§8).
 
 Successor to `@tomlarkworthy/annotations` (v1, `plan/annotations-module.md`). v1 proved the overlay
@@ -256,7 +256,7 @@ Traps, all found by measurement rather than reasoning:
 - Text arrows aim at the nearest edge of the quote's rects; aiming at `rects[0].left`
   drew a line straight through the text it pointed at.
 
-Suite: 51/51 (`node tools/test-annotate.js`). Screenshots via `node tools/shot-a2.mjs`.
+Suite: 51/51 (`node tools/annotate/test-annotate.js`). Screenshots via `node tools/annotate/shot-a2.mjs`.
 Known limit: scrolling an annotation out of view culls its box, which closes an open
 editor — parts are rebuilt from scratch when it returns.
 
@@ -449,14 +449,14 @@ definition only has to work live. It now returns the already-booted module, fall
 
 ### 11.3 Verified
 
-Suite is 74/74 (`node tools/test-annotate.js`), including a full export round-trip that now
+Suite is 74/74 (`node tools/annotate/test-annotate.js`), including a full export round-trip that now
 exports **the annotated module**, splices it back into the notebook and reloads. Added checks:
 annotation cells land in the annotated module and not in the data module; the annotated module
 owns the index; the import is injected once, not per annotation; an unnamed cell can be annotated
 and its highlight lands on the quote; a real pinned editor-5 editor mounts outside every cell div,
-its text is annotatable, and the anchor resolves. `tools/probe-a2-crossmodule.mjs` annotates a
+its text is annotatable, and the anchor resolves. `tools/annotate/probe-a2-crossmodule.mjs` annotates a
 second pane (`@tomlarkworthy/claude-code-pairing`) and confirms the cells, the index and the md
-injection land in *that* module with no errors. `tools/repro-a2-blobfork.mjs` still boots the fork
+injection land in *that* module with no errors. `tools/annotate/repro-a2-blobfork.mjs` still boots the fork
 with the annotation surfaced.
 
 ## 12. Iteration 5 (2026-07-30): the leader reads as a hint; annotate is a plugin, not chrome
@@ -536,7 +536,7 @@ unchanged.
 **Verified:** 92/92. The demoText quote is broken and the anchor lands within 4px of the cell's
 top-left corner; the box is still painted, says "adrift", is amber, and is counted in the status
 line with no orphan rail in the DOM; a dead pid+name falls to `pane`; a dead module falls to
-`page` at exactly `(12, 12)`. Screenshot: `tools/screenshots/a2-adrift.png` (`tools/shot-a2-adrift.mjs`).
+`page` at exactly `(12, 12)`. Screenshot: `tools/screenshots/a2-adrift.png` (`tools/annotate/shot-a2-adrift.mjs`).
 
 ## 14. Iteration 7 (2026-08-01): the cell is the API
 
@@ -602,7 +602,7 @@ with `why: "unknown surface …"`, amber, at the top of its cell. `resolve` also
 Demo: `demoSeries` + `viewof demoPlotWidth` + `demoPlot` (Plot line+dot). `Plot` is a lazy
 stdlib builtin — it only resolves for a cell that actually depends on it.
 
-**Verified:** 115/115 (`tools/test-annotate.js` §14: data-space click, tip on the datum, the
+**Verified:** 115/115 (`tools/annotate/test-annotate.js` §14: data-space click, tip on the datum, the
 same datum after a width re-render, unknown-surface guard, and a surface contributed as a cell).
 
 ## 16. Iteration 9 (2026-08-01): the documentation is the demo
@@ -624,7 +624,7 @@ is, the one on the chart says what it is pinned to. Section prose shrank to a he
 instruction ("Drag the width slider"). The filler `demoText` cell is gone: the prose that
 explains text anchoring **is** the text being anchored (`demoProse`).
 
-Anchors were not hand-written. `tools/build-annotate-tour.mjs` drives the module's own
+Anchors were not hand-written. `tools/annotate/build-annotate-tour.mjs` drives the module's own
 `describeSelection`/`describePoint` against the live page and prints the specs, so the
 authored cells hold exactly what a real placement would have recorded.
 
