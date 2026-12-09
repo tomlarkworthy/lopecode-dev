@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from "node:fs";
 const NB = resolve(process.argv[2] || "lopebooks/notebooks/@tomlarkworthy_robocoop-5.html");
 const { bootNotebook } = await import(resolve(process.cwd(), "tools/robocoop-5/lib/notebook-boot.mjs"));
 const fx = name => {
-  for (const d of ["tools/scratch/rc5-sessions/fixtures", "tools/scratch/rc5-train/20260928-0847/m14/fixtures"]) {
+  for (const d of ["tools/robocoop-5/rc5-sessions/fixtures", "tools/scratch/rc5-train/20260928-0847/m14/fixtures"]) {
     const p = resolve(process.cwd(), d, name);
     if (existsSync(p)) return readFileSync(p, "utf8");
   }

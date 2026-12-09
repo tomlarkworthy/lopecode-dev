@@ -5,7 +5,7 @@
 // report must name the empty chart too, not only the throwing cell.
 // usage: node probe.mjs <notebook.html>
 import { resolve, join } from "node:path";
-import { bootNotebook } from "../../robocoop-5/lib/notebook-boot.mjs";
+import { bootNotebook } from "../lib/notebook-boot.mjs";
 const NB = resolve(process.argv[2] || join(process.cwd(), "lopebooks/notebooks/@tomlarkworthy_robocoop-5.html"));
 const { page, close } = await bootNotebook({ notebookPath: NB, layout: "R100(S75(@tomlarkworthy/robocoop-5),S25(@tomlarkworthy/robocoop-5-srctools))" });
 const out = await page.evaluate(async () => {

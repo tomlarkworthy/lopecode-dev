@@ -13,7 +13,7 @@ import { pathToFileURL } from "node:url";
 const ROOT = process.cwd();
 const NB = resolve(process.argv[2] || join(ROOT, "lopebooks/notebooks/@tomlarkworthy_robocoop-5.html"));
 const FIXTURE = process.env.M33_FIXTURE ? readFileSync(process.env.M33_FIXTURE, "utf8")
-  : readFileSync(join(ROOT, "tools/scratch/rc5-sessions/fixtures/unemployment-noisy.js"), "utf8");
+  : readFileSync(join(ROOT, "tools/robocoop-5/rc5-sessions/fixtures/unemployment-noisy.js"), "utf8");
 const { bootNotebook } = await import(pathToFileURL(join(ROOT, "tools/robocoop-5/lib/notebook-boot.mjs")).href);
 
 const { page, close } = await bootNotebook({ notebookPath: NB, layout: "R100(S75(@tomlarkworthy/robocoop-5),S25(@tomlarkworthy/robocoop-5-srctools))", timeout: 120000 });

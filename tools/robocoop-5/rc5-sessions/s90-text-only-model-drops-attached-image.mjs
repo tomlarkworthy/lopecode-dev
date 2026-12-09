@@ -5,7 +5,7 @@
 // Turn 1: step 0 calls a registered tool that attaches a PNG; the turn must go on, and the model must be told
 // the image was not shown. Turn 2 (plain text) must also go through: the image must not stay in the history.
 // Turn 3: a 404 with no image left to drop is thrown after one call (no retry loop).
-//   node tools/scratch/rc5-sessions/s90-text-only-model-drops-attached-image.mjs <notebook.html>      (run from the repo root)
+//   node tools/robocoop-5/rc5-sessions/s90-text-only-model-drops-attached-image.mjs <notebook.html>      (run from the repo root)
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 const { bootNotebook } = await import(pathToFileURL(resolve(process.cwd(), "tools/robocoop-5/lib/notebook-boot.mjs")).href);

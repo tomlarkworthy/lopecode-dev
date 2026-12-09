@@ -5,14 +5,14 @@
 // "Cannot read properties of null (reading 'abort')" and wrote no trace. The fix follows the entry the prompt
 // was sent to (window.__rc5Run). This probe runs a scripted turn, clicks the panel's new-session button mid-turn,
 // and checks both predicates. Model-free.
-//   node tools/scratch/rc5-sessions/s86-run-one-follows-session-switch.mjs <notebook.html> [run-one.mjs to check, default tools/scratch/rc5-evals/run-one.mjs]
+//   node tools/robocoop-5/rc5-sessions/s86-run-one-follows-session-switch.mjs <notebook.html> [run-one.mjs to check, default tools/robocoop-5/rc5-evals/run-one.mjs]
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const nb = resolve(process.argv[2] ?? "lopebooks/notebooks/@tomlarkworthy_robocoop-5.html");
-const src = readFileSync(resolve(process.argv[3] ?? "tools/scratch/rc5-evals/run-one.mjs"), "utf8");
+const src = readFileSync(resolve(process.argv[3] ?? "tools/robocoop-5/rc5-evals/run-one.mjs"), "utf8");
 const browser = await chromium.launch();
 let fail = 0;
 try {

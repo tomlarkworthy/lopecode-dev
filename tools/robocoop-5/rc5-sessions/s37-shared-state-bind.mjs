@@ -5,7 +5,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const nb = resolve(process.argv[2] || resolve(here, "../../../lopebooks/notebooks/@tomlarkworthy_robocoop-5.html"));
-const { default: ev } = await import("../../robocoop-5/eval/rc5t/temperature-two-way.mjs");
+const { default: ev } = await import("../eval/rc5t/temperature-two-way.mjs");
 const src = ev.oracle.find(o => o.tool === "write_file").args.content;
 const browser = await chromium.launch();
 const page = await browser.newPage();

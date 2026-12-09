@@ -115,7 +115,7 @@ adds a sibling and deletes nothing, so the old branch stays readable at its own 
 UI (robocoop-5): a committed user bubble has **✎ edit**, which checks out the turn's parent and puts
 the message (text and images) back in the input, so the next send is a sibling. A turn with siblings
 shows **‹ k/n ›**, which moves to the latest turn under that sibling (`showBranch`). Verified
-2026-09-25, `tools/scratch/rc5-sessions/s5-branch.mjs` against the demo gateway:
+2026-09-25, `tools/robocoop-5/rc5-sessions/s5-branch.mjs` against the demo gateway:
 ```
 B   u: Reply with the codeword in UPPERCASE …   a: FIG
 B'  u: Reply with the codeword in lowercase …   a: fig        turns 3, position 2/2
@@ -198,7 +198,7 @@ code-running tools entirely. This is a behavioural fence, not a security boundar
   anyway, the "saved iff main" rule needs an exporter change and this plan stops here to revisit.
   Also record whether lopepage-2 opens a pane for a main that is not in the hash.
 
-  **Held, 2026-09-25**, `tools/scratch/rc5-sessions/s0-persistence.mjs` against lopebooks
+  **Held, 2026-09-25**, `tools/robocoop-5/rc5-sessions/s0-persistence.mjs` against lopebooks
   `06e05dfa`. Cells defined with `realize` + `variable.define`, attachment with
   `setFileAttachment(jsonFileAttachment(…), module)`, export with `exportToHTML({mains: rt.mains})`
   (the pairing fork's call):
@@ -231,7 +231,7 @@ code-running tools entirely. This is a behavioural fence, not a security boundar
   **Done 2026-09-25.** Working copy `modules/@tomlarkworthy/robocoop-5-sessions.js`, inserted with
   `sync-module --insert-ok`, declared `upstream: null`. Nothing imports it yet, so the tests run on
   a scratch copy with the module added to bootconf mains
-  (`tools/scratch/rc5-sessions/with-mains.mjs`), because `--run-tests` skips a module that never
+  (`tools/robocoop-5/rc5-sessions/with-mains.mjs`), because `--run-tests` skips a module that never
   boots:
 
   ```
@@ -277,7 +277,7 @@ code-running tools entirely. This is a behavioural fence, not a security boundar
   Check in a browser: two sessions, one saved; save-in-place; reload; saved one resumes with its
   transcript and continues the conversation; unsaved one is gone.
 
-  **Held 2026-09-25**, `tools/scratch/rc5-sessions/s3-facade.mjs` (real model calls through the demo
+  **Held 2026-09-25**, `tools/robocoop-5/rc5-sessions/s3-facade.mjs` (real model calls through the demo
   gateway; the export is the pairing fork's `exportToHTML({mains})`, not save-in-place, which needs a
   file handle headless Chromium does not have):
 
@@ -305,7 +305,7 @@ code-running tools entirely. This is a behavioural fence, not a security boundar
   `write_file` call is refused with the profile's reason, and the refusal is in its transcript.
 
   **Held 2026-09-25**, `test_applyProfile` (deny, protected writes, `beforeTool` refusal, `afterTool`
-  rewrite, wrappers stable per tool) and live, `tools/scratch/rc5-sessions/s4-guardrails.mjs`:
+  rewrite, wrappers stable per tool) and live, `tools/robocoop-5/rc5-sessions/s4-guardrails.mjs`:
 
   ```
   reviewer: offered get_context, inspect_value, list_values, watch_variable, unwatch_variable,

@@ -12,9 +12,9 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 const ROOT = process.cwd();
 const NB = resolve(process.argv[2] || join(ROOT, "lopebooks/notebooks/@tomlarkworthy_robocoop-5.html"));
-const FIXTURE = readFileSync(join(ROOT, "tools/scratch/rc5-sessions/fixtures/unemployment-noisy.js"), "utf8");
+const FIXTURE = readFileSync(join(ROOT, "tools/robocoop-5/rc5-sessions/fixtures/unemployment-noisy.js"), "utf8");
 const ID = "@user/unemployment";
-const OUT = join(ROOT, "tools/scratch/rc5-evals/out");
+const OUT = join(ROOT, "tools/robocoop-5/rc5-evals/out");
 mkdirSync(OUT, { recursive: true });
 const BUILT = join(OUT, "20260928-0847-m36-probe-boot.html");
 

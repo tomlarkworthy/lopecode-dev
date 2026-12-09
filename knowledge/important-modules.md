@@ -16,7 +16,7 @@ writing an equivalent from `Inputs`. Read the row for your task, then that secti
 with `offset`/`limit`).
 Every example below was applied with `write_file` in the robocoop-5 notebook on 2026-09-28. Its
 cells all computed, and the saved file was reopened with the network blocked
-(`tools/scratch/rc5-sessions/s39-verify-module.mjs --save`; snippets and outputs in
+(`tools/robocoop-5/rc5-sessions/s39-verify-module.mjs --save`; snippets and outputs in
 `tools/scratch/important-modules/{A,B}/`).
 
 | task | use | section |

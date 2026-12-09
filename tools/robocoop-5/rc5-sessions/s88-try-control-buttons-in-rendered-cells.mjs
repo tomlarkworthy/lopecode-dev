@@ -6,7 +6,7 @@
 // Cases: (1) control "Preview" clicks the button and reports the cell's change; (2) the sweep names the
 // rendered-cell buttons it did not click; (3) after a sweep that skipped every control the module stays untried,
 // after the click it does not. No model calls.
-//   node tools/scratch/rc5-sessions/s88-try-control-buttons-in-rendered-cells.mjs <notebook.html>   (from the repo root)
+//   node tools/robocoop-5/rc5-sessions/s88-try-control-buttons-in-rendered-cells.mjs <notebook.html>   (from the repo root)
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 const { bootNotebook } = await import(pathToFileURL(resolve("tools/robocoop-5/lib/notebook-boot.mjs")).href);

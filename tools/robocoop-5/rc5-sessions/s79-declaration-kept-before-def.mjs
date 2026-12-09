@@ -3,7 +3,7 @@
 // it is not a cell yet. Before the fix, cellHelpers.authoredOf counted unresolved import bindings (module loader,
 // @variable) as cells, so the post-write snapshot never matched and every /src read re-exported from the runtime,
 // dropping the $def-less declaration. The "0 cells changed" count is a separate file-sync jbApply defect (held
-// back) and is not checked here. No model calls. Usage: node tools/scratch/rc5-sessions/s79-declaration-kept-before-def.mjs <notebook.html>
+// back) and is not checked here. No model calls. Usage: node tools/robocoop-5/rc5-sessions/s79-declaration-kept-before-def.mjs <notebook.html>
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 const { bootNotebook } = await import(pathToFileURL(resolve(process.cwd(), "tools/robocoop-5/lib/notebook-boot.mjs")).href);

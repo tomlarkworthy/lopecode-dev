@@ -5,7 +5,7 @@
 // In runs 20260928-0150-w13-before{,2,3} the agent read request_files' 5-line preview as the whole file
 // and told the user "a nice dataset with 4 European cities" (3 of 3 runs; the file had 10 rows), and in
 // -before3 drew a bar per city instead of a histogram.
-// The answer is tools/scratch/rc5-evals/fixtures/cities.csv plus two small cities, so a string-typed
+// The answer is tools/robocoop-5/rc5-evals/fixtures/cities.csv plus two small cities, so a string-typed
 // population column sorts differently ("5157" > "3677472") and the file has 12 rows.
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";

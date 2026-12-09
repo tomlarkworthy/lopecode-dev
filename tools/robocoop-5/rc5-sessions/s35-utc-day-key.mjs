@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 const ROOT = process.cwd();
 const { bootNotebook } = await import(pathToFileURL(resolve(ROOT, "tools/robocoop-5/lib/notebook-boot.mjs")).href);
 const NB = resolve(process.argv[2] ?? resolve(ROOT, "lopebooks/notebooks/@tomlarkworthy_robocoop-5.html"));
-const SRC = readFileSync(resolve(ROOT, "tools/scratch/rc5-sessions/fixtures/w36-base-module.js"), "utf8");
+const SRC = readFileSync(resolve(ROOT, "tools/robocoop-5/rc5-sessions/fixtures/w36-base-module.js"), "utf8");
 const { page, close } = await bootNotebook({ notebookPath: NB, layout: "R100(S75(@tomlarkworthy/robocoop-5),S25(@tomlarkworthy/robocoop-5-srctools))" });
 const out = await page.evaluate(async (src) => {
   const H = window.__nbHelpers;

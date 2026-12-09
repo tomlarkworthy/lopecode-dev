@@ -2,7 +2,7 @@
 // hidden tabs, when a layout name is not a module, and when the chat itself left the page. In run
 // 20260929-0620-m63 eval-base the agent wrote #view=S100(R50(@user/sales-chart,@user/sales-table),R100(...)):
 // every pane vanished, the chat included, and the layout context listed "R50(@user/sales-chart" as an open
-// pane with no warning; the agent reported "Done". No model calls. Usage: node tools/scratch/rc5-sessions/s78-layout-pane-positions.mjs <notebook.html>
+// pane with no warning; the agent reported "Done". No model calls. Usage: node tools/robocoop-5/rc5-sessions/s78-layout-pane-positions.mjs <notebook.html>
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 const { bootNotebook } = await import(pathToFileURL(resolve(process.cwd(), "tools/robocoop-5/lib/notebook-boot.mjs")).href);

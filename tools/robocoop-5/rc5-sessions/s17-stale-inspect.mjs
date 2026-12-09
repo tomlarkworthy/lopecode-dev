@@ -6,7 +6,7 @@
 // No model calls: the tools are driven with a session's ctx.   node DIR/probe.mjs [notebook.html]
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
-import { bootNotebook } from "../../robocoop-5/lib/notebook-boot.mjs";
+import { bootNotebook } from "../lib/notebook-boot.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const NB = process.argv[2] ? resolve(process.argv[2]) : join(here, "../../../lopebooks/notebooks/@tomlarkworthy_robocoop-5.html");
 const { page, close } = await bootNotebook({ notebookPath: NB, layout: "R100(S75(@tomlarkworthy/robocoop-5),S25(@tomlarkworthy/robocoop-5-srctools))" });

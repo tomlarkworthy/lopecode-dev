@@ -14,7 +14,7 @@ the defect coming back when the prompt, the model or the tools change. Two layer
 
 | layer | what | lives in (after approval) | runs with |
 |---|---|---|---|
-| harness | a model-free probe that drives the tools directly and fails on the bug | `tools/scratch/rc5-sessions/sNN-<slug>.mjs` | `node <probe>` |
+| harness | a model-free probe that drives the tools directly and fails on the bug | `tools/robocoop-5/rc5-sessions/sNN-<slug>.mjs` | `node <probe>` |
 | agent | an eval case: a prompt, criteria that fail on the defect, an `oracle` reference solution | `tools/robocoop-5/eval/evals-rc5-train.mjs` (category `rc5-train`) | `node tools/robocoop-5/eval/run.mjs --category rc5-train` |
 
 A harness bug needs both. A prompt, wiki or trigger fix needs the agent eval, and when the fix is a
@@ -103,13 +103,13 @@ For the continuous loop (standing authority to merge, pool refilled on each comp
      robocoop-5 and markdown-wiki notebooks. Do not sweep the whole corpus as part of this.
    - eval: append the worker's `DIR/eval.mjs` object to `RC5_TRAIN_EVALS` in
      `tools/robocoop-5/eval/evals-rc5-train.mjs`; copy `DIR/probe.mjs` to
-     `tools/scratch/rc5-sessions/sNN-<slug>.mjs` (next free NN), pointing it at the canonical.
+     `tools/robocoop-5/rc5-sessions/sNN-<slug>.mjs` (next free NN), pointing it at the canonical.
      `node tools/robocoop-5/eval/run.mjs --category rc5-train --oracle` must stay at 1.00.
      Only the evals with an `oracle` can be checked without a model (9 of the original 54 on
      2026-09-27: the vendoring and reflection ones); the rest score 0.00 under `--oracle` by
      construction, so a scoring-code change (criteria, driver) is checked on those 9 plus a model run.
    - Re-run the no-model probes (`node tools/robocoop-5/boot-smoke.mjs`,
-     `tools/scratch/rc5-sessions/s*.mjs` relevant to the change).
+     `tools/robocoop-5/rc5-sessions/s*.mjs` relevant to the change).
    - **Regression, once for the whole batch** (workers never run it). Keep a copy of the canonical
      from before the batch (`rc5-sandbox.sh new tools/scratch/rc5-train/$RUN/pre`). Scope by what
      the batch touched:
@@ -134,7 +134,7 @@ Paste this, filled in, as the worker prompt.
 You are an rc5-train worker. GOAL prompt: «GOAL». Your dir: DIR. Run name prefix: NAME.
 Read .claude/skills/rc5-train/SKILL.md ("Where a change belongs" and "Worker procedure") and
 follow the worker procedure. Write nothing outside DIR except files under
-tools/scratch/rc5-evals/out/NAME-*. Your deliverable is DIR/proposal.md.
+tools/robocoop-5/rc5-evals/out/NAME-*. Your deliverable is DIR/proposal.md.
 ```
 
 ## Standing rules (amended by the orchestrator)
@@ -169,7 +169,7 @@ Follow them on top of the procedure below.
    the default writes `tools/robocoop-5/eval/results/latest.json`, shared by every worker.
 2. **Baseline run**, in the background:
    ```
-   node tools/scratch/rc5-evals/run-one.mjs --notebook DIR/notebook.html --out NAME-before \
+   node tools/robocoop-5/rc5-evals/run-one.mjs --notebook DIR/notebook.html --out NAME-before \
      --timeout-min 20 --model xiaomi/mimo-v2.5-pro "<GOAL>"
    ```
    run-one uses the harness key (`OPENROUTER_API_KEY` from env or `tools/robocoop-4/.env`), the
@@ -192,7 +192,7 @@ Follow them on top of the procedure below.
    (colours, user modules and their cells, erroring cells, before and after). In an eval,
    `setup.answer` answers a request card the same way (a URL, `{files: [{name, content}]}`, or
    `"skip"`, the default).
-   Watch `tools/scratch/rc5-evals/out/NAME-before.live.log` with `Monitor` (one line per message;
+   Watch `tools/robocoop-5/rc5-evals/out/NAME-before.live.log` with `Monitor` (one line per message;
    `END <outcome>` when it stops). The monitor command must line-buffer and exit on END:
    `tail -n +1 -f out/NAME-before.live.log | awk '{print substr($0,1,300); fflush()} /^END/{exit}'`
    (`cut` block-buffers into a pipe and the monitor delivers nothing). The full trace lands in `out/NAME-before.json`.
@@ -201,7 +201,7 @@ Follow them on top of the procedure below.
    module, a value that is `NaN`/element-instead-of-number, a 400 from the API, a tool that keeps
    returning a plausible value the agent's own action should have changed (w3: `inspect_value`
    read a stale theme 4 times and the agent spent 21 of 27 steps disproving a switch that worked). Write the reason:
-   `echo "<reason>" > tools/scratch/rc5-evals/out/NAME-before.abort`. Do not abort a run that is
+   `echo "<reason>" > tools/robocoop-5/rc5-evals/out/NAME-before.abort`. Do not abort a run that is
    merely slow; a long `[rNNNNN]` reasoning step is the model, not the harness.
 4. **Analyse** the trace (`out/NAME-before.json`). Check, in order:
    - `agentErrors` and `consoleErrors`. The chat renders in a shadow root; run-one already reads it.
@@ -222,10 +222,10 @@ Follow them on top of the procedure below.
    Name one cause, then pick its row in "Where a change belongs".
 5. **Encode the defect as an eval, before changing anything.**
    - Harness bug: `DIR/probe.mjs`, driving the tools with no model (pattern:
-     `tools/scratch/rc5-sessions/s14-wiki-gate.mjs`, `s10-remote-import.mjs`). Run it against the
+     `tools/robocoop-5/rc5-sessions/s14-wiki-gate.mjs`, `s10-remote-import.mjs`). Run it against the
      sandbox: it must fail now. It takes the notebook path as `argv[2]` and resolves everything else
      from the repo root (`process.cwd()`), not from its own directory: the orchestrator copies it into
-     `tools/scratch/rc5-sessions/` and runs it against the canonical.
+     `tools/robocoop-5/rc5-sessions/` and runs it against the canonical.
    - Agent eval, always (except model-only): `DIR/eval.mjs`, `export default { id: "rc5t-<slug>",
      category: "rc5-train", question, criteria, oracle }`. The question is the GOAL or a narrower
      prompt that still reaches the defect. Criteria come from `tools/robocoop-4/eval/live/criteria.mjs`

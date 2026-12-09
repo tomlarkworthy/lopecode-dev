@@ -1,6 +1,6 @@
 // Drive the real robocoop-5 chat UI with one prompt, headless, and record the trace: every message as it
 // lands (with its arrival time), tool calls + results, reasoning, status lines, console errors.
-//   node tools/scratch/rc5-evals/run-one.mjs "<prompt>" [--model <id>] [--timeout-min 20] [--out name] [--notebook f.html]
+//   node tools/robocoop-5/rc5-evals/run-one.mjs "<prompt>" [--model <id>] [--timeout-min 20] [--out name] [--notebook f.html]
 // While it runs, out/<name>.live.log gets one line per message. Writing a reason into out/<name>.abort stops
 // the turn (the session is aborted, outcome "aborted: <reason>") and the trace is still dumped.
 // --export <file.html> after the run: export the page from its live state, reopen the file, and write

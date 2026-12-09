@@ -53,7 +53,7 @@ result said "✓ all cells compute", and the eval's plot check found 0 of 5 curv
 with `stroke: d => d.pump` drew all five.
 
 Measured 2026-09-29, Plot 0.6.17 in Playwright Chromium 151, one four-point `Plot.line`
-(`tools/scratch/rc5-sessions/s87-plot-stroke-string.mjs`):
+(`tools/robocoop-5/rc5-sessions/s87-plot-stroke-string.mjs`):
 
 ```
 stroke "Alder"           paths 0   no console error

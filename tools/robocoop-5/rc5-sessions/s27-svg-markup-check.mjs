@@ -7,13 +7,13 @@
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { readFileSync } from "node:fs";
-import { bootNotebook } from "../../robocoop-5/lib/notebook-boot.mjs";
+import { bootNotebook } from "../lib/notebook-boot.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const NB = process.argv[2] ? resolve(process.argv[2]) : join(here, "notebook.html");
 const bad = readFileSync(join(here, "fixtures/s27-svg-as-text.js"), "utf8");
 // run rc5t-analog-clock-r1 (base): ticks and numerals as htl.html`<line …>` inside <svg> — HTML elements, not drawn
 const ns = readFileSync(join(here, "fixtures/s27-html-in-svg.js"), "utf8");
-const good = (await import(join(here, "../../robocoop-5/eval/rc5t/analog-clock.mjs"))).default.oracle[0].args.content;
+const good = (await import(join(here, "../eval/rc5t/analog-clock.mjs"))).default.oracle[0].args.content;
 const { page, close } = await bootNotebook({ notebookPath: NB, layout: "R100(S75(@tomlarkworthy/robocoop-5),S25(@tomlarkworthy/robocoop-5-srctools))" });
 const out = await page.evaluate(async ({ bad, good, ns }) => {
   const H = window.__nbHelpers;

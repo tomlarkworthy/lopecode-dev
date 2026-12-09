@@ -10,10 +10,10 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { bootNotebook } from "../../robocoop-5/lib/notebook-boot.mjs";
+import { bootNotebook } from "../lib/notebook-boot.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const NB = process.argv[2] ? resolve(process.argv[2]) : join(here, "notebook.html");
-const FIXTURE = readFileSync(join(here, "../../robocoop-5/eval/rc5t/fixtures/d3-color-legend.js"), "utf8");
+const FIXTURE = readFileSync(join(here, "../eval/rc5t/fixtures/d3-color-legend.js"), "utf8");
 const { page, close } = await bootNotebook({ notebookPath: NB, layout: "R100(S75(@tomlarkworthy/robocoop-5),S25(@tomlarkworthy/robocoop-5-srctools))" });
 await page.route(/api\.observablehq\.com\/@d3\/color-legend\.js/, r => r.fulfill({ contentType: "text/javascript", body: FIXTURE }));
 const out = await page.evaluate(async () => {

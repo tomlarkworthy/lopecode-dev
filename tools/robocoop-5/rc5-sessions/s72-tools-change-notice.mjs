@@ -3,7 +3,7 @@
 // reads a file; before step 1 a tool is registered through robocoop-5-tools registerTool (as a user
 // module's cell would). The messages the client receives at step 1 must carry a notice naming the new
 // tool; turn 2, after unregistering, must name its removal; a step with no change must say nothing.
-//   node tools/scratch/rc5-sessions/s72-tools-change-notice.mjs <notebook.html>   (run from the repo root)
+//   node tools/robocoop-5/rc5-sessions/s72-tools-change-notice.mjs <notebook.html>   (run from the repo root)
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 const { bootNotebook } = await import(pathToFileURL(resolve(process.cwd(), "tools/robocoop-5/lib/notebook-boot.mjs")).href);

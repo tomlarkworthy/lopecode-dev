@@ -199,7 +199,7 @@ $def("_fBox", "fBox", ["Inputs", "bindVia", "viewof celsius", "invalidation"], _
 The control cells list `viewof celsius`, not `celsius`, so they are not rebuilt on each keystroke.
 Setting `.value` dispatches no event, so writes do not echo. `fromTarget` stops the state's `input`
 event from rewriting the box being typed in: without it, typing `98.60` in °F was reformatted to `98.6`
-under the cursor (probe `tools/scratch/rc5-sessions/s37-shared-state-bind.mjs`, 2026-09-28). With it,
+under the cursor (probe `tools/robocoop-5/rc5-sessions/s37-shared-state-bind.mjs`, 2026-09-28). With it,
 typing °F=212, °C=-40, °F=98.6 gave `celsius` 100, -40, 37, the other box 100, -40, 37, and the typed
 text kept each time.
 
@@ -224,7 +224,7 @@ Observed (robocoop-5 pairing, drum pad, 2026-09-28): the agent's pad dispatched 
 `.value`, so each hit showed the previous hit's value. Every cell computed and the write reported no
 error. The user found it by playing the pad. `try_control` now presses a custom control with the
 pointer (down, up, click at its centre) when no `value` is given, and names this cause when the
-element's `.value` moved but the value cell did not. Probe `tools/scratch/rc5-sessions/s69-try-control-presses-custom-view.mjs`
+element's `.value` moved but the value cell did not. Probe `tools/robocoop-5/rc5-sessions/s69-try-control-presses-custom-view.mjs`
 builds both orders: the lagging pad is flagged, the other reports `hits 0 → 1`.
 
 `setPointerCapture` inside a synthetic or already-released pointer event throws `NotFoundError`

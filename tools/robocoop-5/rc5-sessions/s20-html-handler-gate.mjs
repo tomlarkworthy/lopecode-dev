@@ -6,10 +6,10 @@
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { readFileSync } from "node:fs";
-import { bootNotebook } from "../../../../robocoop-5/lib/notebook-boot.mjs";
+import { bootNotebook } from "../lib/notebook-boot.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const NB = resolve(process.argv[2] ?? join(here, "notebook.html"));
-const SRC = readFileSync(join(here, "../rc5-train/20260927-2243/w1/pomodoro-before.js"), "utf8");
+const SRC = readFileSync(join(here, "../../scratch/rc5-train/20260927-2243/w1/pomodoro-before.js"), "utf8");
 const { page, close } = await bootNotebook({ notebookPath: NB, layout: "R100(S75(@tomlarkworthy/robocoop-5),S25(@tomlarkworthy/robocoop-5-srctools))" });
 const out = await page.evaluate(async (src) => {
   const H = window.__nbHelpers;

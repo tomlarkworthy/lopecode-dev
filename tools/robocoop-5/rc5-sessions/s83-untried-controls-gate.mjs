@@ -3,7 +3,7 @@
 // from the engine's own makeSession with a scripted client (pattern: s72-tools-change-notice.mjs).
 // Cases: controls + no try_control -> REJECTED then ok (once per turn); controls + try_control -> ok;
 // no controls -> ok; next turn with no write -> ok (state cleared per turn); try_control then edit_file -> REJECTED.
-//   node tools/scratch/rc5-sessions/s83-untried-controls-gate.mjs <notebook.html>   (run from the repo root)
+//   node tools/robocoop-5/rc5-sessions/s83-untried-controls-gate.mjs <notebook.html>   (run from the repo root)
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 const { bootNotebook } = await import(pathToFileURL(resolve(process.cwd(), "tools/robocoop-5/lib/notebook-boot.mjs")).href);

@@ -128,7 +128,7 @@ bun tools/channel/sync-module.ts --module @tomlarkworthy/<m> --source modules/@t
 | boot | `node tools/robocoop-5/boot-smoke.mjs \| grep -c '"session": "ok"'` | 1 |
 | in-notebook tests | `node tools/lope-browser-runner.ts <nb> --run-tests \| grep Found` | 276: 271 passed, 4 failed, 1 timeout |
 | static | `bun tools/lope-preflight.ts --baseline tools/preflight-baseline.json <nb>` | 0 NEW |
-| probe | `node tools/scratch/rc5-sessions/s<NN>-<slug>.mjs <nb>` | fails before the change, passes after |
+| probe | `node tools/robocoop-5/rc5-sessions/s<NN>-<slug>.mjs <nb>` | fails before the change, passes after |
 | neighbours | the other probes that drive the same tool | still pass |
 | eval oracle | `node tools/robocoop-5/eval/run.mjs --oracle --model xiaomi/mimo-v2.5-pro --ids <id> --json DIR/oracle-reg.json` | 1.00 |
 
@@ -136,7 +136,7 @@ The test counts are absolute here only because they were stable across 50 batche
 count needs comparing against `git show HEAD:<nb>`.
 
 Ported probes and fixtures need their paths fixed. Worker probes resolve
-`"../../../../robocoop-5/lib/"`; in `tools/scratch/rc5-sessions/` that is `"../../robocoop-5/lib/"`.
+`"../../../../robocoop-5/lib/"`; in `tools/robocoop-5/rc5-sessions/` that is `"../../robocoop-5/lib/"`.
 
 ## Registering an eval
 
@@ -162,7 +162,7 @@ SKIP=lope-sitemap git -C lopebooks commit -q -F $MSG \
   || (git -C lopebooks add -u notebooks/ && SKIP=lope-sitemap git -C lopebooks commit -q -F $MSG)
 git -C lopebooks push -q origin HEAD:main
 git add lopebooks knowledge/<page>.md tools/robocoop-5/eval/rc5t/<slug>.mjs \
-  tools/robocoop-5/eval/evals-rc5-train.mjs tools/scratch/rc5-sessions/s<NN>-*.mjs
+  tools/robocoop-5/eval/evals-rc5-train.mjs tools/robocoop-5/rc5-sessions/s<NN>-*.mjs
 git commit -q -F $MSG && git push -q
 ```
 
