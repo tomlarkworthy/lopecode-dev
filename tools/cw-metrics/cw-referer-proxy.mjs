@@ -1,7 +1,7 @@
 // Diagnostic: forward an already-SigV4-signed request from the notebook to AWS, adding the
 // Origin/Referer headers a file:// page cannot set. Tests whether the CWDBSharing role's
 // GetMetricData grant carries an aws:Referer-style condition scoped to the AWS console origin.
-// Credentials stay in the browser; only the signature transits. Run: node tools/cw-referer-proxy.mjs
+// Credentials stay in the browser; only the signature transits. Run: node tools/cw-metrics/cw-referer-proxy.mjs
 import { createServer } from 'node:http';
 
 const PORT = 8791;

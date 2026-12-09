@@ -310,7 +310,7 @@ same role produces the verbose form makes a single shared mechanism less likely.
 
 **Refuted hypothesis: an `aws:Referer` condition.** A `file://` page sends `Origin: null` and no
 `Referer`, so a policy condition scoped to `https://cloudwatch.amazonaws.com/` would explain a denial
-that only bites us. Tested directly with `tools/cw-referer-proxy.mjs`, which forwards an
+that only bites us. Tested directly with `tools/cw-metrics/cw-referer-proxy.mjs`, which forwards an
 already-signed request from the notebook and adds the console `Origin`/`Referer` (credentials never
 leave the browser). Both the control and the test returned the identical bare `AccessDeniedException`.
 Header context is not the differentiator.
@@ -435,8 +435,8 @@ token) via `GetDashboard`.
 - `cwSelfTest` — 23 assertions over the pure path, including the real console `MetricData`
   (epoch-seconds) shape.
 
-Verified from disk by `tools/probe-cw-metrics-boot.mjs`: boots clean, 23/23 passing, chart SVG
-rendered, no console errors. Persisted with `tools/patch-cw-metrics.mjs` (+`tools/cw-metrics-cells.js`)
+Verified from disk by `tools/cw-metrics/probe-cw-metrics-boot.mjs`: boots clean, 23/23 passing, chart SVG
+rendered, no console errors. Persisted with `tools/cw-metrics/patch-cw-metrics.mjs` (+`tools/cw-metrics/cw-metrics-cells.js`)
 because `export_module` times out against a backgrounded tab. The fetch path itself is proven against
 live data (see SOLVED section).
 

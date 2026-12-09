@@ -1,6 +1,6 @@
 // Hypothesis: the CWDBSharing role's cloudwatch:* statements carry an aws:Referer condition
 // scoped to https://cloudwatch.amazonaws.com/. Browsers can't set Referer; Node can.
-// Usage: CW_IDTOKEN=... node tools/probe-cw-referer.mjs
+// Usage: CW_IDTOKEN=... node tools/cw-metrics/probe-cw-referer.mjs
 // Pool ids belong to whoever owns the shared dashboard — read them from the share link's
 // `context` blob (the U and I fields) rather than baking a customer's in. Anonymised 2026-09-09.
 const IDTOK = process.env.CW_IDTOKEN;

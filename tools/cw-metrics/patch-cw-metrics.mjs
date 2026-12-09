@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const FILE = 'lopebooks/notebooks/@tomlarkworthy_aws-dashboard.html';
-const CELLS = 'tools/cw-metrics-cells.js';
+const CELLS = 'tools/cw-metrics/cw-metrics-cells.js';
 
 const html = readFileSync(FILE, 'utf8');
 const cells = readFileSync(CELLS, 'utf8');

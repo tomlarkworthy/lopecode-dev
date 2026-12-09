@@ -311,7 +311,7 @@ ones kept as evidence. Removed from the working tree — the AWS account id (3 o
 share-link `context` blob baked into `lopebooks/notebooks/@tomlarkworthy_aws-dashboard.html` as
 `defaultShareLink`, twice: once in the module cell and once in the prerender snapshot, carrying the
 user pool id, app client id, identity pool id and role ARN. Replaced with a synthetic context of the
-same shape. Two hardcoded pool ids in `tools/probe-cw-referer.mjs` now come from `CW_POOL_ID` /
+same shape. Two hardcoded pool ids in `tools/cw-metrics/probe-cw-referer.mjs` now come from `CW_POOL_ID` /
 `CW_IDENTITY_POOL`. Kept: `CWDBSharing-ReadOnlyAccess-YMGFGZNS`, the console targets, the header
 names and the `MetaSum` construction — AWS's feature, not the customer's account, and the suffix is
 opaque once the account id is gone. A whole-repo scan for the six customer strings returns clean;
@@ -322,7 +322,7 @@ identifiers:
 
 ```
 lopecode-dev  1ac9749  2026-08-21  plan/aws-dashboard-viewer-design.md  account id x3, viewer login, dashboard name x2
-lopecode-dev  3c9ec88  2026-08-03  tools/probe-cw-referer.mjs           user pool id, identity pool id
+lopecode-dev  3c9ec88  2026-08-03  tools/cw-metrics/probe-cw-referer.mjs           user pool id, identity pool id
 lopebooks     d0c4eca3 2026-08-02  @tomlarkworthy_aws-dashboard.html    the whole base64 `context` blob
 ```
 
