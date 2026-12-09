@@ -45,7 +45,7 @@ tools/screenshots/
 tools/channel/.lopecode-port
 
 # RISC-V build tree (kernel sources, tarballs, binaries)
-tools/scratch/riscv/*
+tools/tinyemu/riscv/*
 
 # File-sync workspace (per-notebook synced cell sources)
 test-sync/

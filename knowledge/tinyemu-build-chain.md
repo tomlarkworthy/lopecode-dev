@@ -61,7 +61,7 @@ Browser
 
 ## Build Scripts
 
-All build scripts are in `tools/scratch/riscv/` and run in Docker containers:
+All build scripts are in `tools/tinyemu/riscv/` and run in Docker containers:
 
 | Script | Output | Description |
 |--------|--------|-------------|
@@ -69,7 +69,7 @@ All build scripts are in `tools/scratch/riscv/` and run in Docker containers:
 | `build-rv64-kernel-6.1.sh` | `kernel.bin` | Linux 6.1 with container2wasm config |
 | `build-busybox-musl.sh` | `initramfs.bin` | musl BusyBox initramfs |
 
-Build outputs go to `tools/scratch/riscv/out-rv64/`.
+Build outputs go to `tools/tinyemu/riscv/out-rv64/`.
 
 ### 1. BBL (Berkeley Boot Loader)
 

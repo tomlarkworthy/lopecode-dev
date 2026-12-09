@@ -234,12 +234,12 @@ Let me create the source files and compile them.
 File upload input is live. Now let me update the reset button to load firmware from the file input when available, and update the memory init.
 The reset button now checks `firmware` — if a file is uploaded, it loads that; otherwise falls back to the built-in Mini-SBI test. But there's an issue: `firmware.arrayBuffer` is async in the File API, and the button reduce is synchronous. Let me fix this by loading the firmware bytes asynchronously into a separate cell, then the reset can use the pre-loaded bytes.
 Now update the reset button to use the pre-loaded `firmware_bytes`.
-Ready. The compiled binary is at `tools/scratch/riscv/hello.bin` (508 bytes). You can now: 1. Use the **"Load firmware (.bin)"** file input in the notebook to select `hello.bin` 2. Click **Reset** (it'll load the firmware into memory) 3. Click **Run 100 steps** a few times Expected output: `Hello from C on RISC-V!` + DTB check + `Boot complete. Spinning...`
-The C program compiled to a 508-byte bare-metal binary at tools/scratch/riscv/hello.bin.
+Ready. The compiled binary is at `tools/tinyemu/riscv/hello.bin` (508 bytes). You can now: 1. Use the **"Load firmware (.bin)"** file input in the notebook to select `hello.bin` 2. Click **Reset** (it'll load the firmware into memory) 3. Click **Run 100 steps** a few times Expected output: `Hello from C on RISC-V!` + DTB check + `Boot complete. Spinning...`
+The C program compiled to a 508-byte bare-metal binary at tools/tinyemu/riscv/hello.bin.
 
 To test:
 
-Click "Load firmware (.bin)" and select hello.bin from lopecode-dev/tools/scratch/riscv/
+Click "Load firmware (.bin)" and select hello.bin from lopecode-dev/tools/tinyemu/riscv/
 Click Reset then Run 100 steps (may need 2-3 clicks — the program has loops)
 Expected output:
 
@@ -250,7 +250,7 @@ Boot complete. Spinning...
 Also added a "Run 10K steps" would help — want me to add one?
 
 Let me also add a "Run 10K steps" button while we wait — the C program will need more cycles than our Mini-SBI.
-Both "Run 100 steps" and "Run 10K steps" buttons are live. You now have: - **"Load firmware (.bin)"** file input - **Reset** (loads firmware or built-in test) - **Step** / **Run 100** / **Run 10K** Upload `hello.bin` from `tools/scratch/riscv/`, click Reset, then Run 10K. Let me know what you see!
+Both "Run 100 steps" and "Run 10K steps" buttons are live. You now have: - **"Load firmware (.bin)"** file input - **Reset** (loads firmware or built-in test) - **Step** / **Run 100** / **Run 10K** Upload `hello.bin` from `tools/tinyemu/riscv/`, click Reset, then Run 10K. Let me know what you see!
 Standing by — waiting for you to upload `hello.bin` and test it.
 Looks like the firmware file was selected. Click **Reset** then **Run 10K steps** to test it.
 `firmware` is still `null` — it seems the file input isn't accepting the `.bin` file, or the file wasn't selected. The `Inputs.file` might need the file to be selected via the browser dialog. The issue might be that the file input accept filter `.bin` doesn't match on macOS. Let me also check — are you able to see and click the file upload in the notebook? Or would it be easier for me to load the binary programmatically since it's a local file?
@@ -258,10 +258,10 @@ The firmware file isn't loading — firmware stays null. This might be a file pi
 
 Alternative: I can load the binary directly via the channel instead of the file picker. Want me to base64-encode the 508-byte binary and inject it into memory programmatically?
 
-The binary is at: ``` /Users/tom.larkworthy/dev/lopecode-dev/tools/scratch/riscv/hello.bin ``` (508 bytes)
-lopecode-dev/tools/scratch/riscv/hello.bin
+The binary is at: ``` /Users/tom.larkworthy/dev/lopecode-dev/tools/tinyemu/riscv/hello.bin ``` (508 bytes)
+lopecode-dev/tools/tinyemu/riscv/hello.bin
 
-Navigate there in the file picker dialog. On macOS you may need to press Cmd+Shift+G in the file dialog and paste the path, or navigate to ~/dev/lopecode-dev/tools/scratch/riscv/.
+Navigate there in the file picker dialog. On macOS you may need to press Cmd+Shift+G in the file dialog and paste the path, or navigate to ~/dev/lopecode-dev/tools/tinyemu/riscv/.
 
 Standing by while you locate the file.
 Firmware loaded — `hello.bin` (application/macbinary). Now `firmware_bytes` should resolve. Click **Reset** then **Run 10K steps**.
@@ -317,7 +317,7 @@ The bare-metal toolchain doesn't support PIE. Let me check if there's an older O
 Need `zicsr` extension in the ISA string. GCC 15 requires explicit Zicsr/Zifencei extensions.
 Still PIE issue at link time. My Makefile patch didn't fully work. Let me fix it more aggressively.
 **OpenSBI built successfully!**
-OpenSBI built! fw_jump.bin is 264KB at tools/scratch/riscv/fw_jump.bin.
+OpenSBI built! fw_jump.bin is 264KB at tools/tinyemu/riscv/fw_jump.bin.
 
 It's configured to jump to 0x80400000 for the kernel payload. For now, there's no kernel — OpenSBI should still boot, print its banner, and then try to jump to the kernel address (where it'll likely trap).
 
@@ -325,7 +325,7 @@ Upload fw_jump.bin via the file picker, Reset, then Run 1M. We might see the Ope
 
 Note: this will be slow — OpenSBI does a lot of initialization. 1M steps might not be enough. We may need multiple clicks.
 
-OpenSBI `fw_jump.bin` (264KB) is ready at `tools/scratch/riscv/fw_jump.bin`. Upload it, Reset, and Run 1M to see if we get the OpenSBI banner. This is the moment of truth for the emulator!
+OpenSBI `fw_jump.bin` (264KB) is ready at `tools/tinyemu/riscv/fw_jump.bin`. Upload it, Reset, and Run 1M to see if we get the OpenSBI banner. This is the moment of truth for the emulator!
 Firmware loaded! Let me run it.
 OpenSBI loaded and reset. First instruction at 0x80000000: `add s0, a0, x0` (opcode 51, R-type) — that's OpenSBI's entry point saving hartid! Run 1M fires in ~2s. Waiting for the result at 15s...
 `runN = 1000001` — 1M steps completed! Let me check the terminal and CPU state.
@@ -457,11 +457,11 @@ you you need a different gcc
 **Entry point: 0x80000000! VirtAddr: 0x80000000!** The ELF is now linked at our load address. All absolute pointers in the binary will be correct — no relocation needed.
 Fixed! Rebuilt OpenSBI linked at 0x80000000 (entry point = 0x80000000, all VirtAddr = 0x80000000). No relocation needed — all pointers are absolute and correct.
 
-New fw_jump.bin is at tools/scratch/riscv/. Please re-upload it, then click the Debug button or Reset + Run 50M. This should get past the platform callback issue!
+New fw_jump.bin is at tools/tinyemu/riscv/. Please re-upload it, then click the Debug button or Reset + Run 50M. This should get past the platform callback issue!
 
 did it update?
 **Yes!** Platform address is now `0x800404F0` (not `0x000404F0`). All pointers are correctly resolved to the 0x80000000 base. You need to re-upload `fw_jump.bin` from the file picker though — it's a new file on disk but the browser still has the old one cached.
-Yes, the build updated! Platform is now at 0x800404F0 (correct). You need to re-select the file in the file picker — the browser has the old binary cached. Navigate to tools/scratch/riscv/fw_jump.bin again.
+Yes, the build updated! Platform is now at 0x800404F0 (correct). You need to re-select the file in the file picker — the browser has the old binary cached. Navigate to tools/tinyemu/riscv/fw_jump.bin again.
 
 I think a new file name will upload easier
 Copied to fw_jump_v2.bin in the same directory. Upload that one.
@@ -567,7 +567,7 @@ Let me try the original approach — revert the Makefile, build without -Ttext, 
 Good, linked at 0. Now the relocation code at 0x40 will compute `t2 = actual_PC - expected_PC = 0x80000040 - 0x40 = 0x7FFFF000`... wait, that's not right either. Let me check: ``` 40: li t0, 0 # t0 = 0 (link addr of _fw_start) 44: li t1, 0 # t1 = 0 (same) 48: sub t2, t1, t0 # t2 = 0 - 0 = 0 ← reloc offset 4c: auipc t0, 0x3e # t0 = PC + 0x3e000 = 0x8000004C + 0x3e000 = 0x8003E04C → __rela_dyn_end ``` Hmm, `t2 = 0`. That's the relocation offset. But we need `t2 = 0x80000000`. The problem is that `li t0, 0` and `li t1, 0` are hardcoded as the _fw_start symbol = 0. The relocation offset should be computed differently. Actually, looking again: the code at 0x40-0x48 is NOT computing the relocation offset from symbols. Let me look at the actual assembly:
 I see now: `t0 = t1 = 0` (hardcoded link-time `_fw_start`), `t2 = 0 - 0 = 0`. Then at 0x4C-0x58, `t0` and `t1` are overwritten with PC-relative `__rela_dyn_end`. Since `t0 == t1` (no relocation entries), it jumps straight to `_relocate_done`. The critical part: `t2 = 0` means NO relocation offset. When the scratch init at 0x1E0 does `li a4, 0`, it stores 0 as `fw_start`. But the actual start is 0x80000000. The `t2` relocation offset SHOULD be computed from `auipc` — the difference between the PC-relative address and the link-time address. But the code at 0x40-0x48 uses `li` (absolute) for the base, not `auipc`. In the PIE version, these `li` instructions would have been different (using GOT entries). The fundamental issue: without PIE, there's no way for the runtime to know it was loaded at 0x80000000 instead of 0. The `auipc` instructions at 0x4C compute correct PC-relative addresses (0x8003E000) but `t2 = 0` so no relocation is applied to absolute data pointers. **The simplest fix is in the emulator**: load the binary at address 0 and adjust RAM_BASE. But that's a big change. **Alternative**: patch the scratch struct in memory after the init code runs. In the boot button, after running the initial code, find the scratch struct and fix `fw_start` and `fw_rw`. Actually, the SIMPLEST fix: just reverse the Makefile change and use `-Ttext=0x80000000` again, but **also patch** `fw_start` in scratch to `0x80000000`. The scratch struct is at a known location (mscratch = 0x80045000). I can fix it in the boot button!
 Now update the boot button to patch the scratch struct. After running ~3000 cycles (enough for scratch init to complete), find the scratch at mscratch and fix `fw_start` (offset 0) to `0x80000000`, and fix `fw_rw` (offset 8) to `0x40000`.
-Updated boot button patches the scratch struct after init. Also built fw_jump_v3.bin with -Ttext=0x80000000. Please upload fw_jump_v3.bin from tools/scratch/riscv/, then click Boot 10M+patch.
+Updated boot button patches the scratch struct after init. Also built fw_jump_v3.bin with -Ttext=0x80000000. Please upload fw_jump_v3.bin from tools/tinyemu/riscv/, then click Boot 10M+patch.
 
 Actually, the v2 binary is the same as v3 (both `-Ttext=0x80000000`). The v2 is already uploaded. Let me just click the Boot button — it'll work with the currently loaded firmware since the patch fixes the scratch values regardless.
 10M cycles done. Let me check!
@@ -599,7 +599,7 @@ The previous build artifacts are still there. Let me clean and rebuild.
 **Built with the Linux cross-compiler!** Let me verify it has PIE and relocation entries.
 **PIE executable with 631 relocation entries!** This is the properly built OpenSBI that can self-relocate. Let me copy it out.
 Now revert the boot button to NOT patch anything — just clean boot with the new PIE binary.
-Built OpenSBI with proper PIE support using Docker! 631 relocation entries. New file: fw_jump_pie.bin in tools/scratch/riscv/.
+Built OpenSBI with proper PIE support using Docker! 631 relocation entries. New file: fw_jump_pie.bin in tools/tinyemu/riscv/.
 
 Please upload it and click Boot 10M. This time the relocation code will correctly fix all absolute addresses to 0x80000000 base. No patching needed!
 
@@ -611,7 +611,7 @@ PIE binary uploaded! Let me boot it.
 **All 32-bit instructions! No compressed (C) instructions. 634 relocation entries. PIE executable.** This is the correct build.
 Fixed! The previous PIE binary had compressed (C extension) 16-bit instructions from Ubuntu's gcc. Rebuilt with -march=rv32ima — all 32-bit instructions now. 634 relocations. PIE.
 
-Upload fw_jump_pie_noc.bin from tools/scratch/riscv/ and click Boot 10M. This is the one! 🤞
+Upload fw_jump_pie_noc.bin from tools/tinyemu/riscv/ and click Boot 10M. This is the one! 🤞
 
 Standing by for upload.
 Let's go!
