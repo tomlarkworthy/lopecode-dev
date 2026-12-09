@@ -1,6 +1,6 @@
 {
  "selected": "2026-08-21",
- "note": "chosen by tools/corepox-canon.ts on measured behaviour; --check re-verifies",
+ "note": "chosen by tools/corepox/corepox-canon.ts on measured behaviour; --check re-verifies",
  "ships": [
   {
    "id": "7E4EB35CC6B7633591035E8AB77FAC7A",

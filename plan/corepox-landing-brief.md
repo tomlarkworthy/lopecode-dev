@@ -35,7 +35,7 @@ Advanced Steering 3   FollowCourse  FollowCourseAdvanced  FollowBoss
 not in a campaign 2   SideShooter  TwinTurrets            (shipped: false)
 ```
 
-`bun tools/corepox-qa-campaign.ts` plays all twelve through the real UI and is **10/12** as of
+`bun tools/corepox/corepox-qa-campaign.ts` plays all twelve through the real UI and is **10/12** as of
 2026-08-23 (Aim and FollowBoss fail; both are recorded in `plan/corepox-tasks.md`).
 
 Each mission carries a `title`, a one-line `brief`, an `allow` set, and — for 9 of 12 — an `intro`
@@ -99,7 +99,7 @@ the notebook's `mains`, so the plumbing is present and unused.
 The design is in `plan/corepox-design.md` §3 and it is unusual enough to be worth a designer
 knowing, because it changes what the screen can honestly offer:
 
-- The simulation is deterministic (`bun tools/corepox-determinism.ts`: identical across 3 runs).
+- The simulation is deterministic (`bun tools/corepox/corepox-determinism.ts`: identical across 3 runs).
   **You never publish a match result — you publish a ship, and anyone recomputes the match.**
 - So it is an asynchronous ghost ladder, not live play. Super Auto Pets' Arena is the reference.
 - The atproto-native object is arguably the **composite**, not the ship: a small named working
@@ -107,7 +107,7 @@ knowing, because it changes what the screen can honestly offer:
   player ships.
 
 **And one measured negative result that bears directly on how much this door can promise.**
-`bun tools/corepox-intransitivity.ts 32 2`, 1984 matches, 2026-08-20:
+`bun tools/corepox/corepox-intransitivity.ts 32 2`, 1984 matches, 2026-08-20:
 
 ```
 decisive pairs        299/496 (60%)
@@ -313,7 +313,7 @@ as four named rules.
 
 The import path is proven: `data/corepox/shipyard-concepts.dc.html` was pulled through the design
 MCP and its SVG rewritten by coordinate transform, then checked rather than eyeballed —
-`tools/corepox-art-check.mjs` rasterises both sides at the same pixel size and diffs. Four of five
+`tools/corepox/corepox-art-check.mjs` rasterises both sides at the same pixel size and diffs. Four of five
 components came back pixel-identical (0 of 12544 / 25088 / 37632 / 75264). So artboards drawn to
 the palette and symbol conventions in §3 land in the notebook with almost no translation loss.
 

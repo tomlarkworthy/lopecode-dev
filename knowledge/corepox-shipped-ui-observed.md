@@ -25,9 +25,9 @@ The emulator is `vendor/android-sdk` (gitignored, ~10 GB). Anonymous auth on the
 it on 2026-08-20.
 
 ```
-tools/corepox-emulator.sh setup     # one-shot: SDK, system image, AVD
-tools/corepox-emulator.sh boot
-tools/corepox-emu-drive.sh tap|swipe|shot|skip|log
+tools/corepox/corepox-emulator.sh setup     # one-shot: SDK, system image, AVD
+tools/corepox/corepox-emulator.sh boot
+tools/corepox/corepox-emu-drive.sh tap|swipe|shot|skip|log
 ```
 
 The device is 1080x2340; every coordinate below is device pixels at that size. `skip` taps
@@ -240,7 +240,7 @@ component. When a ship is destroyed they come loose and drift as separate debris
 **Brain / core.** Rounded outer frame in pale salmon over a red glow; an amber band inside it
 slotted into teeth, five per side, wholly enclosed by the frame; a brown-to-black gradient
 interior; two cream pins baked into the sprite (left band 4th from top, bottom band 5th from left).
-Rebuilt on 2026-08-20 by `tools/corepox-brain-from-sprite.py` — see `corepox-extracted-design.md`
+Rebuilt on 2026-08-20 by `tools/corepox/corepox-brain-from-sprite.py` — see `corepox-extracted-design.md`
 for the measurements. **A lone core rotates slowly on the spot** with nothing attached, about 20°
 over 10 s (`data/corepox/shipped-ui/11-core-placed.avif` → `data/corepox/shipped-ui/13-playing2.avif`).
 
@@ -252,7 +252,7 @@ selected** (`data/corepox/shipped-ui/36-run-board.avif` vs `data/corepox/shipped
 
 **Engine.** Two tiles tall. Upper tile: a green outline with a rounded bottom carrying the thrust
 input port. Lower tile: an indigo arch over a dark red block — the nozzle. The port's `art_Engine`
-matches the silhouette but renders 5.7% narrow and 4.1% short (`tools/corepox-art-ink.py`), for the
+matches the silhouette but renders 5.7% narrow and 4.1% short (`tools/corepox/corepox-art-ink.py`), for the
 reason recorded in `corepox-extracted-design.md`.
 
 **LaserTurret2.** Two tiles wide. A yellow-outlined panel with a **semicircular dome bump** on its
@@ -279,7 +279,7 @@ second small green triangle sits at the lower right of the circle.
     recorded from the C#.
   - This confirms Tom's annotation on `h_Radar` — *"I think we shipped something with a circle for
     the 2x2 top part"* — and the trace that was in the notebook before
-    `tools/corepox-radar-from-sprite.py` was a different, earlier design.
+    `tools/corepox/corepox-radar-from-sprite.py` was a different, earlier design.
 
 **Explosive / mine.** A dark red rounded square with a yellow-and-orange starburst filling it, and
 a port disc at the centre of the starburst. Idle it shows a plain yellow disc; armed it carries a
@@ -360,7 +360,7 @@ notebook the same day, and what is still only written down. Both halves matter �
 the work list.
 
 **Ported.** All of these are in `lopebooks/notebooks/corepox.html` and driven by
-`tools/corepox-qa-campaign.ts`, which plays all nine missions by clicking (9/9 after the rewrite,
+`tools/corepox/corepox-qa-campaign.ts`, which plays all nine missions by clicking (9/9 after the rewrite,
 same as before it).
 
 | shipped thing | where it now lives |
@@ -387,7 +387,7 @@ Two of those were bugs the observation found rather than features it added:
     recorded in the cell.
   - **The team tint was destroying the value colouring.** `hue-rotate(190deg)` sat on the whole ship
     group, so a positive connector's green came out the same magenta a negative one paints. Found by
-    `tools/corepox-wire-probe.ts`, which read `rgb(190,255,119)` off the paths under a filter that
+    `tools/corepox/corepox-wire-probe.ts`, which read `rgb(190,255,119)` off the paths under a filter that
     then moved them. The tint is on the hull only now.
 
 Three more went in the same day off Tom's own screenshot of `aiming`:
@@ -417,7 +417,7 @@ accessing menu items should change zoom levels."*
   - **The Engine was not misaligned. It was missing a stroke.** Neither existing gate could answer
     the question asked: `corepox-anchor-truth.ts` compares the declared anchor to the sprite pivot
     (the frame), and `corepox-art-ink.py` compares drawn ink *size* to the sprite. Neither says
-    where the ink sits inside the frame, so `tools/corepox-art-align.py` was written to, and it
+    where the ink sits inside the frame, so `tools/corepox/corepox-art-align.py` was written to, and it
     cleared both suspects — `Engine dx +0.004 dy -0.031`, `Binary dx -0.023 dy +0.006`, against
     8 of 11 components centred to 0.08 tiles. Dumping every path's stroke found it instead:
 
@@ -457,7 +457,7 @@ accessing menu items should change zoom levels."*
     added to the camera centre in both branches of `frame()`. The next auto-framed width is
     predictable — the base span does not depend on zoom, so `w' = w · z₀/z₁` — which means holding
     the world point under the cursor is one correcting term, `pan += (f − 0.5)(w − w')`, applied in
-    the same frame rather than as a measure-and-redraw. Measured by `tools/corepox-camera-probe.ts`
+    the same frame rather than as a measure-and-redraw. Measured by `tools/corepox/corepox-camera-probe.ts`
     on `run`, wheeling at 80% across the board:
 
     ```
@@ -493,7 +493,7 @@ accessing menu items should change zoom levels."*
     the ship *is* cannot. It is `camera()` now, called from both.
 
   - **The `<rect> attribute height … ("-3")` console error is not corepox.** Traced with
-    `tools/corepox-rect-trace.ts`, which patches `setAttribute` before boot: the stack is
+    `tools/corepox/corepox-rect-trace.ts`, which patches `setAttribute` before boot: the stack is
     `Tl.render` ← `Object.os [as plot]`, i.e. Observable Plot rendering into a frame with no room.
     No corepox module references Plot; it comes from another module in the notebook's `mains`.
     Recorded here so the next session does not hunt it inside the game again.

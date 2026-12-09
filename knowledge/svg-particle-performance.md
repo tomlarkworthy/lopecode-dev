@@ -121,7 +121,7 @@ every one of them lane 0.
 arena recorded 1656 writes of `d` on the exhaust lanes, 337 of them non-empty, the last being
 `M59.4 6.2h0M51.4 -301.0h0`. Coordinates, lane count, node count and frame cost were all exactly as
 designed. So "is the renderer drawing anything" was the wrong question, and the gate that asks it
-passes while the plume is invisible. `tools/corepox-exhaust-probe.mjs` asserts the **distribution**
+passes while the plume is invisible. `tools/corepox/corepox-exhaust-probe.mjs` asserts the **distribution**
 across lanes instead, which is the thing that decides visibility.
 
 The fix is `ttl / ttl0`, which is uniform across the ramp by construction, plus lifting the dim end
@@ -149,12 +149,12 @@ was paid for is not comparable between runs, which is why `corepox-particle-ab.m
 **The browser-based particle census could not finish.** Playing all 9 missions in one tab kept losing
 the play button to the game's own win screen, and reloading did not help because mission progress
 persists (`file://` is one shared origin) so the `1/9` boot wait never matched again. Replaced by
-`tools/corepox-particle-census.ts`, which drives the real engine headless through the same reference
+`tools/corepox/corepox-particle-census.ts`, which drives the real engine headless through the same reference
 solutions `corepox-play-missions.ts` uses.
 
 ## What corepox actually reaches
 
-`bun tools/corepox-particle-census.ts` — live `world.particles.length` sampled every tick, 60s cap:
+`bun tools/corepox/corepox-particle-census.ts` — live `world.particles.length` sampled every tick, 60s cap:
 
 ```
 mission              med   p90  peak
@@ -253,7 +253,7 @@ Where has not been measured. The candidates are the hull layer and the port nume
 redrawn per frame with live values (`valueNode`). For ships of 1000s of components that layer, not
 the exhaust, is the thing to measure next.
 
-`tools/corepox-particle-stress.mjs` is the instrument for this: it tops `world.particles` up to N
+`tools/corepox/corepox-particle-stress.mjs` is the instrument for this: it tops `world.particles` up to N
 each frame through the game's QA seam (`qa.session()`), inside the camera's viewBox so every
 injected particle actually costs a raster, with both arms carrying identical injection and
 collision cost so the difference between them is the draw alone.

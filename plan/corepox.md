@@ -46,7 +46,7 @@ produced evidence for the third.
 
 `scratch/corepox-spike.html` — a self-contained SVG prototype: rigid-body physics, dataflow
 evaluation, Radar/Binary/Constant/Engine/Lazer/Armour, one seeker design, one target.
-Measured in headless Chromium via `tools/corepox-spike-measure.mjs`, 2026-08-18.
+Measured in headless Chromium via `tools/corepox/corepox-spike-measure.mjs`, 2026-08-18.
 
 ### SVG is not the risk
 
@@ -69,7 +69,7 @@ Re-measure before assuming headroom for those.
 ### The seeker pilots
 
 The test ship is a real Corepox program — Radar bearing → two comparator gates → differential thrust —
-not a hard-coded steering function. Traced with `tools/corepox-spike-trace.mjs`:
+not a hard-coded steering function. Traced with `tools/corepox/corepox-spike-trace.mjs`:
 
 ```
 t     head    bearing  engL  engR   dist   speed   omega

@@ -15,7 +15,7 @@ for (const k of ["Element", "Text", "Node", "HTMLElement", "DocumentFragment", "
 (globalThis as any).document = win.document;
 // js-toolchain's attachment loader map runs inside define(); headless there is no embedded content.
 (globalThis as any).window = { lopecode: { contentSync: () => ({ status: 404, mime: "text/plain", bytes: new Uint8Array() }) } };
-// lopecode's page runtime has fileAttachments; the bare package does not (same stub as tools/corepox-*.ts).
+// lopecode's page runtime has fileAttachments; the bare package does not (same stub as tools/corepox/corepox-*.ts).
 (Runtime.prototype as any).fileAttachments ??= () => () => null;
 process.on("unhandledRejection", () => {});
 

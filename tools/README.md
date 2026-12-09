@@ -16,6 +16,14 @@ subdirectory.
 naming it in this README. A tool in a subdirectory imports core with `../notebook-import.ts`,
 `../lib/…` and so on; `tools/node_modules` resolves from any depth.
 
+**In progress (2026-12-09):** project files are moving out one project per commit, corepox first.
+Until that finishes, a loose file not listed below is waiting to move, not core. Remove this
+paragraph when the top level matches the list. Four of those files are named by path in docs that
+must change when they move: `probe-staleness.ts` (maintaining-and-updating-…md),
+`push-cp-docs.mjs` and `probe-observable-annotate.mjs` (pushing-cells-to-observablehq.md),
+`sketch2svg.py` (corepox-extracted-design.md). The content repos' prek hooks skip silently when
+their tool is missing (`test -f … || exit 0`), so a hook target must never move.
+
 Layout decided 2026-12-09. When it was decided, the top level held about 720 files, 210 of them
 `corepox-*` and 234 `probe-*`, because CLAUDE.md tip 7 sent all working files to `tools/`.
 
@@ -82,6 +90,8 @@ Layout decided 2026-12-09. When it was decided, the top level held about 720 fil
 | File | Does |
 |---|---|
 | `lopeteam-state.ts` | Durable state for the `lopeteam` skill |
+| `safehouse-adb.sb` | Safehouse profile that `metadev` loads to allow `adb` |
+| `claude-code-pairing.js` | A copy of `@tomlarkworthy/claude-code-pairing` from 2026-04; `live-collaboration-…md` still names it as a `sync-module.ts` source, but `lope-sync.ts checkout` is the current way to get a module |
 | `package.json` | Dependencies for everything under `tools/` |
 
 ### Core directories
@@ -90,5 +100,4 @@ Layout decided 2026-12-09. When it was decided, the top level held about 720 fil
 |---|---|
 | `lib/` | `notebook-blocks.ts` (script-block parsing), `playwright-chrome.js` |
 | `channel/` | `sync-module.ts`: push a module into notebook HTML. The channel server is in `lopecode-plugin/` |
-| `triage/` | `cellwise.ts`, `cellwise-diff.ts`: compare modules against Observable cell by cell |
-| `bin/` | Vendored binaries (`git-filter-repo`) |
+| `triage/` | Includes `cellwise.ts`, `cellwise-diff.ts`: compare modules against Observable cell by cell |

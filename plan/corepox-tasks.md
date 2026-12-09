@@ -38,7 +38,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
       Checked differentially rather than by absence: two identical duels mounted in the SAME
       page, one appended to the live `.cx-app` shell and one to a detached div, played **157
-      and 0**, both rings fully drained. `tools/corepox-audio-check.ts` runs the same
+      and 0**, both rings fully drained. `tools/corepox/corepox-audio-check.ts` runs the same
       comparison on one duel across two time windows — 102 queued / 0 played with the marker
       off, 77 / 77 with it on — so a pass cannot come from the duel simply being quiet.
       Driving the app's map into a real encounter headlessly is still not solved: node
@@ -52,9 +52,9 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       24-deep ring — and `battlefield`'s draw drains it, so a headless run fills a capped array and
       never touches WebAudio.
 
-      Gated two ways. `tools/corepox-audio-queue.ts` (no browser) holds the queue contract: the
+      Gated two ways. `tools/corepox/corepox-audio-queue.ts` (no browser) holds the queue contract: the
       right event per death, the point read BEFORE `reindex` moves the hull, a hull split is
-      silent, and the ring stays capped drained or not. `tools/corepox-audio-check.ts` renders
+      silent, and the ring stays capped drained or not. `tools/corepox/corepox-audio-check.ts` renders
       every recipe through an `OfflineAudioContext` and asserts a **non-silent, non-clipping**
       buffer — "it did not throw" would have passed a mis-scheduled envelope, which produces exact
       silence and no error. It also instruments the drain in a live duel: 161 queued, 161 played,
@@ -74,13 +74,13 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       was changed: `Radar.prefab`'s `arrow` (which carries `radar_trace`, the thing RadarFn sizes to
       `nearest.distance - 0.64`) has localPosition **(0.32, 0.96)** world units = **(0.5, 1.5)
       tiles**; the shipped sprite puts the ring centre (+0.494, +1.494) tiles ahead of the pivot;
-      and our own drawn art agrees to 0.001 tiles. `tools/corepox-radar-sensor.ts` is a **DOM**
+      and our own drawn art agrees to 0.001 tiles. `tools/corepox/corepox-radar-sensor.ts` is a **DOM**
       gate on purpose — it compares the engine's sensor against where the renderer actually stamps
       the sprite, so it cannot pass by agreeing with a number this repo chose twice. Gap before
       3.0 tiles, after 0.001.
 
 - [ ] **The radar fix costs two missions, and that is a second bug it uncovered.** The
-      reference-solution gate goes **11/12 → 9/12** (`tools/corepox-play-missions.ts`):
+      reference-solution gate goes **11/12 → 9/12** (`tools/corepox/corepox-play-missions.ts`):
 
       | variant | score | Aim | TwinTurrets | FollowBoss | SideShooter |
       |---|---|---|---|---|---|
@@ -97,7 +97,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
       Not a ram death: `RAM_DMG = 0` still loses TwinTurrets at 1.4s. The next step is to find what
       kills the player's Brain in 70 ticks, with the turret pivot as the first suspect.
-      `tools/corepox-mission-trace.ts` is currently broken on an over-supplied `PORTS` override and
+      `tools/corepox/corepox-mission-trace.ts` is currently broken on an over-supplied `PORTS` override and
       needs fixing before it can attribute this.
 
 - [x] **WASDQE was dead on every ship you are taught to build — fixed 2026-08-24.** Tom: "I don't
@@ -107,7 +107,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       `Ship.propagate` rewrites every wired input from its wire, so a throttle the pilot wrote into
       a wired engine was gone before it was read.
 
-      What that cost, measured over every hull this game ships (`tools/corepox-drive-keys.ts`): of
+      What that cost, measured over every hull this game ships (`tools/corepox/corepox-drive-keys.ts`): of
       the 26 with an engine, **18 answered no key at all** and 22 could not be turned with Q or E.
       Among the 18 is every reference solution the campaign teaches — wiring your engines, which is
       the point of the game, killed your controls. It also explains "nothing but D": the few hulls
@@ -128,8 +128,8 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       After: 0 of the 21 hulls that put an engine on the core's island ignore every key, and the 4
       that still cannot turn are single-engine centreline builds with no torque to give — the
       failure is the build's, which is the property the rest of the flight model already has.
-      Gates: `tools/corepox-drive-keys.ts` (headless, every hull) and
-      `tools/corepox-drive-browser.ts` (real key presses on Avoid, whose engines are both wired —
+      Gates: `tools/corepox/corepox-drive-keys.ts` (headless, every hull) and
+      `tools/corepox/corepox-drive-browser.ts` (real key presses on Avoid, whose engines are both wired —
       Q turns it 131 degrees in a second and W drives it at 4.7 tiles/s, where before the fix
       neither did anything). Campaign gate unchanged at 9/12, same three missions as the muzzle
       change.
@@ -143,7 +143,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       which means a ship being tuned could not shoot at all.
 
       `rebuild` now carries them across for a component that is still there, matched the same way
-      it already matched for `initialParams`. Gate `tools/corepox-turret-hold.ts` drives ManualAim
+      it already matched for `initialParams`. Gate `tools/corepox/corepox-turret-hold.ts` drives ManualAim
       — the mission whose Constant IS wired to the turret's angle — and scrubs it from -60 to -27
       in threes: the barrel tracks to within 0.9 degrees and the cycle runs on. The same gate
       against the old code showed the cycle resetting (t 0.400 -> 0.080) and the barrel wandering
@@ -156,7 +156,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       base — half a tile to the +x side of the anchor and 0.39 tiles up. So the bolt was born
       somewhere the gun is not, and because the offset is fixed in the component frame while the
       barrel turns, the error MOVED with the aim: 0.46 tiles at 60 degrees, 1.63 at -90
-      (`tools/corepox-muzzle.ts` prints the table).
+      (`tools/corepox/corepox-muzzle.ts` prints the table).
 
       Both numbers now come from the drawing that is on screen. art_LaserTurret2 hinges the barrel
       on the gear at (112,174) and ends it at x=209, against an anchor at (84,196) and 56 art units
@@ -170,7 +170,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
 - [ ] **The corrected muzzle makes turrets ACCURATE, and three missions were balanced against
       turrets that missed.** Same day, and it is the reason the campaign gate is 9/12. Measured
-      with `tools/corepox-play-missions.ts` (now seeded, see below), engine-only change, arcs and
+      with `tools/corepox/corepox-play-missions.ts` (now seeded, see below), engine-only change, arcs and
       solutions untouched:
 
       | mission | before | after |
@@ -191,13 +191,13 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       10; TwinTurrets' posts destroy the 5-hp Explosive the level bolts to the player's hull with
       their first shot, and it detonates on the player's own core at 1.4s.
 
-      `tools/corepox-solve.ts TwinTurrets` finds 0 of 140 builds that win, against 1 of 140 before.
+      `tools/corepox/corepox-solve.ts TwinTurrets` finds 0 of 140 builds that win, against 1 of 140 before.
       That search is an AUTOPILOT proxy — it does not dodge — so it is evidence the level is harder,
       not proof a human cannot clear it. UNRESOLVED, and it is a balance call: either the three
       levels get re-solved against an accurate gun, or the accuracy is the thing to soften.
 
 - [x] **The missions gate was one long chain of shared randomness — fixed 2026-08-23.**
-      `World.rng` defaults to `Math.random` and `tools/corepox-play-missions.ts` never set it, so
+      `World.rng` defaults to `Math.random` and `tools/corepox/corepox-play-missions.ts` never set it, so
       the twelve missions shared one stream and each result depended on how many draws the eleven
       before it made. Changing ONE mission's spawn arc moved FollowBoss from a 16.8s win to a
       timeout and TwinTurrets from a 13.6s win to a 1.4s loss, neither of which had been touched —
@@ -223,7 +223,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       cell's deps), which restores the claim the module documents: the graph on the landing IS the
       board LAUNCH opens.
 
-      Gate: `tools/corepox-run-seed.ts` — two page loads, seed differs, and in each load the
+      Gate: `tools/corepox/corepox-run-seed.ts` — two page loads, seed differs, and in each load the
       landing's `RUN nnn` equals the header of the map LAUNCH mounts (655/655, 426/426). PASS.
 
       The roll is once per page LOAD, not once per LAUNCH: the shell holds `viewof galaxyMap` as a
@@ -330,9 +330,9 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       The ramp is now `#6a3a8f -> #ffffff` and the band steps on age, so the ring is one colour at
       any instant. Streak length went 0.9 -> 0.75 tiles, which is what opens the dark interior.
 
-      **Gates.** `bun tools/corepox-core-burst.ts` holds the engine half — the event fires for a
+      **Gates.** `bun tools/corepox/corepox-core-burst.ts` holds the engine half — the event fires for a
       Brain and not an Armour, at the Brain's world point read BEFORE `reindex` moves the hull, not
-      on a `detach` transfer, capped at `CORE_MAX`, and rng-free. `bun tools/corepox-core-burst-shot.ts`
+      on a `detach` transfer, capped at `CORE_MAX`, and rng-free. `bun tools/corepox/corepox-core-burst-shot.ts`
       holds the drawn half and the hold, in a real duel in a browser. `corepox-determinism.ts`,
       `corepox-collision-energy.ts`, `corepox-encounter-check.ts` and `corepox-mining-check.ts` all
       still pass, and `corepox-duel-check.ts` is byte-identical to before the change.
@@ -375,7 +375,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
       That is what `nowrap` fixes — a single flex line takes the container's cross size.
 
-      **Gate: `bun tools/corepox-spoils-scroll.ts`.** Mounts the popup through the live runtime at
+      **Gate: `bun tools/corepox/corepox-spoils-scroll.ts`.** Mounts the popup through the live runtime at
       five viewports and asserts TAKE is inside the viewport, the panel fits, and the panel itself
       does not scroll.
 
@@ -419,7 +419,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       claims `ship.world` every tick, not only in `add()`, because four call sites build a world by
       pushing onto `world.ships` directly.
 
-      Gated by `tools/corepox-explosive-death.ts` — PASS on this engine, FAIL 4 on the pre-fix engine
+      Gated by `tools/corepox/corepox-explosive-death.ts` — PASS on this engine, FAIL 4 on the pre-fix engine
       extracted from HEAD, A/B in one session through `ENGINE=`. Two of that gate's first three
       failures were the fixture, not the code, and both are written into it: `ORB_R` is 0.567 tiles
       so a bomb at (0.9, 1.2) is outside the field, and after a split the *parent* keeps a dead copy
@@ -433,8 +433,8 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 - [x] **CORPUS enemies disarm themselves on spawn — fixed 2026-08-23.** Tom: "Some
       CORPUS enemies have front firing lazers but seem to destroy their weapon on spawn. e.g.
       CEC3F746 seems to spontaneously destroy themselves." Reproduced on the named ship in
-      `bun tools/corepox-spawn-selfkill.ts CEC3F746`; the corpus-wide count is
-      `bun tools/corepox-spawn-split.ts`.
+      `bun tools/corepox/corepox-spawn-selfkill.ts CEC3F746`; the corpus-wide count is
+      `bun tools/corepox/corepox-spawn-split.ts`.
 
       **Two events, one root.** `CEC3F746A29E1519D7B380A3F87B74FA` is three components. Its local
       occupancy, from the probe (`B` Brain, `L` Lazer, `LT` LaserTurret2):
@@ -560,7 +560,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       not to projectile reach is the split the evidence supports. Tom's call if he wants both.
 
       **Pre-existing failure found while gating this, NOT caused by it.**
-      `bun tools/corepox-play-missions.ts` reports `FAIL: campaign is not playable end to end`
+      `bun tools/corepox/corepox-play-missions.ts` reports `FAIL: campaign is not playable end to end`
       on the *shipped* engine: Aim's reference solution wins 0 of 5 runs. The CELL_R change takes it
       to 3 of 5, so this change improves it, but 3/5 is still a failing gate and the mission is
       flaky in every arm. When it broke is not established — the engine `.js` is untracked, so there
@@ -571,7 +571,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 - [x] **`collide()` created energy, and the surplus was all rotational — fixed** (reported by Tom 2026-08-22:
       "collisions cause energy gain, which should not happen, close ship collisions start
       accelerating everything to insane and unrealistic levels"). Reproduced and measured;
-      `bun tools/corepox-collision-energy.ts` **exits 1 on purpose** — it is the failing gate for
+      `bun tools/corepox/corepox-collision-energy.ts` **exits 1 on purpose** — it is the failing gate for
       whoever fixes this, not a broken test.
 
       The instrument needs no control run. `Ship.integrate` applies drag `1/(1+DT)` unconditionally
@@ -664,7 +664,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
       **The one gate that could plausibly have broken is mining, and it got better.** The MINER
       earns most of its scrap by *ramming* seams (`collide` deals 250/s against 15/s from a beam),
-      so a 4x gentler shove was the regression to look for. `bun tools/corepox-mining-check.ts`,
+      so a 4x gentler shove was the regression to look for. `bun tools/corepox/corepox-mining-check.ts`,
       20 runs over 5 fields x 4 rng pins:
 
       ```
@@ -680,7 +680,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       `tools/preflight-baseline.json` reports **0 NEW, 0 resolved**.
 
 - [ ] **`collide` and `stepParticles` are the two things to tune.** 41% and 43% of the tick in an
-      8-ship melee of the largest hulls (measured 2026-08-22, `bun tools/corepox-melee-bench.ts`);
+      8-ship melee of the largest hulls (measured 2026-08-22, `bun tools/corepox/corepox-melee-bench.ts`);
       everything else including the whole reactive dataflow is under 10% combined. Noted at the site
       of the work as TUNING TARGET comments on both methods in `corepox-engine.js`. Nothing is tuned
       yet, and the full evidence — operation counts, the shattering that drives them, and what the
@@ -896,7 +896,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       The node-identity line is the part worth keeping: it shows the rail really is rebuilt, so the
       offset is being restored rather than merely never disturbed.
 
-- [ ] **Where the frame goes with big ships** (measured 2026-08-22, `tools/corepox-melee-bench.ts`).
+- [ ] **Where the frame goes with big ships** (measured 2026-08-22, `tools/corepox/corepox-melee-bench.ts`).
       Instrument first, and it drives the real melee — `newDuel({ships})` over the real
       `World.step` — so nothing here is a model of the engine, it is the engine.
 
@@ -1011,7 +1011,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 - [x] Live battle view — `battlefield`, animated, framing camera, reconciled per frame
 - [x] UI rebuilt on the shipped flow (2026-08-20): selection-driven menus instead of a modal
       toolbar, wrench → build panel → ghosts, chequered ports with a confirm tick, objective pills,
-      perspective jump-zone funnels. Driven end to end by `tools/corepox-qa-campaign.ts`, 9/9.
+      perspective jump-zone funnels. Driven end to end by `tools/corepox/corepox-qa-campaign.ts`, 9/9.
       What it was measured against, and what is still missing, is the ledger at the end of
       `knowledge/corepox-shipped-ui-observed.md`.
 - [x] Connectors carry their value (2026-08-20): port discs with typed cog rings and live numerals,
@@ -1020,7 +1020,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 - [x] Camera and connect UX off four complaints (2026-08-20): the wheel is anchored on the pointer
       and a drag pans (`api.pan`, `api.panLock`, `⌖` recentre), `connect` self-arms on a single-port
       component, and the zoom rule looks at where the SHIP is rather than at which menu is open.
-      New gate `tools/corepox-camera-probe.ts`, 8/8; `corepox-qa-campaign.ts` still 9/9. The
+      New gate `tools/corepox/corepox-camera-probe.ts`, 8/8; `corepox-qa-campaign.ts` still 9/9. The
       Engine's silhouette was missing its 4.16 bright stroke on two of three shapes, not
       misaligned — `corepox-art-ink.py` 7/8 → 8/8. Evidence in
       `knowledge/corepox-shipped-ui-observed.md`, "Four more complaints".
@@ -1034,22 +1034,22 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 - [x] The 2191-design corpus is in the notebook (2026-08-20). `corpus.json.gz` (394 KB) rides as a
       file attachment on `@tomlarkworthy/corepox-shipyard`, which unpacks it in userspace with
       DecompressionStream; `unpackCorpus` is a hand port of the inverse in
-      `tools/cloud/corpus-pack.py` and `tools/corepox-corpus-parity.ts` holds the two to
+      `tools/cloud/corpus-pack.py` and `tools/corepox/corepox-corpus-parity.ts` holds the two to
       bit-identical output over all 2191 designs and 2196 ratings. The lab arena picks a side from
       either the authored ships or the corpus, over a datalist labelled with parts/wires/rating/
       matches played, and matches them with the real `World.step`. Gate:
-      `tools/corepox-corpus-arena.mjs`.
+      `tools/corepox/corepox-corpus-arena.mjs`.
 - [ ] **436 of the 2191 designs cannot be built.** They name components this engine does not
       implement: `LazerHardpoint` (278), `BrautenbourgsFirst` (154), `DevouringLove` (4). The
       picker marks them and the arena says which component is missing instead of throwing, but
       "match any two ships in the corpus" is 1755 of 2191 until those three are ported. Measured
-      by `tools/corepox-corpus-load.ts`, which also reports 655 of 18028 wires dropped (3.6%) and
+      by `tools/corepox/corepox-corpus-load.ts`, which also reports 655 of 18028 wires dropped (3.6%) and
       274 of the 1755 loading as more than one island.
 - [x] Exhaust was invisible after the lane change, and fixed (2026-08-20). Brightness was bucketed
       on raw remaining `ttl`; exhaust is born with `ttl = World.rng()`, so the steady-state density
       is 2(1-x) and 23% of the plume sat in the dimmest lane against 1.6% in white. Every particle
       was drawn, in near-black. The engine now records `ttl0` at emit (no rng consumed, determinism
-      unaffected) and the lane is `ttl/ttl0`. Gate is `tools/corepox-exhaust-probe.mjs`, which
+      unaffected) and the lane is `ttl/ttl0`. Gate is `tools/corepox/corepox-exhaust-probe.mjs`, which
       asserts lane OCCUPANCY -- "did the renderer write anything" passed throughout the bug.
 - [x] **Connectivity now runs on JOINTS.** Done 2026-08-20 on Tom's instruction ("switch to joint
       based connectivity ... all those statements were made early on in the porting process and
@@ -1064,13 +1064,13 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       the tiles go through.
       **The control, not the corpus, is what says this is right.** All 48 developer ships (the port
       roster plus every mission fleet, from the game's own prefabs) are ONE body under joints:
-      48/48, `tools/corepox-joint-rule.ts`. Player saves are 62%, against reach-2's 89%, and the
+      48/48, `tools/corepox/corepox-joint-rule.ts`. Player saves are 62%, against reach-2's 89%, and the
       shortfall is not a defect -- `ShipComponent.cs:117 canPlace` only tests occupancy, so the
       editor never required a design to be joined up. Joints is a strict refinement of reach-2
       (0 of 890 ships bind under joints and not under distance), which the gate asserts.
       What it buys: ONE destroyed component now cuts a ship, and touching is no longer binding --
       an Armour against an Orb's flank is not part of the ship, against its aft edge it is.
-      `tools/corepox-split-probe.ts` holds both. `islandsByDistance()` is kept for the comparison.
+      `tools/corepox/corepox-split-probe.ts` holds both. `islandsByDistance()` is kept for the comparison.
       Rejected on the way: negating every `dir` to match `Coord.rotateClockwise`'s (x,y)->(-y,x)
       (ours is (y,-x)) makes it WORSE, 46% against 62% -- the ported rotation sense is right.
       `Composite` is the one type with no joint entry and it is unreachable: `loadShipSpec`
@@ -1096,16 +1096,16 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       The evidence that justified it does not stand either. It was fitted (design §8.5) to the gun
       ladder in §8.3, and that chassis is not a ship: the T-tetromino Binaries sit inside the Brain
       and the Radar, 10 overlapping cells at one gun and 16 at eight, at every rung.
-      `tools/corepox-guns.ts` now checks that and refuses to print win rates.
+      `tools/corepox/corepox-guns.ts` now checks that and refuses to print win rates.
       A/B on today's build, three reps, stable to 1pp: budget ON 60/59/60/61, budget OFF
       58/66/61/65. No monotonic runaway in either arm.
       Out with it: `powerUp()`, `Ship.SUPPLY`, `TYPES[t].pwr`, `c.powered`, `ship.power`, the
       renderer's 0.35 dimming, the shipyard `pwr` readout, the components table `pwr` column, and
-      `tools/corepox-power.ts` / `corepox-pwr2.ts`. `alive` is now just "has a live Brain".
+      `tools/corepox/corepox-power.ts` / `corepox-pwr2.ts`. `alive` is now just "has a live Brain".
       **The opportunity cost of a gun is structural now**: `JOINTS.Lazer` is the aft cell only, so
       the peripheral slots that made a wall of lasers cheap are the ones nothing will hold. Whether
       that is enough is UNMEASURED and needs a chassis that is a ship (open, below).
-- [ ] **Rebuild the gun-ladder chassis on the real footprints.** `tools/corepox-guns.ts` is the only
+- [ ] **Rebuild the gun-ladder chassis on the real footprints.** `tools/corepox/corepox-guns.ts` is the only
       instrument for "does adding a gun keep paying", and it refuses to run: its hull was authored
       when every component was 1x1 and has 10-16 overlapping cells. Until it is rebuilt, §8.3-§8.5
       of the design doc cannot be cited and the structural cost of a gun under joints is untested.
@@ -1115,7 +1115,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       the real footprints and the joint rule (`corepox-archetype-check.ts` -- sniper 6 islands,
       rammer 6, seeker 5, proportional 5, braitenberg 4), so every balance number measured over
       ROSTER was measuring debris. Same cause as the gun ladder.
-      `tools/corepox-canon.ts` picks the replacement under two rules, both of them lessons from that
+      `tools/corepox/corepox-canon.ts` picks the replacement under two rules, both of them lessons from that
       failure: a candidate must be a LEGAL ship by the engine's own checks, and it must be filed on
       what it DOES against a fixed target, never on its name. 2191 designs -> 1343 legal and
       distinct (byte-identical resaves deduped) -> fingerprinted over 30s against a stationary
@@ -1160,7 +1160,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       each the pre-split velocity sampled at that centre (`GetRelativePointVelocity` against `cm0`).
       The parent needs it too -- it keeps its old velocity at its OLD centre otherwise. Both bodies
       keep `w0`; that does not conserve angular momentum and it is what the original does.
-      Gate: `tools/corepox-split-inertia.ts` -- nothing moves, linear momentum exact.
+      Gate: `tools/corepox/corepox-split-inertia.ts` -- nothing moves, linear momentum exact.
       `reindex` was already correct: losing a part with no split moves nothing, spinning or not.
       **A stale expectation fell out of this.** `corepox-split-probe.ts` asserted that a cut ship's
       halves "drift apart at rest" and passed on +1.000 tiles. That was the bug: the fragment spawned
@@ -1180,11 +1180,11 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       `loadShipSpec` has spliced Composites since the corpus work, and the scenes place the
       relevant hulls expanded anyway. What they actually needed was the scene override data, which
       turned out to be readable: player flags and transforms, the 5x7 envelope, the inventories
-      (via `tools/corepox-prefab-ids.py`) and `liveMode`. See
+      (via `tools/corepox/corepox-prefab-ids.py`) and `liveMode`. See
       `knowledge/corepox-extracted-design.md`, "Advanced Steering, ported".
 - [x] `@tomlarkworthy/debugger-2` dropped from `bootconf.mains`, 2026-08-21, on Tom's report that it
       slows the game down. It does, by **15x**: measured from the game's own per-frame `input` event
-      with the arms interleaved (`tools/corepox-frame-budget.ts`, Aim playing, 10s windows), 8.1/s
+      with the arms interleaved (`tools/corepox/corepox-frame-budget.ts`, Aim playing, 10s windows), 8.1/s
       at a 124ms rAF p50 with it, 120.1/s at 8.3ms without. Worse than the 24-30fps the idle
       measurement on tarot showed, because its cost scales with dataflow events and a reactive game
       ticks 120 times a second. The module BLOCK stays in the file (36 KB, 0.69%) -- nothing
@@ -1192,7 +1192,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       ask for a block that is not there. corepox.html was the only notebook in either content repo
       that booted it.
 - [x] The `<rect> attribute height: A negative value is not valid. ("-3")` console error is fixed,
-      2026-08-20, and it was never corepox. `tools/corepox-plot-caller-probe.ts` hooks `Plot.plot`
+      2026-08-20, and it was never corepox. `tools/corepox/corepox-plot-caller-probe.ts` hooks `Plot.plot`
       in every booted module and attributes each bad rect to the call it happened inside:
       **@tomlarkworthy/debugger-2**, 1966 plots in 70s, 121 bad rects. Its two `Plot.rect` marks use
       a fixed `insetTop: 7, insetBottom: 7` on a band scale, and a few rows makes the band narrower
@@ -1206,12 +1206,12 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       does exactly two things: `hasBuildBuildOptions` hides the BUILD button once `hasPlayed`
       (nothing else — move/rotate/delete/wire are `Selected` options and the scene allows them all),
       and `MissionController.call` saves the pre-play ship so `retry` gives it back. Both in the
-      port; `tools/corepox-buildonce-probe.ts` asserts the difference against Cocoon
+      port; `tools/corepox/corepox-buildonce-probe.ts` asserts the difference against Cocoon
       (`stock 1->1 restart forgets` vs `stock 9->0 restart remembers`).
 - [x] The relic item is **never offered**, 2026-08-20 — so there is nothing to place. The two
       `m_FileID` 0 inventory items are not relics: each is a second copy of the mission's own hull,
       and `UIState.buildOptions` cancels an item whose `model.id` is already on the player ship.
-      `tools/corepox-inventory-offered.py` applies the rule to all twelve scenes. Both live Follow
+      `tools/corepox/corepox-inventory-offered.py` applies the rule to all twelve scenes. Both live Follow
       missions come out with an **empty** BUILD menu, which is what `liveMode: 1` and a wires-only
       brief already said. Cut the spare Brain from all three Follow missions and the two spare
       Constants from FollowCourseAdvanced.
@@ -1254,7 +1254,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       damage; the trigger is a `CircleCollider2D` r=1.1 at (0.96, 0.96) under a root at scale 0.33,
       so 0.567 tiles centred on the 2x2, and `damageAmount` is 5, applied to EVERY contact every
       FixedUpdate. Zone verified symmetric about the Orb's centre and 1.067 tiles across by
-      `tools/corepox-orb-damage-probe.ts`. **Balance change** -- any corpus arena number predating
+      `tools/corepox/corepox-orb-damage-probe.ts`. **Balance change** -- any corpus arena number predating
       this was measured against a fifth-strength Orb, and 228 corpus ships carry one.
 - [x] **Footprints are solid**, 2026-08-21. Tom: "Collisions are not working properly. Very
       apparent on radar where nodes can totally overlap that circular component. Also it seems
@@ -1262,7 +1262,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       ship-vs-ship contact, the particle path, and the Orb's melee -- modelled a component as ONE
       disc at its `worldOf` **anchor**. A Radar is six cells and an Orb four, so most of both was
       empty space; and a cell sitting *dead centre* on another was skipped outright, because
-      `d === 0` gave no contact normal to read off and the code `continue`d. `tools/corepox-hitbox.ts`
+      `d === 0` gave no contact normal to read off and the code `continue`d. `tools/corepox/corepox-hitbox.ts`
       parks an Armour on each cell of a hull component in turn and reads the contact off the hull's
       hp (movement is no good -- two cells at zero depth get no separating push):
 
@@ -1312,14 +1312,14 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       is 349 → 362 ships and 1892 → 2003 components; `TwinTurrets` fell from 19 of 140 legal builds
       winning to **1**, and was re-solved (engine behind the core at `[0,-1]`; the old flank mount
       loses at 57.1s); `FollowCourse` and `FollowCourseAdvanced` recovered only once the Orb melee
-      was fixed. Gate is `tools/corepox-hitbox.ts`, 11/11, which fails 7 of 11 against the engine
+      was fixed. Gate is `tools/corepox/corepox-hitbox.ts`, 11/11, which fails 7 of 11 against the engine
       as it was.
 
       Two reference solutions had to be re-found, and one of the two searches learned something
       the other gates could not see. `FollowBoss`'s chain is not slow now, it is **stuck**: the
       Gun Boat sits at 125 of 320 hp from t=45s to t=210s at a range of 22 tiles, where the
       radar→turret parallax miss stops the shots landing, and both Spikes fly away
-      (`tools/corepox-boss-trace.ts`). Both Spikes also lead with an Orb, and `Descriptions.cs`
+      (`tools/corepox/corepox-boss-trace.ts`). Both Spikes also lead with an Orb, and `Descriptions.cs`
       says an Orb "blocks incoming lazer fire" — so the shielding a beam now respects is the
       design working. `corepox-boss-rebuild.ts` re-ran with a **buildability** filter it never
       had: the shipped UI places a part facing up and rotates it afterwards, so a rotated part
@@ -1357,7 +1357,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
       `chaseCmd` is the duel's stock opponent and it pins `face: brg` on every tick, so it has
       the same shape. It should be mild, because its target lies **along** the bearing
-      (`self + unit(brg)*k`) — translation and heading agree. `tools/corepox-aim-hold.ts` says it
+      (`self + unit(brg)*k`) — translation and heading agree. `tools/corepox/corepox-aim-hold.ts` says it
       is mild for one hull and a rout for two:
 
       ```
@@ -1412,7 +1412,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       error is the ship's size.
 
       ```
-      tools/corepox-thrust-moment.ts -- fires the engines and reads the integrator back
+      tools/corepox/corepox-thrust-moment.ts -- fires the engines and reads the integrator back
       before   measured yaw / model yaw = mass exactly, 400/400 corpus ships within 2%
       after    measured yaw / model yaw = 1.000, range 1.000..1.000, 400/400
       ```
@@ -1421,7 +1421,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       one-character fix safe: `t: (lx*dy - ly*dx)/ship.I`, off the raw unit vector. `yawP` feeds
       `wWant = sqrt(2*amax*sweep)`, so the turn profile was commanding a slower turn than the build
       could hold. Fixing the row alone: a 90° `cmd.face` turn settles **1.12x faster** (median over
-      12 ships), and corpus waypoint flight improves — `tools/corepox-autopilot.ts 400 --all` goes
+      12 ships), and corpus waypoint flight improves — `tools/corepox/corepox-autopilot.ts 400 --all` goes
       **69.8% -> 71.8% arrived**, and **83.5% -> 86.1%** among ships that can torque both ways.
 
       **2. Under WASD, yaw asked for zero TORQUE and the weights made rotation an afterthought.**
@@ -1433,7 +1433,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
       yaw is now a **rate** demand (`alpha = G.rate*(yaw*yawP*TAU - ship.w)/KA`, so yaw = 0 means
       hold this heading) and both demands are asked for as a fraction of *this hull's* own
-      authority, which also makes the feel independent of ship size. `tools/corepox-drive-yaw.ts`
+      authority, which also makes the feel independent of ship size. `tools/corepox/corepox-drive-yaw.ts`
       A/Bs four demand shapes over the 40 corpus ships that can torque both ways and move:
 
       ```
@@ -1463,7 +1463,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       only failure and failing the same way (builds 7/7 parts and 6/6 wires, then loses the fight).
 
       **There is no arrival deadband**, checked because a second session reported the pilot parking
-      about three tiles short of a waypoint. `tools/corepox-arrival.ts`: the same command on a hull
+      about three tiles short of a waypoint. `tools/corepox/corepox-arrival.ts`: the same command on a hull
       that can push **both ways along its thrust line** and is free to turn settles at **0.00
       tiles**. What that needs is reverse, not a second axis — both fixtures report `rocket=true`
       on axis (0,-1). The one that stalled has two engines pointing the same way, with `face`
@@ -1494,7 +1494,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       tall as the layer it opens in — so on the map the only control that ends the phase was off
       the bottom of the screen with nothing to say it was there. It now sits on the HOLD row, top
       right, with `revert` beside it. Reproduced and then verified with
-      `tools/corepox-encounter-shot.ts`, which drives the map the way a player does (select a
+      `tools/corepox/corepox-encounter-shot.ts`, which drives the map the way a player does (select a
       reachable node, JUMP, wait for the bench).
 
       The opponent is drawn on the bench from the same spec the battle will load, via the board's
@@ -1529,7 +1529,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       deviation on purpose: these drawings are neon line art on black where the sprites were
       filled, and below about a third a part stops reading as damaged and starts reading as gone.
 
-      Gated by `tools/corepox-damage-flash.ts`, which samples the live DOM on every animation frame
+      Gated by `tools/corepox/corepox-damage-flash.ts`, which samples the live DOM on every animation frame
       from inside the page, because a screenshot cannot gate a 100ms event. On Aim, over 8s:
       **7–8 flashes, mean 137–161ms** each (overlapping hits extend one), lit on 14–15% of frames,
       never more than 2 components at once, and damaged parts settle across the whole range
@@ -1561,7 +1561,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
       The import is a coordinate rewrite, `art = doc*0.5 - 2` (the doc draws 112 units to the cell
       with a 4-unit margin, `ART_TILE` is 56), and it is checked rather than eyeballed:
-      `tools/corepox-art-check.mjs` rasterises the design doc's own SVG and the rewritten one at the
+      `tools/corepox/corepox-art-check.mjs` rasterises the design doc's own SVG and the rewritten one at the
       same pixel size and diffs them. Brain, Engine, Lazer and Radar are pixel-identical, 0 of
       12544/25088/37632/75264. LaserTurret2 differs in 200 of 200704, all of them the pivot cap,
       which is moved into `#turret2-barrel` on purpose so it draws over the arm.
@@ -1637,7 +1637,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       scores for (`core ok`); the candidate it found on 2026-08-21 uses two rotated parts and lost
       in the browser a different way (built 7/7, wired 6/6, then shredded to 1 part by t=388s).
       Not fixed. The mission is winnable and the level is not at fault.
-- [ ] `tools/corepox-econ.ts` reports 0 shots landed in every pairing and always has: it counts
+- [ ] `tools/corepox/corepox-econ.ts` reports 0 shots landed in every pairing and always has: it counts
       `w.beams.filter(hitOk)` *after* `stepParticles` has already dropped the beam that hit. The
       hit-rate column has never carried information. Not fixed, not load-bearing for any gate.
 - [x] Persist: sync modules to `corepox.html`, verify boot. corepox-missions + corepox-game
@@ -1658,7 +1658,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       and on tray text, and `shipEditor`'s compat `qa.mode` answers `"select"` unconditionally.
       A gate that passes by reading a constant is not a gate.
 
-      Both deleted, replaced by `tools/corepox-bench-board.ts`, which goes in through the MAP
+      Both deleted, replaced by `tools/corepox/corepox-bench-board.ts`, which goes in through the MAP
       (`[data-node="n1-1"]` → `[data-act="jump"]`) and drives the board's own gestures — a chip
       dragged off the rail, a port dragged to a port, a disc scrubbed:
 
@@ -1775,7 +1775,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       **Armour is now the only part that fills its cell**, so it abuts its neighbours and every
       other part still sits inside a 46.59 box with a visible margin — see the Brain in
       `armour-seam.png`. That is a half-migrated look, not a bug, and it resolves when the rest of
-      turn 5's sheet lands. `tools/corepox-art-extract.ts` still maps `Armour: "armour-2"`; that is
+      turn 5's sheet lands. `tools/corepox/corepox-art-extract.ts` still maps `Armour: "armour-2"`; that is
       correct and was left alone — it extracts the *Unity* art, and armour-2 is what that art is.
 - [x] **A panned camera kept following the scene** (Tom, 2026-08-22 — "Its quite hard using the
       camera controls. After panning I think the camera should dettach from the scene instead of
@@ -1792,7 +1792,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       (the ⌖ pad) and by a board loading a new session. `api.moved()` now also reports true while
       detached, so the ⌖ pad is offered for as long as it is the only way back.
 
-      `tools/corepox-camera-detach.ts`, and the point of it is the CONTROL — "the viewBox did not
+      `tools/corepox/corepox-camera-detach.ts`, and the point of it is the CONTROL — "the viewBox did not
       change" passes for a scene that never changed. The same action (arming a rail chip, whose
       ghosts are fed to the camera as focus points) is performed attached and detached:
 
@@ -1816,7 +1816,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       while playing. So the pan pad latch is the only route in a live match, and near-enough the
       only route over a built hull. Whether a bare drag should pan more often is Tom's call.
 
-      `tools/corepox-camera-probe.ts` went 6/8 → 7/8 on the back of that. Two of its steps were
+      `tools/corepox/corepox-camera-probe.ts` went 6/8 → 7/8 on the back of that. Two of its steps were
       stale rather than broken, and both were verified pre-existing by reverting the detach hunk
       and re-running — identical failures. Step 2 dragged bare from the centre of the board and now
       space-latches; it also recentres afterwards, because since this change a pan detaches and
@@ -1831,7 +1831,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
 - [x] **`World.rng` is `Math.random` and nothing seeds it — duels replay, mining does not**
       (2026-08-21). Found while checking whether an engine push had moved a peer's mining gate
-      from 5/5 to 3/5. It had not. Five consecutive runs of `tools/corepox-mining-check.ts` on
+      from 5/5 to 3/5. It had not. Five consecutive runs of `tools/corepox/corepox-mining-check.ts` on
       one unmodified engine:
 
       ```
@@ -1846,11 +1846,11 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       A/B could not have decided anything either way.
 
       `corepox-engine.js:1025` sets `World.rng = Math.random`. `seedRng` is exported and has
-      exactly one caller in the repo — `tools/corepox-engine-test.ts`, which seeds for its own
+      exactly one caller in the repo — `tools/corepox/corepox-engine-test.ts`, which seeds for its own
       check and restores `Math.random` afterwards. Nothing in corepox-duel, corepox-mining or
       corepox-duel-encounter touches it.
 
-      `tools/corepox-replay.ts` separates the claim from the assumption, because "the engine is
+      `tools/corepox/corepox-replay.ts` separates the claim from the assumption, because "the engine is
       nondeterministic" and "this gate is nondeterministic" are different statements and only the
       second was observed. Same seed, three runs, on `World.rng` as it ships:
 
@@ -1873,8 +1873,8 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
       Consequence for tuning, not yet acted on: `rockHp 5` / `oreSpread 5` were chosen against an
       instrument that swings 2/5–5/5 on identical input. One-line fix for any such gate —
-      `World.rng = seedRng(<fixed>)` before the runs. Applied here to `tools/corepox-attrition.ts`
-      and `tools/corepox-aim-hold.ts` so the numbers quoted in "The map arc" below can be
+      `World.rng = seedRng(<fixed>)` before the runs. Applied here to `tools/corepox/corepox-attrition.ts`
+      and `tools/corepox/corepox-aim-hold.ts` so the numbers quoted in "The map arc" below can be
       reproduced; both are unchanged in character after seeding (winner loses 0.0% of its parts in
       100% of wins; gunBoat still holds 80° of aim error and 8% inside the fire arc). The mining
       gate itself was left alone — it is a peer's tool and they have the finding.
@@ -1956,7 +1956,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       LaserTurret2, Radar went with them". A card that replaces a lost type is *marked*, which is
       as far as turn 11 goes ("it informs the choice without making it").
 
-      Gates. `tools/corepox-spoils-check.ts` (new, browser) PASS — the popup appears, three cards,
+      Gates. `tools/corepox/corepox-spoils-check.ts` (new, browser) PASS — the popup appears, three cards,
       one type never offered twice, the taken card is banked and appears in the next mission's
       rail, the two not taken are gone, a cleared mission offers nothing the second time, a loss
       offers no cards and retries the same mission, and a **reloaded** run offers the same three
@@ -2005,7 +2005,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       A draw is turn 11's SURVIVED: salvage only, no cards, "there is nothing to loot from a fight
       you left". A station keeps UNDOCKED.
 
-      New gate `tools/corepox-encounter-spoils.ts`, PASS over two kinds — RACE for the card path
+      New gate `tools/corepox/corepox-encounter-spoils.ts`, PASS over two kinds — RACE for the card path
       (it resolves instantly) and DUEL for the draw path. It clicks LAUNCH through the DOM: the
       notebook's own cell chrome sits over the bench and a pointer click lands on the chrome
       instead, silently, which is what the first version of the gate timed out on.
@@ -2018,8 +2018,8 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       bottom of a column sized for a damage plate.
 
 - [x] **Six presses that did not do what they said** (Tom, 2026-08-22, one list). All six are in
-      `bun tools/corepox-move-place.ts` (bugs 1-4, PASS, 0 console errors) and
-      `bun tools/corepox-station-repair.ts` (bug 5, PASS); bug 6 is a number, not a press.
+      `bun tools/corepox/corepox-move-place.ts` (bugs 1-4, PASS, 0 console errors) and
+      `bun tools/corepox/corepox-station-repair.ts` (bug 5, PASS); bug 6 is a number, not a press.
 
       1. **"a rotated component does not compute its footprint rotated."** `legalCells` tested
          `TYPES[type].tiles`, which is the UNROTATED footprint, while the engine rotates the live
@@ -2075,7 +2075,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
       6. **"armour seems a bit too strong."** Armour 100 -> 75. Not a defect fix -- a deliberate
          departure, and reversible in one number. What 100 buys, at `BEAM_DMG 5` per `BEAM_CYCLE 1.0s`
-         (`bun tools/corepox-armour-balance.ts`):
+         (`bun tools/corepox/corepox-armour-balance.ts`):
 
          ```
          part            hp   seconds of one Lazer to destroy one
@@ -2087,9 +2087,9 @@ Updated 2026-08-23. Ticked only when verified, not when written.
          ```
 
          One 1-cell part outlasting a mission that resolves in 3-74s
-         (`tools/corepox-play-missions.ts`) is the whole complaint. 75 is not invented: it is what
+         (`tools/corepox/corepox-play-missions.ts`) is the whole complaint. 75 is not invented: it is what
          the game shipped before 2018-01-14, on 65 dated corpus ships from 2017-11-23
-         (`tools/corepox-hp-eras.ts`). That patch took Brain 50->20, Binary 100->25, Constant
+         (`tools/corepox/corepox-hp-eras.ts`). That patch took Brain 50->20, Binary 100->25, Constant
          50->25, Lazer 100->75, Radar 50->25, LaserTurret2 100->50 -- **Armour was the only part it
          moved up.** 75 is 15s a plate; 50 is the next step down if it still soaks too much.
 
@@ -2115,7 +2115,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
       ```
       sed 's/RESTITUTION: 0.2/RESTITUTION: 0.0/' modules/@tomlarkworthy/corepox-engine.js > /tmp/e.js
-      ENGINE=/tmp/e.js bun tools/corepox-play-missions.ts      # Aim  win 26.9s
+      ENGINE=/tmp/e.js bun tools/corepox/corepox-play-missions.ts      # Aim  win 26.9s
       ```
 
       so it is the new impulse in `collide()` that Aim's hull cannot survive.
@@ -2144,7 +2144,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
       `exitAs` is gone and `onDone` calls `closeLayer()`. One click.
 
-      New gate `tools/corepox-map-return.ts` — the transition, not the spoils: JUMP from the map,
+      New gate `tools/corepox/corepox-map-return.ts` — the transition, not the spoils: JUMP from the map,
       launch, take a card, and land back on the map.
 
       ```
@@ -2180,7 +2180,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       **WASD, F and space are untouched.** They are direct commands, not a waypoint; the
       autopilot is only the pointer half of the control scheme.
 
-      New gate `bun tools/corepox-autopilot-optin.ts`, PASS, on FollowCourse (no enemies, so the
+      New gate `bun tools/corepox/corepox-autopilot-optin.ts`, PASS, on FollowCourse (no enemies, so the
       hull survives long enough to drag on). It measures the complaint rather than the flag:
 
       ```
@@ -2218,7 +2218,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       14 parts either way, and scrap is unchanged at 214, so the boss band (29 parts) is as far
       away as it was.
 
-      Gated in `tools/corepox-encounter-check.ts`: the hull is one Brain, no wire, and
+      Gated in `tools/corepox/corepox-encounter-check.ts`: the hull is one Brain, no wire, and
       hull + hold still totals 14 — the last of those is what says the displaced parts went to
       the hold rather than vanishing.
 
@@ -2259,7 +2259,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       that could disagree. A part being MOVED ghosts at the rotation it already has, not the
       rail's.
 
-      New gate `bun tools/corepox-place-rotated.ts`, PASS. The Engine is the part that shows it,
+      New gate `bun tools/corepox/corepox-place-rotated.ts`, PASS. The Engine is the part that shows it,
       because two cells make up and right different shapes rather than the same square twice:
 
       ```
@@ -2278,12 +2278,12 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
 ## Campaign (done 2026-08-19)
 - [x] All 9 missions playable: 9/9 win with a reference solution, 0/9 win with no input.
-      Gate is `tools/corepox-play-missions.ts` (exits non-zero otherwise). Was 5/9 and 1/9
+      Gate is `tools/corepox/corepox-play-missions.ts` (exits non-zero otherwise). Was 5/9 and 1/9
 - [x] Mission logic recovered from C# (`Assets/scripts/scenes/missions/*.cs`) — win/loss per
       controller, the 2s re-check that stops Cocoon's own detonation being an instant win,
       Aim counting Explosives not Brains, and the missions that have no loss branch at all
 - [x] Ship prefabs carry their ShipLoader JSON verbatim, wiring included (8 ships,
-      `tools/corepox-extract-prefabs.py`). They are the sharpest test of the port tables
+      `tools/corepox/corepox-extract-prefabs.py`). They are the sharpest test of the port tables
 - [x] **Binary `a`/`b` were swapped** — every MINUS and DIVIDE in the corpus computed backwards.
       DelayBomb's self-feeding fuse proves it; FollowCourse's TIMES Binary confirms independently
 - [x] **LaserTurret2 inputs are both on its base**: angle (0,0), fire (1,0). Fixes the 4 wires
@@ -2296,24 +2296,24 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 - [x] `Ship.overlaps()` — nothing had ever stopped two components sharing a cell. Build mode now
       tests the whole footprint, not the anchor
 - [x] Reference solutions for SideShooter and TwinTurrets found by exhaustive search over the
-      mission's own inventory (`tools/corepox-solve.ts`), not written by hand
+      mission's own inventory (`tools/corepox/corepox-solve.ts`), not written by hand
 - [ ] **Turret parallax**: `BEAM_R = 0.75` is CHOSEN, not measured — the collider is a scaled
       sprite in a binary prefab and reads either way. With a zero-width beam the radar->turret
       wire only lands inside +-5 degrees, which makes Aim unplayable. Check this first if the
       collider size is ever recovered
-- [x] `tools/corepox-engine-test.ts` rebuilt on `corepox-missions.SHIPS` — nothing hand-drawn.
+- [x] `tools/corepox/corepox-engine-test.ts` rebuilt on `corepox-missions.SHIPS` — nothing hand-drawn.
       The old SEEKER's Radar overlapped four of its own Binaries. All checks pass
 - [ ] TwinTurrets' player ship is authored: the scene's loose components overlap three ways under
       the recovered footprints, and FollowCourse shows the extractor groups by prefab, not by ship
 - [x] Composite definitions are NOT in Firebase (Tom's question). Four recovered from the C#, two
-      scenes and the corpus (`tools/corepox-extract-composites.py`); all four load 0-dropped,
+      scenes and the corpus (`tools/corepox/corepox-extract-composites.py`); all four load 0-dropped,
       1-island, no overlaps. LazerHardpoint reads bearing->angle, dist->fire — a fourth
       independent confirmation of the turret ports
 - [x] Shipped campaign order recovered from `InitialCampaign.prefab`: 7 missions, and the model had
       ManualAim and ConnectionLite the wrong way round. SideShooter/TwinTurrets have objective text
       but no campaign slot; FollowBoss/FollowCourse/FollowCourseAdvanced have neither
 - [x] The editor was unusable and the headless gate could not see it — it hands the engine a
-      finished ship. Found by driving the DOM (`tools/corepox-qa-connect.mjs` solves ConnectionLite
+      finished ship. Found by driving the DOM (`tools/corepox/corepox-qa-connect.mjs` solves ConnectionLite
       by clicking): connectors resolve per CELL now (so `b`, `dist` and `fire` are reachable at
       all), connect mode paints where they are, and the camera snaps rather than eases when the
       game is paused — easing moved the viewBox between the paint and the click, putting every
@@ -2322,7 +2322,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       the editor, 16-tile minimum while building and the mission span while running. Avoid's player
       used to leave the frame at y=-38 and Aim's rockets spawned 22 tiles outside it
 - [x] **The campaign is playable by clicking**, not just by handing the engine a ship:
-      `tools/corepox-qa-campaign.ts` executes each mission's own reference solution as real input
+      `tools/corepox/corepox-qa-campaign.ts` executes each mission's own reference solution as real input
       (pick part, click cell, click connector to connector, type the value) and reads 9/9. It read
       4/9 the first time, against a headless gate that said 9/9
 - [x] Build envelope constrains the ANCHOR, not the footprint — an Engine's nozzle hangs off the
@@ -2348,7 +2348,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 - [x] The Gun Boat's turret did not aim (2026-08-21). `SHIPS.gunBoat`'s bearing wire addressed the
       Radar's bearing CELL `[1,1]` instead of its ANCHOR `[0,1]`, and `Ship.at` only matches the
       anchor, so it was dropped in silence — the dist wire landed, so the gun fired without ever
-      turning. `tools/corepox-wire-anchors.ts` now gates all 74 MISSIONS wires. Costs real
+      turning. `tools/corepox/corepox-wire-anchors.ts` now gates all 74 MISSIONS wires. Costs real
       difficulty: FollowBoss's reference solution now wins at 48.1s of 60.
 - [x] The sightline redrawn to the shipped asset (2026-08-21). Was invented — green #4dd47a,
       width 2, dash "10 12", opacity 0.3, starting at the sensor. `RadarFn.trace` resolves to a
@@ -2363,7 +2363,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       21 missions + 2187 buildable corpus designs, labelled `CD0A0D5B · 6p 1g 2e · 20849m`.
       `shipEditor` now runs every spec through `loadShipSpec`, which is what makes a corpus design
       loadable at all — without it only 3228 of 12044 wires resolve and 453 of 2187 designs throw
-      (`tools/corepox-roster-probe.ts`). The roster's own part count was re-derived from the loader
+      (`tools/corepox/corepox-roster-probe.ts`). The roster's own part count was re-derived from the loader
       at the same time; the hand-rolled relic expansion it replaced was wrong on 464 of 2187.
 - [x] Fix the stalemate — diagnosed as TTK (138s kill in a 60s match), not piloting.
       Raycast bug + HP collapse + impact damage + body splitting. Draws 76-98% -> 32-81%.
@@ -2375,7 +2375,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 - [ ] Brownout priority: hop distance is not the player's choice. Expose it, or power criticals first
 - [ ] Designer must show centre of mass + engine torque arms (42% of corpus heavy ships steer badly)
 - [x] Port: all 892 real ships load and run (ports recovered, footprints, mass model)
-- [x] Archetypes rebuilt on real footprints (tools/corepox-tourney-specs.ts). Wires now name
+- [x] Archetypes rebuilt on real footprints (tools/corepox/corepox-tourney-specs.ts). Wires now name
       COMPONENTS -- Ship.at() resolves by anchor cell, which moves with any layout change. All 7
       pass corepox-archetype-check.ts. Round-robin runs again
 - [x] `sniper` fires again: 0 shots -> 92. Not a steering problem. It drew 25 against one core's
@@ -2384,7 +2384,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       fire, through a 1500-tick match that closed from 18.8 to 0.6 tiles. One Lazer now, 17/20
 - [ ] **Retune archetype steering** — 4 of 7 barely close; gains were set when engines sat at
       (+-1,-1) and they now sit at (+-2,-3), so the torque arms doubled. Now measured against the
-      dump, not just self-play (`tools/corepox-archetype-vs-corpus.ts`, 40 ships x 4 bearings):
+      dump, not just self-play (`tools/corepox/corepox-archetype-vs-corpus.ts`, 40 ships x 4 bearings):
       roster 10.1% win / 21.6% loss / **68.3% draw**; braitenberg draws 96%, turtle 91%. One real
       9-part player ship (2259C56C…) takes 24 of 28 duels against the whole roster with the same
       Braitenberg wiring braitenberg already has — the difference is where its engines sit
@@ -2400,7 +2400,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       and stating it as the physical model is how a stand-in becomes the remembered design.
 - [x] Engine 2x1 (nozzle behind), Lazer 3x1 (barrel forward) — earlier 1x1 call was a world-space
       vs local-space measurement bug. multi-island 22% -> 17%
-- [x] Joints recovered off the SVG art (tools/corepox-joints-from-art.py). Engine came out as
+- [x] Joints recovered off the SVG art (tools/corepox/corepox-joints-from-art.py). Engine came out as
       N[0,1] E[0] W[0] = exactly the "4 on top and top/left/right" Tom described from memory
 - [x] **UN-RETIRED and DONE 2026-08-20: JOINTS is the connectivity rule.** The 2026-08-19 numbers
       here (1% for stalks-in-the-gap, 28% for adjacency, against reach-2's 84%) were measured
@@ -2426,15 +2426,15 @@ Updated 2026-08-23. Ticked only when verified, not when written.
       nozzle, the renderer's flip all agree); the art SVG is +y down; the solver tried the
       no-flip fit first and every symmetric footprint matched it. Rotation sense was inverted too.
       Gap rule still 1%, so it is still not the missing physics
-- [x] tools/corepox-draw.ts — footprints, joints, anchors and wired ports drawn from the engine's
+- [x] tools/corepox/corepox-draw.ts — footprints, joints, anchors and wired ports drawn from the engine's
       own tables. Built to let Tom check the choices; found the frame bug on the way
 - [x] @tomlarkworthy/corepox-components — component browser IN the notebook, editable. Draws
       from the engine's own TYPES/JOINTS/PORTS, converts joints to ENGINE frame once on load,
       click to toggle a joint / add-remove a cell / move a connector, and emits the JS to paste
       back. In bootconf mains. Boots clean, 0 console errors
 - [x] JOINTS landed in ENGINE frame; ARTCELLS/ALIGN/toEngineFrame gone from the runtime path
-      (corepox-components and tools/corepox-draw.ts read the table straight through). Verified by
-      round-trip: `bun tools/corepox-art-frame.ts` -> "all 10 types round-trip to the recovered art
+      (corepox-components and tools/corepox/corepox-draw.ts read the table straight through). Verified by
+      round-trip: `bun tools/corepox/corepox-art-frame.ts` -> "all 10 types round-trip to the recovered art
       table". Fixed a third symptom nobody had attributed: LaserTurret2's entry was already engine
       frame, so the art fit returned null and the component page showed the turret with 0 joints
 - [ ] Hyperdrive joints — the only type with no table, 52/892 ships (6%) contain one
@@ -2484,10 +2484,10 @@ One of these leans on structure that already exists:
       Unknown: whether the solver can be written so its failures read as *the ship's* fault rather
       than the solver's. The CoM/torque-arm finding (42% of corpus heavy ships steer badly) is the
       test case.
-- [x] **The solver works, and its failures are the ship's.** Measured 2026-08-20, `tools/corepox-autopilot.ts`.
+- [x] **The solver works, and its failures are the ship's.** Measured 2026-08-20, `tools/corepox/corepox-autopilot.ts`.
       `Ship.force` is linear in throttle, so throttles -> (ax, ay, alpha) is a constant 3xn matrix and
       allocation is a box-constrained least squares over f in [0,1]^n (median n = 3 engines, max 13;
-      `tools/corepox-actuation.ts`). Flying 200 corpus ships to a waypoint 25 tiles off, 40s cap,
+      `tools/corepox/corepox-actuation.ts`). Flying 200 corpus ships to a waypoint 25 tiles off, 40s cap,
       arrival < 3 tiles, engine wires cut so the pilot owns the nozzles:
 
       ```
@@ -2516,7 +2516,7 @@ One of these leans on structure that already exists:
       that lands on your own hull is left to the editor. Verified in the browser on mission 8
       (`tools/scratch/play-manual.mjs`): waypoint ring drawn, player transform
       `translate(0.0 0.0) rotate(0.00)` -> `translate(-16.3 -93.9) rotate(-39.73)` in 5s, no console errors.
-      `tools/corepox-mission-pilot.ts` drives all twelve missions through the same `stepSession` path:
+      `tools/corepox/corepox-mission-pilot.ts` drives all twelve missions through the same `stepSession` path:
       the three hulls with free engines fly (ConnectionLite/Connection 12.0 tiles, FollowCourse 17.3,
       FollowCourseAdvanced 16.1); the seven with none do not move, which is correct — there is nothing
       to command. No mission outcome changed.
@@ -2540,7 +2540,7 @@ One of these leans on structure that already exists:
       Added as a mode, not as a replacement — default stays `build`, so the shipyard and the lab do
       not move. The refit bench opens in `select`.
 
-      `tools/corepox-bench-menu.ts` (deleted 2026-08-21) drives it without ever clicking a mode
+      `tools/corepox/corepox-bench-menu.ts` (deleted 2026-08-21) drives it without ever clicking a mode
       button, which is the point of the test:
 
       ```
@@ -2554,7 +2554,7 @@ One of these leans on structure that already exists:
       remove from the menu                                3 -> 2 parts
       ```
 
-      `tools/corepox-bench-drive.ts` still passes, so the mode bar is intact.
+      `tools/corepox/corepox-bench-drive.ts` still passes, so the mode bar is intact.
 
       Superseded 2026-08-21: the mode bar and both gates are gone — see the bench-gate entry in
       §Now. This entry is kept because the reasoning behind selection-over-modes is what turn 9
@@ -2577,7 +2577,7 @@ One of these leans on structure that already exists:
       and it takes a `pad` option, left at 6 so no existing view moves, which the refit bench sets
       to 2.
 
-      Driven in a browser through the map, `tools/corepox-bench-drive.ts` (deleted 2026-08-21,
+      Driven in a browser through the map, `tools/corepox/corepox-bench-drive.ts` (deleted 2026-08-21,
       replaced by `corepox-bench-board.ts`) — every click goes through the editor's own `qa` tile
       map, never a re-derived one:
 
@@ -2639,7 +2639,7 @@ One of these leans on structure that already exists:
       stable across two calls per node.
 
       **The map's posted reward is the reward paid.** `ENCOUNTER_RULES.scrap` and `NODE_KINDS.r1`
-      are two files apart, so `tools/corepox-encounter-check.ts` parses the panel string and asserts
+      are two files apart, so `tools/corepox/corepox-encounter-check.ts` parses the panel string and asserts
       the number: duel 40, escort 65, infiltrate 90, race 50, debris 35, rescue 45. Mining posts no
       number (updated 2026-08-21, below) and the check asserts that it does not.
 
@@ -2700,7 +2700,7 @@ One of these leans on structure that already exists:
                ore {"Constant":4,"Lazer":1,"Engine":1}
       ```
 
-      Everything above it passed while the field paid nothing, so `tools/corepox-mining-check.ts`
+      Everything above it passed while the field paid nothing, so `tools/corepox/corepox-mining-check.ts`
       now ends with the gate that would have failed: a hull that can cut brings scrap back, and —
       the control — the same hull with nothing steering it brings none.
 
@@ -2827,7 +2827,7 @@ One of these leans on structure that already exists:
       from t=15 with a target 13 tiles away. Found only because a second session could not reproduce
       the "`pilot` parks ~3 tiles short of a waypoint" claim I had sent them and swept `pilot`
       against a fixture that arrives and one that does not (see the flight-model entry above, and
-      `tools/corepox-arrival.ts`). That claim is **retracted**: it was one hull, and the hull was
+      `tools/corepox/corepox-arrival.ts`). That claim is **retracted**: it was one hull, and the hull was
       broken. `corepox-mining-check.ts` now asserts `islands [9]`, 4 engines and 2 thrust axes
       *before* it flies anything — a stalled miner and a miner that cannot strafe write the same log
       line, so no outcome-shaped probe could have seen it.
@@ -2949,7 +2949,7 @@ One of these leans on structure that already exists:
       the four shipped ones does, and the cap is also what stops a relic that names itself.
 
       ```
-      tools/corepox-corpus-load.ts     before          after
+      tools/corepox/corepox-corpus-load.ts     before          after
         constructed                    1755 / 2191     2187 / 2191  (99.8%)
         failures                       LazerHardpoint, BrautenbourgsFirst, DevouringLove
                                                        4x DevouringLove only
@@ -2958,7 +2958,7 @@ One of these leans on structure that already exists:
       The four definitions are lifted verbatim from the corpus pack's own `relics` field —
       BrautenbourgsFirst, LazerHardpoint, Minidrone, WeaponStation — not re-recovered. It is a copy
       because the pack is a shipyard FileAttachment and the shipyard imports the engine, so
-      `tools/corepox-relic-parity.ts` compares the two component by component and wire by wire and
+      `tools/corepox/corepox-relic-parity.ts` compares the two component by component and wire by wire and
       exits non-zero on drift. It also asserts the converse: DevouringLove is still the only type any
       design names that has neither an implementation nor a definition. Minidrone and WeaponStation
       are shipped but named by no corpus design.
@@ -2988,7 +2988,7 @@ One of these leans on structure that already exists:
       Fix: a declared `fromPort`/`toPort` is kept when the component at that cell actually has that
       port, and cell re-derivation is the fallback. The fallback is what the recovered corpus needs —
       its 3781 wires carry no port names at all. Blast radius measured over all 913 specs (2191
-      corpus designs plus the mission ships) by `tools/corepox-port-fidelity.ts`: 9 wires declare a
+      corpus designs plus the mission ships) by `tools/corepox/corepox-port-fidelity.ts`: 9 wires declare a
       port, 0 are still rewritten, and `manualAim` / `laserpost` / `shooter` beam-ticks are unchanged
       (112 / 108 / 106, identical raw and loaded). Drops are untouched — `find()` decides those and
       it was not changed — so the `newSession` entry below still stands.
@@ -3058,7 +3058,7 @@ newDuel(cfg) / stepDuel(D)                       // the same match one tick at a
 duelView(cfg, {height, span, speed, onEnd})      // backdrop + battlefield + scoreboard
 ```
 
-Verified (`tools/corepox-duel-check.ts`), and the three controls are what make it reusable:
+Verified (`tools/corepox/corepox-duel-check.ts`), and the three controls are what make it reusable:
 
 ```
   liteCore control=wired   separation 30.0 -> 30.0 tiles after 10s   (nothing drives its engine)
@@ -3072,14 +3072,14 @@ degrees. Deliberately dumb: it exists so an unwired corpus hull can be a credibl
 hand-authoring a control program for each of the 892.
 
 **Three copies of "run a match" existed and they disagree about who is alive.** `simulate`
-(`corepox-engine.js`) and `tools/corepox-match.ts` both use `Ship.alive`, which requires a powered
+(`corepox-engine.js`) and `tools/corepox/corepox-match.ts` both use `Ship.alive`, which requires a powered
 Brain — so a brainless device is dead on the first tick, and a ProximityMine loses every match it is
 in before it has done anything. `runMatch` (`corepox-lab.js:414`) uses the better rule: a ship that
 *arrived* with a Brain needs one, a ship that never had one is alive while it has parts. The duel
 module takes the lab's rule.
 
 - [ ] Migrate the other three onto `runDuel`. **Not done deliberately**: the aliveness rule differs, so
-      moving `tools/corepox-match.ts` over will move the recorded intransitivity result (1.4% cyclic,
+      moving `tools/corepox/corepox-match.ts` over will move the recorded intransitivity result (1.4% cyclic,
       measured 2026-08-20) — the pairs it changes are exactly the ones involving brainless ships. That
       is a re-measurement, not a refactor, and it should be done as one.
 - [ ] Most `SHIPS` pairs still draw. A full pairwise sweep with `control: "auto"` and a 45s limit
@@ -3190,7 +3190,7 @@ One thing decided, one still open:
 - [ ] FTL-shaped run: node graph of events, one currency, fame as score, 20-40 minutes, no galaxy
       map and no trading (explicitly rejected as a time sink). Meta-progression unknown.
 - [ ] Encounter roster from the 892-ship corpus, tiered by measured strength
-      (`tools/corepox-tourney.ts`, `tools/corepox-archetype-vs-corpus.ts`) rather than by hand.
+      (`tools/corepox/corepox-tourney.ts`, `tools/corepox/corepox-archetype-vs-corpus.ts`) rather than by hand.
       This is the reason the content problem that sank the comparables (Nimbatus "repetitive",
       Reassembly "no end-game") may not apply here.
 
@@ -3203,7 +3203,7 @@ recovered missions: aim/track (`Aim`, `ManualAim`, `TwinTurrets`), evade (`Avoid
 ring (`Aim`), timed fuse (`delayBomb` spec), course-following (`FollowCourse`, no campaign slot).
 
 Verbs:
-- [ ] **Duel** — corpus ship, tiered by measured strength (`tools/corepox-tourney.ts`)
+- [ ] **Duel** — corpus ship, tiered by measured strength (`tools/corepox/corepox-tourney.ts`)
 - [ ] **Escort** — keep a moving freighter alive; the enemy wants something that is not you.
       `defend` objectives exist and were fixed once already (they read as constraints, not goals)
 - [x] **Mining** — ore against a clock (built 2026-08-21, above). No enemy, so it is where heat
@@ -3279,7 +3279,7 @@ Each playstyle below should answer a different one. None is verified viable.
       Needs currency and repair sinks to exist first
 
 Gate, when there is something to test: write each as a ship spec and run it against the 892-ship
-corpus (`tools/corepox-archetype-vs-corpus.ts`). Require rough parity. A style that cannot reach it
+corpus (`tools/corepox/corepox-archetype-vs-corpus.ts`). Require rough parity. A style that cannot reach it
 is a trap, and shipping traps is what makes roguelike builds feel bad.
 
 Status against that gate, 2026-08-19: **zero confirmed viable.** Last measurement was roster 10.1%
@@ -3295,7 +3295,7 @@ or FTL. Before borrowing any device, what a run actually is today. All of this i
 most of it was a surprise.
 
 ```
-tools/corepox-attrition.ts -- 54 decisive wired duels over 9 roster ships, 22 tiles apart
+tools/corepox/corepox-attrition.ts -- 54 decisive wired duels over 9 roster ships, 22 tiles apart
   the winner loses a part in                 0% of wins
   the winner takes ANY hp damage in         11% of wins
   median fight length                       4.5 s
@@ -3422,12 +3422,12 @@ Each one unlocks the next, and the numbers are the reason.
    reading the bench's data path rather than by a test, then gated.
 
    Two gates, because the two writers need different instruments:
-   - `tools/corepox-carry.ts` — headless, 11 assertions: the dead part is gone by position, its
+   - `tools/corepox/corepox-carry.ts` — headless, 11 assertions: the dead part is gone by position, its
      wires went with it, the survivor carries `dmg`, reloading gives the damaged hp with the
      full `maxHp`, spec → Ship → spec is a fixed point, no undamaged ship gains a field, and a
      severed bar keeps only its own island. The fixture picks a **wired** component to destroy,
      so the wire assertion cannot pass on "0 of 0".
-   - `tools/corepox-bench-carry.ts` — in a browser, because `shipEditor` needs a DOM. Loads a
+   - `tools/corepox/corepox-bench-carry.ts` — in a browser, because `shipEditor` needs a DOM. Loads a
      wounded hull into the real bench and asserts it comes back at 43 hp with `maxHp` 50, and
      that a second round trip is a fixed point.
 
@@ -3456,7 +3456,7 @@ Tom played a run: "the boss is OP for what components we have and there are few 
 more components". Before any of the ideas below, the arithmetic, because two of the three
 complaints are not tuning — they are a missing feature and a formula.
 
-`tools/corepox-econ-audit.ts`, over three run seeds at `galaxy 2, jumps 7`:
+`tools/corepox/corepox-econ-audit.ts`, over three run seeds at `galaxy 2, jumps 7`:
 
 ```
 start hull  wiredCore: 3 parts, 1 wire  [Brain Engine Constant]
@@ -3530,7 +3530,7 @@ Recorded as said, 2026-08-21. None of it is built.
 - **Do not charge twice for a bad fight.** ~~`survivingHull` already deletes the parts shot off
   you: attrition is an existing metal sink.~~ **Corrected 2026-08-21**: it does not. `specOfShip`
   maps `ship.comps`, destroyed components stay in `comps` at hp 0, and the spec carries no hp — a
-  destroyed part comes back whole at the next node (`tools/corepox-attrition.ts`, and the arc
+  destroyed part comes back whole at the next node (`tools/corepox/corepox-attrition.ts`, and the arc
   section above). There is no existing sink. The recommendation survives the correction and
   becomes conditional: **if** attrition is made to persist, voluntary removal must not be charged
   on top of it, and destroyed slots must clear free.
@@ -3576,7 +3576,7 @@ Recorded as said, 2026-08-21. None of it is built.
 - **Sweep it, do not tune it.** The whole run is headless: `newRunCampaign` + `runEncounter` play
   a node without a screen, so an economy can be swept over seeds the way the mining field was.
   Worth a `corepox-econ-run.ts` reporting metal in/out, parts in/out and boss win rate per seed
-  before any number is chosen. (`tools/corepox-econ.ts` already exists and its hit-rate column
+  before any number is chosen. (`tools/corepox/corepox-econ.ts` already exists and its hit-rate column
   carries no information — do not read it as a baseline.)
 
 #### Second pass (Tom, 2026-08-21): put the economy in the build
@@ -3830,7 +3830,7 @@ to choose.
 
 #### Measured: how pinnable is a sample? (2026-08-20)
 
-`bun tools/corepox-artifact-entropy.ts 4` — counts connected 4-subgraphs per island over all 892
+`bun tools/corepox/corepox-artifact-entropy.ts 4` — counts connected 4-subgraphs per island over all 892
 corpus ships, using the engine's own reach-2 adjacency via `Ship.islands`, not a reimplementation.
 
 ```
@@ -3895,7 +3895,7 @@ This was the check that gates everything above. A transitive tournament has one 
 and a ladder collapses to "who has the strongest hull"; a metagame needs cycles (A beats B beats C
 beats A). Reference points: fully transitive = 0% cyclic triads, coin-flip random = 25%.
 
-`bun tools/corepox-intransitivity.ts 32 2` — 32 corpus ships spread evenly through the 502
+`bun tools/corepox/corepox-intransitivity.ts 32 2` — 32 corpus ships spread evenly through the 502
 that have >=6 parts and >=3 wires, every pair played 2 seeds x **both orientations** so a side
 advantage cannot manufacture a cycle. Decisive means a win fraction outside 0.5 +/- 0.1.
 

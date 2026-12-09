@@ -10,7 +10,7 @@ Companion docs: `knowledge/corepox-extracted-design.md` (what was recovered), `p
 
 ### 1.1 Combat does not resolve
 
-`bun tools/corepox-tourney.ts` — 7 hand-built archetypes, round robin, 12 seeds × 2 sides per
+`bun tools/corepox/corepox-tourney.ts` — 7 hand-built archetypes, round robin, 12 seeds × 2 sides per
 pairing, 60s matches, random start range 10–18 tiles and random headings:
 
 ```
@@ -58,7 +58,7 @@ deserves.
 
 ### 1.2 The cause is time-to-kill, and it is off by 2.3×
 
-`bun tools/corepox-econ.ts` instruments shots fired against shots landed:
+`bun tools/corepox/corepox-econ.ts` instruments shots fired against shots landed:
 
 ```
   matchup                 fired landed  hit%   range min/med/end     survivors      t
@@ -182,7 +182,7 @@ gap kills a limb, empty space is the most contested real estate on the ship.
 
 ### 3.1 The property that makes it work
 
-`bun tools/corepox-determinism.ts`:
+`bun tools/corepox/corepox-determinism.ts`:
 
 ```
 identical across 3 runs: true
@@ -272,7 +272,7 @@ You offered to change the game entirely. Two things the measurements say to keep
 1. ~~TTK rebalance~~ — done 2026-08-18, HP collapsed to 15..40. See S1.1 for the after table.
 2. ~~Body splitting on sever~~ — done. `World.splitDetached()` + `Ship.detach()`; a severed island
    becomes its own Ship inheriting the velocity it had at its own centre.
-   Verified by `tools/corepox-split-check.ts`: `proportional v sniper` ends with 4 bodies.
+   Verified by `tools/corepox/corepox-split-check.ts`: `proportional v sniper` ends with 4 bodies.
 3. **Impact damage** — done, and it did not exist before in either codebase. The original left
    `component.damage(5)` with a literal `// TODO force based impact damage` (`Ship.cs:586`), and
    my engine had no ship-ship collision at all, which is why the `rammer` archetype could not ram.
@@ -292,7 +292,7 @@ Added 2026-08-18, after S1-S7. Both were dismissed above as "archetype bugs". On
 
 ### 8.1 rammer: armament silently broke its steering
 
-`bun tools/corepox-trace.ts` — bearing to target versus heading, per 3s:
+`bun tools/corepox/corepox-trace.ts` — bearing to target versus heading, per 3s:
 
 ```
   t   range  head  bearing   engines(thrust)
@@ -302,7 +302,7 @@ Added 2026-08-18, after S1-S7. Both were dismissed above as "archetype bugs". On
 ```
 
 Bearing runs away to -145 while heading moves 94 -> 76. The ship flies past and never corrects.
-The wiring is identical to `seeker`, which tracks fine. `bun tools/corepox-com.ts` gives the cause:
+The wiring is identical to `seeker`, which tracks fine. `bun tools/corepox/corepox-com.ts` gives the cause:
 
 ```
  name          mass   CoM         engine torque arms
@@ -335,7 +335,7 @@ lasers is not "guns instead of piloting", it is "guns *plus* piloting" — which
 
 ### 8.3 The real cause: guns have no opportunity cost
 
-`bun tools/corepox-guns.ts` — one fixed, well-piloted chassis, lasers added in symmetric pairs so
+`bun tools/corepox/corepox-guns.ts` — one fixed, well-piloted chassis, lasers added in symmetric pairs so
 the centre of mass does not move, round-robin between rungs:
 
 ```
@@ -391,7 +391,7 @@ Sweeping supply against the same gun ladder:
  SUPPLY=14    50  50  50  50  50    everything browns out; combat dead
 ```
 
-`SUPPLY=20` is the working window. `bun tools/corepox-power.ts` shows what the ship actually does
+`SUPPLY=20` is the working window. `bun tools/corepox/corepox-power.ts` shows what the ship actually does
 with it:
 
 ```
@@ -455,7 +455,7 @@ ladder the budget was invented to flatten is not present in today's build with t
 
 What came out with it: `powerUp()`, `Ship.SUPPLY`, `TYPES[t].pwr`, `c.powered`, `ship.power`, the
 renderer's 0.35 dimming of unpowered parts, the shipyard's `pwr` readout, the component table's
-`pwr` column, and `tools/corepox-power.ts` / `corepox-pwr2.ts`, which had no subject left.
+`pwr` column, and `tools/corepox/corepox-power.ts` / `corepox-pwr2.ts`, which had no subject left.
 `this.alive` is now `live.some(c => c.type === "Brain")`.
 
 **The opportunity cost of a gun is now structural, and that is the better answer.** Under joints a
@@ -498,7 +498,7 @@ Reach 2 adopted: it spans exactly one port gap and still lets a hit sever a ship
 expected -- the original *declared* joints per component (`ShipComponent.cs:16 joints: CoordDir8[]`)
 rather than deriving them from distance.
 
-Result, `bun tools/corepox-load-corpus.ts`:
+Result, `bun tools/corepox/corepox-load-corpus.ts`:
 
 ```
 ships in file      892
@@ -509,7 +509,7 @@ multi-island ships 230 (26%)
 ```
 
 Radar's port order was not decidable from the table. Settled by experiment (`bun
-tools/corepox-corpus-battle.ts`, 40 real-vs-real matches): `bearing@(1,0)` yields 15% of ships
+tools/corepox/corepox-corpus-battle.ts`, 40 real-vs-real matches): `bearing@(1,0)` yields 15% of ships
 closing on their target, `dist@(1,0)` yields 3%. Adopted the former.
 
 **Still open:** 15% closing is low, but consistent with the corpus (median ship has 2 connections,
@@ -568,7 +568,7 @@ Theory and measurement agree, which is the reason to believe it.
 2. Inertia dropped the `Icm` term of `Icm + d^2*m` (`Ship.cs:562` states the formula). Understated
    inertia by 6-13%, worst on compact ships, since a tile on the centre of mass contributed nothing.
 
-Final state, `bun tools/corepox-load-corpus.ts`:
+Final state, `bun tools/corepox/corepox-load-corpus.ts`:
 
 ```
 ships in file      892
@@ -578,9 +578,9 @@ connections wired  3578, dropped 194 (5.1%)
 multi-island ships 207 (23%)     was 78% under 4-connectivity
 ```
 
-**Broken by this change:** the seven hand-built archetypes in `tools/corepox-roster.ts` were laid
+**Broken by this change:** the seven hand-built archetypes in `tools/corepox/corepox-roster.ts` were laid
 out assuming 1x1 components, so with real footprints five of the seven now overlap or fall into
-pieces (`bun tools/corepox-validate.ts`). They are the harness every balance measurement in S1 and
+pieces (`bun tools/corepox/corepox-validate.ts`). They are the harness every balance measurement in S1 and
 S8 was taken with, so **those numbers are now unreproducible until the archetypes are rebuilt on
 real footprints.** The corpus port itself does not depend on them.
 
@@ -795,7 +795,7 @@ Current state: 892/892 load, 878 alive, 1.2% of connections dropped, 148 ships (
 Binary in flight ("here you can see the strange joint"). That rule makes the joints *readable*
 rather than guessable, because the vector paths are already in `corepox-assets`.
 
-`tools/corepox-joints-from-art.py` parses each symbol's outline, classifies every boundary segment
+`tools/corepox/corepox-joints-from-art.py` parses each symbol's outline, classifies every boundary segment
 as straight or curved (a cubic whose control points are collinear with its endpoints is straight),
 and tests each cell face against it. Two slots per side, eight around a 1x1 — which is what
 `CoordDir8` encodes and what the screenshot shows (dots ~89px apart against a 178px cell pitch).
@@ -853,7 +853,7 @@ the tool existed), two of the recovered tables were confirmed blind and two were
 
 ### 11.2 Joint-based connectivity does not work yet — and the number is not a verdict
 
-`tools/corepox-joint-connectivity.ts` links two components when one has a joint at (cell, side, slot)
+`tools/corepox/corepox-joint-connectivity.ts` links two components when one has a joint at (cell, side, slot)
 and the other has the opposing joint on the adjacent cell. Art cells are anchored at the symbol's
 top-left while engine tiles are anchored per footprint, so the tool solves the offset per type by
 matching the two shapes rather than assuming a shared origin:
@@ -954,7 +954,7 @@ can be told apart from broken ones. No attempt to separate them has been made.
 Tom: *"if you draw some ships I can probably figure out where you have gone wrong, I just can't
 visualize the choices you have made."* Building the drawing tool found it before he had to look.
 
-`tools/corepox-draw.ts` renders footprints, joint slots, anchors and wired ports straight from the
+`tools/corepox/corepox-draw.ts` renders footprints, joint slots, anchors and wired ports straight from the
 engine's own tables. Writing its coordinate transform forced the question the connectivity tool had
 answered wrong in a comment:
 
@@ -962,7 +962,7 @@ answered wrong in a comment:
 // Solve art -> engine as (x+ox, s*y+oy) with s = +1 or -1, per type: the art's
 // +y is down and so is the engine's, so most types need a pure translation
 ```
-— `tools/corepox-joint-connectivity.ts:22`, before this change.
+— `tools/corepox/corepox-joint-connectivity.ts:22`, before this change.
 
 **The engine's ship-local tile frame is +y forward, not +y down.** Three independent witnesses:
 
@@ -1051,7 +1051,7 @@ construct, 4629 wired / 55 dropped (1.2%).
 
 ### 11.8 The archetypes, rebuilt
 
-`tools/corepox-archetype-check.ts` printed the damage the real footprints did to layouts authored
+`tools/corepox/corepox-archetype-check.ts` printed the damage the real footprints did to layouts authored
 against 1x1 assumptions — 6 of 7 broken, e.g.
 
 ```
@@ -1060,7 +1060,7 @@ BROKEN seeker  11 parts  2 islands  10 overlapping cells
        overlap at 1,-1: Binary@1,0 + Engine@1,-1
 ```
 
-Layouts moved to `tools/corepox-tourney-specs.ts` and rewritten so **wires name components, not
+Layouts moved to `tools/corepox/corepox-tourney-specs.ts` and rewritten so **wires name components, not
 grid cells**. `Ship.at()` resolves an endpoint by *anchor* cell
 (`comps.find(c => c.px === x && c.py === y)`, engine line 390), and the anchor moves whenever a
 layout does; naming the component makes that unrepresentable, and `build()` also rejects a port name
@@ -1111,7 +1111,7 @@ replaced six guesses with measurements.
 `maxHp` lives in the binary prefabs, so it looked unrecoverable. But every serialised ship carries
 each component's *current* hp, and `firebase/data/assets.json` carries a `creation_date` per ship.
 303 of 892 ships are dated, spanning 2017-11-23 to 2018-02-24, and the two hp populations separate
-on one date — 2018-01-14 (`tools/corepox-hp-eras.ts`):
+on one date — 2018-01-14 (`tools/corepox/corepox-hp-eras.ts`):
 
 ```
 type          before 2018-01-14   after      n
@@ -1142,7 +1142,7 @@ Metrics.cs:6    public static float Tile2Pixel = 0.64F;
 A bolt *travels*: 20 world u/s ÷ 0.64 = 31.25 tiles/s for 1.3s = **40.6 tiles of range**, and it can
 miss a moving target. `beam.length = 100` is the visual shaft scale, not the range. The engine had
 been treating it as an instant 100-tile raycast, which is most of why guns dominated self-play
-(§1.3's monotonic gun ladder). Verified with `tools/corepox-fidelity-check.ts`:
+(§1.3's monotonic gun ladder). Verified with `tools/corepox/corepox-fidelity-check.ts`:
 
 ```
 gap 20 tiles -> target took 35 damage in 8s
@@ -1170,7 +1170,7 @@ self-detonation: 6 parts -> 5 alive; own armour hp 100 -> 75 each
 ```
 
 **Flying all 878 loadable corpus ships alone for 5s, with no enemy and no collisions**
-(`tools/corepox-selfharm.ts`):
+(`tools/corepox/corepox-selfharm.ts`):
 
 ```
 136 (15%) damaged themselves, losing 662 components in total
@@ -1210,7 +1210,7 @@ the footprint" and dropped it — half right. Restored, with the joints left on 
 
 Nine missions, sixteen objectives, all recovered. Before this session five of the nine could be
 won with a reference solution and one could be won by doing nothing. The gate is
-`tools/corepox-play-missions.ts`, which drives the real `newSession` / `evaluateObjectives` /
+`tools/corepox/corepox-play-missions.ts`, which drives the real `newSession` / `evaluateObjectives` /
 `stepSession` cells (via `notebook-import.ts`, no browser) twice per level:
 
 ```
@@ -1266,7 +1266,7 @@ crossed the jump zone at speed and coasted out the far side before the two secon
 ### 13.2 The prefabs carry their own ShipLoader JSON
 
 `Assets/prefabs/ships/*.prefab` are binary, but each embeds the exact JSON string
-`ShipLoader.fromJson` deserialises, wiring included. `tools/corepox-extract-prefabs.py`
+`ShipLoader.fromJson` deserialises, wiring included. `tools/corepox/corepox-extract-prefabs.py`
 brace-matches them out (a non-greedy regex stops at the first `]}`, which is inside a connection).
 Eight ships, all hand-built by the author, all with connections that a scene extract loses:
 
@@ -1366,7 +1366,7 @@ the shape Cocoon and Aim are built around.
 The miss is not noise and it is not range-dependent. A radar→turret wire aims along the line from
 **R**, the radar, but the beam leaves from **T**, the turret. Decompose `P - T` as
 `(P - R) + (R - T)`: the component of `R - T` perpendicular to the sightline is the miss, and it is
-constant at every range. `tools/corepox-parallax.ts`, against Aim's own recovered hull (radar at
+constant at every range. `tools/corepox/corepox-parallax.ts`, against Aim's own recovered hull (radar at
 `(0,-3)`, turret at `(0,0)`, 3 cells apart):
 
 ```
@@ -1443,7 +1443,7 @@ box is in the beam's way: the shot is consumed on its own ship, which is `Damage
 
 ### 13.6 Reference solutions found by search, not by hand
 
-A hand-written reference solution only proves the author can imagine one. `tools/corepox-solve.ts`
+A hand-written reference solution only proves the author can imagine one. `tools/corepox/corepox-solve.ts`
 enumerates every build the mission's own inventory and envelope permit — engine cell × constant
 cell × throttle, remaining armour packed nearest-the-core first — and reports which win:
 
@@ -1464,7 +1464,7 @@ Where a level number was tuned, the measurement that forced it sits next to it i
 - **Avoid**: the mines are 12 tiles off the run. A mine's fragments carry 2 world units/s for 3s,
   a nominal 9.4-tile kill radius, but the radar measures to the nearest *component*, so a 5×5 mine
   against a 5-wide ship reaches about 11. Measured at 10 the reference run dies, at 12 it clears by
-  a tile (`tools/corepox-avoid-sweep.ts`). The corridor is the mission.
+  a tile (`tools/corepox/corepox-avoid-sweep.ts`). The corridor is the mission.
 - **SideShooter**: the target moved from `(6,-18)`, where 2 of 120 builds won and the fastest took
   56s, to `(3,-10)`, where 33 of 120 win and the fastest takes 4.5s. Same ship, same inventory —
   only the target moved.
@@ -1487,7 +1487,7 @@ keeps an authored player ship, and this is recorded rather than worked around.
 
 ### 13.8 Still open
 
-- `tools/corepox-engine-test.ts` fails, and it is the *fixture* that is stale: its hand-written
+- `tools/corepox/corepox-engine-test.ts` fails, and it is the *fixture* that is stale: its hand-written
   SEEKER has a Radar overlapping a Binary, written before the 2×3 Radar footprint was recovered.
   It also brownouts its Constant — the archetypes in `corepox-tourney-specs.ts` are built on real
   footprints and load clean, so the old fixture should be retired or rebuilt on them.
@@ -1501,7 +1501,7 @@ keeps an authored player ship, and this is recorded rather than worked around.
 Tom asked whether composite definitions lived in the Firebase DB. They do not — a `CompositeSpec`
 is a JSON string, and it appears in three local places: `SpoilsOverride.composites` (a `string[]`
 field on a mission scene object), hard-coded in a `MissionController`, and inside any ship that
-uses one, as the `Composite` component's `param`. `tools/corepox-extract-composites.py` finds four,
+uses one, as the `Composite` component's `param`. `tools/corepox/corepox-extract-composites.py` finds four,
 and they need three different unescapings to read — plain JSON in a scene field, C# verbatim
 strings that double every quote, and a spec nested inside another JSON string where every quote is
 backslash-escaped.
@@ -1542,7 +1542,7 @@ campaign slot; one of their composites is named `UnfinishedOrbDrone`, which is a
 ### 13.11 The editor was not usable, for three separate reasons
 
 All three were invisible to the headless gate, because the gate hands the engine a finished ship.
-Found by driving the DOM (`tools/corepox-qa-connect.mjs`, which solves ConnectionLite by clicking).
+Found by driving the DOM (`tools/corepox/corepox-qa-connect.mjs`, which solves ConnectionLite by clicking).
 
 **A connector belongs to a cell, not to a component.** `portsAt` resolved by anchor and took
 `ports[0]`, so a Binary's `b`, a Radar's `dist` and a turret's `fire` could not be wired at all —
@@ -1576,12 +1576,12 @@ mutable on the returned view.
 
 ## 14. Playing the campaign by clicking (2026-08-19)
 
-§13 ended with the campaign at 9/9 under `tools/corepox-play-missions.ts` and the editor fixed by
+§13 ended with the campaign at 9/9 under `tools/corepox/corepox-play-missions.ts` and the editor fixed by
 hand-driving one mission through the DOM. That is two different claims about two different pieces
 of software. The gate builds `new Ship(m.solution)` and hands it to the engine; it never touches
 `place`, `portsAt`, `setParam` or `rebuild`. So it reports 9/9 for a game a player cannot finish.
 
-`tools/corepox-qa-campaign.ts` closes the gap. It reads `MISSIONS` from the module (not a copy),
+`tools/corepox/corepox-qa-campaign.ts` closes the gap. It reads `MISSIONS` from the module (not a copy),
 takes each mission's own reference solution as a *plan*, and executes it with real input: click the
 part in the tray, click the destination cell, click the source connector then the sink connector,
 type the number into the field. Tile-to-pixel comes from the game's own `tileToView` through a `qa`
@@ -1654,7 +1654,7 @@ Both gates now run: `corepox-play-missions.ts` (engine, ~2s) and `corepox-qa-cam
 
 ### 14.4 The engine test was testing a ship that cannot exist
 
-`tools/corepox-engine-test.ts` had been failing since the footprints were recovered (§10). The
+`tools/corepox/corepox-engine-test.ts` had been failing since the footprints were recovered (§10). The
 cause was its fixture, not the engine: a hand-drawn "SEEKER" whose Radar at `[0,1]` is 2x3 and
 therefore overlapped four of its own Binaries. It was written when every component was assumed 1x1.
 `Ship` loaded it anyway — nothing checked overlap until §13 — and the test read FAIL for weeks.
@@ -1703,11 +1703,11 @@ SVG attribute is ignored by the renderer.
 
 ## 15. JOINTS landed in engine frame (2026-08-19)
 
-The joint table was recovered from the vector art by `tools/corepox-joints-from-art.py`, which reads
+The joint table was recovered from the vector art by `tools/corepox/corepox-joints-from-art.py`, which reads
 SVG, where **+y is down**. The engine's ship-local tile frame is the opposite: **+y is forward**
 (`rotTile` is `(x,y)->(y,-x)`, clockwise only in a y-up frame; `Engine`'s `[[0,0],[0,-1]]` puts the
 nozzle aft). The table was stored in the art frame and converted on read — twice, by two separate
-copies of the conversion: `@tomlarkworthy/corepox-components` on load, and `tools/corepox-draw.ts`
+copies of the conversion: `@tomlarkworthy/corepox-components` on load, and `tools/corepox/corepox-draw.ts`
 at draw time. §11 records the two sign bugs that came out of that.
 
 There was a third symptom nobody had attributed. `LaserTurret2`'s joints were authored from Tom's
@@ -1729,7 +1729,7 @@ Brain/Constant/Explosive/Armour  8 each
 LaserTurret2  8           was 0 in the browser and in the drawing
 ```
 
-**Verified by round-trip, not by eye.** `bun tools/corepox-art-frame.ts` converts the engine-frame
+**Verified by round-trip, not by eye.** `bun tools/corepox/corepox-art-frame.ts` converts the engine-frame
 table back and compares it against the literal art table the Python tool emitted:
 
 ```
@@ -1741,7 +1741,7 @@ right in a drawing. It runs against the engine's live table, so it fails if a la
 the component page's paste-back snippet, say — lands a mirrored entry.
 
 The four `corepox-joint-*.ts` investigation tools were written against the art frame and hard-code
-art cell keys (`Lazer`'s `"0,2"`). They now go through `toArtFrame` in `tools/corepox-art-frame.ts`,
+art cell keys (`Lazer`'s `"0,2"`). They now go through `toArtFrame` in `tools/corepox/corepox-art-frame.ts`,
 which is the only conversion left and is not on the runtime path. `corepox-joint-connectivity.ts`
 still reproduces its recorded finding after the move:
 
@@ -1764,7 +1764,7 @@ one frame, read the same way everywhere, and the round-trip proves the move lost
 ## 16. The archetypes against real player ships (2026-08-19)
 
 §8 asked why `rammer` and `wall` did not work and answered it from self-play — the roster fighting
-itself. Nothing had ever fought the roster against the 892-ship dump. `tools/corepox-archetype-vs-corpus.ts`
+itself. Nothing had ever fought the roster against the 892-ship dump. `tools/corepox/corepox-archetype-vs-corpus.ts`
 does: 40 corpus ships, deterministically sampled, four start bearings each, 3000 ticks (60s), so a
 ship that only works head-on cannot fake a score.
 
@@ -1808,7 +1808,7 @@ whole table — these numbers measure the roster as currently built, and the ros
 `2259C56C5600E341A3D81AF6781653BD` — nine components, 16 of 20 power — takes 24 of 28 duels:
 
 ```
-ID=2259C56C5600E341A3D81AF6781653BD bun tools/corepox-archetype-vs-corpus.ts
+ID=2259C56C5600E341A3D81AF6781653BD bun tools/corepox/corepox-archetype-vs-corpus.ts
 
 wall           W1 L3 D0
 braitenberg    W0 L1 D3

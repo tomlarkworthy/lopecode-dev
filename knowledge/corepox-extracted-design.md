@@ -171,7 +171,7 @@ footprints and connector offsets are not extractable without opening the project
 
 **Narrowed 2026-08-20.** Binary serialisation is not opaque for everything. A prefab's own object
 ids are readable as raw int64s, which is enough to invert `PPtr` references pointing *at* it —
-`tools/corepox-prefab-ids.py` uses that to decode every mission's `InventoryOverride` into component
+`tools/corepox/corepox-prefab-ids.py` uses that to decode every mission's `InventoryOverride` into component
 names (see "Advanced Steering, ported"). The field *values* inside a binary prefab are still gone;
 what is recoverable is identity, not tuning.
 
@@ -252,7 +252,7 @@ animated dial."* The Sketch-derived trace is a stack of rectangles with magenta 
 tiles across with a dot at its centre on a yellow base whose top edge dips. They are not the same
 picture.
 
-`tools/corepox-apk-sprite-png.py` dumps the images (`d.image` off a UnityPy `Sprite`); 13 of them
+`tools/corepox/corepox-apk-sprite-png.py` dumps the images (`d.image` off a UnityPy `Sprite`); 13 of them
 are in `data/corepox/sprites/`, 784K. The geometry-only tool that came first
 (`corepox-apk-sprites.py`, July) reads `m_Rect`/`m_Pivot`/`m_PixelsToUnits` and was enough to fix
 the anchors, but cannot answer *which design shipped* or *where is the glow*. Only the picture can.
@@ -331,8 +331,8 @@ spec straight to `new Ship` and skips that path. `SHIPS.gunBoat`'s bearing wire 
 `{from: [1, 1], fromPort: "bearing"}` — the Radar's bearing *cell*, not its anchor `[0, 1]` — so it
 resolved to nothing and was dropped without a warning. The dist wire was on the anchor and did land,
 which is why the turret fired continuously and never turned. Fixed by addressing the anchor;
-`tools/corepox-wire-anchors.ts` now gates every wire in MISSIONS (74 wires, 0 bad) and
-`tools/corepox-turret-track.ts` prints truth bearing against what the turret received:
+`tools/corepox/corepox-wire-anchors.ts` now gates every wire in MISSIONS (74 wires, 0 bad) and
+`tools/corepox/corepox-turret-track.ts` prints truth bearing against what the turret received:
 
 ```
   t   truth   radar.bearing  in.angle  turret  aim-err   dist  lock
@@ -347,7 +347,7 @@ solution went from a comfortable win to **48.1s of a 60s limit** (`corepox-play-
 2026-08-21). That is fidelity, not a regression — the original aimed.
 
 The legibility half is a shipped asset, not a debug overlay, and it had been guessed at. `RadarFn`'s
-`trace` PPtr resolves (`tools/corepox-radar-trace-probe.py`) to a SpriteRenderer on a GameObject
+`trace` PPtr resolves (`tools/corepox/corepox-radar-trace-probe.py`) to a SpriteRenderer on a GameObject
 named `radar_trace`:
 
 ```
@@ -425,7 +425,7 @@ None of this is in the port. `corepox-game` has `▶` in `build`, a clock in `pl
 at all — so edits during a live mission are made while damage lands and a modal covers the board.
 Written up for the designer in `plan/corepox-ux.md` §4 and §8.
 
-**The shipped build runs in an emulator, but not past its login.** `tools/corepox-emulator.sh`
+**The shipped build runs in an emulator, but not past its login.** `tools/corepox/corepox-emulator.sh`
 stands one up entirely under `vendor/android-sdk` — SDK, JDK and AVD, nothing installed on the
 machine, since homebrew cannot run under the sandbox and the phone on the desk is not a test rig.
 The game starts (`ApplicationInfo larkworthy.corepox version 1.49`, Unity 2019.2.14f1, il2cpp,
@@ -476,7 +476,7 @@ Both follow-on blockers predicted on 2026-08-19 were wrong. `syncUsersRef` never
 `runAnonRelogin` never fired; and the `corepox-staging` RTDB instance still exists and still hands
 a new player their starter inventory. Neither needed doing.
 
-Driving is `tools/corepox-emu-drive.sh` (`tap` / `swipe` / `shot` / `skip` / `log`) against
+Driving is `tools/corepox/corepox-emu-drive.sh` (`tap` / `swipe` / `shot` / `skip` / `log`) against
 `emulator-5554` at 1080x2340. Screens land in `tools/screenshots/emu/`.
 
 **The tutorial campaign is 7 missions, and the port's first 7 are those 7.** Read off the
@@ -499,7 +499,7 @@ is answered mission by mission in `knowledge/corepox-shipped-ui-observed.md`.
 `art unit / ART_TILE` (`corepox-components.js:177`), so the viewBox does not set the rendered size —
 the ink extent does. `corepox-anchor-truth.ts` checks anchors and `corepox-art-frame.ts` checks the
 joint frame; neither looks at how big the drawing comes out, so Brain passed both while rendering
-at two thirds of a tile. `tools/corepox-art-ink.py`, written 2026-08-20, measures it directly
+at two thirds of a tile. `tools/corepox/corepox-art-ink.py`, written 2026-08-20, measures it directly
 against the sprite ruler (192 px = 1 tile, so 1 sprite px = 56/192 units):
 
 ```
@@ -655,10 +655,10 @@ numbers disagree by 2x and only one of them is measured.
 
 The Orb's gradient was correct and invisible for an hour. `symbolSheet` parked the symbol sheet in
 `<svg style="display:none">`, and Blink builds no layout object for such a root, therefore no paint
-server for anything in its `<defs>`. A three-step probe (`tools/corepox-orb-probe.ts`) separated it:
+server for anything in its `<defs>`. A three-step probe (`tools/corepox/corepox-orb-probe.ts`) separated it:
 
 ```
-$ bun tools/corepox-orb-probe.ts     # centre pixel of a circle filled url(#cpx-orb-glow)
+$ bun tools/corepox/corepox-orb-probe.ts     # centre pixel of a circle filled url(#cpx-orb-glow)
 sheet display:none                 -> (0, 0, 0)
 host visible, sheet display:none   -> (0, 0, 0)
 sheet laid out, defs in <symbol>   -> (251, 253, 251)
@@ -684,7 +684,7 @@ lives in a Unity scene, and **all 12 mission scenes plus the 4 enemy-ship scenes
 wall as the prefabs. The object graph is gone.
 
 But `MonoBehaviour` string fields survive verbatim in the binary, and that is where the author put
-both the ship JSON and the on-screen prompts. `tools/corepox-extract-missions.py` runs `strings`
+both the ship JSON and the on-screen prompts. `tools/corepox/corepox-extract-missions.py` runs `strings`
 over each scene, brace-matches JSON blobs and filters prompt text; it recovered **79 ship specs and
 51 prompts across 12 missions** into `scratch/corepox-missions.json` (2026-08-18).
 
@@ -789,7 +789,7 @@ strings, and the extractor only recovers strings.
 
 The whole shipped script is 1103 bytes. `Cutscenes.load` does
 `Resources.Load<TextAsset>("cutscenes")`, so it survives in the APK as a TextAsset
-of that name, and `tools/corepox-apk-sprite-png.py`'s sibling walk over
+of that name, and `tools/corepox/corepox-apk-sprite-png.py`'s sibling walk over
 `vendor/corepox_apk/base/assets/bin/Data` finds it in `3c75bcdb…`. Written out to
 `data/corepox/cutscenes.yaml`; **9 scenes, 11 frames, every one of them
 `BrainProfile`**:
@@ -866,7 +866,7 @@ fidelity gate now filters anything past 200 tiles.
 **The inventory.** An `InventoryOverride` item is a `PPtr<GameObject>` — `m_FileID` into the scene's
 external references and `m_PathID` into that prefab. The externals table needs the `.meta` guids and
 the recovered tree has none, so the map was built the other way round:
-`tools/corepox-prefab-ids.py` searches every prefab for the id itself. `Armour.prefab` and
+`tools/corepox/corepox-prefab-ids.py` searches every prefab for the id itself. `Armour.prefab` and
 `Brain.prefab` are text YAML and declare it as an anchor (`--- !u!1 &1235298670980640`); the other
 nine are binary format 20 with the type tree inlined, and carry it as a little-endian int64 in the
 object table, which is findable without parsing the format.
@@ -916,7 +916,7 @@ if (placedQty < item.quantity) options.Add(new BuildOptionSpec(item.setQuantity(
 Two details carry the whole result: a composite is matched by `model.id`, and a component counts
 only when `candidate.composite == null` — a part inside a composite is invisible to the count.
 
-`tools/corepox-inventory-offered.py` applies the rule to every scene, reading the initial ship's
+`tools/corepox/corepox-inventory-offered.py` applies the rule to every scene, reading the initial ship's
 child list to separate loose components from composite members. The two `m_FileID` 0 items are not
 relics at all: each is a second copy of **the mission's own hull**, and the mission's own hull is
 already on the board as a `CompositeFn` of the same `model.id`.
@@ -964,7 +964,7 @@ public void FixedUpdate() {
 }
 ```
 
-Every contact, every fixed step. `tools/corepox-orb-melee-probe.py` reads the numbers off
+Every contact, every fixed step. `tools/corepox/corepox-orb-melee-probe.py` reads the numbers off
 `Orb.prefab`:
 
 ```
@@ -1004,7 +1004,7 @@ so this holds for a turned Orb), radius `ORB_R + HIT_R = 0.567 + 0.5 = 1.067` ti
 every enemy component inside. Targets are modelled as one `HIT_R` disc at their origin tile, which
 is how the particle path already models them — a beam and an Orb agree about what they are touching.
 
-`tools/corepox-orb-damage-probe.ts` walks a one-tile enemy across a stationary Orb with `collide`
+`tools/corepox/corepox-orb-damage-probe.ts` walks a one-tile enemy across a stationary Orb with `collide`
 stubbed out, because ramming also does 5 per contact per tick and would be indistinguishable:
 
 ```
@@ -1032,7 +1032,7 @@ wrong, and the reason is the same defect one level up: measuring from a single p
   already `0.707` out stops **0.36 tiles short of the Orb's own edge**. That was survivable only
   while hulls could interpenetrate. Once every cell blocks, two ships come to rest at a cell
   separation of 1.0 and a centre-measured Orb reaches nothing at all: an Orb driven into a Brain
-  at 20 tiles/s left it on full health (`tools/corepox-ram.ts`, and it is why FollowCourse --
+  at 20 tiles/s left it on full health (`tools/corepox/corepox-ram.ts`, and it is why FollowCourse --
   which is won by ramming an Orb drone into a core -- went from a 10s win to a 60s timeout). The
   reach is now measured from each of the Orb's four **cells**, giving 1.067 against contact at
   1.0. That is what "touching" means, and `MeleeFn` is `damageArea.GetContacts`, i.e. touching.
@@ -1058,8 +1058,8 @@ The zone is wider and squarer for it -- same 1.067, but from four centres instea
    1.5     0    0    5    0    5    0    0
 ```
 
-Held by `tools/corepox-orb-damage-probe.ts` (which now asserts the reach from a cell, and that
-`(1.5, 0.5)` -- exactly touching -- is damaged) and by `tools/corepox-hitbox.ts`.
+Held by `tools/corepox/corepox-orb-damage-probe.ts` (which now asserts the reach from a cell, and that
+`(1.5, 0.5)` -- exactly touching -- is damaged) and by `tools/corepox/corepox-hitbox.ts`.
 
 ### buildOnce, modelled (2026-08-20)
 
@@ -1080,7 +1080,7 @@ the remaining inventory into a per-mission `kept` map that `reset()` restores. T
 along because a retry re-applies the override and then subtracts `placedQty`, which is the same
 number the session is already holding.
 
-`tools/corepox-buildonce-probe.ts` drives it in a browser and asserts the difference rather than the
+`tools/corepox/corepox-buildonce-probe.ts` drives it in a browser and asserts the difference rather than the
 behaviour of one mission:
 
 ```
@@ -1090,7 +1090,7 @@ ok   FollowBoss  stock 9->0  parts 1->2 restart 2     <- buildOnce 1: build goes
 
 What is still authored: the wires the player is expected to add (a scene stores no connections for
 a loosely placed component), and the reference `solution` builds, which are one answer each.
-FollowBoss's is searched rather than chosen — `tools/corepox-boss-search.ts` rejects layouts that
+FollowBoss's is searched rather than chosen — `tools/corepox/corepox-boss-search.ts` rejects layouts that
 overlap, come apart or exceed the core's 20 power, then simulates. Every fixed-`Lazer` hull it tried
 killed nothing in 240s, because a ship that steers by bearing never lines a fixed gun up; swapping
 in the auto-aiming `LaserTurret2` takes a core in 41s and loses no parts.
@@ -1115,7 +1115,7 @@ their own inverses, and exactly backwards for `left`/`right`. `rotTile` is the a
 is what decides where a component's cells actually land; `find()` maps world→local and must invert
 it, and the Composite splice maps local→world and must match it. Neither did.
 
-`tools/corepox-rot-probe.ts` loads all 892 corpus ships under each convention:
+`tools/corepox/corepox-rot-probe.ts` loads all 892 corpus ships under each convention:
 
 ```
 baseline               wired 4621  dropped 63 (1.35%)  multi-island 137  overlapping 53

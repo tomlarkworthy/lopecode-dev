@@ -13,7 +13,7 @@ missions get is a full-screen modal stack designed for a paused board.
 
 ## 1. What the current interface costs, measured
 
-`tools/corepox-tap-count.ts` is `corepox-qa-campaign.ts` with a counter on every real click. It
+`tools/corepox/corepox-tap-count.ts` is `corepox-qa-campaign.ts` with a counter on every real click. It
 plays the campaign to its recorded solutions through the UI, so these are the taps a player makes,
 not an estimate:
 
@@ -99,7 +99,7 @@ show a *subset* of itself without looking broken.
 
 ## 3. What a gesture means today, and the collision
 
-Measured by `tools/corepox-gesture-probe.ts`. The play arm is a controlled pair — identical mission,
+Measured by `tools/corepox/corepox-gesture-probe.ts`. The play arm is a controlled pair — identical mission,
 identical elapsed time, drag in one arm and an equal wait in the other — because during play the
 camera follows the ship and a single reading cannot separate a pan from a follow.
 
@@ -307,7 +307,7 @@ What the replacement has to satisfy. R1–R4 are hard; R5–R8 are what "immersi
   taps for `100` and twenty-two for `137` is the defect.
 - **R8 — The camera is controllable at all times**, including during a fight.
 
-R5–R7 are checkable, not opinions: re-run `tools/corepox-tap-count.ts` against the new interface and
+R5–R7 are checkable, not opinions: re-run `tools/corepox/corepox-tap-count.ts` against the new interface and
 compare the table in §1. A design that hits them turns FollowCourseAdvanced's 30 taps-under-fire
 into 6, and FollowBoss's 64 into roughly 15.
 
@@ -543,8 +543,8 @@ should use kinematic pause. If it is false, hard pause everywhere is simpler and
 ### 8.4 The regression net
 
 Any change here changes the difficulty of every live mission. The twelve reference solutions in
-`corepox-missions` are the net: `tools/corepox-play-missions.ts` will say immediately if a tempo
-change makes a mission unwinnable, and `tools/corepox-tap-count.ts` will say what it cost in taps.
+`corepox-missions` are the net: `tools/corepox/corepox-play-missions.ts` will say immediately if a tempo
+change makes a mission unwinnable, and `tools/corepox/corepox-tap-count.ts` will say what it cost in taps.
 
 ## 9. Constraints the design must respect
 
@@ -558,7 +558,7 @@ tweak.
   `c.px === x && c.py === y`. Any affordance that lets a player point at a *cell* has to map back to
   the anchor. This has already caused one silent bug — a wire addressed to a Radar's bearing cell
   instead of its anchor was dropped without a warning and a turret fired without ever turning
-  (`tools/corepox-wire-anchors.ts` is the gate; `knowledge/corepox-extracted-design.md`, 2026-08-21).
+  (`tools/corepox/corepox-wire-anchors.ts` is the gate; `knowledge/corepox-extracted-design.md`, 2026-08-21).
 - **Ports are per-cell, one port per cell.** `PORTS` maps a name to a cell offset. Sizing follows
   from the tile, not from a sub-cell hitbox.
 - **1 tile ≈ 129 device px at the shipped zoom**, measured ±3%. That is the zoom the shipped game
@@ -597,13 +597,13 @@ tweak.
 
 Four checks, all of which exist today:
 
-1. **`tools/corepox-tap-count.ts`** — the §1 table, re-run. R5–R7 say what the numbers should be.
+1. **`tools/corepox/corepox-tap-count.ts`** — the §1 table, re-run. R5–R7 say what the numbers should be.
    This is the primary acceptance test and it is already written.
-2. **`tools/corepox-qa-campaign.ts`** — all twelve missions still completable *by clicking*, with a
+2. **`tools/corepox/corepox-qa-campaign.ts`** — all twelve missions still completable *by clicking*, with a
    clean console. This gate has caught a UX regression before (9/9 → 5/9 on the connect change), and
    it will need rewriting alongside the interface, which is the point: if the campaign cannot be
    driven, a player cannot drive it either.
-3. **`tools/corepox-play-missions.ts`** — all twelve still winnable with the reference solutions.
+3. **`tools/corepox/corepox-play-missions.ts`** — all twelve still winnable with the reference solutions.
    Guards against a tempo change (§8) quietly making a mission impossible.
 4. **A person playing FollowBoss.** None of the above measures whether building under fire feels
    good. Nothing does except playing it.
@@ -619,7 +619,7 @@ behind a `DESKTOP` / `PHONE` toggle on the mission bar.
 
 ### 12.1 The counts, re-run
 
-`tools/corepox-tap-count.ts` was rewritten alongside the interface (§11.2 said it would have to be),
+`tools/corepox/corepox-tap-count.ts` was rewritten alongside the interface (§11.2 said it would have to be),
 so it now drives shelf chips, port drags and value discs instead of the menus. A drag counts as
 **one**, because a gesture is the unit the redesign trades taps for.
 
@@ -661,7 +661,7 @@ Three collisions only show up once the press table is real:
 
 1. **A Constant is one cell and two targets.** Its port and its value disc both want it. Routing at
    tile resolution gave the whole tile to the port and the disc could never be pressed: one full
-   scrub drag moved the value `100 -> 100` (`tools/corepox-board-shots.ts`). The cell is split
+   scrub drag moved the value `100 -> 100` (`tools/corepox/corepox-board-shots.ts`). The cell is split
    instead — the disc owns a 0.32-tile bullseye, the port takes the ring around it and is drawn
    pushed out to the cell edge along the way the component faces.
 2. **Two ports can share a cell.** FollowCourse's Binary at `(-1,-1)` is turned 90°, which puts its
@@ -741,7 +741,7 @@ FollowBoss    x -0.429 y 0.679        fresh construction puts the same hull at x
 TwinTurrets   x -0.444 y 0.722
 ```
 
-`tools/corepox-build-pose.ts` runs each mission's own reference solution at both poses in the same
+`tools/corepox/corepox-build-pose.ts` runs each mission's own reference solution at both poses in the same
 engine, so the pose is the only variable:
 
 ```
