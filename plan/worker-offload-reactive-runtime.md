@@ -5,14 +5,14 @@ Research note, 2026-07-26. Every number below was measured on this machine
 
 | Probe | What it establishes |
 |---|---|
-| `tools/worker-offload-probe.ts` | runtime scheduler cost + async-cell concurrency (bun, vendored runtime) |
-| `tools/worker-file-origin-probe.html` / `.mjs` | what a worker can do from a `file://` notebook vs an http one |
-| `tools/worker-cost-probe.html` / `.mjs` | spawn / postMessage / transfer costs, real parallel speedup |
-| `tools/worker-offload-poc.html` / `.mjs` | end-to-end: real `Runtime` + worker pool + teardown |
-| `tools/worker-safety-browser.mjs` | what the real `compile()` does/doesn't expose as a dependency |
-| `tools/worker-safety-classify.mjs` | 4-stage worker-safety classifier over a live notebook |
-| `tools/parallel-runtime-patch.js` + `tools/build-parallel-runtime.mjs` | **the engine patch** and its notebook assembler |
-| `tools/parallel-runtime-qa.mjs` | A/B of the automatic engine, incl. bit-identical correctness check |
+| `tools/parallel-runtime/worker-offload-probe.ts` | runtime scheduler cost + async-cell concurrency (bun, vendored runtime) |
+| `tools/parallel-runtime/worker-file-origin-probe.html` / `.mjs` | what a worker can do from a `file://` notebook vs an http one |
+| `tools/parallel-runtime/worker-cost-probe.html` / `.mjs` | spawn / postMessage / transfer costs, real parallel speedup |
+| `tools/parallel-runtime/worker-offload-poc.html` / `.mjs` | end-to-end: real `Runtime` + worker pool + teardown |
+| `tools/parallel-runtime/worker-safety-browser.mjs` | what the real `compile()` does/doesn't expose as a dependency |
+| `tools/parallel-runtime/worker-safety-classify.mjs` | 4-stage worker-safety classifier over a live notebook |
+| `tools/parallel-runtime/parallel-runtime-patch.js` + `tools/parallel-runtime/build-parallel-runtime.mjs` | **the engine patch** and its notebook assembler |
+| `tools/parallel-runtime/parallel-runtime-qa.mjs` | A/B of the automatic engine, incl. bit-identical correctness check |
 
 ## 1. The premise checks out
 
@@ -222,7 +222,7 @@ case of exactly this. The general mechanism already exists and is load-bearing.
 ### acorn is genuinely required — the dep list is not enough
 
 Measured against the real deployed `compile()` in a browser
-(`tools/worker-safety-browser.mjs`):
+(`tools/parallel-runtime/worker-safety-browser.mjs`):
 
 ```
 cell source                           deps derived by the real compile()
@@ -252,7 +252,7 @@ by `@tomlarkworthy/observablejs-toolchain`. The string to parse is the same
 
 ### Prototype classifier + corpus numbers
 
-`tools/worker-safety-classify.mjs` implements four stages against a live
+`tools/parallel-runtime/worker-safety-classify.mjs` implements four stages against a live
 notebook: (1) dep list → DOM builtins, (2) acorn free-identifier walk → DOM
 globals, (3) `structuredClone` probe on each input's and the cell's own live
 value, (4) fixpoint applying the code-shipping rule. Across all 2871 named
@@ -396,7 +396,7 @@ Built and verified: `notebooks/@tomlarkworthy_parallel-runtime.html`
    onto it as the proving consumer.
 4. **Promote the classifier from prototype to notebook module.** All of its
    inputs — acorn, acorn-walk, `buildModuleNames`, `variableToDefinition` — are
-   already live in the notebook; `tools/worker-safety-classify.mjs` only drives
+   already live in the notebook; `tools/parallel-runtime/worker-safety-classify.mjs` only drives
    them from outside. As an in-notebook view it becomes a live "what could be
    parallel" panel, which is the visible-feedback shape this repo prefers. Cross-
    reference it with the §8.1 profiler: **shippable ∩ expensive** is the actual

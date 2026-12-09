@@ -1,6 +1,6 @@
 // Probe: does the Observable runtime already run independent async cells concurrently,
 // and how much does the scheduler itself cost? (research for worker-offload feasibility)
-import { Runtime } from "../vendor/observable-runtime/src/index.js";
+import { Runtime } from "../../vendor/observable-runtime/src/index.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

@@ -1,6 +1,6 @@
 // Does the cell dep-list alone reveal DOM access, or is acorn genuinely needed?
 // Uses the REAL toolchain compile() via notebook-import (no copied logic).
-import { importNotebookModule } from "./notebook-import.ts";
+import { importNotebookModule } from "../notebook-import.ts";
 
 const jsPath = process.argv[2] ?? "/private/tmp/claude-502/-Users-tom-larkworthy-dev-lopecode-dev/1fa66ae3-78ea-4728-9e21-2bcb480549a1/scratchpad/tc.js";
 const m = await importNotebookModule(jsPath, {});

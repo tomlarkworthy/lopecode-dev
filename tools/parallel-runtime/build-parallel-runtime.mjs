@@ -5,7 +5,7 @@ const NAME = "@tomlarkworthy/parallel-runtime";
 const OUT = "notebooks/@tomlarkworthy_parallel-runtime.html";
 let h = fs.readFileSync("lopecode/notebooks/quick_start.html", "utf8");
 const mod = fs.readFileSync("modules/@tomlarkworthy/parallel-runtime.js", "utf8");
-const patch = fs.readFileSync("tools/parallel-runtime-patch.js", "utf8");
+const patch = fs.readFileSync("tools/parallel-runtime/parallel-runtime-patch.js", "utf8");
 const CT = "</" + "script>";
 if (mod.includes("<" + "/script") || patch.includes("<" + "/script")) throw new Error("literal close tag");
 
