@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import path from 'path';
-const OUT = 'file://' + path.resolve('tools/prerender-out.html');
+const OUT = 'file://' + path.resolve('tools/prerender/prerender-out.html');
 const flags=['--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows'];
 const browser = await chromium.launch({ headless: true, args: flags });
 const page = await browser.newPage();

@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import path from 'path';
-const OUT = 'file://' + path.resolve('tools/prerender-out.html');
+const OUT = 'file://' + path.resolve('tools/prerender/prerender-out.html');
 const browser = await chromium.launch({ headless: true });
 const ctx = await browser.newContext({ javaScriptEnabled: false });
 const page = await ctx.newPage();

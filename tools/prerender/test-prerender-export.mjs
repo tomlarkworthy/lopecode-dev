@@ -6,7 +6,7 @@ import path from 'path';
 import fs from 'fs';
 
 const NB = path.resolve(process.argv[2] || 'lopebooks/notebooks/@tomlarkworthy_virtual-monorepo.html');
-const OUT = path.resolve('tools/prerender-out.html');
+const OUT = path.resolve('tools/prerender/prerender-out.html');
 const HASH = '#view=R100(S60(@tomlarkworthy/virtual-monorepo),S40(@tomlarkworthy/exporter-3))';
 const url = 'file://' + NB + HASH;
 
