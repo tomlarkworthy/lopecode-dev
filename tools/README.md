@@ -1,8 +1,9 @@
 # tools/
 
-The files at the top of `tools/` are the core tools: the ones CLAUDE.md, the knowledge docs, the
-skills, `tests/` and the content repos' prek hooks name by path. Everything else lives in a
-subdirectory.
+The files at the top of `tools/` are the core tools. A file is core when a content-repo hook or
+CI, or another core tool, calls it by path, or when work across many projects uses it (`lope-reader`,
+`lope-sync`, `notebook-import` …). A tool that one workflow or skill uses lives in that workflow's
+directory, even if CLAUDE.md or a skill names it. Everything else lives in a subdirectory.
 
 ## Where a new file goes
 
@@ -26,12 +27,12 @@ A core tool does not move. Both content repos call some by path from outside thi
 
 Layout decided and applied 2026-12-09. Before it, the top level held about 720 files on disk (591
 tracked), 210 of them `corepox-*` and 234 `probe-*` counting untracked ones, because CLAUDE.md tip 7 sent all working files to `tools/`.
-A first pass that day kept 43 files at the top. A second pass the same day kept only what a hook, CI,
-CLAUDE.md, a skill or another core tool calls, and moved the rest:
+A first pass that day kept 43 files at the top. A second pass the same day applied the rule above and moved
+the rest:
 
 | Moved to | Files |
 |---|---|
-| `bulk-export/` | `lope-bulk-jumpgate.js`, `bulk-smoke-test.js` (+ `-worker`), `bulk-export-qc.js`, `bulk-browser-validate.js`: the March 2026 bulk export |
+| `bulk-export/` | `lope-bulk-jumpgate.js`, `bulk-smoke-test.js`, `bulk-export-qc.js`, `bulk-browser-validate.js`: the March 2026 bulk export |
 | `repair/` | `lope-add-attachment.ts`, `lope-fix-attachment-order.ts`, `compute-orphans.py`, `strip-orphans.py`, `probe-staleness.ts`, `push-cp-docs.mjs`: corpus repairs, each run once or twice |
 | `cw-metrics/` | `code-metrics-cli.ts` |
 | `lopeteam/` | `lopeteam-state.ts` (the `lopeteam` skill) |
@@ -61,6 +62,7 @@ CLAUDE.md, a skill or another core tool calls, and moved the rest:
 | `lope-browser-runner.ts` | Run a notebook in headless Chromium (Playwright) and read values |
 | `tools.js` | Runtime helpers evaluated in page context by the Playwright tools |
 | `headless-pairing-host.ts` | Hold a notebook open in headless Chromium for a pairing session |
+| `bulk-smoke-test-worker.js` | Boot one notebook in Node and run its tests; `lope-preflight.ts --boot` and `bulk-export/bulk-smoke-test.js` spawn it |
 
 ### Exporting notebook HTML
 

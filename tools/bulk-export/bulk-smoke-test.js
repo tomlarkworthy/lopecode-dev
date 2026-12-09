@@ -33,7 +33,7 @@ if (!dir) {
 
 const dirPath = resolve(dir);
 const files = fs.readdirSync(dirPath).filter(f => f.endsWith('.html')).sort();
-const workerScript = resolve(__dirname, 'bulk-smoke-test-worker.js');
+const workerScript = resolve(__dirname, '..', 'bulk-smoke-test-worker.js');
 
 function testNotebook(filePath, timeoutMs) {
   return new Promise((res) => {
