@@ -178,6 +178,34 @@ for id,ev in BYID.items():
 spans=sorted(s for s in spans if s[0]>=0.1)  # a label put on and taken off in one act is no wait
 P("needs-owner spans of 0.1 h or more ended, 7d: n",len(spans),"median h",round(statistics.median([s[0] for s in spans]),1) if spans else None,"| by who ended:",dict(collections.Counter(s[2] for s in spans)))
 P("   ",[(round(s[0],1),s[1],s[2]) for s in spans])
+# needs-owner spans by what the ask was, read from the last comment before the label: on 12-08 the owner's outside sessions made
+# 2 events (22 to 38 a day before), 19 asks stayed open and 42 of 48 half-hours had nothing doable (retro 2026-12-09). A held
+# deploy's url is /auth/request?id=dp-…; a token's is any other id.
+def ask_class(id,b):
+    if "standing" in ISSUE.get(id,{}).get("labels",()): return "standing"
+    if "auth/request?id=dp-" in b: return "approve a held deploy"
+    if "auth/request?id=" in b or "request-token.ts" in b: return "approve a token"
+    if re.search(r"owner's four|the owner deploys|apply\.ts --patch|--owner\b",b[:1500]): return "deploy one of his four"
+    if re.search(r"(your|you) (run|page|session|tab)|from your|live check",b[:1500]): return "a run or read of his"
+    return "decision/other"
+AS=[]
+for id,ev in BYID.items():
+    on=None; last=""
+    for e in ev:
+        if e["type"] in("commented","opened") and not (e.get("key") or "").startswith(("deliver/","drain/")): last=e.get("body") or ""
+        add=e.get("add") if e["type"]=="labelled" else (e.get("labels") if e["type"]=="opened" else None)
+        if "needs-owner" in (add or []) and on is None: on=(e["at"],ask_class(id,last))
+        elif on and ((e["type"]=="labelled" and "needs-owner" in (e.get("remove") or [])) or (e["type"]=="moved" and e.get("to") in("done","closed","rejected"))):
+            AS.append((on[0],e["at"],on[1],id)); on=None
+    if on: AS.append((on[0],None,on[1],id))
+AS=[a for a in AS if (a[1] or NOW)>=D7 and ((a[1] or NOW)-a[0])>=0.1*H]
+inw=lambda a: ((a[1] or NOW)-max(a[0],D7))/H
+P("needs-owner spans in 7d by the ask (hours inside the 7 d; open: still at needs-owner):")
+for k in sorted({a[2] for a in AS},key=lambda k:-sum(inw(a) for a in AS if a[2]==k)):
+    L=[a for a in AS if a[2]==k]; op=sorted(a[3] for a in L if a[1] is None)
+    P(f"   {k:24} n {len(L):3}  h {sum(inw(a) for a in L):7.1f}  open {len(op)} {op}")
+ends=[NOW-NOW%(24*H)-d*24*H for d in range(6,-1,-1)]
+P("   open asks at the end of each UTC day:",{iso(t-1)[5:10]:sum(1 for a in AS if a[2]!="standing" and a[0]<t and (a[1] is None or a[1]>=t)) for t in ends})
 # ---- 4 dollars
 # A resumed run's usd was its session's total until drain2.ts keyed a run's own cost /run-cost (accept.ts runUsd, retro
 # 2026-10-24): each cost event's usd is replaced by what that run cost, the same reading of the record.
