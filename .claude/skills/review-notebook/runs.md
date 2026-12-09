@@ -654,3 +654,31 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
 - 2026-12-09 `plan/retros/2026-12-09.md`, whole: BLOCK, 7 findings (5 confirmed, 2 plausible), all taken. 121k subagent tokens, 4m25s.
   What the author had not seen: "each read is the live check of a deployed change" was true of 2 of the 5 reads, and the same
   sentence had gone to the owner in the issue body (corrected by comment #66491).
+- 2026-12-07 `tools/reactive-exp/soundscript-friction.md` (final-task failures, "Where the extra edits go"): FIX, 7 findings (6 confirmed, 1 plausible), all taken; `episodes.py` now prints the per-start breakdown, and its run-start test was fixed (a read between edits had started a new run). 94k subagent tokens, 2m19s.
+- 2026-12-07 `tools/reactive-exp/feedback-design.md` (first draft): BLOCK, 9 findings and 1 minor (7 confirmed, 2 plausible), all taken; two of them also corrected `soundscript-friction.md` (7 S final failures, not 6; tasks 2–4 run three nodes, not three or five). 96k subagent tokens, 2m40s.
+- 2026-12-07 `tools/reactive-exp/environment-design.md` (the P / J+ / S+ design after Tom asked whether environments beat plain JavaScript, first writing): BLOCK, 8 findings (7 confirmed, 1 plausible), all taken; the validation placeholder is filled when the run ends. 87k subagent tokens, 2m05s. What the author had not seen: 45 per arm was below the doc's own estimate once Holm's correction applies (exact Fisher power 0.72), and the 86% baseline came from Opus and feedback runs, where the Haiku-blind runs had 96%.
+- 2026-12-07 `tools/reactive-exp/environment-design.md`, second round (calibration and the stop rule): BLOCK, 8 findings (7 confirmed, 1 plausible), all taken. 98k subagent tokens, 1m55s. What the author had not seen: a second hung judge counted as a fail where the first was counted as a pass (re-judged: it passes, so J+ is 9 of 9), an S+ failure called undiagnosed that had its reason recorded, and the S+ checker's rejections left out of "the feedback is never used".
+- 2026-12-08 `tools/reactive-exp/bughunt.md` (the mps3 bug-hunt write-up, authored by the spawning session): FIX, 7 findings (6 confirmed, 1 plausible), all taken. 106k subagent tokens, 2m22s. It re-ran tally.ts, stats and per-bug.py and every number held; what the author had not seen: the union paragraph drew a general conclusion from p1 and p2 that p3 contradicts, "widest gap B11" was wrong (B07 is wider), and "values barely used" held only for the pilot.
+- 2026-12-08 `tools/reactive-exp/scratch/mps3/analysis-plan-p4.md` and `bughunt.md` "How the arms worked" (authored by the spawning session; run p4 already started): BLOCK, 7 findings, all confirmed and taken, by a dated amendment to the plan that changes no test, and by fixes to the section. 99k subagent tokens, 3m00s. What the author had not seen: under Holm over four tests the plan's power claim was false for the two-sided tests, and most J+ sessions had listed candidate bugs they never wrote, which gives a second reading of the keep-going arm.
+- 2026-12-08 `tools/reactive-exp/bughunt.md`, the p4 section and its summary lines: FIX, 10 findings (9 confirmed, 1
+  plausible), all taken. 104k subagent tokens, 2m24s. Every number reproduced; what the author had not seen: the 26→33
+  bug growth called "mostly splits" when six of the seven new bugs came only from p4, bug ids that collide with the
+  doc's older table, and a one-sided p given for a test planned two-sided.
+- 2026-12-08 `tools/reactive-exp/scratch/mps3/analysis-plan-p5.md` (pre-registration, before any scored session): FIX,
+  6 findings (3 confirmed, 3 plausible), all taken as amendment 1. 112k subagent tokens, 3m06s. What the author had not
+  seen: the process script would have silently dropped every I session, the uptake check could only fail on a
+  whole-file rewrite, and one daemon crash would have ended the run before any verify.
+- 2026-12-08 `tools/reactive-exp/bughunt.md`, the p5 summary and section: BLOCK, 6 findings (5 confirmed, 1 plausible),
+  all taken. 113k subagent tokens, 3m19s. Every test number matched its source; what the author had not seen: the
+  memory figures were first-run boot peaks presented as poller load at the last run, and two measures the frozen plan
+  lists (Write/Edit calls, removed cells per run) were left out without saying so.
+- 2026-12-09 `plan/specs/npm-stage-service.html`, module `@spec/npm-stage-service`, whole (new spec): BLOCK, 6 findings, all taken in the seed before the page was opened. 113k subagent tokens, 3m38s. What the author had not seen: the kernel's test target is `brain`, not `brain-kernel` (`test.ts` exits 2), and a token refused at Save had no state, string or drawing.
+- 2026-12-09 the same spec, whole, after the rewrite to an anonymous call identified by an atproto JWT: FIX, 7 findings (5 confirmed, 2 plausible), all taken in the seed and rebuilt. 106k subagent tokens, 3m41s. What the author had not seen: R7 built the packument from the query's name and version alone, so a staged version would lose `dependencies`, `main` and `exports`.
+- 2026-12-09 `tools/README.md` (new core-tools index), whole: BLOCK, 4 findings, all taken (`c7663b08`). 93k subagent tokens,
+  1m39s. What the author had not seen: `metadev:29` loads `tools/safehouse-adb.sb`, which the core list left out, so a cleanup
+  would have broken the harness; and the content repos' prek hooks skip silently when their tool is missing.
+- 2026-12-09 `tools/README.md` again, whole, after the tools/ refactor rewrote it: FIX, 7 findings (6 confirmed, 1 plausible),
+  all taken (`6270aa09`). 94k subagent tokens, 2m05s. What the author had not seen: the content repos' atproto-publish CI runs
+  `tools/atproto-publish*.ts` from this repo's `main` with no skip, and three packages core tools import live only in the root
+  `package.json`.
+- 2026-12-09 `tools/README.md`, changes since `6270aa09` (second pass, 43 -> 27 top files): FIX, 3 findings, all taken (`5d3ff101`). 81k subagent tokens, 1m47s. What the author had not seen: `lope-preflight.ts --boot` builds the worker path with `join()`, which the import check misses, so every notebook reported boot-crash.
