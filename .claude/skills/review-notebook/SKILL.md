@@ -74,3 +74,4 @@ Append one line per run to `runs.md` beside this file: date, target, verdict, fi
 - 2026-12-07 the same notebook, checker and spec, commit `584509d7` (spread of a union, `Readonly<T>`): FIX, 3 findings (2
   confirmed, 1 plausible), all taken (`f748eecd`). 109k subagent tokens, 6m40s. Commit language in the spec, a part count that
   grows as a product, and a Map member whose advice was lost beside `undefined`. `f748eecd` itself was not reviewed again.
+- 2026-12-09 `tools/soundscript/meta/modules/soundscript-meta.txt` and its README, changes since HEAD (the meta layer renamed, whenInstalled): FIX, 4 findings, all taken. whenInstalled resolved for a revision whose install threw (fixed with R.failed; control: "resolved 3"); the API and the action shared the name removeCell (API now deleteCell); six comments kept old names; the "behaviour is the same" claim now says what was grepped. 109k subagent tokens, 2m11s.

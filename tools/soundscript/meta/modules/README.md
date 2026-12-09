@@ -4,6 +4,9 @@ Started 2026-12-02. Tom asked to redo the modules that read and write the Runtim
 lopepage, editor) so that they are sound and glitch free, with the same DOM and feel. Notebook:
 `lopebooks/notebooks/soundscript-meta.html` (untracked, a fork of soundscript.html). Nothing here is committed.
 
+The meta layer's names changed on 2026-12-09. Sections before "Names and types" use the old names; the table there maps
+them.
+
 ## Editing a module of the notebook
 
 The notebook is the source. `ss-module.ts` boots it in bun (happy-dom, the notebook's own compiler and exporter):
@@ -1177,3 +1180,61 @@ unchanged program makes no batch, so its install has no moment for a write; that
 Not covered: a write to another module that this one's readers
 step changes. The conflict rule for install-time moments is "one of the two"; which one wins there depends on the
 order of the defines and is not decided here.
+
+### Names and types (2026-12-09)
+
+Tom asked for better names and types. Behaviour is the same except for `whenInstalled`, below. No caller outside this
+module used the old names: a grep of `tools/soundscript` and the notebook found only this module, old snapshots in
+`redo/`, and the pre-checkout sources `js-cells.js`, `js-defs.txt` and `soundscript-meta.js`. Old -> new:
+
+```
+meta_route                    -> meta_layer           (the cell; its calls are listed at its top)
+meta_route.outside            -> meta_layer.mergeOutsideWrite
+meta_route.remove             -> meta_layer.deleteCell   (the action it calls is removeCell)
+meta_route.settled            -> meta_layer.whenSettled
+meta_route.waitFor            -> meta_layer.whenInstalled   (resolves at once if installed; see below)
+meta_route.managed            -> meta_layer.manages
+begin / letGo (inside)        -> claim / release
+put(name, old, key, text)     -> editCell(module, key, text) and renameCell(module, from, key, text)
+insert / drop / forget        -> insertCell / removeCell / removeModule
+adopt / bump                  -> adoptModule / updateModule
+MetaCell / MetaText / MetaModule -> ProgramCell / CellSource / ProgramModule
+new types                        ModuleName, CellKey, CellId (string aliases); newCellId makes "key@revision"
+R.snap                        -> R.base               (the sync base of rule 1)
+R.inflight                    -> R.installing
+R.seen / R.seenImports / R.keysOf -> R.recsAtInstall / R.importsAtInstall / R.keysAtInstall
+R.outside / R.letGo           -> R.mergeOutsideWrite / R.release
+R.watched                     -> R.watchedRev
+R.faults / R.hooks / R.unwatched -> R.test.faults / R.test.hooks / R.test.unwatched
+synced / tell (in install)    -> rebase / notifyWaiters
+```
+
+The actions take a module name (`name: ModuleName`); `meta_layer`'s calls that change a cell take a Runtime module.
+The API's call is `deleteCell` so that it does not share a name with the action `removeCell`.
+
+`put` did two jobs. With `old` equal to `key` or `""` it edited or added a cell; with another `old` it renamed one.
+These are now two actions. The core still calls `route.of(module)` and reads `{owns, apply, outside, recheck}`;
+`meta_layer` builds that object from its own calls, so the core patches did not change.
+
+A call that takes a Runtime module (`apply`, `deleteCell`, `mergeOutsideWrite`, `whenSettled`, `owns`, `manages`,
+`recheck`) differs from one that takes a module name, the key of `program` (`revisionOf`, `whenInstalled`).
+
+`waitFor(name, r)` resolved only at an install that ended after the call. Called for a revision already installed,
+it waited for the next install. Six call sites in the tests and meta_grid guarded against that with `if (installed < r)`.
+`whenInstalled(name, r)` resolves at once in that case, and its default `r` is the committed revision. One test
+depended on the old behaviour without saying so: `test_meta_new_cells_in_one_install_keep_their_order` read
+`revisionOf` inside an install hook, before its two inserts committed, then waited for that revision. It failed
+after the rename (`program a,b, Runtime a,b; expected a,x,y,b`). It now waits for the revision plus 2.
+
+A failed install still sets `installed` to its revision, and install then adopts the Runtime as a newer revision.
+So `installed >= r` does not mean that revision r was installed. The fresh review found that `whenInstalled` resolved
+for a failed revision. `R.failed` now keeps each failed revision and its error, and `whenInstalled` rejects with that
+error. `test_meta_failed_install_puts_program_back` asks for the failed revision after the adopt and expects the
+injected fault. Control, the check removed: `whenInstalled of the failed revision 2: resolved 3` (1 of 1 runs).
+
+Types: the SoundScript cells (`program`, the actions, the types) are checked; `0 SoundScript cells not ok` at push.
+`install`, `meta_layer`, `meta_registry` and `meta_watch` are Observable JavaScript, and nothing checks them. The call
+list at the top of `meta_layer` documents their signatures; it is not checked.
+
+Checks: bun-verify `--filter test_meta`: before 35 pass, 1 skipped; after the rename 34 pass, 1 fail (the test above);
+after its fix, and after the review's fixes, 35 pass, 1 skipped.
