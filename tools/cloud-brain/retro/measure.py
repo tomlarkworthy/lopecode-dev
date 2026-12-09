@@ -178,6 +178,34 @@ for id,ev in BYID.items():
 spans=sorted(s for s in spans if s[0]>=0.1)  # a label put on and taken off in one act is no wait
 P("needs-owner spans of 0.1 h or more ended, 7d: n",len(spans),"median h",round(statistics.median([s[0] for s in spans]),1) if spans else None,"| by who ended:",dict(collections.Counter(s[2] for s in spans)))
 P("   ",[(round(s[0],1),s[1],s[2]) for s in spans])
+# needs-owner spans by what the ask was, read from the last comment before the label: on 12-08 the owner's outside sessions made
+# 2 events (22 to 38 a day before), 19 asks stayed open and 42 of 48 half-hours had nothing doable (retro 2026-12-09). A held
+# deploy's url is /auth/request?id=dp-…; a token's is any other id.
+def ask_class(id,b):
+    if "standing" in ISSUE.get(id,{}).get("labels",()): return "standing"
+    if "auth/request?id=dp-" in b: return "approve a held deploy"
+    if "auth/request?id=" in b or "request-token.ts" in b: return "approve a token"
+    if re.search(r"owner's four|the owner deploys|apply\.ts --patch|--owner\b",b[:1500]): return "deploy one of his four"
+    if re.search(r"(your|you) (run|page|session|tab)|from your|live check",b[:1500]): return "a run or read of his"
+    return "decision/other"
+AS=[]
+for id,ev in BYID.items():
+    on=None; last=""
+    for e in ev:
+        if e["type"] in("commented","opened") and not (e.get("key") or "").startswith(("deliver/","drain/")): last=e.get("body") or ""
+        add=e.get("add") if e["type"]=="labelled" else (e.get("labels") if e["type"]=="opened" else None)
+        if "needs-owner" in (add or []) and on is None: on=(e["at"],ask_class(id,last))
+        elif on and ((e["type"]=="labelled" and "needs-owner" in (e.get("remove") or [])) or (e["type"]=="moved" and e.get("to") in("done","closed","rejected"))):
+            AS.append((on[0],e["at"],on[1],id)); on=None
+    if on: AS.append((on[0],None,on[1],id))
+AS=[a for a in AS if (a[1] or NOW)>=D7 and ((a[1] or NOW)-a[0])>=0.1*H]
+inw=lambda a: ((a[1] or NOW)-max(a[0],D7))/H
+P("needs-owner spans in 7d by the ask (hours inside the 7 d; open: still at needs-owner):")
+for k in sorted({a[2] for a in AS},key=lambda k:-sum(inw(a) for a in AS if a[2]==k)):
+    L=[a for a in AS if a[2]==k]; op=sorted(a[3] for a in L if a[1] is None)
+    P(f"   {k:24} n {len(L):3}  h {sum(inw(a) for a in L):7.1f}  open {len(op)} {op}")
+ends=[NOW-NOW%(24*H)-d*24*H for d in range(6,-1,-1)]
+P("   open asks at the end of each UTC day:",{iso(t-1)[5:10]:sum(1 for a in AS if a[2]!="standing" and a[0]<t and (a[1] is None or a[1]>=t)) for t in ends})
 # ---- 4 dollars
 # A resumed run's usd was its session's total until drain2.ts keyed a run's own cost /run-cost (accept.ts runUsd, retro
 # 2026-10-24): each cost event's usd is replaced by what that run cost, the same reading of the record.
@@ -208,6 +236,17 @@ for e in E:
     if e["type"]=="cost" and e["at"]>=D7-24*H and not str(e.get("id","")).startswith("test-retro-cost-"):
         k=iso(e["at"])[:10]; _day[k]+=e.get("usd") or 0; _dn[k]+=1
 P("   by UTC day, usd (runs); brain-x-loop budgetUsd",BUDGET,"(not enforced):"," ".join(f"{k[5:]} {round(v,2)} ({_dn[k]}){' OVER' if BUDGET and v>BUDGET else ''}" for k,v in sorted(_day.items())))
+# Spend after an issue's first pass is deploy and rework: brain-deployer's was 69 % of its 140 USD in 7 d, cloud-brain-dev's 19 %,
+# the deployer's own path refusing at its cap and going stale (retro 2026-12-08, deployer-own-path-order).
+_p0={}
+for e in E:
+    if e["type"]=="reviewed" and "pass" in str(e.get("verdict")): _p0.setdefault(e.get("id"),e["at"])
+_ap=collections.defaultdict(lambda:[0.0,0.0,0])
+for e in E:
+    if e["type"]=="cost" and e["at"]>=D7 and not str(e.get("id","")).startswith("test-retro-cost-"):
+        a=_ap[ISSUE.get(e.get("id"),{}).get("about") or "?"]; u=e.get("usd") or 0; a[0]+=u
+        if e.get("id") in _p0 and e["at"]>_p0[e["id"]]: a[1]+=u; a[2]+=1
+P("   7d usd after the issue's first passing review, by about (usd, after, share, runs after):",[(k,round(v[0],2),round(v[1],2),f"{100*v[1]/v[0]:.0f}%",v[2]) for k,v in sorted(_ap.items(),key=lambda x:-x[1][1])[:6] if v[0]])
 # ---- 5 retries, rework, stuck
 P("\n## retries, run-stops, rework, stuck")
 for w,lo in(("24h",D1),("7d",D7)):

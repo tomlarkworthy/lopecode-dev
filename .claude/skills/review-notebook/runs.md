@@ -649,3 +649,8 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
   comment's key, which every DM key (`deliver/…`) contains, so it measured pass to the first DM and counted 5 of the 8
   held issues the report called invisible as live in under 0.5 h (fixed, `de145c6c`); and a quoted table cut without saying so.
 - 2026-12-07 four docs changed by the improve-bulk commit `0ce2528a` (`knowledge/calling-a-cloud-brain-from-this-checkout.md`, `pushing-cells-to-observablehq.md`, `resyncing-modules-across-the-corpus.md`, CLAUDE.md `mains` row): FIX, 3 findings, all confirmed and taken. 80k subagent tokens, 1m23s. What the author had not seen: "the section above" pointed at the wrong section for the 15,000-character test; the spec-sync hook adds only `@tomlarkworthy/` entries; exporter-3 carries a bootconf template in its source, not a second block.
+- 2026-12-08 `plan/retros/2026-12-08.md`, whole: FIX, 7 findings, all taken. 117k subagent tokens, 4m. What the author had not seen:
+  the "7 a day" demand behind the cap ask counted each refused patch again on each day it was sent (new patches were 7, 4, 3).
+- 2026-12-09 `plan/retros/2026-12-09.md`, whole: BLOCK, 7 findings (5 confirmed, 2 plausible), all taken. 121k subagent tokens, 4m25s.
+  What the author had not seen: "each read is the live check of a deployed change" was true of 2 of the 5 reads, and the same
+  sentence had gone to the owner in the issue body (corrected by comment #66491).
