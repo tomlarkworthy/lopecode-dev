@@ -12,16 +12,20 @@ subdirectory.
 | A one-off probe, repro, screenshot script or experiment | `tools/scratch/`, which is git-ignored: it stays on this machine |
 | A tool the whole repo uses | here, and add a row below in the same commit |
 
-`scripts/commit-guard.sh` refuses a commit that adds a top-level file in `tools/` without a row
-naming it in this README. A tool in a subdirectory imports core with `../notebook-import.ts`,
-`../lib/…` and so on; `tools/node_modules` resolves from any depth.
+`scripts/commit-guard.sh` refuses an agent's `git commit` that adds a top-level file in `tools/`
+without a row naming it in this README. It runs as a Claude Code PreToolUse hook
+(`.claude/settings.json`), so a commit from your own shell is not checked. A tool in a subdirectory imports core with `../notebook-import.ts`,
+`../lib/…` and so on. Packages resolve from `tools/node_modules` and the repo-root `node_modules`, from any depth.
 
-A core tool does not move. The content repos' prek hooks run `lope-preflight.ts`, `lope-sync.ts`,
-`lope-token-scan.ts`, `check-content-index.ts` and `build-sitemaps.ts` by path, and skip silently
-(`test -f … || exit 0`) when the file is missing.
+A core tool does not move. Both content repos call some by path from outside this checkout:
+- their prek hooks run `lope-preflight.ts`, `lope-sync.ts`, `lope-token-scan.ts`,
+  `check-content-index.ts` and `build-sitemaps.ts`, and read `preflight-baseline.json`. A hook
+  skips silently (`test -f … || exit 0`) when its file is missing.
+- their `atproto-publish.yml` CI checks out this repo's `main` and runs `tools/atproto-publish.ts`
+  and `tools/atproto-publish-lexicons.ts`, with no skip: the publish job fails.
 
-Layout decided and applied 2026-12-09. Before it, the top level held about 720 files, 210 of them
-`corepox-*` and 234 `probe-*`, because CLAUDE.md tip 7 sent all working files to `tools/`.
+Layout decided and applied 2026-12-09. Before it, the top level held about 720 files on disk (591
+tracked), 210 of them `corepox-*` and 234 `probe-*` counting untracked ones, because CLAUDE.md tip 7 sent all working files to `tools/`.
 
 ## Core tools
 
@@ -79,9 +83,9 @@ Layout decided and applied 2026-12-09. Before it, the top level held about 720 f
 
 | File | Does |
 |---|---|
-| `atproto-publish.ts` | Publish a notebook as a new revision of an atproto bundle; content-repo CI |
+| `atproto-publish.ts` | Publish a notebook as a new revision of an atproto bundle; content-repo CI runs it |
 | `atproto-publish-lexicons.ts` | Publish lexicon JSON as `com.atproto.lexicon.schema` records |
-| `build-sitemaps.ts` | Sitemaps for tomlarkworthy.github.io; content-repo CI |
+| `build-sitemaps.ts` | Sitemaps for tomlarkworthy.github.io; `--check` is a prek hook in both content repos |
 
 ### Agent support
 
@@ -90,7 +94,7 @@ Layout decided and applied 2026-12-09. Before it, the top level held about 720 f
 | `lopeteam-state.ts` | Durable state for the `lopeteam` skill |
 | `safehouse-adb.sb` | Safehouse profile that `metadev` loads to allow `adb` |
 | `claude-code-pairing.js` | A copy of `@tomlarkworthy/claude-code-pairing` from 2026-04; `live-collaboration-…md` still names it as a `sync-module.ts` source, but `lope-sync.ts checkout` is the current way to get a module |
-| `package.json` | Dependencies for everything under `tools/` |
+| `package.json`, `package-lock.json` | Part of the dependencies; the repo-root `package.json` holds the rest (`happy-dom`, `linkedom`, `acorn`) |
 
 ### Not core, left at the top
 
