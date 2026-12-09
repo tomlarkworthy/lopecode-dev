@@ -80,7 +80,7 @@ viewer can auto-discover widgets or needs the dashboard JSON pasted in once.
 
 ## 3. Verified: the browser can do all of this from `file://`
 
-Measured today with `tools/probe-file-storage.mjs`, `tools/probe-builtins.mjs`, and curl.
+Measured today with `tools/scratch/probe-file-storage.mjs`, `tools/scratch/probe-builtins.mjs`, and curl.
 
 ### CORS — open, including from a null origin
 
@@ -221,7 +221,7 @@ Probed against a real share link (dashboard `<DASHBOARD>`, account `<ACCOUNT>`, 
 2. **No client secret.** `USER_SRP_AUTH` returns the `PASSWORD_VERIFIER` challenge (SALT, SRP_B,
    SECRET_BLOCK) without demanding a `SECRET_HASH`, so the flow is implementable client-side.
 
-SRP-6a is implemented in `tools/probe-cognito-srp.mjs` with native `BigInt` + WebCrypto only
+SRP-6a is implemented in `tools/scratch/probe-cognito-srp.mjs` with native `BigInt` + WebCrypto only
 (~150 lines, no dependencies) and ports directly to a notebook cell. It drives
 `InitiateAuth(USER_SRP_AUTH)` → `RespondToAuthChallenge(PASSWORD_VERIFIER)` →
 `GetId` → `GetCredentialsForIdentity`. This removes the need for `amazon-cognito-identity-js`.

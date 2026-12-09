@@ -1,7 +1,7 @@
 # Lopecode-tour remote load profile (2026-06-03)
 
 Profiled the freshly-jumpgated tour from GitHub Pages vs local `file://`, using
-`tools/lope-load-profiler.ts` (Playwright Chromium, in-page high-res console markers +
+`tools/scratch/lope-load-profiler.ts` (Playwright Chromium, in-page high-res console markers +
 Navigation/Resource/Paint timing).
 
 URL: `https://tomlarkworthy.github.io/lopecode/notebooks/@tomlarkworthy_lopecode-tour.html#view=S100(@tomlarkworthy/lopecode-tour)`
@@ -49,6 +49,6 @@ Largest blocks:
 
 ## Reproduce
 ```
-bun tools/lope-load-profiler.ts "<file:// or https:// url>#view=S100(@tomlarkworthy/lopecode-tour)" \
+bun tools/scratch/lope-load-profiler.ts "<file:// or https:// url>#view=S100(@tomlarkworthy/lopecode-tour)" \
   --runs 3 --json scratch/out.json
 ```

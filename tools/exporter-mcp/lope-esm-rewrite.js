@@ -18,7 +18,7 @@
 // only code (never a string or comment) can sit between `export` and an exported name.
 //
 // Known deviations from real ESM, all acceptable for the notebook corpus (verified with
-// tools/mcp-scan-esm.ts: 78 payloads, 1 with static imports, 0 with re-exports):
+// tools/scratch/mcp-scan-esm.ts: 78 payloads, 1 with static imports, 0 with re-exports):
 //   - imports are not hoisted; they execute where they are written
 //   - bindings are snapshots, not live
 //   - import cycles are not resolved (the corpus has none)

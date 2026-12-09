@@ -207,14 +207,14 @@ laser-beam  dmg-particle  input  output  tooth  connection-1-0
 connection-2-0  connection-3-0  group  a4  enemy-panel  retry
 ```
 
-`tools/sketch2svg.py` converts them: it walks `symbolMaster` → `shapeGroup` → `shapePath`, turning
+`tools/corepox/sketch2svg.py` converts them: it walks `symbolMaster` → `shapeGroup` → `shapePath`, turning
 Sketch's normalised `{x, y}` point strings and `curveFrom`/`curveTo` handles into SVG cubics.
 Verified 2026-08-18 by rendering all 20 into `tools/screenshots/corepox-symbols.png` — every symbol
 is recognisable, including the gold connector teeth ringing `brain` (the joint visual) and the
 bezier wire with round endpoint nodes in `connection-*`.
 
 ```
-$ python3 tools/sketch2svg.py design --page Symbols -o corepox-symbols.svg
+$ python3 tools/corepox/sketch2svg.py design --page Symbols -o corepox-symbols.svg
 wrote corepox-symbols.svg (38922 bytes, 20 symbols)
 SKIPPED layer classes: ['symbolInstance', 'text']
 ```

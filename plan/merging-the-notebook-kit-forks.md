@@ -169,7 +169,7 @@ What the existing tests pin:
   - `tools/visualizer-2/visualizer-2.test.ts` (9);
   - `tools/newobs-replica/cell-map-2*.test.ts`.
 
-  Nothing outside the notebooks tests the originals except `tools/local-grid-check.ts`
+  Nothing outside the notebooks tests the originals except `tools/scratch/local-grid-check.ts`
   (grid-container) and `tests/notebooks/{svg-lens,plugin-registry,observablejs-toolchain}.test.js`.
 
 **Baselines of the gated suites, 2026-09-13.** Both runs used `bun tools/lope-browser-runner.ts <nb>

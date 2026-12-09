@@ -132,7 +132,7 @@ and module blocks must precede user blocks in the HTML
 
 Corrected 2026-08-18: the original art was **drawn as vectors in Sketch and rasterized on the way
 into Unity**. The Sketch sources survive (main repo history at `943e501^`, and the separate
-`corepox_art` repo), and `tools/sketch2svg.py` already converts the 20-symbol component set to SVG —
+`corepox_art` repo), and `tools/corepox/sketch2svg.py` already converts the 20-symbol component set to SVG —
 39 KB for the lot, verified by render. So the original look ports directly and stays vector this
 time, which is the outcome the rasterization step originally prevented.
 

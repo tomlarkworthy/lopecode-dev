@@ -55,7 +55,7 @@ blob URLs appear in four more places, all of which had to be handled:
 
 ## 2. What the linker actually has to support
 
-Measured, not assumed — `tools/mcp-scan-esm.ts` parses every JS payload in a notebook with
+Measured, not assumed — `tools/scratch/mcp-scan-esm.ts` parses every JS payload in a notebook with
 `Bun.Transpiler` (regexes are useless here: markdown cells quote `import`/`export` constantly).
 
 Across `@tomlarkworthy_blank-notebook.html` (78 JS payloads: 60 module blocks, 18 vendored bundles):
@@ -220,4 +220,4 @@ notebook-side path matches the offline transformer.
 | `tools/exporter-mcp/interact.ts` | CodeMirror-mount check (the blob-import chain) |
 | `tools/exporter-mcp/timing.ts` | boot-time comparison |
 | `tools/exporter-mcp/sandbox-probe.html` | host capability probe |
-| `tools/mcp-scan-esm.ts` | ESM syntax inventory of a notebook |
+| `tools/scratch/mcp-scan-esm.ts` | ESM syntax inventory of a notebook |

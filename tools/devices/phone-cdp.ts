@@ -15,7 +15,7 @@
 //   adb forward tcp:9222 localabstract:chrome_devtools_remote
 //
 // An empty device list is now a phone-side answer, not a sandbox one -- run
-// ./tools/usb-probe to tell the two apart.
+// ./tools/scratch/usb-probe to tell the two apart.
 //
 //   bun tools/devices/phone-cdp.ts list
 //   bun tools/devices/phone-cdp.ts stages --secs 10     # the rig's frame budget

@@ -1412,7 +1412,7 @@ script rather than fourteen, and the returned array order is the node order `def
 `{realize}` option allows injection, which is how the offline suite exercises the fallback branch.
 
 **Confirmed in a page, 2026-09-12.** `tools/newobs-replica/realize-shim-page.mjs` loads
-`tools/lch-lp2.html` (a real lopecode notebook over `file://`, Chromium `--no-sandbox` per
+`tools/scratch/lch-lp2.html` (a real lopecode notebook over `file://`, Chromium `--no-sandbox` per
 `lopecode-internal-networking.md:110`), route-blocks and counts `https://api.observablehq.com/**`,
 and sends the *same* source string down both paths:
 

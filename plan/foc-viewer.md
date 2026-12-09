@@ -905,7 +905,7 @@ mechanisms do not survive it.
 `foc-data`'s `focListRecords` stops after 200 pages of 100 (line 65,
 `for (let page = 0; page < 200; page++)`), and `crawlBot()` calls it once per
 collection with no limit. Projected from the record sizes in
-`tools/backfill-all.jsonl` (744 B per message, 296 B per reaction):
+`tools/scratch/backfill-all.jsonl` (744 B per message, 296 B per reaction):
 
 | collection | records | pages | JSON |
 |---|---|---|---|

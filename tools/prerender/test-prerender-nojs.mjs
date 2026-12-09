@@ -30,6 +30,6 @@ for (const [k, v] of Object.entries(expect)) {
 }
 console.log(`  ${info.cellCount > 0 ? '✓' : '✗'} cells rendered without JS: ${info.cellCount}`);
 console.log(JSON.stringify(info, null, 2));
-await page.screenshot({ path: 'tools/prerender-nojs.png' });
-console.log('screenshot -> tools/prerender-nojs.png');
+await page.screenshot({ path: 'tools/scratch/prerender-nojs.png' });
+console.log('screenshot -> tools/scratch/prerender-nojs.png');
 await browser.close();

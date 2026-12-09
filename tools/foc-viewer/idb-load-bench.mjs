@@ -7,7 +7,7 @@
 // load was not. This measures it in real Chromium against the real records.
 //
 //   python3 -c '...'                       # build /tmp/msgs.json from
-//                                          # tools/backfill-all.jsonl
+//                                          # tools/scratch/backfill-all.jsonl
 //   node tools/foc-viewer/idb-load-bench.mjs
 //
 // Two things it exists to settle:

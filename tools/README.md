@@ -9,22 +9,18 @@ subdirectory.
 | What it is | Where |
 |---|---|
 | A tool for one project (corepox, tarot, newobs, robocoop-5, cloud-brain …) | `tools/<project>/` |
-| A one-off probe, repro, screenshot script or experiment | `tools/scratch/` |
+| A one-off probe, repro, screenshot script or experiment | `tools/scratch/`, which is git-ignored: it stays on this machine |
 | A tool the whole repo uses | here, and add a row below in the same commit |
 
 `scripts/commit-guard.sh` refuses a commit that adds a top-level file in `tools/` without a row
 naming it in this README. A tool in a subdirectory imports core with `../notebook-import.ts`,
 `../lib/…` and so on; `tools/node_modules` resolves from any depth.
 
-**In progress (2026-12-09):** project files are moving out one project per commit, corepox first.
-Until that finishes, a loose file not listed below is waiting to move, not core. Remove this
-paragraph when the top level matches the list. Four of those files are named by path in docs that
-must change when they move: `probe-staleness.ts` (maintaining-and-updating-…md),
-`push-cp-docs.mjs` and `probe-observable-annotate.mjs` (pushing-cells-to-observablehq.md),
-`sketch2svg.py` (corepox-extracted-design.md). The content repos' prek hooks skip silently when
-their tool is missing (`test -f … || exit 0`), so a hook target must never move.
+A core tool does not move. The content repos' prek hooks run `lope-preflight.ts`, `lope-sync.ts`,
+`lope-token-scan.ts`, `check-content-index.ts` and `build-sitemaps.ts` by path, and skip silently
+(`test -f … || exit 0`) when the file is missing.
 
-Layout decided 2026-12-09. When it was decided, the top level held about 720 files, 210 of them
+Layout decided and applied 2026-12-09. Before it, the top level held about 720 files, 210 of them
 `corepox-*` and 234 `probe-*`, because CLAUDE.md tip 7 sent all working files to `tools/`.
 
 ## Core tools
@@ -39,6 +35,7 @@ Layout decided 2026-12-09. When it was decided, the top level held about 720 fil
 | `preflight-baseline.json` | The baseline `lope-preflight.ts --baseline` compares against |
 | `lope-token-scan.ts` | Refuse a notebook whose default hash carries a pairing token; prek hook |
 | `check-content-index.ts` | Every lopebooks `content.json` entry points at a notebook that exists |
+| `probe-staleness.ts` | Compare each notebook spec's `observable_version` with ObservableHQ to find drifted notebooks |
 | `code-metrics-cli.ts` | Code metrics over module cells, reusing `@tomlarkworthy/code-metrics` |
 
 ### Running notebooks
@@ -75,6 +72,7 @@ Layout decided 2026-12-09. When it was decided, the top level held about 720 fil
 | `lope-push-ws.js` | Push cells over Observable's editing WebSocket |
 | `lope-push-files.js` | Upload a module's file attachments |
 | `observable-auth.js` | REST auth and document lookup shared by the two above |
+| `push-cp-docs.mjs` | Worked example of a one-off `modify_node` push, cited by `knowledge/pushing-cells-to-observablehq.md` |
 | `observable-next.js` | Editing transport for the new Observable site (Notebooks 2.0) |
 
 ### Publishing
@@ -93,6 +91,12 @@ Layout decided 2026-12-09. When it was decided, the top level held about 720 fil
 | `safehouse-adb.sb` | Safehouse profile that `metadev` loads to allow `adb` |
 | `claude-code-pairing.js` | A copy of `@tomlarkworthy/claude-code-pairing` from 2026-04; `live-collaboration-…md` still names it as a `sync-module.ts` source, but `lope-sync.ts checkout` is the current way to get a module |
 | `package.json` | Dependencies for everything under `tools/` |
+
+### Not core, left at the top
+
+`parts.json`, `refs.json` and `.venv-unity/` are git-ignored local data for `tools/corepox/` scripts,
+which name them by cwd-relative path. A virtualenv does not survive a move, so they stayed.
+The cookie files are `observable-auth.js` state.
 
 ### Core directories
 

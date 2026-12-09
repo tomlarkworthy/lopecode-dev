@@ -998,7 +998,7 @@ Updated 2026-08-23. Ticked only when verified, not when written.
 
 - [x] Recover original source (partial clone; `vendor/corepox`)
 - [x] Recover vector art (`design.sketch` history + `corepox_art` repo)
-- [x] `tools/sketch2svg.py` — Sketch JSON → SVG, incl. `--groups` for the components page
+- [x] `tools/corepox/sketch2svg.py` — Sketch JSON → SVG, incl. `--groups` for the components page
 - [x] Recover 12 missions + 79 ship specs from binary scenes
 - [x] `corepox-engine` module — physics/dataflow/damage, headless, 446k ticks/s
 - [x] `corepox-assets` module — 20 Symbols-page components

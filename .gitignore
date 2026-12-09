@@ -37,6 +37,9 @@ export_spec.json
 # Screen recordings
 *.mov
 
+# One-off probes and experiments: local to each machine (tools/README.md)
+tools/scratch/
+
 # Staging directories
 tools/staging/
 tools/screenshots/
@@ -72,8 +75,8 @@ modules/**/*.js
 # Preflight run artifacts: the boot baseline takes ~60min to regenerate and is
 # obsolete after any corpus-wide change; the triage report is a transcript of one
 # run against ObservableHQ. Only the static baseline above is worth versioning.
-tools/preflight-boot.log
-tools/minority-triage.txt
+tools/scratch/preflight-boot.log
+tools/scratch/minority-triage.txt
 
 # Zig toolchain fetched for the WASM spike (45MB, reproducible from ziglang.org)
 scratch/zigtc/
@@ -88,7 +91,7 @@ scratch/as/
 scratch/rmbt/caseimgs/
 scratch/rmbt/clt.js
 scratch/rmbt/clt2.js
-tools/usb-probe
+tools/scratch/usb-probe
 scratch/rmbt/calshots/*.gray
 tools/.venv-unity/
 
