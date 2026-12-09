@@ -1,6 +1,6 @@
 // Checkout / push for a module of a SoundScript notebook, with the notebook's own compiler and exporter (headless, bun).
-//   bun tools/scratch/meta/ss-module.ts push <notebook.html> <@user/module> <cells.txt> [--main]
-//   bun tools/scratch/meta/ss-module.ts checkout <notebook.html> <@user/module> <cells.txt>
+//   bun tools/soundscript/meta/ss-module.ts push <notebook.html> <@user/module> <cells.txt> [--main]
+//   bun tools/soundscript/meta/ss-module.ts checkout <notebook.html> <@user/module> <cells.txt>
 // cells.txt: chunks, each starting with a line `// %% ojs` (Observable JavaScript, via the pairing define-cell
 // handler) or `// %% ss` (one SoundScript cell, via ss_language.apply). push builds the module in a booted copy,
 // serialises it with exporter-3's exportModuleJS and writes it into the notebook with sync-module. checkout writes the

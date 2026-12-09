@@ -9,9 +9,9 @@ lopepage, editor) so that they are sound and glitch free, with the same DOM and 
 The notebook is the source. `ss-module.ts` boots it in bun (happy-dom, the notebook's own compiler and exporter):
 
 ```
-bun tools/scratch/meta/ss-module.ts checkout <nb.html> @tomlarkworthy/<m> <m>.txt   # notebook -> cells file
+bun tools/soundscript/meta/ss-module.ts checkout <nb.html> @tomlarkworthy/<m> <m>.txt   # notebook -> cells file
 …edit <m>.txt…
-bun tools/scratch/meta/ss-module.ts push <nb.html> @tomlarkworthy/<m> <m>.txt [--main] [--dry] [--progress]
+bun tools/soundscript/meta/ss-module.ts push <nb.html> @tomlarkworthy/<m> <m>.txt [--main] [--dry] [--progress]
 ```
 
 A cells file is chunks. `// %% ojs` is Observable JavaScript (defined with the pairing define-cell handler); `// %% ss`
@@ -27,7 +27,7 @@ comment line before a cell dropped. A merge once wrote `import {auto_attach, vie
 which does not parse (`viewof x` already brings `x`); ss-editor then stopped loading and its 27 tests left the run with no
 failure shown (484 -> 461 pass). Compare the full suite's pass count after a checkout, not only its failures.
 
-ss-editor needs one more step after a push: `bun tools/scratch/meta/redo/work-editor/scratch/post-push.ts <nb>` adds
+ss-editor needs one more step after a push: `bun tools/soundscript/meta/redo/work-editor/scratch/post-push.ts <nb>` adds
 its `cell_options.json` attachment map (push exports no attachments) and stamps `ss-editor.txt` again.
 
 Tests: `bun tools/lang-experiment/bun-verify/run.ts <nb.html> --all --filter <prefix> --timeout 60000`.
@@ -221,7 +221,7 @@ As written before the fixes:
 
 1. **A late listener misses an earlier event.** ss-lopepage: the boot hash was applied after a newer hash because the
    listener attached after the first event. Its three sync cells (`lp2_syncFromUrl`, `lp2_syncModules`,
-   `lp2_titleSync`) are JS shells that call actions directly. Trace: `tools/scratch/meta/redo/work-page/tmp/dbg-report.json`.
+   `lp2_titleSync`) are JS shells that call actions directly. Trace: `tools/soundscript/meta/redo/work-page/tmp/dbg-report.json`.
    Not asked yet.
 3. **A checked cell cannot take a `Map` from JavaScript.** Answer: a gap, queued: `Map`, `ReadonlyMap`, `Set`,
    `ReadonlySet` become boundary types, copied frozen, keys primitive. **Done** (language session, experiment `1de7a359`,
@@ -262,7 +262,7 @@ Cause, in the core and runtime, not breakout:
   load, two sweeps land in the window.
 
 Reproduced with no load, every time: two `sweep()` calls right after `onTick`'s definition returns give `pulling 0
-running 0` and a world that never changes (`tools/scratch/meta/redo/work-page/probe9.ts twoSync`).
+running 0` and a world that never changes (`tools/soundscript/meta/redo/work-page/probe9.ts twoSync`).
 
 Rejected first fix: hold a listener until its run is invalidated. The Runtime never resolves a deleted variable's
 invalidation, so a variable added and deleted between two `onCodeChange` snapshots (the case the sweep exists for)
@@ -272,7 +272,7 @@ Fix: a cell's current listener is held while a variable with that cell's key exi
 - Runtime `sweep(values, liveKeys = null)`: a candidate listener is held if `liveKeys` has its key.
 - Core: new cell `ss_sweep` builds the values and the keys (`<name> in <module name>`) in one pass over
   `runtime._variables`; `ss_lifecycle` calls it.
-- Patches: `tools/scratch/meta/redo/sweepfix/runtime.patch`, `tools/scratch/meta/redo/sweepfix/core.patch`. Upstream lines: `lite/browser/cells.ts:164`
+- Patches: `tools/soundscript/meta/redo/sweepfix/runtime.patch`, `tools/soundscript/meta/redo/sweepfix/core.patch`. Upstream lines: `lite/browser/cells.ts:164`
   (`sweep`) and the core's `ss_lifecycle` in soundscript.html.
 - Test: `test_ss_sweep_keeps_a_listener_until_its_variable_goes` (core, gated). It overrides the module's `ss_listen`
   input to sweep twice inside the window, then deletes the listener's variable with no release and checks 3 sweeps
@@ -364,7 +364,7 @@ A rename gave the cell a new Variable and pid, so its editor and its options (ke
   `adopt` (matched by key). `install` keeps each id's key from its last install (`meta_registry.keysOf`); a cell whose id
   had another key, which no cell has now, is compiled against that key's family.
 - core (`defineNow`, forked in this notebook): a definition whose name no old variable of the cell has takes an old
-  variable that no definition took by name, in order. Patch: `tools/scratch/meta/redo/sweepfix/core-rename.patch`, for the language session
+  variable that no definition took by name, in order. Patch: `tools/soundscript/meta/redo/sweepfix/core-rename.patch`, for the language session
   with the sweep fix; not sent.
 
 On a copy, then on the notebook: meta 6/6; full suite no new failure or skip.
@@ -511,7 +511,7 @@ the cell's value, so a value delivered in between placed the new listener last. 
 holds for that value only, so the next value was in order again. Now the runtime gives the placer each listener's cell
 and module (`listen(l, cell, invalidation, module)` already had them), and the core places by name when the value is
 not stored yet. Patched copy 2/2 S7 8/8; full suite on the copy 475 pass, nothing new. Patch for upstream:
-`tools/scratch/meta/redo/sweepfix/listener-place-by-cell.patch` (runtime + core), not sent. The same race exists in the canonical
+`tools/soundscript/meta/redo/sweepfix/listener-place-by-cell.patch` (runtime + core), not sent. The same race exists in the canonical
 `soundscript.html`; there the test passes because the lifecycle's timing differs (not measured further).
 
 **S8_8 (draft overlay and rollback).** Meta's `apply` now hands the editor overlay's draft entry to the install that
@@ -585,7 +585,7 @@ Two faults this exposed:
 - **A JavaScript cell that reads `viewof X` before state `X` is defined blocked `X`.** The Runtime makes an implicit
   placeholder (`_type` 2) for the read name, and the core's `duplicate-cell` rule counted it. The push of the new
   install refused `program` with `viewof program is already defined in this module`. The rule now counts only
-  `_type` 1. Patch: `tools/scratch/meta/redo/sweepfix/duplicate-implicit.patch`. No core test cell yet.
+  `_type` 1. Patch: `tools/soundscript/meta/redo/sweepfix/duplicate-implicit.patch`. No core test cell yet.
 - **An outside write was undone by an install that started before the write was reported.**
   `test_meta_outside_write_while_install_pending` timed out:
 
@@ -650,7 +650,7 @@ imports made with `module.import()` in modules that live as long as the page: `g
 (ss-graph) and the core's kernel module (`ss_engineServices`). cell-map attributes the compiled import shape (a
 `module X` variable, then `define(name, ["module X", "@variable"], (_, v) => v.import(name, _))`); both now use it.
 Full suite on a copy and on the notebook (2026-12-04): 492 pass, 10 fail, 1 timed out; the two cell-map tests pass.
-Core change: `tools/scratch/meta/redo/sweepfix/km-import-shape.py`. soundscript.html still fails them (it has the same
+Core change: `tools/soundscript/meta/redo/sweepfix/km-import-shape.py`. soundscript.html still fails them (it has the same
 kernel module and other test-made modules).
 
 
@@ -665,7 +665,7 @@ fails (`a duplicated handle was stored`).
 none into a module whose own install was running. No change made on that count.
 
 **An install loop in Chromium.** `lope-browser-runner --run-tests` never reached `networkidle`. Sampling
-`meta_registry` every 10 s (`tools/scratch/meta/redo/integ2/browser-meta-counters.ts`) found it:
+`meta_registry` every 10 s (`tools/soundscript/meta/redo/integ2/browser-meta-counters.ts`) found it:
 
 ```
 t=30s {"installs":1046,"adopted":1400,"detail":[{"n":"~pixqvbtn","rev":580,...
@@ -690,7 +690,7 @@ stop at 436 installs by t=50 s and stay there.
 **S11_16 in Chromium: `ss_out is defined more than once`.** The core's `importInputs` finds the runtime imports a
 module lacks, awaits `realize`, then defines them. Two overlapping calls on one module (A, B, C import each other)
 both found `ss_out` missing before the await. It now checks again after the await
-(`tools/scratch/meta/redo/sweepfix/import-inputs-recheck.py`). Chromium runs: failed in the reviewer's run and in
+(`tools/soundscript/meta/redo/sweepfix/import-inputs-recheck.py`). Chromium runs: failed in the reviewer's run and in
 `browser-fix.json`, passed in `browser-ii.json` with the patch. Bun never showed it.
 
 Dead end: holding each managed reader on its own chain while another module's install writes it (a `busy` set and a
@@ -701,7 +701,7 @@ disposed. Reverted.
 **The lp suite timed out under bun on every backup (2026-12-04).** `lp2_page` waited on `apply_theme`, which waited on
 `css`, which fetches the theme files from raw.githubusercontent.com. TLS to that host fails in this machine's shell
 (`curl: (60) SSL certificate problem`). Run with `NODE_TLS_REJECT_UNAUTHORIZED=0`: 11/11, 26 s. In Chromium with every
-http(s) request aborted (`tools/scratch/meta/redo/integ2/offline-mount.ts`), `#lopepage-2` mounts: the notebook serves
+http(s) request aborted (`tools/soundscript/meta/redo/integ2/offline-mount.ts`), `#lopepage-2` mounts: the notebook serves
 those URLs from its own blocks. A harness effect, not a notebook fault. With `lp_tests`, `sse_tests` and `ssviz_tests`
 all on in one run, lp and one ssviz test time out on the shared `ui.serial`; run each flag alone.
 
@@ -767,7 +767,7 @@ variables copies whichever state each is in. Kept: each import of the lint page 
 (`await lp.value(name)`). Those values did not follow an edit of a runtime cell the page cells take (review round 6); fixed
 later the same day, see "Lane 1 follows a runtime edit" below. Lane 0 observes the lint page
 itself and follows the edit. `observeIn` uses the compiled shape (a `module ~observed` variable); lp passed with that half alone.
-Patch: `tools/scratch/meta/redo/sweepfix/lint-session-import-shape.py`.
+Patch: `tools/soundscript/meta/redo/sweepfix/lint-session-import-shape.py`.
 
 Combined copy (2026-12-04): bun 499 pass, 10 fail, 1 timed out (the same failure set as before); meta 16, sse 32 + 1
 skip, lp 11, ssviz 22, graph 14. Chromium: 555 pass, 4 fail, 26 timed out; the two cell-map tests, which failed in every
@@ -833,7 +833,7 @@ figures came from build 1200. Rerun recorded below.
 
 **Lane 1 follows a runtime edit (2026-12-04).** `lint-session-import-shape.py` made lane 1's copies of lint-page
 imports constants, which an edit of a runtime cell did not reach; the bare imports before it did, so the patch had
-made it worse. `tools/scratch/meta/redo/sweepfix/lane1-follow.py`: `startWhole` observes each copied import in the
+made it worse. `tools/soundscript/meta/redo/sweepfix/lane1-follow.py`: `startWhole` observes each copied import in the
 lint page (`observeIn`) and defines the session's constant again when the value changes. The cells stay constants,
 which cell-map attributes. `test_meta_lane1_follows_a_runtime_edit`, gated (`#meta_lane_tests`), since it redefines a
 lint-page import to a `Proxy` of its value (the same behaviour, a new identity) and so makes lane 0 again too. It starts
@@ -857,12 +857,12 @@ also on the copy from before this round, so not made by it, and both races not y
 
 ### The two timeout races were not hangs (2026-12-04, night)
 
-**Chromium S12.** A trace of the core's page-wide apply queue (`tools/scratch/meta/redo/integ2/nb-trace.html`, logs
+**Chromium S12.** A trace of the core's page-wide apply queue (`tools/soundscript/meta/redo/integ2/nb-trace.html`, logs
 `APPLYQ`, `TRM`, `DA`, `RZ`) showed one apply that never ended. Its last log line was the last line of the whole run,
 and all 341 `realize` calls settled. `lope-browser-runner.ts` starts all 590 tests at once with one limit per test, and the
 core applies one edit at a time for the whole page, so the tests whose applies are at the end of that queue reach the
 limit. The runner then closes the page, with an apply still running. Control: the same run with `--test-timeout 300000`
-passed S12 20 of 20 (S12 had timed out 14 to 20 of 20 at 60 s). `tools/scratch/meta/redo/integ2/stall-probe.ts`
+passed S12 20 of 20 (S12 had timed out 14 to 20 of 20 at 60 s). `tools/soundscript/meta/redo/integ2/stall-probe.ts`
 pauses a stalled page over CDP and prints its stack. Every sample was in `@tomlarkworthy/observablejs-toolchain`'s
 `roundtripped` (it decompiles 5,113 cells once; 1.1 s). That is a one-time cost, not a loop, and it ends long before the 60 s limit, so it does not explain a test that runs out of time.
 
@@ -883,7 +883,7 @@ are what a meta install defines, without the `hereEngine` import that `spec_engi
 the `-clash` module defined its cells after `X.dispose()`: `installOne` checked `away()` and `gone()` before `defineAll`,
 not across its awaits (`importInputs`, `realize`).
 
-`tools/scratch/meta/redo/sweepfix/define-all-live.py` (core): `defineAll` and `importInputs` ask the transaction's
+`tools/soundscript/meta/redo/sweepfix/define-all-live.py` (core): `defineAll` and `importInputs` ask the transaction's
 `live()` after each await and before any variable is made. `defineAll` gives `null` when it says no. Meta supplies
 `live` (`!away() && !gone()`; `gone()` also holds for a module that had variables when the install started and has none now, so a dispose during a first install, before any `R.snap`, is seen too), deletes what was made before the first await, and lets the module go or reports it
 outside. `test_meta_dispose_inside_define_all_defines_nothing` disposes the module at the core's check point (hook
@@ -907,7 +907,7 @@ manages, the core compiled and defined its cells beside `install`.
 edits `k`. Control (core without the patch): `the core compiled the managed module 1 times; d 3`. Only the compile
 count catches the defect: `d` follows `k` through the Runtime import either way, so its check confirms the setup only.
 
-`tools/scratch/meta/redo/sweepfix/recompile-managed.py` (core): `recompileNow` counts a managed module as skipped and
+`tools/soundscript/meta/redo/sweepfix/recompile-managed.py` (core): `recompileNow` counts a managed module as skipped and
 waits for `meta.recheck(module)`. Three steps were needed. `test_spec_S12_window_outside_here` and `_worker` found all three:
 1. `R.recheck` skipped a module whose outside records had not changed. A change to one of the module's own
    JavaScript cells (`raw` in `test_spec_S12_window_outside_*`) is not in those records, so the module was never compiled
@@ -934,7 +934,7 @@ leaves a waiter unanswered.
 
 **ss-editor.** `cellEditor` made its shell only when a pane's attach called `placed()`. A cell that shows
 `cellEditor(v)` by itself (ss-editor's own example, `cellEditor(title_variable, { pinned: true })`) got an empty host:
-in Chromium it was in the document with 0 children and 0 px high (`tools/scratch/meta/redo/integ2/title-editor-probe.ts`).
+in Chromium it was in the document with 0 children and 0 px high (`tools/soundscript/meta/redo/integ2/title-editor-probe.ts`).
 Another session found the same defect in its editor-5 fork through annotate's pencil editor. Now `cellEditor` mounts at once
 unless it is called with `lazy: true`, which `auto_attach` passes. After: 1 child, 705 px high.
 `test_sse_cell_editor_mounts_unless_lazy` waits with `editorWhen` for the shell of `cellEditor(v)` and checks that a lazy

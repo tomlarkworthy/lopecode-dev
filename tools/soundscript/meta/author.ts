@@ -2,7 +2,7 @@
 // extracting it (lope-reader --get-module), editing, and sync-module --force into soundscript-meta.html.
 // One-off: compiles the SoundScript cells of @tomlarkworthy/soundscript-meta with the notebook's own core (headless,
 // as bun-verify boots it) and writes the module's .js. After the module is in the notebook, the notebook is the source.
-//   bun tools/scratch/meta/author.ts lopebooks/notebooks/soundscript-meta.html tools/scratch/meta/soundscript-meta.js
+//   bun tools/soundscript/meta/author.ts lopebooks/notebooks/soundscript-meta.html tools/soundscript/meta/soundscript-meta.js
 import { loadNotebook } from "../../lope-runtime.js";
 import { ALL } from "../../lang-experiment/bun-verify/capabilities.ts";
 import { readFileSync, writeFileSync } from "fs";
