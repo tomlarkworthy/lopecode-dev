@@ -393,7 +393,7 @@ all three rows are one family and a reader will assume otherwise. Method: `knowl
 ## Pairing a phone
 
 Tom flagged this as "quite interesting workflow" — record `project_pairing_a_phone_via_adb_reverse`,
-working 2026-08-03. Tool: `tools/phone-cdp.ts`.
+working 2026-08-03. Tool: `tools/devices/phone-cdp.ts`.
 
 The pairing module dials `ws://` + a hardcoded `127.0.0.1` + the port encoded in the token. From a
 phone that is the phone's own loopback, which is why it was written off as unreachable.

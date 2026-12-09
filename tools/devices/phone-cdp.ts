@@ -17,10 +17,10 @@
 // An empty device list is now a phone-side answer, not a sandbox one -- run
 // ./tools/usb-probe to tell the two apart.
 //
-//   bun tools/phone-cdp.ts list
-//   bun tools/phone-cdp.ts stages --secs 10     # the rig's frame budget
-//   bun tools/phone-cdp.ts eval 'location.href'
-//   bun tools/phone-cdp.ts profile --secs 6     # main-thread sampling profile
+//   bun tools/devices/phone-cdp.ts list
+//   bun tools/devices/phone-cdp.ts stages --secs 10     # the rig's frame budget
+//   bun tools/devices/phone-cdp.ts eval 'location.href'
+//   bun tools/devices/phone-cdp.ts profile --secs 6     # main-thread sampling profile
 import { spawnSync } from "node:child_process";
 
 const argv = process.argv.slice(2);

@@ -7,7 +7,7 @@
 // in "charging only" or MIDI mode publishes no such interface, and adb then prints
 // an empty device list -- which looks exactly like a blocked sandbox.
 //
-//   clang -o tools/usb-probe tools/usb-probe.c -framework IOKit -framework CoreFoundation
+//   clang -o tools/usb-probe tools/devices/usb-probe.c -framework IOKit -framework CoreFoundation
 //   ./tools/usb-probe
 #include <stdio.h>
 #include <IOKit/IOKitLib.h>
