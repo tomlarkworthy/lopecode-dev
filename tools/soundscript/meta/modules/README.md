@@ -1242,7 +1242,7 @@ after its fix, and after the review's fixes, 35 pass, 1 skipped.
 ### The meta layer's decisions in SoundScript (2026-12-10)
 
 Tom: "see if you can move them to soundscript" (the four Observable JavaScript cells above). Six decisions moved; the
-Runtime work did not, because the checker refuses it. Probes, each a cell pushed to `redo/try-probe.html`:
+Runtime work did not. Probes, each a cell pushed to `redo/try-probe.html`:
 
 ```
 probe_module_call (meta_registry: Js) => meta_registry.modules.size
@@ -1254,11 +1254,23 @@ probe_call  typeof f === "function" ? f() : ...          [type] object is not ca
 probe_variable (install: Variable<unknown>)               [inject-variable] install is not a cell of this module
 probe_map   (a: ReadonlyMap<string, string>, ...)         [unknown-type] unknown type ReadonlyMap
 probe_map   (a: Map<string, string>, b: Map<...>)         ok
+declare function probeDefine(name: string): number /** effect */
+  NOT STORED: unsupported top-level statement (TSDeclareFunction)
+probe_alias (probe_core: { readonly hosts: (m: number) => boolean })   (probe_core = ss_language, an OJS cell)
+  [boundary-type] probe_core: ... cannot cross from another language: it is or holds hosts: a function
+probe_fn    (probe_count: (name: string) => number)                   ok; runs, gives 1
+probe_async (probe_later: (name: string) => Promise<number>)          ok; runs, gives 6
+probe_badfn (probe_bad: (name: string) => number), probe_bad returns {not: "a number"}
+  threw: probe_bad(...): expected number, found an object
 ```
 
-So a checked cell in this notebook cannot read a Runtime module or a Variable of another language, call a function it
-was given, or take any core cell as an input (every one is named `ss_…`). `install`'s defines, its awaits, the
-waiters' promises and `meta_registry` stay in JavaScript. Moving `meta_registry` into state cells was not tried: an
+A checked cell in this notebook cannot hold a Runtime module, a Variable of another language, or a record holding a
+function, and cannot take a core cell under its own name (every one is named `ss_…`). It can take a function from an
+Observable JavaScript cell at a function type, sync or async; the result is checked at run time. So the Runtime work
+could move behind such functions over data (a module's name, its cells' texts), one Observable JavaScript cell per
+effect. That was not done here: it is the next slice, and it changes the shape of `install` (its chain, defines and
+waiters as a set of effect cells). In this round `install`'s defines, its awaits, the waiters' promises and
+`meta_registry` stay in JavaScript. Moving `meta_registry` into state cells was not tried: an
 action's writes commit once at its end, and `install` and `meta_layer` write `R.staged`, `R.installing` and `R.base`
 and read them back in the same turn, which the grid's race tests guard.
 
@@ -1277,8 +1289,9 @@ The checker refused the first `installSteps`: `[mutating-method] write to a numb
 pushed into a step, then appended to as the open run). A run of new cells is contiguous, up to the next held cell, so
 the step is now built whole with `slice`.
 
-The types are comments in the compiled cell (`(a/*ss:: Map<string, string>*/, …)`): a JavaScript caller's arguments
-are not checked at run time. What is checked is each function's body; the six call sites in JavaScript are trusted.
+A JavaScript caller's arguments are not checked at run time: `textsDiffer(1, 2)` from an Observable JavaScript cell
+threw `number is not iterable`, the body's own error, and `outsideEdits(null, …)` threw `null is not an object`.
+What is checked is each function's body; the eight calls of the six functions from JavaScript are trusted.
 
 Each cell has a table test (`test_meta_texts_differ`, `test_meta_outside_edits`, `test_meta_rename_sources`,
 `test_meta_install_steps`, `test_meta_removed_keys`, `test_meta_modules_to_run`). Control, `redo/try-ctl.html`:
@@ -1304,4 +1317,7 @@ before). The gain is that the merge's diff and the install plan are checked and 
 tests add 83 lines.
 
 Checks, 2026-12-10: bun-verify `--filter test_meta` 35 pass, 1 skipped before; 41 pass, 1 skipped after (the six new
-tests). Chromium (lope-browser-runner, `--suite test_meta`), two runs: 41 passed, 1 skipped each.
+tests). Chromium (lope-browser-runner, `--suite test_meta`), two runs: 41 passed, 1 skipped each. Full bun run (all suites): 564 pass, 10 fail, 1 timed out, against 559 / 9 / 1
+on 2026-12-09: the six new tests, the same nine shared-module failures and the same timeout, and
+`@tomlarkworthy/modules#test_reflectsTitleUpdate` failing ("initial title not detected"), the elapsed-time check the
+notebook's opening cell records as failing only in the full run (2026-12-04).
