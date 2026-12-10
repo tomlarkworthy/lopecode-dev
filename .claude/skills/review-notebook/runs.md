@@ -683,3 +683,55 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
   `package.json`.
 - 2026-12-09 `tools/README.md`, changes since `6270aa09` (second pass, 43 -> 27 top files): FIX, 3 findings, all taken (`5d3ff101`). 81k subagent tokens, 1m47s. What the author had not seen: `lope-preflight.ts --boot` builds the worker path with `join()`, which the import check misses, so every notebook reported boot-crash.
 - 2026-12-10 `lopecode/notebooks/atproto.html`, module `@tomlarkworthy/at-login`, changes since HEAD (handle parsing, typeahead, remembered handle): FIX, 4 findings, all taken. 91k subagent tokens, 2m39s. What the author had not seen: the typeahead pre-highlighted row 0, so Enter on a fully typed handle swapped in suggestion 0 instead of signing in.
+- 2026-12-10 `tools/lope-cli/README.md` (CLI wrapper prototype: node, bun, QuickJS native/Rust/Cosmopolitan), whole: FIX, 7 findings
+  (6 confirmed, 1 plausible), all taken. 93k subagent tokens, 2m. What the author had not seen: the host-needs table came from
+  string matches (`WebSocket` in a list of global names put lope-preflight under network tools), `lope-reader` loads happy-dom
+  through lope-runtime, and a 60 MB `.bun-build` file sat untracked in the directory. An advisor pass the same hour also overturned
+  the Bun verdict: `vm.SourceTextModule` hooks dynamic import in Bun 1.4 and keeps cell source, which the README had ruled out.
+- 2026-12-10 the same README, whole, after the rewrite that reversed the Bun verdict: FIX, 6 findings, all taken. 93k subagent
+  tokens, 1m51s. Every md5, bench range and version reproduced; what the author had not seen: the npx and RSS figures had no
+  script or command behind them, the bench file labelled plain `node` as the npx arm, and the code pinned Node 22.15 while the
+  README called the minimum unchecked.
+- 2026-12-10 `tools/lope-cli/COMMANDS.md` (the `lope` command plan), whole: FIX, 4 findings, all taken. 88k subagent tokens,
+  1m41s. What the author had not seen: write defaults differ by mode, not by script (single-module `sync-module`, `lope-sync
+  checkout` and `build-sitemaps` write with no dry run), so the `--write` rule changes seven defaults, not two; the core-script
+  count (23, not 21) and the row count (52, not 58) were wrong; the inventory behind the "Replaces" column was never saved.
+- 2026-12-10 `tools/lope-cli/COMMANDS.md`, rewritten from the developer's side, whole: FIX, 10 findings (9 confirmed, 1
+  plausible), all taken. 81k subagent tokens, 1m14s. What the author had not seen: the gaps between blocks hold an inline
+  `<style>` and comments as well as the head, so `unbundle` must keep them; the gzip probe skipped the `base64+gzip` blocks
+  (extended: 0 of 21 and 0 of 33 re-encode identically); no script writes the layout `hash`.
+- 2026-12-10 `tools/lope-cli/COMMANDS.md` v3 (Tom's decisions: raw-source unbundle, frame file, registry), whole: FIX, 8 findings
+  (6 confirmed, 2 plausible), all taken. 94k subagent tokens, 2m21s. What the author had not seen: `streaming_sentinel` must
+  stay last and block ids exist outside `@user/…` (URL CSS, `file://`, `d/<hash>`); two scripts already write the layout hash;
+  the publish examples broke the doc's own `--write` rule; "works today" for lopecode.com needs a prior bundle and sidecar.
+- 2026-12-10 `tools/lope-cli/COMMANDS.md` v4 (registry resolution, exporter-3 order, canonical-module reuse), whole: FIX, 4
+  findings, all taken. 89k subagent tokens, 1m46s. What the author had not seen: the `:@` rule split `observable:@tom/plot`
+  wrongly; the doc said three different things about where `bundle`'s frame comes from; the headless-boot unknown for
+  `bundle` was missing from the open questions; the ordering numbers were cited to a doc that does not hold them.
+- 2026-12-10 `tools/lope-cli/COMMANDS.md` v5 (exporter-3 order, lopebook parameters), whole: BLOCK, 6 findings, all taken. 104k
+  subagent tokens, 2m47s. What the author had not seen: `book` fetches the bootloader from Observable and takes system blocks
+  from its own cells (so `bundle()` had to take both as inputs); `bootconf.json` is written from a fixed template, so unknown
+  keys die on save; the ordering probe is in the repo after all.
+- 2026-12-10 `lopecode/cli/` (README, code, exporter-3 `bundle` split), whole: FIX, 6 findings (5 confirmed, 1 plausible); 5
+  taken, 1 left to Tom (README links point at uncommitted `tools/lope-cli/`). 113k subagent tokens, 4m06s. What the author had
+  not seen: 6 lopebooks notebooks failed the round trip because `lopemodule` strips `@N` from `d/<hash>@N` ids (now
+  normalised; 208/208 pass); the stale-copy count was 258, not 228; `bundle` with no path crashed.
+- 2026-12-10 `lopecode/cli/` after `ls`/`cat`/exit codes/binary, whole: BLOCK, 7 findings, 6 taken, 1 left to Tom (links to
+  uncommitted `tools/lope-cli/`). 104k subagent tokens, 2m23s. What the author had not seen: text file blocks (`markdown-wiki`'s
+  36 `.md`) came back as JavaScript modules, and the round-trip check compared text only so it passed; a file added under
+  `files/` was dropped silently; a 59 MB `.bun-build` artifact sat in `cli/` unignored.
+- 2026-12-10 `lopecode/cli/` after the text-file fix, whole with emphasis on file blocks: FIX, 6 findings (5 confirmed, 1
+  plausible), all taken. 109k subagent tokens, 3m42s. What the author had not seen: a module's `.css` file became a page style on
+  the next unbundle; the round-trip check ignored a block's role and the bootconf/head; text bodies lost the newline that
+  `contentSync` serves. The stricter check it asked for then found a second bug the reviewer had not: two `<title>`s from an older
+  head (`atproto.html`).
+- 2026-12-10 `lopecode/cli/` third round (role rule, head, roundtrip check), whole: FIX, 8 findings (7 confirmed, 1 plausible),
+  all taken. 120k subagent tokens, 4m25s. What the author had not seen: block ids with `..` wrote outside the target directory;
+  a text `.css`/`.js` file of a module was still re-roled (ownership was not checked first); the check's role rule was the CLI's
+  own, so it could not see a misfiling; head content before the last meta was dropped (`Source-last programming.html` lost a
+  `<style>`). Each of the three rounds found a hole in the round-trip check itself.
+- 2026-12-10 `lopecode/cli/` packaging (package.json, bin, cli.yml workflow, READMEs, tools/lope), whole: FIX, 7 findings (5
+  confirmed, 2 plausible), all taken. 110k subagent tokens, 9m23s; it stood up a local npm registry to try npx, bunx and npm -g.
+  What the author had not seen: the shipped README said "not yet published", which turns false on publish (moved to an unpacked
+  RELEASING.md); CI only passes with the exporter-3 change committed alongside; npm automation tokens no longer exist; tools/lope
+  rebuilt lope-cli.html non-atomically.

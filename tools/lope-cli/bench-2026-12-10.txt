@@ -1,0 +1,17 @@
+date 2026-12-10T14:14:58.616Z  N=15  darwin-arm64
+node (npx arm)           workload     85 ms   boot, then error     56 ms    engine start     42 ms
+bun --compile            workload     63 ms   boot, then error     45 ms    engine start     11 ms
+quickjs native           workload    153 ms   boot, then error     97 ms    engine start      6 ms
+quickjs rust             workload    146 ms   boot, then error    104 ms 
+quickjs cosmo (via sh)   workload    183 ms   boot, then error    127 ms 
+74.1 MB  main.mjs
+92.2 MB  lope-bun
+47.7 MB  lope-qjs
+49.0 MB  lope-cli-rust
+32.7 MB  lope-qjs.com
+date 2026-12-10T14:15:23.102Z  N=15  darwin-arm64
+node (npx arm)           workload     81 ms   boot, then error     61 ms    engine start     41 ms
+bun --compile            workload     56 ms   boot, then error     39 ms    engine start     11 ms
+quickjs native           workload    147 ms   boot, then error     91 ms    engine start      5 ms
+quickjs rust             workload    143 ms   boot, then error     92 ms 
+quickjs cosmo (via sh)   workload    192 ms   boot, then error    131 ms 

@@ -1,0 +1,8 @@
+[package]
+name = "lope-cli-rust"
+version = "0.0.0"
+edition = "2021"
+
+[profile.release]
+opt-level = 2
+strip = true

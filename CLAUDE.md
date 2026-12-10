@@ -93,6 +93,9 @@ nonzero when a notebook's copy differs from the tagged set.
 
 | Task | Tool | Speed |
 |------|------|-------|
+| **List a notebook's modules, files, boot list; a module's cells and imports** | `tools/lope ls nb.html[:@user/mod]` (`--json`) | ~0.1s |
+| **Print a module, one cell, a file or any block** | `tools/lope cat nb.html:@user/mod[#cell \| /file.csv]`, `nb.html:bootconf.json` | ~0.1s |
+| Notebook ↔ directory of files (modules/, files/, lopecode.json) | `tools/lope unbundle nb.html dir/`, `tools/lope bundle dir/ -o nb.html` — for one notebook's own edits; corpus module sync stays with `lope-sync.ts`/`sync-module.ts` | ~0.2s |
 | List modules, read module source | `lope-reader.ts` | Instant |
 | **Get a module `.js` to edit** | `lope-sync.ts checkout` (never grep for a copy) | Instant |
 | **Check a working copy is still fresh** | `lope-sync.ts status` | ~1s |
@@ -183,7 +186,7 @@ bun test lopecode-plugin/tests/lopecode-channel.test.ts
 ### Tips for Agents
 
 1. **Never read entire HTML files** - Use the tools to extract relevant parts
-2. **Start with spec** - Run `bun tools/lope-reader.ts` first to understand a notebook
+2. **Start with spec** - Run `tools/lope ls <nb.html>` (or `bun tools/lope-reader.ts`) first to understand a notebook
 3. **Use pairing channel for iteration** - Connect via MCP for live define/eval/watch
 4. **Provide precise instructions** - Reference cells by `module.cellName`
 5. **Tests need observation** - Either force reachability or use hash URL with tests module

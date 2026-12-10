@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# The lope CLI from this checkout's lopecode/cli (the development version of npm's @lopecode/cli).
+# Rebuilds lopecode/cli/lope-cli.html first when the CLI module, its build script or the exporter-3
+# notebook it is built from is newer. Usage: tools/lope <command> …   (tools/lope help)
+set -euo pipefail
+CLI="$(cd "$(dirname "${BASH_SOURCE[0]}")/../lopecode/cli" && pwd)"
+HTML="$CLI/lope-cli.html"
+if [ ! -f "$HTML" ] || [ "$CLI/lope-cli.js" -nt "$HTML" ] || [ "$CLI/build.mjs" -nt "$HTML" ] \
+   || [ "$CLI/../notebooks/@tomlarkworthy_exporter-3.html" -nt "$HTML" ]; then
+  node "$CLI/build.mjs" >/dev/null
+fi
+exec node "$CLI/bin/lope.mjs" "$@"
