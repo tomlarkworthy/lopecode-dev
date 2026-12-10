@@ -72,6 +72,7 @@ install = {
   // compiled every managed module again each time a test made a module (test_ui_button_by_text then ran past its limit)
   const importRecs = (r) => JSON.stringify(ss_outside(r).flatMap((o) => (o.imp ? [[o.name, o.imp.key ?? null, o.imp.why ?? null]] : o.unknown ? [[o.name, "unknown"]] : [])));
   const GONE = Symbol("disposed");
+  const textsOf = (mod) => new Map(ss_moduleCells(mod).map((c) => [c.key, c.text]));
   const installOne = async (m, recompile = false) => {
     const module = R.modules.get(m.name);
     if (!module) return;
@@ -87,17 +88,14 @@ install = {
     const away = () => ss_moduleName(module) !== m.name;
     if (away()) { R.release?.(m.name, "was given a name"); return GONE; }
     if (gone()) { R.mergeOutsideWrite?.(module); return GONE; }
-    const texts = m.cells.map((c) => c.text), keys = new Set(m.cells.map((c) => c.key));
+    const texts = m.cells.map((c) => c.text);
     const ctx = ss_context(texts, module, "meta install");
-    const batches = [];
     // a cell whose id was installed under another key that no cell has now is that cell renamed: its old variables are
     // its family, so the core's defineNow gives them the new names (the Variable and pid stay)
-    const was = R.keysAtInstall.get(m.name) ?? new Map(), renamedFrom = new Set();
-    // program's order is the cells' order: a new cell goes after the nearest earlier cell the Runtime holds, and a run
-    // of new cells (commits coalesced into one install) is one batch, which defineNow places in sequence (as separate
-    // batches each went right after the anchor, the second before the first). A new cell before every cell the
-    // Runtime holds goes after the variable just before the module's first cell (defineNow places only after an anchor;
-    // that variable is another module's or an import's, which no cell order counts)
+    const was = R.keysAtInstall.get(m.name) ?? new Map();
+    const from = renameSources(m.cells, was, new Set([...was.values()].filter((k) => family(module, k).length)));
+    // a new cell before every cell the Runtime holds goes after the variable just before the module's first cell
+    // (defineNow places only after an anchor; that variable is another module's or an import's, which no cell order counts)
     // Found only when such a cell comes: ss_moduleCells at this point threw (a name ss_keyOf gives null for, 7 S12 tests)
     const front = () => {
       let last = null;
@@ -107,28 +105,24 @@ install = {
       }
       return null;
     };
-    let prevVar = null, run = null;
     // what this install leaves: each cell of m that compiles to variables, with its text. The base of the next outside
     // diff, so an outside write made while it ran is not taken for its work
     const left = new Map();
-    for (const c of m.cells) {
-      const before = was.get(c.id);
-      const from = before !== undefined && before !== c.key && !keys.has(before) && family(module, before).length ? before : c.key;
-      if (from !== c.key) renamedFrom.add(from);
-      const defs = soundscript.compileCell(c.text, true, ctx, c.key), fam = family(module, from);
+    const compiled = m.cells.map((c, i) => {
+      const defs = soundscript.compileCell(c.text, true, ctx, c.key);
       if (defs.length) left.set(c.key, c.text);
       // a draft entry (the editor's overlay) for this text goes on its new definition, as the core's apply does (S8.8)
       const draft = R.drafts.get(m.name)?.get(c.key);
-      const entry = draft && draft.text === c.text ? { name: c.key, entry: draft.entry } : null;
-      if (!fam.length && run) { run.defs.push(...defs); run.entry ??= entry; continue; }
-      if (!same(fam, defs)) batches.push({ defs, old: new Set(fam), anchor: fam.at(-1) ?? prevVar ?? front(), entry });
-      // the run of new cells goes on only from a new cell that made a batch; one that compiled to no variables leaves it
-      // as it was (review round 6: it made the next new cell join the batch of an edited cell further up)
-      run = fam.length ? null : !same(fam, defs) ? batches.at(-1) : run;
-      if (fam.length) prevVar = fam.at(-1);
-    }
+      return { defs, fam: family(module, from[i]), entry: draft && draft.text === c.text ? { name: c.key, entry: draft.entry } : null };
+    });
+    // program's order is the cells' order (installSteps)
+    const batches = installSteps(compiled.map((x) => ({ held: x.fam.length > 0, same: same(x.fam, x.defs) }))).map((step) => {
+      const first = compiled[step.cells[0]];
+      const anchor = first.fam.at(-1) ?? (step.after === null ? front() : compiled[step.after].fam.at(-1));
+      return { defs: step.cells.flatMap((i) => compiled[i].defs), old: new Set(first.fam), anchor, entry: step.cells.map((i) => compiled[i].entry).find((e) => e) ?? null };
+    });
     // a cell the Runtime holds and the program does not: deleted, with its variables released (defineNow)
-    for (const c of ss_moduleCells(module)) if (!keys.has(c.key) && !renamedFrom.has(c.key)) batches.push({ defs: [], old: new Set(family(module, c.key)), anchor: null });
+    for (const key of removedKeys(ss_moduleCells(module).map((c) => c.key), m.cells, from)) batches.push({ defs: [], old: new Set(family(module, key)), anchor: null });
     // one transaction, as the core's apply: if a define throws, what it made is deleted and every touched variable gets
     // its old definition back. ss_language.faults.afterEditDefine injects such a throw after the first batch (S8.8); it is
     // one slot for the page, which tests running at once overwrite: meta's own tests use meta_registry.test.faults, a set
@@ -197,10 +191,10 @@ install = {
   const rebase = (name, base) => {
     const mod = R.modules.get(name);
     if (!mod) { R.installing.delete(name); return; }
-    const now = new Map(ss_moduleCells(mod).map((c) => [c.key, c.text]));
+    const now = textsOf(mod);
     R.base.set(name, base ?? now);
     R.installing.delete(name);
-    const differs = base && (now.size !== base.size || [...now].some(([k, t]) => base.get(k) !== t));
+    const differs = base && textsDiffer(now, base);
     if (R.deferred.delete(mod) || differs) R.mergeOutsideWrite?.(mod);
     // an import moved while it ran, after it compiled the cells: compiled again on the chain. No report asked for this:
     // meta_watch diffs texts only (test_meta_grid_import)
@@ -229,13 +223,10 @@ install = {
     const mod0 = R.modules.get(name), base = R.base.get(name);
     // named since: the merge would adopt it under its new name, and meta and the core would both write it (review 7)
     if (mod0 && ss_moduleName(mod0) !== name) { R.release?.(name, "was given a name"); return; }
-    if (mod0 && base && R.mergeOutsideWrite) {
-      const now = ss_moduleCells(mod0);
-      if (now.length !== base.size || now.some((c) => base.get(c.key) !== c.text)) {
-        const before = R.adopted;
-        R.mergeOutsideWrite(mod0);
-        if (R.adopted !== before) return;
-      }
+    if (mod0 && base && R.mergeOutsideWrite && textsDiffer(textsOf(mod0), base)) {
+      const before = R.adopted;
+      R.mergeOutsideWrite(mod0);
+      if (R.adopted !== before) return;
     }
     let left = null;
     try { left = await installOne(m); if (left === GONE) return; R.installed.set(name, m.revision); R.installs++; R.installsOf.set(name, (R.installsOf.get(name) ?? 0) + 1); notifyWaiters(name, m, null); }
@@ -283,8 +274,8 @@ install = {
       if (R.staged.has(name)) { R.recheckSkips++; return; }
       // an outside write not yet in program (its edit waits for the commit): merged, and that commit's install compiles
       // the module. Installed now, this recheck would define the old program again (review, 2026-12-05)
-      const base = R.base.get(name), now = ss_moduleCells(mod0);
-      if (base && R.mergeOutsideWrite && (now.length !== base.size || now.some((c) => base.get(c.key) !== c.text))) {
+      const base = R.base.get(name);
+      if (base && R.mergeOutsideWrite && textsDiffer(textsOf(mod0), base)) {
         const before = R.adopted;
         R.mergeOutsideWrite(mod0);
         if (R.adopted !== before) return;
@@ -309,10 +300,7 @@ install = {
   const schedule = (program) => {
     R.latest = program;
     for (const m of program) R.staged.delete(m.name);
-    for (const m of program) {
-      if ((R.installed.get(m.name) ?? 0) >= m.revision) continue;
-      // a module already queued for a revision at or past this one: its run reads R.latest when it starts
-      if ((R.queued.get(m.name) ?? 0) >= m.revision) continue;
+    for (const m of modulesToRun(program, R.installed, R.queued)) {
       R.queued.set(m.name, m.revision);
       R.runsOf.set(m.name, (R.runsOf.get(m.name) ?? 0) + 1);
       R.chains.set(m.name, (R.chains.get(m.name) ?? Promise.resolve()).then(() => runOne(m.name)));
@@ -486,21 +474,16 @@ meta_layer = {
       }
       // no install has finished yet: the Runtime may lack cells program holds, so there is nothing to diff against
       if (!R.base.has(name) && (R.installed.get(name) ?? 0) < prog.revision) { R.deferred.add(module); return; }
-      // during an install the Runtime is between two states: what the last install left (base) before the defines, the
-      // texts in flight after them. A text equal to either is the install's, not an outside edit; a key is deleted from
-      // outside only if the last install left it and the one in flight keeps it. One base was wrong both ways: the old
-      // snapshot alone reverted a commit made during the install (a reviewer's trace), the texts in flight alone put the
-      // old text back before the defines, and in Chromium each install's report did so (an install loop, 2026-12-04)
+      // the diff and its rules: outsideEdits
       const prev = R.base.get(name) ?? new Map(prog.cells.map((c) => [c.key, c.text])), fly = R.installing.get(name) ?? null;
       const now = new Map(cells.map((c) => [c.key, c.text]));
       const inProg = new Map(prog.cells.map((c) => [c.key, c.text]));
-      let edits = 0;
-      for (const [key, text] of now) if (prev.get(key) !== text && fly?.get(key) !== text && inProg.get(key) !== text) { editCell(name, key, text); edits++; }
-      for (const key of prev.keys()) if (!now.has(key) && inProg.has(key) && (!fly || fly.has(key))) { removeCell(name, key); edits++; }
-      if (!edits) return;
+      const edits = outsideEdits(now, prev, fly, inProg);
+      for (const e of edits) if (e.text === null) removeCell(name, e.key); else editCell(name, e.key, e.text);
+      if (!edits.length) return;
       R.staged.add(name);
       R.modules.set(name, module);
-      R.adopted += edits;
+      R.adopted += edits.length;
       R.base.set(name, now);
     }
   };
@@ -696,6 +679,201 @@ const removeModule = (program: State<Program>) => action((name: ModuleName) => p
 // A write made outside install, adopted: the module's cells become the ones the Runtime holds. A key it had keeps its id.
 const adoptModule = (program: State<Program>, updateModule, newCellId) => action((name: ModuleName, cells: readonly CellSource[]) => program.update((p) => updateModule(p, name, (had, revision) =>
   cells.map((c) => ({ id: had.find((h) => h.key === c.key)?.id ?? newCellId(c.key, revision), key: c.key, text: c.text })))));
+
+// %% ss
+// One cell an outside write changed: its new text, or null when the write deleted it.
+type OutsideEdit = { readonly key: CellKey; readonly text: string | null };
+
+// %% ss
+// true when two maps of a module's cells (key -> text) differ: the Runtime against the sync base.
+const textsDiffer = () => (a: Map<CellKey, string>, b: Map<CellKey, string>): boolean => {
+  if (a.size !== b.size) return true;
+  for (const [key, text] of a) if (b.get(key) !== text) return true;
+  return false;
+};
+
+// %% ss
+// The edits that put an outside write into program. now: the Runtime's cells. base: what the last install left.
+// inFlight: the texts of the install running now, or null. inProgram: program's cells. During an install the Runtime
+// is between base (before its defines) and inFlight (after them), so a text equal to either is the install's, not an
+// edit; a text equal to program's is no change. A key is deleted from outside only if base had it, program has it, and
+// the install in flight keeps it. One base was wrong both ways: base alone reverted a commit made during the install (a
+// reviewer's trace); inFlight alone put the old text back before the defines, and in Chromium each install's report did
+// so (an install loop, 2026-12-04).
+const outsideEdits = () => (now: Map<CellKey, string>, base: Map<CellKey, string>, inFlight: Map<CellKey, string> | null, inProgram: Map<CellKey, string>): readonly OutsideEdit[] => {
+  const edits: OutsideEdit[] = [];
+  for (const [key, text] of now) {
+    const flying = inFlight === null ? undefined : inFlight.get(key);
+    if (base.get(key) !== text && flying !== text && inProgram.get(key) !== text) edits.push({ key, text });
+  }
+  for (const [key] of base) if (!now.has(key) && inProgram.has(key) && (inFlight === null || inFlight.has(key))) edits.push({ key, text: null });
+  return edits;
+};
+
+// %% ss
+// For each cell of program, the key its variables have in the Runtime: its own key, or the key its id had at the last
+// install when that is a rename. It is one when no cell of program has the old key and the Runtime still holds
+// variables under it (held). The Variables then get the new name, and keep their identity.
+const renameSources = () => (cells: readonly ProgramCell[], keyAtInstall: Map<CellId, CellKey>, held: Set<CellKey>): readonly CellKey[] => {
+  const keys = new Set(cells.map((c) => c.key));
+  return cells.map((c) => {
+    const before = keyAtInstall.get(c.id);
+    return before !== undefined && before !== c.key && !keys.has(before) && held.has(before) ? before : c.key;
+  });
+};
+
+// %% ss
+// A cell of program as install finds it. held: the Runtime has variables for it (under its key or the key it was
+// renamed from). same: those variables are what its text compiles to (for a new cell: it compiles to none).
+type CellState = { readonly held: boolean; readonly same: boolean };
+
+// %% ss
+// One define step of an install: the indexes in program of the cells it defines, in order. The first cell's own
+// variables are its anchor; a first cell that has none goes after the variables of cell after, or before the module's
+// first cell when after is null.
+type InstallStep = { readonly cells: readonly number[]; readonly after: number | null };
+
+// %% ss
+// The define steps of an install. A changed held cell is a step of its own. A run of new cells is one step, which
+// defineNow places in sequence (as separate steps each went right after the anchor, the second before the first). Only
+// a new cell that makes a step starts a run: one that compiles to nothing joined the next new cell to the step of a
+// changed cell further up (review round 6).
+const installSteps = () => (cells: readonly CellState[]): readonly InstallStep[] => {
+  const steps: InstallStep[] = [];
+  let lastHeld: number | null = null;
+  let inRun = false;
+  let i = 0;
+  for (const c of cells) {
+    if (c.held) {
+      if (!c.same) steps.push({ cells: [i], after: lastHeld });
+      lastHeld = i;
+      inRun = false;
+    } else if (!inRun && !c.same) {
+      // the run: this cell and every cell after it up to the next held one
+      const rest = cells.slice(i);
+      const end = rest.findIndex((d) => d.held);
+      steps.push({ cells: rest.slice(0, end < 0 ? rest.length : end).map((_, k) => i + k), after: lastHeld });
+      inRun = true;
+    }
+    i++;
+  }
+  return steps;
+};
+
+// %% ss
+// The keys the Runtime holds that program has neither as a cell's key nor as the key a cell was renamed from: deleted.
+const removedKeys = () => (runtimeKeys: readonly CellKey[], cells: readonly ProgramCell[], from: readonly CellKey[]): readonly CellKey[] => {
+  const kept = new Set([...cells.map((c) => c.key), ...from]);
+  return runtimeKeys.filter((k) => !kept.has(k));
+};
+
+// %% ss
+// The modules a commit of program starts an install for: a revision past the one installed and past any run queued (a
+// queued run reads the newest program when it starts).
+const modulesToRun = () => (p: Program, installed: Map<ModuleName, number>, queued: Map<ModuleName, number>): readonly ProgramModule[] =>
+  p.filter((m) => (installed.get(m.name) ?? 0) < m.revision && (queued.get(m.name) ?? 0) < m.revision);
+
+// %% ojs
+test_meta_texts_differ = {
+  const m = (o) => new Map(Object.entries(o));
+  const cases = [
+    [{ a: "a = 1" }, { a: "a = 1" }, false],
+    [{}, {}, false],
+    [{ a: "a = 1" }, { a: "a = 2" }, true],
+    [{ a: "a = 1" }, { a: "a = 1", b: "b = 1" }, true],
+    [{ a: "a = 1" }, { b: "a = 1" }, true]
+  ];
+  for (const [a, b, want] of cases) if (textsDiffer(m(a), m(b)) !== want) throw new Error(`${JSON.stringify(a)} against ${JSON.stringify(b)}: expected ${want}`);
+  return `${cases.length} cases`;
+}
+
+// %% ojs
+test_meta_outside_edits = {
+  const m = (o) => new Map(Object.entries(o));
+  const cases = [
+    // a raw redefine, no install running
+    ["redefine", { n: "n = 2" }, { n: "n = 1" }, null, { n: "n = 1" }, [{ key: "n", text: "n = 2" }]],
+    // the install's own define, reported while it runs
+    ["install's define", { n: "n = 3" }, { n: "n = 1" }, { n: "n = 3" }, { n: "n = 3" }, []],
+    // the report comes before the install's defines: the Runtime is still at base
+    ["before the defines", { n: "n = 1" }, { n: "n = 1" }, { n: "n = 3" }, { n: "n = 3" }, []],
+    ["raw delete", {}, { n: "n = 1", m: "m = 1" }, null, { n: "n = 1", m: "m = 1" }, [{ key: "n", text: null }, { key: "m", text: null }]],
+    // the install in flight removes the key: its own delete
+    ["install's delete", {}, { n: "n = 1" }, {}, {}, []],
+    // program has removed the key and its install has not started: no second delete
+    ["delete program made", {}, { n: "n = 1" }, null, {}, []],
+    ["new cell", { n: "n = 1", k: "k = 2" }, { n: "n = 1" }, null, { n: "n = 1" }, [{ key: "k", text: "k = 2" }]],
+    ["nothing", { n: "n = 1" }, { n: "n = 1" }, null, { n: "n = 1" }, []]
+  ];
+  for (const [what, now, base, fly, prog, want] of cases) {
+    const got = outsideEdits(m(now), m(base), fly && m(fly), m(prog));
+    if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  }
+  return `${cases.length} cases`;
+}
+
+// %% ojs
+test_meta_rename_sources = {
+  const cell = (id, key) => ({ id, key, text: `${key} = 1` });
+  const cases = [
+    ["renamed", [cell("a@1", "b")], [["a@1", "a"]], ["a"], ["a"]],
+    ["the old key is gone from the Runtime", [cell("a@1", "b")], [["a@1", "a"]], [], ["b"]],
+    ["another cell has the old key", [cell("a@1", "b"), cell("a@2", "a")], [["a@1", "a"]], ["a"], ["b", "a"]],
+    ["same key", [cell("a@1", "a")], [["a@1", "a"]], ["a"], ["a"]],
+    ["new cell", [cell("c@3", "c")], [], [], ["c"]]
+  ];
+  for (const [what, cells, was, held, want] of cases) {
+    const got = renameSources(cells, new Map(was), new Set(held));
+    if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  }
+  return `${cases.length} cases`;
+}
+
+// %% ojs
+test_meta_install_steps = {
+  const H = { held: true, same: true }, E = { held: true, same: false }, N = { held: false, same: false }, Z = { held: false, same: true };
+  const cases = [
+    ["nothing changed", [H, H], []],
+    ["one edit", [H, E, H], [{ cells: [1], after: 0 }]],
+    ["first cell edited", [E, H], [{ cells: [0], after: null }]],
+    ["a run of new cells is one step", [H, N, N, Z, H], [{ cells: [1, 2, 3], after: 0 }]],
+    ["a new cell first", [N, H], [{ cells: [0], after: null }]],
+    // review round 6: a new cell that compiles to nothing does not join the next one to the edit above
+    ["empty new cell starts no run", [E, Z, N], [{ cells: [0], after: null }, { cells: [2], after: 0 }]],
+    ["a held cell ends the run", [N, H, N], [{ cells: [0], after: null }, { cells: [2], after: 1 }]]
+  ];
+  for (const [what, cells, want] of cases) {
+    const got = installSteps(cells);
+    if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  }
+  return `${cases.length} cases`;
+}
+
+// %% ojs
+test_meta_removed_keys = {
+  const cell = (key) => ({ id: `${key}@1`, key, text: `${key} = 1` });
+  const cases = [
+    ["deleted", ["a", "b"], [cell("a")], ["a"], ["b"]],
+    ["renamed from is kept", ["a", "b"], [cell("a"), cell("c")], ["a", "b"], []],
+    ["none", ["a"], [cell("a")], ["a"], []]
+  ];
+  for (const [what, keys, cells, from, want] of cases) {
+    const got = removedKeys(keys, cells, from);
+    if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  }
+  return `${cases.length} cases`;
+}
+
+// %% ojs
+test_meta_modules_to_run = {
+  const p = [{ name: "~a", revision: 3, cells: [] }, { name: "~b", revision: 2, cells: [] }, { name: "~c", revision: 1, cells: [] }];
+  // ~a installed at 3; ~b queued for 2; ~c neither
+  const got = modulesToRun(p, new Map([["~a", 3], ["~b", 1]]), new Map([["~b", 2]])).map((m) => m.name);
+  if (JSON.stringify(got) !== JSON.stringify(["~c"])) throw new Error(`got ${JSON.stringify(got)}, expected ["~c"]`);
+  const all = modulesToRun(p, new Map(), new Map()).map((m) => m.name);
+  if (all.length !== 3) throw new Error(`with nothing installed or queued: ${JSON.stringify(all)}`);
+  return "~c only; all three when nothing ran";
+}
 
 // %% ojs
 import {ss_language, soundscript, ss_context, ss_moduleName, ss_sweep, ss_moduleCells, ss_instances, ss_deleted, ss_outside, ss_isSs} from "@tomlarkworthy/soundscript"

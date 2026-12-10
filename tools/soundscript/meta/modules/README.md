@@ -1238,3 +1238,70 @@ list at the top of `meta_layer` documents their signatures; it is not checked.
 
 Checks: bun-verify `--filter test_meta`: before 35 pass, 1 skipped; after the rename 34 pass, 1 fail (the test above);
 after its fix, and after the review's fixes, 35 pass, 1 skipped.
+
+### The meta layer's decisions in SoundScript (2026-12-10)
+
+Tom: "see if you can move them to soundscript" (the four Observable JavaScript cells above). Six decisions moved; the
+Runtime work did not, because the checker refuses it. Probes, each a cell pushed to `redo/try-probe.html`:
+
+```
+probe_module_call (meta_registry: Js) => meta_registry.modules.size
+  [no-member] property modules on Js/unknown; narrow it first
+probe_define_all (ss_language: Js) => await ss_language.meta.defineAll(...)
+  [reserved-name] ss_language is reserved ... rename it
+  [no-member] property meta on Js/unknown; narrow it first
+probe_call  typeof f === "function" ? f() : ...          [type] object is not callable
+probe_variable (install: Variable<unknown>)               [inject-variable] install is not a cell of this module
+probe_map   (a: ReadonlyMap<string, string>, ...)         [unknown-type] unknown type ReadonlyMap
+probe_map   (a: Map<string, string>, b: Map<...>)         ok
+```
+
+So a checked cell in this notebook cannot read a Runtime module or a Variable of another language, call a function it
+was given, or take any core cell as an input (every one is named `ss_…`). `install`'s defines, its awaits, the
+waiters' promises and `meta_registry` stay in JavaScript. Moving `meta_registry` into state cells was not tried: an
+action's writes commit once at its end, and `install` and `meta_layer` write `R.staged`, `R.installing` and `R.base`
+and read them back in the same turn, which the grid's race tests guard.
+
+What moved, as pure SS cells that `install` and `meta_layer` call (the pattern of `ss-editor`'s `cellChanges`):
+
+| cell | was |
+|---|---|
+| `textsDiffer(a, b)` | the same comparison written three times (`runOne`, `R.recheck`, `rebase`) |
+| `outsideEdits(now, base, inFlight, inProgram)` → `OutsideEdit[]` | the two loops of `mergeOutsideWrite` |
+| `renameSources(cells, keyAtInstall, held)` | the rename test in `installOne`'s loop |
+| `installSteps(CellState[])` → `InstallStep[]` | the batch grouping in that loop (`run`, `prevVar`; review round 6) |
+| `removedKeys(runtimeKeys, cells, from)` | the delete loop after it |
+| `modulesToRun(program, installed, queued)` | the two skips in `schedule` |
+
+The checker refused the first `installSteps`: `[mutating-method] write to a number[], which is not Mut` (an array
+pushed into a step, then appended to as the open run). A run of new cells is contiguous, up to the next held cell, so
+the step is now built whole with `slice`.
+
+The types are comments in the compiled cell (`(a/*ss:: Map<string, string>*/, …)`): a JavaScript caller's arguments
+are not checked at run time. What is checked is each function's body; the six call sites in JavaScript are trusted.
+
+Each cell has a table test (`test_meta_texts_differ`, `test_meta_outside_edits`, `test_meta_rename_sources`,
+`test_meta_install_steps`, `test_meta_removed_keys`, `test_meta_modules_to_run`). Control, `redo/try-ctl.html`:
+`installSteps` changed to make each new cell its own step gives
+
+```
+FAIL test_meta_install_steps: a run of new cells is one step: [{"cells":[1],"after":0},{"cells":[2],"after":0}], expected [{"cells":[1,2,3],"after":0}]
+FAIL test_meta_new_cells_in_one_install_keep_their_order: program a,x,y,b, Runtime a,y,x,b; expected a,x,y,b
+bun-verify: 39 pass, 2 fail
+```
+
+so `install` reaches the SS cell, and the old integration test still guards it.
+
+Size (non-empty lines, code / comment, tests not counted):
+
+```
+Observable JavaScript   505 / 180  ->  497 / 171
+SoundScript              35 /  17  ->   85 /  42
+```
+
+The JavaScript lost 8 lines of code; the SoundScript gained 50. Checked code is 85 of 582 code lines, 15% (6%
+before). The gain is that the merge's diff and the install plan are checked and tested alone, not size. The six
+tests add 83 lines.
+
+Checks, 2026-12-10: bun-verify `--filter test_meta` 35 pass, 1 skipped before; 41 pass, 1 skipped after (the six new
+tests). Chromium (lope-browser-runner, `--suite test_meta`), two runs: 41 passed, 1 skipped each.
