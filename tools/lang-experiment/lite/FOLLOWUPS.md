@@ -274,3 +274,51 @@ other caller keeps the `setTimeout(commit, 0)` commit and the frame's compute.
   frame. Not seen; not tested.
 - Two renderer listeners on one event (a bubbling click) each commit after their own handler: two passes.
 - A handler that throws commits nothing at once; its calls that finished commit at the task's commit, as before.
+
+## 14. An exported runtime or checker module declares one identifier twice
+
+Found 2026-12-10 by the soundscript-meta session; agreed by Tom as a follow-up the same day. Not investigated.
+
+`@tomlarkworthy/exporter-3#test_exportModuleJS_every_page_module_loads` fails on `lopebooks/notebooks/soundscript.html`:
+
+```
+39f0d36f:  @tomlarkworthy/soundscript-runtime: Identifier '_qi9aew' has already been declared (3375:6)
+           @tomlarkworthy/soundscript-checker: the same identifier
+ef8627b8:  @tomlarkworthy/soundscript-checker: Identifier '_qi9aew' has already been declared (10178:6)
+```
+
+- `_qi9aew` does not occur in the stored module blocks, and those blocks parse. So the id is made at run time: two
+  variables of one module get the same generated id, and the exporter names two holders after it.
+- Not known: which two variables, and whether the cause is in the notebook (variables defined with no pid) or in the
+  bun harness (a generator of ids that repeats). The same id on two commits points at a fixed seed.
+- Not known: whether an export from a browser tab fails the same way. If it does, a saved copy of the notebook does
+  not load those modules.
+
+The test is not in `nb/buntests.ts`, which is why the gate did not see it. To run it (the bun-verify of branch
+`bun-verify-mo-gc`, on a copy so that a save does not touch the tree):
+
+```
+bun <worktree>/tools/lang-experiment/bun-verify/run.ts <copy>.html --all \
+  --filter test_exportModuleJS_every_page_module_loads --timeout 400000 \
+  --hash '#view=S100(@tomlarkworthy/soundscript,@tomlarkworthy/soundscript-spec)&sse_tests&lp_tests&ssviz_tests'
+```
+
+## 15. Two cell-map tests are reported to fail on the canonical notebook
+
+Reported 2026-12-10 by the soundscript-meta session from one full run on the working tree; not reproduced on a clean
+`39f0d36f`, and not run by the language session.
+
+`test_cell_map_covers_all_runtime_variables` (`"missing":["forwardEdit"]`) and `test_no_unresolved_glue_anywhere`
+(`unattributed import output: forwardEdit`). The kernel module's `forwardEdit` import is not defined in the compiled
+import shape. Meta's patch `tools/soundscript/meta/redo/sweepfix/km-import-shape.py` makes both pass there. Tom
+approved moving that fix into canonical on 2026-12-10; this item closes when it lands and both tests pass. Run them
+with the command of item 14 and `--filter test_cell_map`.
+
+## 16. Where the argument check of S11.4 does not reach
+
+The check of a call from another language (`ef8627b8`, 2026-12-10) skips a parameter whose type holds a recursive
+alias. Writing those shapes inline in each compiled cell grew the checker module from 1.28 MB to 9.56 MB and the
+notebook to 14 MB, near the 16 MiB export limit, so `exitShapeOf` gives no shape for them (211 checker cells). One
+table of shapes per module, named from the cells, would let them be checked. Also not checked: async and generator
+cells, functions inside a published record or array, and the runtime module's own cells (a guard there is a cycle).
+The cost of the argument copies on the 128 checker functions that JavaScript calls was not measured.
