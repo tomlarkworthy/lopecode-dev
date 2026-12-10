@@ -5,6 +5,8 @@
 // are spliced into <in.html> in place (default: written back to <in.html>). Refused, nothing written: a memo id added
 // or missing, an attribute changed, a saved memo whose stamp is not the page's, or any other byte of the file changed.
 // --probe: load only, and report the first worker check of the checker (ms, entries found, reused, checked).
+// --keep-file-ids: rewrite only the memo ids <in.html> already has; an exported id it lacks is skipped and printed. An id
+// the file has and the export lacks is still refused.
 import { chromium } from "playwright";
 import { chromeOptions } from "../../lib/playwright-chrome.js";
 import { readFileSync, writeFileSync } from "fs";
@@ -13,7 +15,7 @@ import { gunzipSync } from "zlib";
 import { blocks } from "../../lib/notebook-blocks.ts";
 import { spliceBlocks, blockDiff } from "./common.ts";
 const argv = process.argv.slice(2), inPath = resolve(argv[0]);
-const outPath = argv.includes("--out") ? resolve(argv[argv.indexOf("--out") + 1]) : inPath, probe = argv.includes("--probe");
+const outPath = argv.includes("--out") ? resolve(argv[argv.indexOf("--out") + 1]) : inPath, probe = argv.includes("--probe"), keepFileIds = argv.includes("--keep-file-ids");
 const out = (s: string) => process.stdout.write(s + "\n");
 const MEMO = /^@tomlarkworthy\/soundscript\/memo-.*\.json\.gz$/;
 const browser = await chromium.launch({ headless: true, ...chromeOptions(chromium, { headless: true }) });
@@ -57,7 +59,12 @@ try {
     const mine = blocks(src).filter((b) => MEMO.test(b.id)), theirs = new Map(blocks(html).filter((b) => MEMO.test(b.id)).map((b) => [b.id, b]));
     const fault: string[] = [];
     const ids = (xs: string[]) => JSON.stringify([...xs].sort());
-    if (ids(mine.map((b) => b.id)) !== ids([...theirs.keys()])) fault.push(`memo ids differ: ${ids(mine.map((b) => b.id))} vs ${ids([...theirs.keys()])}`);
+    if (keepFileIds) {
+      const missing = mine.filter((b) => !theirs.has(b.id)).map((b) => b.id), skipped = [...theirs.keys()].filter((id) => !mine.some((b) => b.id === id));
+      if (missing.length) fault.push(`memo ids the export lacks: ${ids(missing)}`);
+      for (const id of skipped) theirs.delete(id);
+      if (skipped.length) out(JSON.stringify({ skipped }));
+    } else if (ids(mine.map((b) => b.id)) !== ids([...theirs.keys()])) fault.push(`memo ids differ: ${ids(mine.map((b) => b.id))} vs ${ids([...theirs.keys()])}`);
     const norm = (a: string) => a.replace(/\s+/g, " ").trim();
     for (const b of mine) { const t = theirs.get(b.id); if (t && norm(t.attrs) !== norm(b.attrs)) fault.push(`${b.id}: attributes ${b.attrs} -> ${t.attrs}`); }
     const stamps: Record<string, string> = {};
