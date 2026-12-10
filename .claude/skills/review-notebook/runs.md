@@ -682,3 +682,4 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
   `tools/atproto-publish*.ts` from this repo's `main` with no skip, and three packages core tools import live only in the root
   `package.json`.
 - 2026-12-09 `tools/README.md`, changes since `6270aa09` (second pass, 43 -> 27 top files): FIX, 3 findings, all taken (`5d3ff101`). 81k subagent tokens, 1m47s. What the author had not seen: `lope-preflight.ts --boot` builds the worker path with `join()`, which the import check misses, so every notebook reported boot-crash.
+- 2026-12-10 `lopecode/notebooks/atproto.html`, module `@tomlarkworthy/at-login`, changes since HEAD (handle parsing, typeahead, remembered handle): FIX, 4 findings, all taken. 91k subagent tokens, 2m39s. What the author had not seen: the typeahead pre-highlighted row 0, so Enter on a fully typed handle swapped in suggestion 0 instead of signing in.
