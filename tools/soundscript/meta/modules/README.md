@@ -1321,3 +1321,101 @@ tests). Chromium (lope-browser-runner, `--suite test_meta`), two runs: 41 passed
 on 2026-12-09: the six new tests, the same nine shared-module failures and the same timeout, and
 `@tomlarkworthy/modules#test_reflectsTitleUpdate` failing ("initial title not detected"), the elapsed-time check the
 notebook's opening cell records as failing only in the full run (2026-12-04).
+
+### Second round: the merge and the run gate (2026-12-10)
+
+Tom: "we are not expecting shrinkage but easier maintanance, can you keep going. It will also highlight language gaps
+in soundscript".
+
+Moved, as checked cells with table tests:
+
+| cell | was |
+|---|---|
+| `mergePlan(MergeFacts)` → `MergePlan` (`none`, `release`, `adopt`, `defer`, `edits`) | the five exits of `mergeOutsideWrite` |
+| `changeNeedsRecheck(variable, previous)` | the lifecycle's recheck rule at the top of `mergeOutsideWrite` |
+| `runGate(kind, RunFacts, force)` → `skip`, `skipRecheck`, `release`, `go` | the first lines of `runOne` and of `R.recheck` |
+
+`runOne` and `R.recheck`'s body are now one function, `run(kind, name, force)`, in `install`. Before the merge, their
+differences were listed and each is a named branch: the gate (`runGate`); on `GONE` an install returns before the sweep
+and a recheck goes on with `left = null`; only an install marks the revision installed, records a failure and tells
+the waiters; a recheck counts. A module with no registry entry (`installOne` gives `undefined`) is an install, as
+before.
+
+#### Branches no other test guards
+
+Four of the moved branches were broken, one line each, in a copy of the module, and `test_meta` and `test_spec_S`
+were run in bun. The first two copies were made before `run` replaced `runOne` and `R.recheck`, so they have two
+fewer tests. The other branches (release on dispose, adopt, none, skip, recordsMoved) were not broken in any copy.
+
+```
+mergePlan: `return { kind: "defer" }` never reached      test_meta 42 pass, 1 fail (its table test)   test_spec_S 161 pass
+changeNeedsRecheck: `return false` first                 test_meta 42 pass, 1 fail (its table test)   test_spec_S 161 pass
+runGate: an install never gives "release"                test_meta 44 pass, 1 fail (its table test)   test_spec_S 161 pass
+runGate: `f.staged` left out of the skipRecheck test     test_meta 44 pass, 1 fail (its table test)   test_spec_S 161 pass
+```
+
+- defer: the new `test_meta_report_before_the_first_install_keeps_the_cell` reports at the install's `before` hook of
+  a new module's first install. Without defer the report removed the cell: "program has [], not [n]". It passes with
+  defer.
+- `runGate`'s release: `installOne`'s `away()` releases the same module a moment later, so nothing observable changes
+  without it. Two guards for one case.
+- `changeNeedsRecheck` and the staged skip: no test found what they prevent. The core's settle asks for a recheck
+  (`force`) of the same changes, which may be why `test_meta_grid_js` passes without the first. Not removed: both have
+  dated review findings behind them, and Chromium was not run on these controls.
+
+#### The run itself in SoundScript: tried, not taken
+
+A copy of the module (not committed): `runOnChain(kind, name, force)` as an async SoundScript cell (12 lines) over six Observable
+JavaScript effect cells (`meta_run_facts`, `meta_merge_first`, `meta_install_now`, `meta_finish_run`,
+`meta_release_named`, `meta_count_recheck_skip`). bun `test_meta` 45 pass, 1 skipped; Chromium `test_meta` twice 45 / 1
+skip; Chromium `test_spec_S` 162 pass. Not taken: each effect cell is one line that calls `meta_registry.fx`, a record
+`install` fills with its private functions, because a record of functions cannot cross (gap 1) and the effects need
+`install`'s closure. The sequence reads well; the indirection around it costs more than the sequence.
+
+#### Language gaps
+
+Measured with `tools/soundscript/meta/probe/gaps.ts <notebook>`, which asks a notebook's own checker, on this notebook
+and on canonical `soundscript.html` (lopebooks `39f0d36f`, 2026-12-07).
+
+1. A record of functions cannot cross from another language.
+   `[boundary-type] js_record_of_fns: { count: (name: string) => number } cannot cross from another language: it is or holds count: a function`
+   (both cores). One function at a function type crosses, its result checked per call (`gave 3`; a wrong result threw
+   `probe_bad(...): expected number, found an object` in the notebook; `gaps.ts`'s `p12` prints `js_bad(...): expected
+   number, found an object whose prototype is not Object.prototype`, as its object is made in bun's realm). Workaround: one Observable JavaScript cell per effect, and a
+   checked cell that lists each as a parameter (`try-orch`: six). Proposed: a record whose members are functions at
+   function types crosses, each member wrapped as a single function is. Cost: the boundary check of a record walks its
+   members; one more case in `[boundary-type]`.
+2. A throw from another language reaches a checked `catch` as a new error that has lost the original.
+   `messageOf(e)` gave `"js_throws(...) threw: a Error object"` for `throw new Error("boom")`, and handing `e` to a
+   JavaScript function threw `js_sink argument 1: expected data, found a TypeError object` (both cores). Workaround:
+   the `catch` that keeps the error stays in JavaScript; `whenInstalled` rejects with the install's own error
+   (`test_meta_failed_install_puts_program_back` checks "injected fault"). Proposed: the wrapper keeps the message
+   (`threw: boom`), and a caught value can be handed back to the language it came from unchanged. Cost: a value the
+   checker may hold and pass but not read, which is the opaque handle Tom approved on 2026-11-21; no statement of
+   either spec mentions one.
+3. A Runtime module, or a Variable of a cell in another language, cannot be held.
+   `[no-member] property size on Js/unknown; narrow it first`; `Variable<T>` is only for a SoundScript cell of the same
+   module (`[inject-variable]`). Workaround: modules are passed by name and `meta_registry.modules` maps names to
+   modules. Proposed: the same opaque handle as gap 2.
+4. The core's cells cannot be inputs: they are all named `ss_…`.
+   `[reserved-name] ss_language is reserved: the compiler names what it inserts into a compiled cell ss_… and $ss$…`
+   (both cores). Workaround: an Observable JavaScript cell under another name, which then meets gaps 1 and 3.
+   Proposed: reserve only the names the compiler inserts, or have the core export its API under names without the
+   prefix.
+5. A JavaScript caller's arguments to a checked function are not checked: `p10(1)` for `(a: Map<string, string>) =>
+   a.size` gave `undefined` (both cores). Workaround: none; the nine calls from `install` and `meta_layer` to eight checked functions are trusted.
+   Proposed: check arguments where a checked function crosses out, as results are checked where a function crosses
+   in. Cost: one check per call.
+
+Fork only, fixed in canonical: `ReadonlyMap` (`[unknown-type]` here, accepted there) and a function whose result is a
+`Map` (`[boundary-type] ... which the boundary does not check` here, accepted there). `declare function` in a cell is
+not stored in either (`unsupported top-level statement (TSDeclareFunction)`); S1.7 and S9.3 say a notebook module has
+no foreign declarations, so that is the design, not a gap.
+
+Not tried: `meta_registry` in state cells. An action's writes commit once at its end (S6.14), and `install` and
+`meta_layer` write `R.staged`, `R.installing` and `R.base` and read them back in the same turn.
+
+Checks, 2026-12-10, on the pushed module: bun `test_meta` 45 pass, 1 skipped; Chromium `test_meta` (`--test-timeout
+400000`) twice 45 passed, 1 skipped; Chromium `test_spec_S` 162 pass (on the copy before `test_meta_run_gate` was
+added); full bun run 568 pass, 10 fail, 1 timed out, the same eleven shared-module names as the first round's run
+(564 / 10 / 1) and the four new tests.

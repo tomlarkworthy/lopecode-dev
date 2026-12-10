@@ -213,30 +213,48 @@ install = {
       return false;
     });
   };
-  const runOne = async (name) => {
-    const m = R.latest.find((x) => x.name === name);
-    if (!m || (R.installed.get(name) ?? 0) >= m.revision) return;
-    // an outside write the lifecycle has not reported yet (it reports after a Runtime compute; this run starts at the
-    // commit): the Runtime differs from what the last install left. It is adopted first, and the adoption's commit
-    // starts the install; installed now, this run would define again what the write deleted (2026-12-04: a raw
-    // delete of twice made while n = 5 was pending was undone by the install of n = 5)
-    const mod0 = R.modules.get(name), base = R.base.get(name);
-    // named since: the merge would adopt it under its new name, and meta and the core would both write it (review 7)
-    if (mod0 && ss_moduleName(mod0) !== name) { R.release?.(name, "was given a name"); return; }
+  // a run on the module's chain (RunKind): runGate says whether it goes on
+  const run = async (kind, name, force = false) => {
+    const m = R.latest.find((x) => x.name === name), mod0 = R.modules.get(name);
+    const gate = runGate(kind, {
+      revision: m?.revision ?? null,
+      installedAt: R.installed.get(name) ?? 0,
+      held: !!mod0,
+      namedAway: !!mod0 && ss_moduleName(mod0) !== name,
+      recordsMoved: kind === "recheck" && !!mod0 && recs(mod0) !== R.recsAtInstall.get(name),
+      staged: R.staged.has(name)
+    }, force);
+    if (gate === "release") return R.release?.(name, "was given a name");
+    if (gate === "skipRecheck") R.recheckSkips++;
+    if (gate !== "go") return;
+    // an outside write not reported yet (the lifecycle reports after a Runtime compute; a run starts at the commit):
+    // the Runtime differs from what the last install left. It is merged first, and that commit's install compiles it;
+    // installed now, the run would define again what the write deleted (2026-12-04: a raw delete of twice made while
+    // n = 5 was pending was undone by the install of n = 5)
+    const base = R.base.get(name);
     if (mod0 && base && R.mergeOutsideWrite && textsDiffer(textsOf(mod0), base)) {
       const before = R.adopted;
       R.mergeOutsideWrite(mod0);
       if (R.adopted !== before) return;
     }
     let left = null;
-    try { left = await installOne(m); if (left === GONE) return; R.installed.set(name, m.revision); R.installs++; R.installsOf.set(name, (R.installsOf.get(name) ?? 0) + 1); notifyWaiters(name, m, null); }
-    catch (e) {
-      R.installed.set(name, m.revision);
-      if (!R.failed.has(name)) R.failed.set(name, new Map());
-      R.failed.get(name).set(m.revision, e);
-      notifyWaiters(name, m, e);
-      // the Runtime was put back: program takes what it holds again, so the two agree (a later install of this
-      // revision would otherwise write the failed text again)
+    try {
+      left = await installOne(m, kind === "recheck" && force);
+      // disposed or given a name while it ran: an install stops here; a recheck still sweeps and moves the base
+      if (left === GONE) { if (kind === "install") return; left = null; }
+      else if (kind === "recheck") R.rechecks++;
+      else { R.installed.set(name, m.revision); R.installs++; R.installsOf.set(name, (R.installsOf.get(name) ?? 0) + 1); notifyWaiters(name, m, null); }
+    } catch (e) {
+      left = null;
+      if (kind === "recheck") console.error(e);
+      else {
+        R.installed.set(name, m.revision);
+        if (!R.failed.has(name)) R.failed.set(name, new Map());
+        R.failed.get(name).set(m.revision, e);
+        notifyWaiters(name, m, e);
+      }
+      // the Runtime was put back, with any write made during the install in it: program takes what it holds again,
+      // so the two agree (a later install would write the failed text again, or delete that write; review, 2026-12-05)
       const mod = R.modules.get(name);
       if (mod) adoptModule(name, ss_moduleCells(mod).map((c) => ({ key: c.key, text: c.text })));
     }
@@ -262,37 +280,9 @@ install = {
     if (force) forced.add(name);
     if (pending.has(name)) return R.chains.get(name);
     pending.add(name);
-    const next = (R.chains.get(name) ?? Promise.resolve()).then(async () => {
+    const next = (R.chains.get(name) ?? Promise.resolve()).then(() => {
       pending.delete(name);
-      const force = forced.delete(name);
-      const m = R.latest.find((x) => x.name === name);
-      if (!m || (R.installed.get(name) ?? 0) < m.revision) return;
-      const mod0 = R.modules.get(name);
-      if (!mod0 || (!force && recs(mod0) === R.recsAtInstall.get(name))) { R.recheckSkips++; return; }
-      // an edit or a merged write waits for its commit: that commit's install compiles the module against the imports
-      // as they are then. Installed now, this recheck would define the old program for one turn (review, 2026-12-05)
-      if (R.staged.has(name)) { R.recheckSkips++; return; }
-      // an outside write not yet in program (its edit waits for the commit): merged, and that commit's install compiles
-      // the module. Installed now, this recheck would define the old program again (review, 2026-12-05)
-      const base = R.base.get(name);
-      if (base && R.mergeOutsideWrite && textsDiffer(textsOf(mod0), base)) {
-        const before = R.adopted;
-        R.mergeOutsideWrite(mod0);
-        if (R.adopted !== before) return;
-      }
-      let left = null;
-      try { left = await installOne(m, force); if (left === GONE) left = null; else R.rechecks++; }
-      catch (e) {
-        console.error(e);
-        left = null;
-        // as runOne: the Runtime was put back, and a write made during this install is in it; program takes it, or the
-        // next install deletes that write (review, 2026-12-05)
-        const mod = R.modules.get(name);
-        if (mod) adoptModule(name, ss_moduleCells(mod).map((c) => ({ key: c.key, text: c.text })));
-      }
-      ss_sweep();
-      soundscript.listenerOrderChanged();
-      rebase(name, left);
+      return run("recheck", name, forced.delete(name));
     });
     R.chains.set(name, next);
     return next;
@@ -303,7 +293,7 @@ install = {
     for (const m of modulesToRun(program, R.installed, R.queued)) {
       R.queued.set(m.name, m.revision);
       R.runsOf.set(m.name, (R.runsOf.get(m.name) ?? 0) + 1);
-      R.chains.set(m.name, (R.chains.get(m.name) ?? Promise.resolve()).then(() => runOne(m.name)));
+      R.chains.set(m.name, (R.chains.get(m.name) ?? Promise.resolve()).then(() => run("install", m.name)));
     }
   };
   const onCommit = () => schedule(viewof program.value ?? []);
@@ -360,7 +350,7 @@ meta_layer = {
     if (cells.length) { R.adopted++; R.staged.add(name); adoptModule(name, cells); return true; }
     return false;
   };
-  // meta stops holding a module: its state goes, an edit still waiting for its install is told why (runOne finds no
+  // meta stops holding a module: its state goes, an edit still waiting for its install is told why (run finds no
   // entry and tells nobody), and its entry leaves program (kept, it stayed for the page's life). For a disposed module,
   // and for one given a name (it is then the core's: route.of answers null for it)
   const release = (name, why) => {
@@ -444,47 +434,29 @@ meta_layer = {
     // Runtime equal to program, which is not a write. A module seen for the first time is adopted whole.
     mergeOutsideWrite: (module, change = null) => {
       const name = ss_moduleName(module);
-      // what the core's lifecycle checks a module again for (outsideNamed): a cell in another language added, deleted
-      // or renamed, or an import made, redefined or removed. The texts are the same; what they check against is not.
-      // A JavaScript cell redefined under its name is not one (a recheck for every change looped on install's writes)
-      if (change && R.modules.get(name) === module) {
-        const { variable, previous } = change;
-        const importChanged = ss_outside.isImport(variable) || ss_outside.isImport(previous);
-        // an unnamed variable (module.value's observer, made and deleted around every read) is read by no cell
-        const named = typeof variable?._name === "string" || typeof previous?._name === "string";
-        if (named && !ss_isSs(variable) && !ss_isSs(previous) && (variable?._name !== previous?._name || importChanged)) R.recheck?.(name);
-      }
-      const prog = (viewof program.value ?? R.latest).find((x) => x.name === name);
+      // a change outside the texts: changeNeedsRecheck
+      const fact = (v) => (v ? { name: typeof v._name === "string" ? v._name : null, ss: !!ss_isSs(v), isImport: !!ss_outside.isImport(v) } : null);
+      if (change && R.modules.get(name) === module && changeNeedsRecheck(fact(change.variable), fact(change.previous))) R.recheck?.(name);
       const cells = cellsOf(module);
-      // a module whose variables are all gone (a test's dispose): let go of it, adopt nothing
-      // and of program: a disposed module kept its entry there for the rest of the page's life
-      if (![...module._scope.values()].some((v) => v._type === 1)) {
-        if (R.modules.get(name) !== module) return;
-        release(name, "was disposed");
-        return;
-      }
-      if (prog && JSON.stringify(prog.cells.map((c) => ({ key: c.key, text: c.text }))) === JSON.stringify(cells)) return;
-      if (!prog) {
-        if (!cells.length || !manages(module)) return;
-        R.modules.set(name, module);
-        R.adopted++;
-        R.staged.add(name);
-        adoptModule(name, cells);
-        return;
-      }
-      // no install has finished yet: the Runtime may lack cells program holds, so there is nothing to diff against
-      if (!R.base.has(name) && (R.installed.get(name) ?? 0) < prog.revision) { R.deferred.add(module); return; }
-      // the diff and its rules: outsideEdits
-      const prev = R.base.get(name) ?? new Map(prog.cells.map((c) => [c.key, c.text])), fly = R.installing.get(name) ?? null;
-      const now = new Map(cells.map((c) => [c.key, c.text]));
-      const inProg = new Map(prog.cells.map((c) => [c.key, c.text]));
-      const edits = outsideEdits(now, prev, fly, inProg);
-      for (const e of edits) if (e.text === null) removeCell(name, e.key); else editCell(name, e.key, e.text);
-      if (!edits.length) return;
+      const plan = mergePlan({
+        alive: [...module._scope.values()].some((v) => v._type === 1),
+        held: R.modules.get(name) === module,
+        manages: manages(module),
+        cells,
+        prog: (viewof program.value ?? R.latest).find((x) => x.name === name) ?? null,
+        installedAt: R.installed.get(name) ?? 0,
+        base: R.base.get(name) ?? null,
+        inFlight: R.installing.get(name) ?? null
+      });
+      if (plan.kind === "release") return release(name, "was disposed");
+      if (plan.kind === "defer") { R.deferred.add(module); return; }
+      if (plan.kind === "adopt") { R.modules.set(name, module); R.adopted++; R.staged.add(name); adoptModule(name, plan.cells); return; }
+      if (plan.kind !== "edits") return;
+      for (const e of plan.edits) if (e.text === null) removeCell(name, e.key); else editCell(name, e.key, e.text);
       R.staged.add(name);
       R.modules.set(name, module);
-      R.adopted += edits.length;
-      R.base.set(name, now);
+      R.adopted += plan.edits.length;
+      R.base.set(name, new Map(cells.map((c) => [c.key, c.text])));
     }
   };
   // the core asks for every change of a module (its lifecycle) and every edit: a module meta holds under a name it no
@@ -711,6 +683,68 @@ const outsideEdits = () => (now: Map<CellKey, string>, base: Map<CellKey, string
 };
 
 // %% ss
+// What a module's report tells the merge (mergeOutsideWrite), from what the Runtime and the registry hold now.
+type MergeFacts = {
+  readonly alive: boolean; // the module has a variable (false after a test's dispose)
+  readonly held: boolean; // meta holds this module under its name
+  readonly manages: boolean; // meta takes it at its first edit (meta_layer.manages)
+  readonly cells: readonly CellSource[]; // its SoundScript cells now, in order
+  readonly prog: ProgramModule | null; // its entry in program
+  readonly installedAt: number; // the revision install has
+  readonly base: Map<CellKey, string> | null; // the sync base
+  readonly inFlight: Map<CellKey, string> | null; // the texts of the install running now
+};
+
+// %% ss
+type MergePlan =
+  | { readonly kind: "none" }
+  | { readonly kind: "release" }
+  | { readonly kind: "adopt"; readonly cells: readonly CellSource[] }
+  | { readonly kind: "defer" }
+  | { readonly kind: "edits"; readonly edits: readonly OutsideEdit[] };
+
+// %% ss
+// What the merge does with a report:
+// - release: every variable of a module meta holds is gone (a test's dispose). It leaves program; kept, its entry stayed
+//   for the page's life.
+// - none: program already has the Runtime's cells, in order.
+// - adopt: a module program has not seen, with SoundScript cells, that meta manages: taken whole.
+// - defer: no install has finished yet, so the Runtime may lack cells program holds and there is nothing to diff
+//   against; the first install's end looks again.
+// - edits: the difference from the sync base (outsideEdits); with no base yet, from program.
+const mergePlan = (outsideEdits) => (f: MergeFacts): MergePlan => {
+  if (!f.alive) return f.held ? { kind: "release" } : { kind: "none" };
+  const prog = f.prog;
+  if (prog === null) return f.cells.length > 0 && f.manages ? { kind: "adopt", cells: f.cells } : { kind: "none" };
+  if (prog.cells.length === f.cells.length && prog.cells.every((c, i) => f.cells[i]?.key === c.key && f.cells[i]?.text === c.text)) return { kind: "none" };
+  if (f.base === null && f.installedAt < prog.revision) return { kind: "defer" };
+  const now = new Map<CellKey, string>();
+  for (const c of f.cells) now.set(c.key, c.text);
+  const inProgram = new Map<CellKey, string>();
+  for (const c of prog.cells) inProgram.set(c.key, c.text);
+  const edits = outsideEdits(now, f.base ?? inProgram, f.inFlight, inProgram);
+  return edits.length > 0 ? { kind: "edits", edits } : { kind: "none" };
+};
+
+// %% ss
+// A variable a module's change reports: its name (null: an unnamed variable, as module.value's observer, made and
+// deleted around every read), whether it is a SoundScript cell's and whether it is an import.
+type ChangedVariable = { readonly name: string | null; readonly ss: boolean; readonly isImport: boolean };
+
+// %% ss
+// true when a reported change moves what the module's cells check against, with their texts the same (the core's
+// outsideNamed): a cell in another language added, deleted or renamed, or an import made, redefined or removed. A
+// JavaScript cell redefined under its name is not one (a recheck for every change looped on install's writes), and an
+// unnamed variable is read by no cell.
+const changeNeedsRecheck = () => (variable: ChangedVariable | null, previous: ChangedVariable | null): boolean => {
+  const name = variable === null ? null : variable.name;
+  const before = previous === null ? null : previous.name;
+  if (name === null && before === null) return false;
+  if ((variable !== null && variable.ss) || (previous !== null && previous.ss)) return false;
+  return name !== before || (variable !== null && variable.isImport) || (previous !== null && previous.isImport);
+};
+
+// %% ss
 // For each cell of program, the key its variables have in the Runtime: its own key, or the key its id had at the last
 // install when that is a rename. It is one when no cell of program has the old key and the Runtime still holds
 // variables under it (held). The Variables then get the new name, and keep their identity.
@@ -768,6 +802,43 @@ const removedKeys = () => (runtimeKeys: readonly CellKey[], cells: readonly Prog
 };
 
 // %% ss
+// A run on a module's chain: the install of a committed revision, or a recheck of the installed one (what its cells
+// check against changed and their texts did not).
+type RunKind = "install" | "recheck";
+
+// %% ss
+// What a run finds when it starts on the module's chain.
+type RunFacts = {
+  readonly revision: number | null; // program's revision of the module (null: not in program)
+  readonly installedAt: number; // the revision install has
+  readonly held: boolean; // meta holds a Runtime module under the name
+  readonly namedAway: boolean; // that module has another name now (runtime.mains)
+  readonly recordsMoved: boolean; // its outside records differ from the last install's (a recheck reads it)
+  readonly staged: boolean; // an edit for it waits for program's commit
+};
+
+// %% ss
+type RunGate = "skip" | "skipRecheck" | "release" | "go";
+
+// %% ss
+// Whether a run goes on. An install goes on while its revision is not installed; a module given a name since is let go
+// (the merge would adopt it under its new name, and meta and the core would both write it; review 7). A recheck goes
+// on only for an installed revision whose outside records moved or that the core's settle forced; it is skipped while
+// an edit waits for its commit, as that commit's install compiles against the imports as they are then (installed
+// now, it defined the old program for one turn; review, 2026-12-05). skipRecheck: a skip the registry counts.
+const runGate = () => (kind: RunKind, f: RunFacts, force: boolean): RunGate => {
+  const revision = f.revision;
+  if (revision === null) return "skip";
+  if (kind === "install") {
+    if (f.installedAt >= revision) return "skip";
+    return f.held && f.namedAway ? "release" : "go";
+  }
+  if (f.installedAt < revision) return "skip";
+  if (!f.held || (!force && !f.recordsMoved) || f.staged) return "skipRecheck";
+  return "go";
+};
+
+// %% ss
 // The modules a commit of program starts an install for: a revision past the one installed and past any run queued (a
 // queued run reads the newest program when it starts).
 const modulesToRun = () => (p: Program, installed: Map<ModuleName, number>, queued: Map<ModuleName, number>): readonly ProgramModule[] =>
@@ -809,6 +880,48 @@ test_meta_outside_edits = {
     const got = outsideEdits(m(now), m(base), fly && m(fly), m(prog));
     if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
   }
+  return `${cases.length} cases`;
+}
+
+// %% ojs
+test_meta_merge_plan = {
+  const m = (o) => new Map(Object.entries(o));
+  const cs = (o) => Object.entries(o).map(([key, text]) => ({ key, text }));
+  const prog = (revision, o) => ({ name: "~m", revision, cells: cs(o).map((c) => ({ id: c.key + "@1", ...c })) });
+  const f = (o) => ({ alive: true, held: true, manages: true, cells: [], prog: null, installedAt: 0, base: null, inFlight: null, ...o });
+  const cases = [
+    ["disposed, held", f({ alive: false }), { kind: "release" }],
+    ["disposed, not meta's", f({ alive: false, held: false }), { kind: "none" }],
+    ["new module", f({ cells: cs({ n: "n = 1" }) }), { kind: "adopt", cells: cs({ n: "n = 1" }) }],
+    ["new module meta does not manage", f({ cells: cs({ n: "n = 1" }), manages: false }), { kind: "none" }],
+    ["new module with no SoundScript cells", f({}), { kind: "none" }],
+    ["program has it", f({ cells: cs({ n: "n = 1" }), prog: prog(1, { n: "n = 1" }), installedAt: 1, base: m({ n: "n = 1" }) }), { kind: "none" }],
+    // before the first install ends the Runtime may lack program's cells (S12_13 lost n, 2026-12-04)
+    ["first install not ended", f({ cells: [], prog: prog(1, { n: "n = 1" }) }), { kind: "defer" }],
+    ["raw delete", f({ cells: [], prog: prog(1, { n: "n = 1" }), installedAt: 1, base: m({ n: "n = 1" }) }), { kind: "edits", edits: [{ key: "n", text: null }] }],
+    ["no base, installed: diff from program", f({ cells: cs({ n: "n = 2" }), prog: prog(1, { n: "n = 1" }), installedAt: 1 }), { kind: "edits", edits: [{ key: "n", text: "n = 2" }] }],
+    ["order differs, texts are the install's", f({ cells: cs({ b: "b = 1", a: "a = 1" }), prog: prog(1, { a: "a = 1", b: "b = 1" }), installedAt: 1, base: m({ a: "a = 1", b: "b = 1" }) }), { kind: "none" }]
+  ];
+  for (const [what, facts, want] of cases) {
+    const got = mergePlan(facts);
+    if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  }
+  return `${cases.length} cases`;
+}
+
+// %% ojs
+test_meta_change_needs_recheck = {
+  const v = (name, o = {}) => ({ name, ss: false, isImport: false, ...o });
+  const cases = [
+    ["a JavaScript cell added", v("x"), null, true],
+    ["a JavaScript cell deleted", null, v("x"), true],
+    ["a JavaScript cell renamed", v("y"), v("x"), true],
+    ["a JavaScript cell redefined under its name", v("x"), v("x"), false],
+    ["an import redefined", v("x", { isImport: true }), v("x", { isImport: true }), true],
+    ["a SoundScript cell renamed", v("y", { ss: true }), v("x", { ss: true }), false],
+    ["an unnamed variable", v(null), null, false]
+  ];
+  for (const [what, a, b, want] of cases) if (changeNeedsRecheck(a, b) !== want) throw new Error(`${what}: expected ${want}`);
   return `${cases.length} cases`;
 }
 
@@ -860,6 +973,31 @@ test_meta_removed_keys = {
   for (const [what, keys, cells, from, want] of cases) {
     const got = removedKeys(keys, cells, from);
     if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  }
+  return `${cases.length} cases`;
+}
+
+// %% ojs
+test_meta_run_gate = {
+  const f = (o) => ({ revision: 2, installedAt: 1, held: true, namedAway: false, recordsMoved: false, staged: false, ...o });
+  const cases = [
+    ["install: not in program", "install", f({ revision: null }), false, "skip"],
+    ["install: installed already", "install", f({ installedAt: 2 }), false, "skip"],
+    ["install: pending", "install", f({}), false, "go"],
+    ["install: a module meta never held", "install", f({ held: false }), false, "go"],
+    // review 7: the merge would adopt it under its new name, and meta and the core would both write it
+    ["install: given a name since", "install", f({ namedAway: true }), false, "release"],
+    ["recheck: revision not installed yet", "recheck", f({ recordsMoved: true }), false, "skip"],
+    ["recheck: records the same", "recheck", f({ installedAt: 2 }), false, "skipRecheck"],
+    ["recheck: records moved", "recheck", f({ installedAt: 2, recordsMoved: true }), false, "go"],
+    ["recheck: forced by the core's settle", "recheck", f({ installedAt: 2 }), true, "go"],
+    // review 2026-12-05: installed now, it defined the old program for one turn
+    ["recheck: an edit waits for its commit", "recheck", f({ installedAt: 2, recordsMoved: true, staged: true }), false, "skipRecheck"],
+    ["recheck: no module held", "recheck", f({ installedAt: 2, held: false }), true, "skipRecheck"]
+  ];
+  for (const [what, kind, facts, force, want] of cases) {
+    const got = runGate(kind, facts, force);
+    if (got !== want) throw new Error(`${what}: ${got}, expected ${want}`);
   }
   return `${cases.length} cases`;
 }
@@ -1344,6 +1482,25 @@ test_meta_core_duplicate_rule_skips_placeholders = {
     if (r2.store) throw new Error(`a duplicated handle was stored: ${JSON.stringify(r2.problems)}`);
     return "a placeholder (type 2) does not block a state cell; a duplicate (type 3) of its handle is refused";
   } finally { E.dispose(); }
+}
+
+// %% ojs
+test_meta_report_before_the_first_install_keeps_the_cell = {
+  // a report between the first commit of a new module and its first install: the Runtime lacks the cell program holds,
+  // which is not an outside delete (mergePlan's defer). Diffed against program, the report removed the new cell
+  // (control, 2026-12-10: "program has [], not [n]")
+  const E = meta_scratch(), name = ss_moduleName(E.m);
+  try {
+    let reported = false;
+    meta_registry.test.hooks.set(E.m, { before: async () => { meta_registry.test.hooks.delete(E.m); meta_registry.mergeOutsideWrite(E.m); reported = true; } });
+    await ss_language.apply("const n = () => 1;", [], E.at);
+    if (!reported) throw new Error("the hook did not run");
+    await meta_layer.whenSettled(E.m);
+    const cells = (viewof program.value ?? []).find((x) => x.name === name)?.cells.map((c) => c.key) ?? [];
+    if (cells.join() !== "n") throw new Error(`program has [${cells}], not [n]`);
+    if ((await E.read("n")) !== 1) throw new Error(`n is ${JSON.stringify(await E.read("n"))}, not 1`);
+    return "program and the Runtime keep n = 1";
+  } finally { meta_registry.test.hooks.delete(E.m); E.dispose(); }
 }
 
 // %% ojs
