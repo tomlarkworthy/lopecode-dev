@@ -30,7 +30,7 @@ graph_door.keyOf(module)   // a module's key in the graph
 
 A module with no variables is in the graph when a \`module …\` variable loads it or \`mains\` lists it.
 
-Look records up with \`variableOf\` and \`moduleOf\`, not \`graph_door.variable(id)\`: a reader gets a revision after the door has moved on, and the door's latest state has dropped what that revision still lists.
+Look records up with \`variableOf\` and \`moduleOf\`, not \`graph_door.variable(id)\`: a reader gets a revision after the door has moved on, and the door's latest state has dropped what that revision still lists. A copy of a record (a JavaScript caller's argument, S11.4) is looked up in the door's latest state by its id, and resolves while that variable's \`def\` is the copy's.
 
 When an input of \`graph\` is redefined (an edit to \`applyDelta\`, say), the store is made again from \`graph_seed\`, a snapshot of every module the Runtime holds at that moment.`
 
@@ -589,8 +589,15 @@ graph_door = {
     seed: () => snapshot(true),
     // a snapshot reaches the graph through a checked input, which copies it: a copy of one of its records resolves by id
     // and definition (the variable is the same while both match), a copy of its module records by key
-    variableOf: (rec) => { if (!rec) return undefined; const v = varOf.get(rec); if (v) return v; const f = snapVar.get(rec.id); return f && f.def === rec.def ? f.v : undefined; },
-    moduleOf: (modRec) => modOf.get(modRec.vars) ?? (modRec.rev === snapRev ? snapMod.get(modRec.key) : undefined),
+    // a copy made by a call from JavaScript into a SoundScript function (S11.4 copies each argument) resolves to the live
+    // variable of its id while that variable's record has the same definition, and its module records by key
+    variableOf: (rec) => {
+      if (!rec) return undefined;
+      const v = varOf.get(rec); if (v) return v;
+      const f = snapVar.get(rec.id); if (f && f.def === rec.def) return f.v;
+      const c = byId.get(rec.id); return c && recs.get(c)?.def === rec.def ? c : undefined;
+    },
+    moduleOf: (modRec) => modOf.get(modRec.vars) ?? (modRec.rev === snapRev ? snapMod.get(modRec.key) : undefined) ?? byKey.get(modRec.key),
     keyOf,
     idOf: (v) => ids.get(v),
     // this module (ss-graph), found by the door's own variable, so it works under any name

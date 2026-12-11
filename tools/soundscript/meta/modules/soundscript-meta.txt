@@ -3,12 +3,11 @@ md`# SoundScript meta: the program as state
 
 An experiment, started 2026-12-02 from the spec \`plan/specs/soundscript-meta.html\`. A managed module's source is held in \`program\`, a SoundScript state cell. Its actions are \`editCell\`, \`renameCell\`, \`insertCell\`, \`removeCell\`, \`adoptModule\` and \`removeModule\`; \`meta_layer\` is the API over them (its calls are listed at the top of that cell). A write made outside \`install\` (a raw \`variable.delete()\`, another tool) reaches \`meta_layer.mergeOutsideWrite\` two ways: from the core's \`ss_lifecycle\`, and from \`meta_watch\`, which reads each revision of [ss-graph](#view=S100(@tomlarkworthy/ss-graph))'s \`runtimeGraph\`. The merge diffs the module's SoundScript cells against what the last install left (the sync base, \`meta_registry.base\`) and applies the difference as \`editCell\` and \`removeCell\`; a module not yet in \`program\` is taken whole by \`adoptModule\`. An install ends by merging a write made while it ran, and by asking for a recheck when an import its cells read moved; \`apply\` and \`meta_layer.deleteCell\` merge an unreported write before their edit; \`meta_watch\` asks for a recheck on each graph revision of a managed module. \`meta_grid\` tests these rules: 8 kinds of outside write at 5 moments of an edit, each reported at once or late (the \`test_meta_grid_*\` cells). Before a module's first install ends, the merge waits for it. Each commits once and moves the module's revision on. \`install\` is the one writer of a managed module's variables: it compiles each module whose revision moved from its source in \`program\`, and defines the cells whose compiled form differs in one step.
 
-Managed modules, in this first step: a module is managed once an edit was routed to it (\`apply\`, \`deleteCell\`; \`meta_layer.owns\`). Those are modules with no name (\`ss_moduleName\` gives \`~…\`) that host SoundScript and are not engine instances, which covers the modules the spec's tests make. A \`~\` module that SoundScript reached some other way stays with the core's lifecycle. Named modules keep the core's own apply and lifecycle.
+Managed modules, in this first step: a module is managed once an edit was routed to it (\`apply\`, \`deleteCell\`; \`meta_layer.owns\`). Those are modules with no name (\`ss_moduleName\` gives \`~…\`, and the core's \`ss_named\` does not hold them) that host SoundScript and are not engine instances. That covers the modules meta's own tests make and the spec's \`ss_scratch\` modules made with \`mod\`. A spec module given a name with \`ss_scratch\`'s \`name\` (the S12 tests' \`named\`, names such as \`~spec-s12-w-onestep-ok\`) is in \`ss_named\` and stays with the core: those tests check the core with meta booted beside it, not meta's route. A \`~\` module that SoundScript reached some other way stays with the core's lifecycle. Named modules keep the core's own apply and lifecycle.
 
-The core (\`@tomlarkworthy/soundscript\`) and runtime (\`@tomlarkworthy/soundscript-runtime\`) in this notebook are forks, taken from soundscript.html before lopebooks \`842ffaac\` (2026-12-02, refactor G): later canonical changes (refactors G–I with \`ss_scratch\`, \`ss_pageVars\` and \`ss_wait\`, the Map/Set fix \`8f306ba0\`, the hang watchdog) are not in them. A sync of either canonical into this file removes these changes, and nothing here would say so. The patch paths below are in the lopecode-dev repository (committed 2026-12-04):
+The core (\`@tomlarkworthy/soundscript\`) and runtime (\`@tomlarkworthy/soundscript-runtime\`) in this notebook are canonical soundscript.html at lopebooks \`4f319c99\` (2026-12-11) with the changes below, carried by a three-way merge (base lopebooks \`eaefd7e9\`; \`tools/soundscript/meta/upgrade-2026-12-10/build.sh\`). The checker, spec, tutorial and the example modules are canonical's as they are. A sync of either canonical into this file removes these changes, and nothing here would say so. Canonical's keyed sweep (\`a72c17ad\`, \`4f319c99\`: \`ss_sweep\`, \`sweep(values, liveKeys)\`) replaced meta's sweep patch and the stopgap; \`install\` calls canonical's \`ss_sweep\`. The language session is moving the next five fixes below and the cell-map pair into canonical (approved 2026-12-10). The patch paths are in the lopecode-dev repository:
 
 - core: \`ss_language.route\` and \`ss_language.meta\` (the meta layer's entry points); \`ss_lifecycle\` hands a managed module's change to \`route.of(module).outside(module, { variable, previous })\`, which is \`meta_layer.mergeOutsideWrite\`.
-- core and runtime: \`ss_sweep\` (a sweep holds a listener while a variable with its cell's key exists; the runtime's \`sweep(values, liveKeys)\`), which \`install\` imports: \`tools/soundscript/meta/redo/sweepfix/core.patch\`, \`tools/soundscript/meta/redo/sweepfix/runtime.patch\`.
 - core: a rename keeps its Variable (\`defineNow\` reuses a spare old variable): \`tools/soundscript/meta/redo/sweepfix/core-rename.patch\`.
 - core and runtime: the placer gets each listener's cell and module, and places by name before the cell's value is stored (S7_7): \`tools/soundscript/meta/redo/sweepfix/listener-place-by-cell.patch\`.
 - core: \`duplicate-cell\` counts only normal variables, not the Runtime's implicit placeholder for a name read before it is defined: \`tools/soundscript/meta/redo/sweepfix/duplicate-implicit.patch\`.
@@ -16,7 +15,7 @@ The core (\`@tomlarkworthy/soundscript\`) and runtime (\`@tomlarkworthy/soundscr
 - core: the lint engine's page-lived sessions are made of cells cell-map attributes: \`observeIn\` imports in the compiled shape, and the whole checks' session takes each import of the lint page as the value it has (the compiled shape there, a copy of lint-page variables that had computed, failed module-map; \`observeIn\`'s module variable in a module with no name passes): \`tools/soundscript/meta/redo/sweepfix/lint-session-import-shape.py\`. Lane 1 observes each copied import, so an edit of a runtime cell reaches it: \`tools/soundscript/meta/redo/sweepfix/lane1-follow.py\`.
 - core: \`importInputs\` checks again after its await which runtime imports are still missing; two overlapping calls on one module both defined \`ss_out\`: \`tools/soundscript/meta/redo/sweepfix/import-inputs-recheck.py\`.
 - core: \`defineAll\` and \`importInputs\` ask the install's \`tx.live()\` after each await that comes before they make a variable, and make nothing when it says no (\`defineAll\` gives \`null\`): \`tools/soundscript/meta/redo/sweepfix/define-all-live.py\`.
-- core: \`recompileNow\` compiles no module that meta manages. \`settle\` reached one that imports from a changed module and defined its cells beside \`install\`. It now waits for \`route.of(module).recheck(module)\`, which compiles the module on its chain without the unchanged-records skip, with a transaction marked \`recompile\` that \`defineAll\` holds as it holds the core's recompile (S12 window): \`tools/soundscript/meta/redo/sweepfix/recompile-managed.py\`.
+- core: \`recompileNow\` compiles no module that meta manages. \`settle\` reached one that imports from a changed module and defined its cells beside \`install\`. It now waits for \`route.of(module).recheck(module)\`, which compiles the module on its chain without the unchanged-records skip, with a transaction marked \`recompile\`, which \`defineAll\` does not add to \`ss_sent.checked\`, so \`ss_sent\` holds it as it holds the core's recompile (S12 window): \`tools/soundscript/meta/redo/sweepfix/recompile-managed.py\`.
 
 Every test that failed here and passed in soundscript.html under bun-verify passes now, except \`@tomlarkworthy/modules#test_reflectsTitleUpdate\`, an elapsed-time check in a shared module that fails only in the full run (2026-12-04, full run: 503 pass, 10 fail, 1 timed out; the other failures are soundscript.html's too). In Chromium (lope-browser-runner, headless shell build 1234) the counts move with the machine's load: one file gave 555 pass, 4 fail, 26 timed out in the morning of 2026-12-04, and 538 / 7 / 40 that evening, its S12 spec tests timing out (14 of 20). The cause is the runner, not a hang: it starts every test at once with one limit per test, and the core applies one edit at a time for the whole page. With a limit of 300 s, S12 passed 20 of 20. That run showed one real defect, now fixed: an install defined cells in a module disposed while \`defineAll\` waited (\`define-all-live.py\`, \`test_meta_dispose_inside_define_all_defines_nothing\`). In the morning run every test that fails here also fails in soundscript.html, except \`test_ss_sweep_keeps_a_listener_until_its_variable_goes\`, which this fork added with \`ss_sweep\` (soundscript.html has no such test). It times out with the other runtime-sdk \`test_ss_*\` cells: \`ss_tests_on\` holds them until \`ss_run_tests\` is on. The two files' cores differ (see the fork note above), so the counts (590 tests here, 540 there) are not a like-for-like comparison. A new cell made beside another goes after it (\`insertCell\`); \`insertCell\` with after \`""\` puts a cell first, in \`program\` and in the Runtime. A disposed module leaves \`program\` (\`removeModule\`), and an edit still waiting for its install is rejected; a module given a name in \`runtime.mains\` is let go the same way (its edits are the core's) at its next change or edit, or the next install under its old name.`
 
@@ -134,7 +133,7 @@ install = {
     R.recsAtInstall.set(m.name, recs(module));
     R.importsAtInstall.set(m.name, importRecs(module));
     if (batches.length) {
-      const counted = (k) => { ss_language.counts.readers[k]++; ss_language.countsOf(module).readers[k]++; };
+      const counted = (k) => { ss_language.countsOf(module).readers[k]++; };
       const others = [...ss_outside.readersOf(module)].filter((r) => r !== module && (!ss_outside.viaWorker(module) || ss_outside.instantiatesOnPage(r, module)));
       const was = new Map(others.map((r) => [r, recs(r)]));
       ss_outside.after.set(module, texts);
@@ -318,8 +317,9 @@ meta_layer = {
   //   recheck(module) -> Promise<void>                               compile the installed program again on its chain
   // The core reaches these through ss_language.route.of(module), as {owns, apply, outside, recheck}.
   const R = meta_registry;
-  // a module the core names "~…": runtime.mains has no name for it
-  const unnamed = (module) => ss_moduleName(module).startsWith("~");
+  // a module the core names "~…": runtime.mains has no name for it, and no test named it in ss_named (ss_scratch's name,
+  // which also starts with "~"; meta took a spec test's named modules, and S12_window's edit reached a listening instance)
+  const unnamed = (module) => ss_moduleName(module).startsWith("~") && ![...ss_named.values()].includes(module);
   // step 1: a module with no name that hosts SoundScript and is not an engine instance (the old lifecycle skipped those)
   const manages = (module) => !!module && ss_language.hosts(module) && !ss_instances.has(module) && unnamed(module);
   // from the committed value of program, not install's last input: an edit made after a commit and before install ran
@@ -392,7 +392,6 @@ meta_layer = {
       const module = moduleOf(variables, cell);
       const r = ss_language.check(source, variables, cell);
       // checked on this thread, counted as the core's apply counts it
-      ss_language.counts.apply.main++;
       ss_language.countsOf(module).apply.main++;
       if (!r.store) return undefined;
       const name = ss_moduleName(module);
@@ -1014,7 +1013,7 @@ test_meta_modules_to_run = {
 }
 
 // %% ojs
-import {ss_language, soundscript, ss_context, ss_moduleName, ss_sweep, ss_moduleCells, ss_instances, ss_deleted, ss_outside, ss_isSs} from "@tomlarkworthy/soundscript"
+import {ss_language, soundscript, ss_context, ss_moduleName, ss_named, ss_sweep, ss_moduleCells, ss_instances, ss_deleted, ss_outside, ss_isSs} from "@tomlarkworthy/soundscript"
 
 // %% ojs
 import {runtime} from "@tomlarkworthy/runtime-sdk"

@@ -1419,3 +1419,133 @@ Checks, 2026-12-10, on the pushed module: bun `test_meta` 45 pass, 1 skipped; Ch
 400000`) twice 45 passed, 1 skipped; Chromium `test_spec_S` 162 pass (on the copy before `test_meta_run_gate` was
 added); full bun run 568 pass, 10 fail, 1 timed out, the same eleven shared-module names as the first round's run
 (564 / 10 / 1) and the four new tests.
+
+### Rebased on canonical SoundScript (2026-12-10)
+
+Tom: "you should upgrade to latest soundscript though". The notebook's core and runtime were forks of lopebooks
+`eaefd7e9` (2026-12-02; the closest of 60 canonical commits, 124 differing lines in the core and 14 in the runtime). It now
+has canonical `4f319c99` (2026-12-11, the keyed sweep), with meta's changes carried over. Canonical moved seven times
+during the work (`39f0d36f`, `ef8627b8` S11.4, `327f4244` S11.18, `33a15a9b`, `a72c17ad`, `544a15bf`, `4f319c99`), so
+the build is a script that can be run again:
+
+```
+tools/soundscript/meta/upgrade-2026-12-10/build.sh <canon.html> <out.html>
+```
+
+- `upgrade.ts`: the checker, spec, tutorial, breakout, reducer, model and both mandelbrot modules have no meta changes
+  and are taken as they are, with every soundscript attachment canonical has (the tutorial's example files were stale:
+  `test_examples_check_as_expected` gave `counter: 6 cells, 0 rejected; want 12, 0` until they were taken). The runtime
+  is three-way merged with `git merge-file` (clean until `a72c17ad`). The core had 15 conflicts against `39f0d36f`;
+  `python3 resolve.py <merged.js> <out.js>` made the first `core.resolved.js`. Canonical's core then
+  stayed the same (sha256 of its block) until `a72c17ad`; the resolution on `4f319c99` is described below. `--core` (and `--runtime`, added for
+  `4f319c99`) replaces the module rather than merging it, so `upgrade.ts` refuses it when canonical's block does not
+  hash to `<resolved>.canon.sha256`. The tutorial now
+  imports `@tomlarkworthy/annotate`, which meta lacked (`lope-preflight.ts`: `missing-import`, found by review);
+  `upgrade.ts` copies it, and `build.sh` ends with the preflight's `missing-import` lines.
+- `build.sh` reads the installed notebook, so its merge base is the canonical that notebook is at: `BASE_REV`, now
+  `4f319c99` (the first build used `eaefd7e9`). It is read only for a module with no resolved file. It needs two inputs not tracked on main: `tools/lang-experiment/nb/memo.ts`
+  (branch `soundscript-experiment`) and the scratch directory `tools/soundscript/meta/redo/`.
+- The 15 conflicts by what `resolve.py` does with each (corrected 2026-12-11; this list first said 12 were reworded
+  comments, which a review found false):
+  - 1, 2, 5, 6, 11, 12, 13, 15: canonical's lines with meta's added line kept. Canonical had changed the code next to it
+    (15: the tests' `$def` lists now use `ss_scratch`).
+  - 3, 14: canonical's new signature and input list, with meta's `ss_sweep` added.
+  - 4: canonical's `schedule` on `ss_wait.coalesce`, its sweep call replaced by meta's `ss_sweep()`.
+  - 7: `importInputs` now records each import it makes in `ss_sent.importing`. Meta's recheck skips an import defined
+    meanwhile, so the records go by variable, not by index.
+  - 8, 9, 10: canonical moved sending to the engines into `ss_sent` (`holdOf`, `checked`, `sync`). 8 keeps meta's two
+    lines, 10 takes canonical's. In 9 the old `holdsHere` term for meta's recheck (`tx.recompile`) became `if (tx !==
+    null && !tx.recompile) ss_sent.checked.add(module)`. The language session confirmed the mapping: `holdOf` holds
+    `holds(m) && !checked.has(m)`.
+- Meta's SoundScript cells and its four SoundScript modules (ss-graph, ss-visualizer, ss-editor, ss-lopepage) are
+  pushed again through the new compiler (S11.4 wraps a function-valued cell in `ss_exit`).
+- The memos are made for this runtime: `nb/memo.ts --keep-file-ids` (added for this; soundscript-experiment
+  `0f7ec0ce`).
+
+What the upgrade needed in meta's own code:
+
+- `ss_language.counts` is gone (only `countsOf(module)` is left): 35 meta tests failed with `undefined is not an object
+  (evaluating 'ss_language.counts.apply')` until the two global writes were removed.
+- A spec test that names a module (`ss_scratch`'s `name`, the S12 tests' `named`) puts it in the core's `ss_named` now,
+  not in `runtime.mains`, under a name that starts with `~`. Meta's `unnamed` read any `~` name as no name, so
+  `route.of` gave meta's route for them. `test_spec_S12_window_outside_one_step` then failed in Chromium (`the
+  rejecting edit reached an instance with a listener`): 3 of 3 on the build, 0 of 3 on canonical. It also failed 2 or 3
+  of 3 with each of these taken out in turn: the stopgap, the listener cells, and the `checked` term. A module in
+  `ss_named` is now named: 3 of 3 pass. The spec's tests that name their modules (the S12 window and engine tests) now
+  check the core with meta beside it, not meta's route; unnamed `mod` modules are still meta's.
+- S11.4 gives a JavaScript caller's arguments to a SoundScript function as deep-frozen copies. ss-graph's
+  `readersIn(g, …)` then returned records of the copy, which `graph_door.variableOf` (a WeakMap by record) did not
+  know. ss-editor's nav listed no readers: `test_sse_nav_lists_readers_with_one_argument` failed with `outputs line:
+  rawSoundScriptObservable JavaScriptJavaScript`. `variableOf` now falls back to the live variable of the record's id
+  while its definition matches, and `moduleOf` to the module of the key (`graph-door-copies.py`).
+
+Two defects the move exposed, both canonical's, both handed to the language session:
+
+1. **A sweep ends an engine instance made in the gap.** In a full bun run with meta, `test_spec_S12_8_map`, `9`, `10`,
+   `11` and `13` failed with `no value came back`. They passed with meta not booted, with the spec alone, and with
+   meta and S12 alone. Full runs of variants:
+
+   ```
+   try-up4  as merged                                    S12_8/9/10/11/13 fail; ss_sent idle (waits [], chain false)
+   B        placer by value only                         the same five fail
+   C        sweep without liveKeys                       the five, S12_12, S7_5, S7_6, test_ss_engine_replaced fail
+   D        ss_sweep does nothing                        S12 all pass
+   E        held(h) also when owners.has(h)              S12 all pass, 618 pass
+   F        E's drops logged                             S12_10: {"dropped":1892,"instDropped":true}
+   ```
+
+   F settles it: S12_10's own instance was dropped as an owner before its cell stored it. Meta calls `ss_sweep()`
+   after every install, and meta's tests install through the whole run, so a sweep falls in that gap. The core's
+   lifecycle sweeps only after its own SoundScript changes. Meta carried E as a stopgap (`runtime-stopgap.ts`, removed
+   2026-12-11), which kept every owned handle for ever. Fixed in canonical `a72c17ad` and `4f319c99`: a compiled cell
+   names its module (`out.cell(f, name, mode, module)`), and a member handle is held while the run that made its
+   instance is the newest run of a live key. `sweep(values, liveKeys)` now throws without the keys; meta's `install`
+   calls the core's `ss_sweep`, which passes them. Without the stopgap, on `4f319c99`: no S12 test failed in a full
+   bun run, and the runtime's `test_ss_sweep_*` passed 6 of 6.
+2. **S11_10 fails on a cold memo.** In Chromium, `test_spec_S11_10` (`s11_late_twice was not checked again when
+   s11_late was renamed`) failed 3 of 3 runs with canonical's memos and meta's runtime. Suite `test_spec_S1`, two runs
+   each:
+
+   ```
+   I  canonical runtime                    S11_10 pass 2/2
+   J  + sweep liveKeys                     S11_10 fail 2/2
+   K  + listener cells                     S11_10 fail 2/2
+   L  + `void 0;` in sweep, nothing else   S11_10 fail 2/2
+   ```
+
+   L moves only the memo stamp. With memos made for the runtime, the spec passed 175/175 twice. bun-verify already
+   skips S11_10 for this reason (bun's module text differs from the browser's, so the stamp never matches there).
+   The language session took the cold path as a defect to find and kept `tools/soundscript/meta/redo/try-upL.html` (not committed, 6 MB) as its reproduction.
+
+`test_exportModuleJS_every_page_module_loads` (exporter-3) fails with `Identifier '_qi9aew' has already been declared`.
+It fails on canonical `39f0d36f` alone too (the language session ran it), so meta inherits it.
+
+`test_spec_S11_17` (`control: the watch saw 2, throws`) failed in 5 of 5 filtered bun runs of the spec with meta booted.
+It passed in every full run and in canonical's filtered runs (2 of 2). Probable cause, read from the test and not
+instrumented: its control makes S2 and M2 with `X.mod` (unnamed modules, which meta manages), raw-defines `rows`, and
+expects the core's glitch (the old `total` gives `NaN` once). Meta merges that outside write and installs both cells in
+one step, so the watch sees `2, throws` and no `NaN`. In a full run the merge may come too late to prevent the glitch.
+Not changed: the test's control assumes the core's lifecycle.
+
+Moving from `33a15a9b` to `4f319c99` (2026-12-11): the core merge had 3 conflicts and the runtime 2, all in the sweep.
+`take-canon.py` takes canonical's side of each, except runtime conflict 1, where `forgetListener` keeps meta's
+`listenerObjects.cells` delete and `forgetHandle` takes canonical's `idleOf` delete (`runtime-4f319c99-1.js`).
+`core.resolved.js` and `runtime.resolved.js` are now meta on `4f319c99`; they differ from canonical by 112 and 7 lines.
+`test_examples_check_as_expected` times out in Chromium with or without meta (canonical `33a15a9b`, hash
+`S100(@tomlarkworthy/soundscript)`): it waits on the tutorial's `tests_on`.
+
+Checks, 2026-12-11, on the build from `4f319c99` (`final4.html`; the notebook differs from it only in the fork note and
+the pids of anonymous and type cells):
+
+```
+bun full                      630 pass, 11 fail, 1 timed out   the ten old shared-module names + exporter-3; no S12
+bun test_ss_sweep             6 pass
+Chromium test_meta, twice     45 passed, 1 skipped
+Chromium test_spec, twice     176 passed
+preflight                     2 unused-dep, the same as canonical
+```
+
+On `33a15a9b` with the stopgap (2026-12-10): bun full 623 / 11 / 1, bun `test_spec` 174 / 1 (S11_17), Chromium spec 176.
+
+Before the upgrade, on the same harness: bun full 568 pass, 10 fail, 1 timed out. The new passes are canonical's new
+tests.
