@@ -156,9 +156,9 @@ test("spec-sync fails when an unlisted module cannot be added, and --check never
   expect(readFileSync(specPath, "utf8")).toBe(bytes);
 });
 
-// End to end through the real lope-reader on a copy of a corpus notebook.
+// End to end through the real `tools/lope ls --spec` on a copy of a corpus notebook.
 const real = join(ROOT, "lopecode/notebooks/@tomlarkworthy_modules.html");
-test.skipIf(!existsSync(real))("spec-sync CLI adds a dropped entry back via lope-reader", () => {
+test.skipIf(!existsSync(real))("spec-sync CLI adds a dropped entry back via lope ls --spec", () => {
   const dir = tmpDir("specsync-real-");
   const html = join(dir, "@tomlarkworthy_modules.html");
   copyFileSync(real, html);

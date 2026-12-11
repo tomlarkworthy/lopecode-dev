@@ -35,6 +35,7 @@ import { chromium } from 'playwright';
 import { chromeOptions } from './lib/playwright-chrome.js';
 import { execFileSync } from 'child_process';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import fs from 'fs';
 import os from 'os';
 
@@ -535,7 +536,7 @@ async function main() {
     // Generate .json spec alongside the HTML
     const jsonPath = outputPath.replace(/\.html$/, '.json');
     try {
-      const specStr = execFileSync('bun', ['tools/lope-reader.ts', outputPath, '--compute-imports'], {
+      const specStr = execFileSync(fileURLToPath(new URL('./lope', import.meta.url)), ['ls', outputPath, '--spec'], {
         encoding: 'utf-8',
         timeout: 60000,
         maxBuffer: 100 * 1024 * 1024,

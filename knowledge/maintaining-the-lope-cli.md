@@ -13,7 +13,7 @@ triggers:
 `tools/lope` is how this checkout runs `lope` (`ls`, `cat`, `unbundle`, `bundle`). It runs the
 development copy in `lopecode/cli/` with Bun; the released copy is npm's `@lopecode/cli`. Started
 2026-12-10; 0.1.0 published 2026-12-11. 0.1.1 (the Bun pipe fix below, lopecode `0fea4e5`, and
-`ls --spec`, `bee9755`) is committed and pushed but not tagged or published as of 2026-12-11.
+`ls --spec`, `bee9755`) was tagged `cli-v0.1.1` and published 2026-12-11 09:54Z (run 48758311728).
 
 ## Where it lives
 
@@ -73,8 +73,17 @@ done
 2026-12-11: 52 and 208 notebooks, 0 differing. The first version got 40 titles empty: those pages
 open with a comment that mentions `<script … id="...">`, which the scanner took for a script. The
 directory order differs (lope sorts by path; lope-reader takes Bun's glob order), which is why the
-check compares per notebook. `lope-sync.ts` and `lope-jumpgate.js` still call lope-reader; switching
-them is not done.
+check compares per notebook.
+
+`lope-sync.ts` (`spec-sync`, including its pre-commit hook path) and `lope-jumpgate.js` write spec
+files with `tools/lope ls --spec` since 2026-12-11; before that they called lope-reader. Checked
+the same day: `lope-sync.ts spec-sync --check --rebuild` over both repos printed the same 251 lines
+with the old and new code apart from the "regenerating … via" label (19.4 s → 5.4 s; both exit 1
+on 499 stale entries already in the corpus), and the hook's add-a-dropped-entry path restored
+`@tomlarkworthy/flow-queue` in a copy of `@tomlarkworthy_modules.json` identical to the committed
+entry. A full jumpgate was not run; its call was run alone on exporter-3 and matched lope-reader.
+A broken `lope` therefore now breaks spec-sync and jumpgate: run the CLI tests before committing a
+CLI change. lope-reader is kept as the reference for the check above.
 
 ## Releasing
 

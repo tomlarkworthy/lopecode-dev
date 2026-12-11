@@ -40,7 +40,7 @@ lopecode-dev/
 │   ├── lope-runtime.js         # Core library: loadNotebook() -> LopecodeExecution
 │   ├── tools.js                # Shared Observable runtime utilities
 │   ├── lope                    # The lope CLI (ls/cat/unbundle/bundle) from lopecode/cli, run with Bun
-│   ├── lope-reader.ts          # The older reader; lope-sync.ts and lope-jumpgate.js still call it for specs
+│   ├── lope-reader.ts          # The older reader; kept as the reference `lope ls --spec` is checked against
 │   ├── notebook-import.ts      # Import one module's cells into a node script (headless runtime, no copy)
 │   ├── lope-browser-runner.ts          # One-off runtime execution (Playwright)
 │   ├── lope-jumpgate.js        # Automated jumpgate export (Playwright); drives lopecode/notebooks/jumpgates.html

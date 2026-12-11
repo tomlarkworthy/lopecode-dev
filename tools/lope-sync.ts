@@ -617,7 +617,7 @@ function cmdHashMains(paths: string[], write: boolean): number {
     if (!hashMods.length) continue;
 
     // Reachable = mains plus everything they import, transitively. dependsOn comes
-    // from the sibling spec (lope-reader --compute-imports writes it); with no spec
+    // from the sibling spec (lope ls --spec writes it); with no spec
     // entry a module contributes no edges, which biases toward declaring — safe.
     const specPath = abs.replace(/\.html$/, ".json");
     let deps: Record<string, string[]> = {};
@@ -706,8 +706,8 @@ function cmdHashMains(paths: string[], write: boolean): number {
  * `bootconf` from the HTML block, and adds an entry for each `@tomlarkworthy/`
  * module the HTML embeds and the spec lacks.
  *
- * The add is insert-only: the new entries come from `lope-reader <nb>
- * --compute-imports` (one notebook, ~2s, run only when an entry is missing) and
+ * The add is insert-only: the new entries come from `tools/lope ls <nb> --spec`
+ * (one notebook, ~0.8s, run only when an entry is missing) and
  * no existing entry is changed — so existing entries' `dependedBy` does not gain
  * the new module; `--rebuild` regenerates those. A module the regeneration does
  * not return stays unlisted and fails the hook. Entries the spec has and the
@@ -734,9 +734,9 @@ function cmdHashMains(paths: string[], write: boolean): number {
  * none. A new entry needs `dependsOn`, which means parsing
  * the generated loaders — and that parser is a notebook cell
  * (`@tomlarkworthy/observablejs-toolchain`'s `extractModuleInfo`), not something
- * to reimplement here. `lope-reader.ts --manifest <dir> --compute-imports`
- * already drives it across a whole directory in one notebook load, so rebuild
- * shells out to that and merges the result. Slow (one runtime boot per
+ * to reimplement here. `tools/lope ls <dir> --spec` already drives it across a
+ * whole directory in one notebook load, so rebuild shells out to that and
+ * merges the result. Slow (one runtime boot per
  * directory), hence opt-in rather than part of the hook.
  *
  * Rebuild takes ONLY `modules` from the regeneration — `bootconf` is handled on
@@ -746,8 +746,8 @@ function cmdHashMains(paths: string[], write: boolean): number {
  */
 function freshSpecsByNotebook(dir: string): Map<string, any> {
   const out = execFileSync(
-    "bun",
-    [join(ROOT, "tools", "lope-reader.ts"), "--manifest", dir, "--compute-imports"],
+    join(ROOT, "tools", "lope"),
+    ["ls", dir, "--spec"],
     { cwd: ROOT, maxBuffer: 512 << 20, encoding: "utf8" }
   );
   const byName = new Map<string, any>();
@@ -757,8 +757,8 @@ function freshSpecsByNotebook(dir: string): Map<string, any> {
 
 function freshSpecForNotebook(html: string): any | null {
   const out = execFileSync(
-    "bun",
-    [join(ROOT, "tools", "lope-reader.ts"), html, "--compute-imports"],
+    join(ROOT, "tools", "lope"),
+    ["ls", html, "--spec"],
     { cwd: ROOT, maxBuffer: 512 << 20, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
   );
   const spec = JSON.parse(out);
@@ -785,7 +785,7 @@ export function cmdSpecSync(
   const freshSpecFor = (html: string): any | null => {
     const dir = dirname(html);
     if (!freshCache.has(dir)) {
-      console.log(`  regenerating ${relative(ROOT, dir)} via lope-reader --compute-imports …`);
+      console.log(`  regenerating ${relative(ROOT, dir)} via lope ls --spec …`);
       freshCache.set(dir, freshSpecsByNotebook(dir));
     }
     return freshCache.get(dir)!.get(basename(html, ".html")) ?? null;
@@ -803,7 +803,7 @@ export function cmdSpecSync(
       const fresh = freshSpecFor(html);
       if (!fresh) { missingSpec.push(relative(ROOT, html)); continue; }
       // Restamp before writing, the same way an existing spec is restamped below:
-      // lope-reader's hash and blocksIn's disagree on at least one block per
+      // the spec's hash and blocksIn's disagree on at least one block per
       // notebook, so a spec written straight from the manifest would come out
       // stale on its very next check.
       const freshBlocks = blocksIn(readFileSync(html, "utf8"));
