@@ -322,3 +322,41 @@ notebook to 14 MB, near the 16 MiB export limit, so `exitShapeOf` gives no shape
 table of shapes per module, named from the cells, would let them be checked. Also not checked: async and generator
 cells, functions inside a published record or array, and the runtime module's own cells (a guard there is a cycle).
 The cost of the argument copies on the 128 checker functions that JavaScript calls was not measured.
+
+Update 2026-12-11: lopebooks `a1795591` defines `forwardEdit` and the lint page's observers in the compiled import
+shape, and neither test lists them now. Both tests still fail on other entries, on the commit before too: `curried`,
+`box`, `rows`, and modules whose only imports are from the runtime (`ss_imp_…`, `ss_rejected, @variable, ss_exit,
+ss_out, ss_closure`, `Generators`). Likely made by the spec, the tutorial or tests; not traced. One more entry,
+`@tomlarkworthy/soundscript-runtime` missing `<anonymous 0>`, `<anonymous 1>`, appeared in 2 of 4 runs before and
+after: it depends on timing. This item stays open for those.
+
+## 17. The gate never checks the checker with itself, and never runs with a cold memo
+
+Both found 2026-12-10.
+
+- A first version of the `[js-fn]` rule rejected about 20 cells of the checker. bun-verify and normalise did not see
+  it; it showed only as a memo refusal for the lint page. The builder wrote
+  `lite/soundscript/.scratch/lintcheck.ts`, which has the page lint all 62 modules with the new checker. It is not in
+  `nb/push.ts`. To do: move it out of `.scratch` and run it in the gate after a checker edit.
+- `nb/push.ts` rewrites the memo before bun-verify, so no test runs the path a stale memo takes. bun-verify skips
+  `test_spec_S11_10` with the reason "needs the stored memo matching this host's memo stamp"; without one it fails
+  with `s11_late_twice was not checked again when s11_late was renamed`. The soundscript-meta session saw the same
+  failure in Chromium on any runtime whose memo was stale (its control: one `void 0;` added to `sweep`), 2 of 2 runs,
+  and `test_spec_S12_window_outside_one_step` in about half (that second one was a defect of meta's own, since fixed).
+  So a rename does not start the second check when there is no memo. Treated as a race until shown otherwise; not
+  investigated. To do: find it, then add a cold-memo run to the gate.
+
+## 18. Smaller items left open on 2026-12-10 and 2026-12-11
+
+- The sweep: `release(instance)` does nothing; only `release` on each member handle ends an unkeyed instance. Handles
+  of events cells are held by stored value only, so the gap the sweep fix closed (`a72c17ad`) may exist when a new
+  events handle opens. The lint-session test uses a stand-in session.
+- One stall, once, while a builder recompiled `soundscript-lint-page` on an in-between copy with another test run
+  going: "load work still pending, nothing moved for 180 s: record waiters". Not seen again; not investigated.
+- A failed apply that brought in runtime inputs leaves an `@variable` placeholder (`_type 2`). It has no effect since
+  `10f7cb8e`.
+- `Js` (S11.18): the refusal of a `Js` value that would cross to another engine is shown as the checker's verdict only;
+  no value ran in a worker. `state<Js>(null)` is accepted; what a state does when JavaScript writes `undefined` into
+  it was not checked.
+- The `importInputs` recheck of soundscript-meta was not taken: in canonical every caller goes through the one queue
+  `serial`, so two calls cannot overlap. Not checked in Chromium.
