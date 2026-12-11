@@ -386,3 +386,26 @@ Both found 2026-12-10.
   ss_out, ss_closure`). The count moves with timing (40+ in one run, 13 in the next). Not fixed.
 - `startWhole` hung the boot when `importAs` and the copy loop both defined `module @tomlarkworthy/soundscript-runtime`;
   a skip of names already defined removed the hang. The cause was read from that, not traced.
+
+## 20. Cell-map tests and imports, 2026-12-11 (lopebooks 78499779..this commit's parent)
+
+- The two cell-map tests recompute on each runtime change. In a full run they fail at moments and pass at the end; a
+  filtered run reports the first result. What SoundScript caused is fixed: bare imports in the test kit, in tests, in
+  the lint-watch session and the hidden `ss_imp_` import of `importInputs` (`a4a18ba5`, `d592a4a1`, `66a8b8f6`).
+- Found on the way and fixed in `d592a4a1`: the core took a cell for an import only after it was computed (an edited
+  or stored reader was rejected), and the checker's `importedCellOf` took a look-alike cell for an import.
+- Left, in `@tomlarkworthy/cell-map` (shared, a private fork here; Tom decides): `coverage_failures` compares current
+  variables with `liveCellMap`, which is updated later (2,790 missing entries in one wide run); no handling of derived
+  modules (`module_derive` re-creates each import bare; 46 entries).
+- Wide run of canonical alone, at the end: 11 fail, 1 timed out, none in SoundScript except item 14
+  (`exporter-3#test_exportModuleJS_every_page_module_loads`). Others, not traced: 7 in `ui-testing`,
+  `cell-map#test_cellmap_contract_a_resolved_global_does_not_hide_a_cell`,
+  `editable-md#test_defaultMarkdownParser_preserves_escapes`, `runtime-sdk#test_persistentId`, timeout
+  `tests#test_tests_example`.
+- Open (Tom decides): since `e2652a81` a step that never ends makes `spec_until` and `K.frames` wait until the runner's
+  timeout, with no message. A limit of 600 frames with no queue move was built and not pushed: real steps are longer
+  (bun: 2048 to 4096 frames for the `s11_late_twice` step; Chromium cold checker step about 840). It needs a limit
+  above the longest step or a signal other than frames. The attempt is in
+  `lite/soundscript/.scratch/sweepkeys/r-all-core.js` and `r-all-spec.js`.
+- `ss_moduleName`'s lookup is pruned by a FinalizationRegistry; a bun probe removed 194 of 200 entries after a forced
+  collection. No notebook test.
