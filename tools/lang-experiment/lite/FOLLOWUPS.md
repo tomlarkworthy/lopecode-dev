@@ -323,6 +323,8 @@ table of shapes per module, named from the cells, would let them be checked. Als
 cells, functions inside a published record or array, and the runtime module's own cells (a guard there is a cycle).
 The cost of the argument copies on the 128 checker functions that JavaScript calls was not measured.
 
+## 15, continued: what the two cell-map tests still list
+
 Update 2026-12-11: lopebooks `a1795591` defines `forwardEdit` and the lint page's observers in the compiled import
 shape, and neither test lists them now. Both tests still fail on other entries, on the commit before too: `curried`,
 `box`, `rows`, and modules whose only imports are from the runtime (`ss_imp_…`, `ss_rejected, @variable, ss_exit,
