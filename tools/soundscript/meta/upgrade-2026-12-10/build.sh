@@ -4,8 +4,8 @@
 # Steps: upgrade.ts (take the unchanged modules, three-way merge the runtime, the resolved core), push meta and its four
 # SoundScript modules through the new compiler, then memos for this runtime.
 # BASE_REV: the canonical lopebooks/notebooks/soundscript-meta.html's core and runtime are at (eaefd7e9 for the first
-# build, then 33a15a9b, now 4f319c99). core.resolved.js and runtime.resolved.js are meta on 4f319c99 (take-canon.py); upgrade.ts
-# refuses either once canon's block changes. CORE, RUNTIME: other resolved files, or none for a raw merge (a conflict
+# build, then 33a15a9b, 4f319c99, now 2f193bda). core.resolved.js is meta on 2f193bda (keep-hunks.py, git merge-file, anchor-live.py;
+# README); runtime.resolved.js is 2f193bda's runtime as it is. upgrade.ts refuses either once canon's block changes. CORE, RUNTIME: other resolved files, or none for a raw merge (a conflict
 # then stops upgrade.ts and leaves <out>.<module>.js for take-canon.py). META: the meta notebook to start from (default
 # lopebooks/notebooks/soundscript-meta.html; the rebase is on lopebooks branch soundscript-meta-rebase until merged).
 # Not tracked on main: tools/lang-experiment/nb/memo.ts (branch soundscript-experiment, 0f7ec0ce), and $R (scratch).
@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../../.."
 D=tools/soundscript/meta/upgrade-2026-12-10 M=tools/soundscript/meta/modules R=tools/soundscript/meta/redo
 CANON=$1 OUT=$2
-BASE_REV=${BASE_REV:-4f319c99}
+BASE_REV=${BASE_REV:-2f193bda}
 BASE=$R/base-$BASE_REV.html
 [ -f $BASE ] || git -C lopebooks show $BASE_REV:notebooks/soundscript.html > $BASE
 META=${META:-lopebooks/notebooks/soundscript-meta.html} CORE=${CORE:-$D/core.resolved.js} RUNTIME=${RUNTIME:-$D/runtime.resolved.js}

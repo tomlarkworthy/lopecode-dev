@@ -701,14 +701,17 @@ const _ss34_0 = function _ss_engineServices(ss_engineSessions,runtime,ss_pageVar
   // The observer keeps forwardEdit and liveEngines reached; an unreached liveEngines is remade empty on next read.
   // The observer has its own module so the export does not save it; an edit before it has a value waits, in order.
   let fwd = null;
+  // an import in the compiled shape (a "module <name>" variable, then the import cell), which the exporter, module-map and
+  // cell-map attribute; a bare module.import() is unattributed. from must be named: the variable names it (ss_moduleName)
+  const importAs = (m, from, remote, local = remote) => {
+    const mv = `module ${ss_moduleName(from)}`, made = m._scope.get(mv)?._type === 1 ? [] : [m.define(mv, [], () => from)];
+    return [...made, m.define(local, [mv, "@variable"], (_, v) => v.import(remote, local, _))];
+  };
   const held = [], km = runtime.module();
-  // the compiled import shape (a module variable, then the import), which cell-map attributes; km.import() left
-  // forwardEdit as an unattributed import (cell-map tests, 2026-12-04)
-  const mv = km.define("module @tomlarkworthy/soundscript-runtime", [], () => ss_runtimeModule);
-  const imp = km.define("forwardEdit", ["module @tomlarkworthy/soundscript-runtime", "@variable"], (_, v) => v.import("forwardEdit", _));
+  const imps = importAs(km, ss_runtimeModule, "forwardEdit");
   const keep = km.variable({ fulfilled: (f) => { fwd = f; for (const [m, d, k] of held.splice(0)) f(m, d, k); } }).define(null, ["forwardEdit"], (f) => f);
-  invalidation.then(() => { keep.delete(); imp.delete(); mv.delete(); });
-  return { ...services, sessions, sessionName, latest, onMemberError: (h) => { memberErrors.add(h); return () => memberErrors.delete(h); }, forward: (module, defs, keep = true) => { if (fwd) return fwd(module, defs, keep); held.push([module, defs, keep]); return 0; } };
+  invalidation.then(() => { keep.delete(); for (const v of imps) v.delete(); });
+  return { ...services, sessions, sessionName, latest, importAs, onMemberError: (h) => { memberErrors.add(h); return () => memberErrors.delete(h); }, forward: (module, defs, keep = true) => { if (fwd) return fwd(module, defs, keep); held.push([module, defs, keep]); return 0; } };
 };
 const _ss35_0 = function _ss_sent(ss_pageVars,ss_moduleName,ss_memoStamp,ss_engineServices,queueMicrotask,ss_wait,onCodeChange,invalidation) {
   // What the engines hold of each page module; take() gives the page's difference and records it as sent.
@@ -875,13 +878,15 @@ const _ss36_0 = async function _ss_lintEngine(ss_engineServices,ss_checkerModule
   const lintClient = await ss_checkerModule.value("lintClient");
   // a state cell's values are read at each commit (its handle's input event), not after a page compute
   const tellOf = (f) => { let h = null; const tell = () => { try { f(h.value); } catch (e) { console.error("engine:", e); } }; return (x) => { if (!x) return; if (x !== h) { h?.removeEventListener("input", tell); h = x; h.addEventListener("input", tell); } tell(); }; };
-  // observe cells of from in a module of its own (not saved); f gets their values
-  const observeIn = (from, observe, states) => {
-    const km = runtime.module(), made = [km.define("module ~observed", [], () => from)];
+  // observe cells of from in a module of its own (not saved), through imports of the compiled shape; f gets their values
+  // own: from is a session's bare module, observed in itself. A module variable naming it would make it a page module
+  // (ss_moduleName.all: ss_sent would forward its cells), and a bare import is one cell-map cannot attribute
+  const observeIn = (from, observe, states, own = false) => {
+    const km = own ? from : runtime.module(), made = [];
     // r: told when the cell is in error (the page rejected the lint page's cell)
     for (const [n, f, r] of observe) {
       const st = !!f && states.includes(n), name = st ? `viewof ${n}` : n;
-      made.push(km.define(name, ["module ~observed", "@variable"], (_, v) => v.import(name, _)), km.variable({ ...(st ? { fulfilled: tellOf(f) } : f ? { fulfilled: f } : {}), ...(r ? { rejected: r } : {}) }).define(null, [name], (x) => x));
+      made.push(...(own ? [] : ss_engineServices.importAs(km, from, name)), km.variable({ ...(st ? { fulfilled: tellOf(f) } : f ? { fulfilled: f } : {}), ...(r ? { rejected: r } : {}) }).define(null, [name], (x) => x));
     }
     return () => { for (const v of made) v.delete(); };
   };
@@ -923,7 +928,7 @@ const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watch
     const made = vars.map((v, k) => m.variable().define(v.name, v.inputs, fns[k]));
     ss_engineServices.sessions.set(mname, { m, states });
     let n = 0;
-    const stop = observeIn(m, [["watchSeen", (l) => { for (; n < l.length; n++) f(l[n]); }], ["watchOn", null]], states);
+    const stop = observeIn(m, [["watchSeen", (l) => { for (; n < l.length; n++) f(l[n]); }], ["watchOn", null]], states, true);
     const close = () => { stop(); ss_engineServices.sessions.delete(mname); for (const v of [...made, ...imps]) v.delete(); };
     try { await m.value("watched"); } catch (e) { close(); throw e; }
     return close;
@@ -960,7 +965,7 @@ const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watch
     // each copied import defined again when the lint page's value changes (an edit of a runtime cell): the session's
     // lintOnEngine is then made again and the lane is handed over (onInstance), as with the bare imports before
     const stopFollow = follow.length ? observeIn(lp, follow.map(([n, first]) => { let last = first; return [n, (x) => { if (x === last) return; last = x; m._scope.get(n)?.define(n, [], () => x); }]; }), []) : () => {};
-    const stop0 = observeIn(m, [["lintNow", (x) => f(x)], ["showLint", null, E.rejected], ["lintOnEngine", null, E.rejected]], states), stop = () => { E.off(); stop0(); stopFollow(); };
+    const stop0 = observeIn(m, [["lintNow", (x) => f(x)], ["showLint", null, E.rejected], ["lintOnEngine", null, E.rejected]], states, true), stop = () => { E.off(); stop0(); stopFollow(); };
     // g: the instance remade (a checker record settle) or failed; the client moves this lane's requests to lane 0
     let g = () => {};
     m.variable({ pending: () => g("pending"), fulfilled: () => g("ok"), rejected: () => g("failed") }).define(null, ["lintOnEngine"], (x) => x);
@@ -1111,22 +1116,24 @@ const _ss45_0 = function _ss_lifecycle(ss_isSs,ss_wait,ss_sweep,soundscript,ss_l
     for (const v of now) { const p = seen.get(v); if (!p || p._definition !== v._definition) handle({ variable: v, previous: p ?? null }); }
     for (const [v, p] of [...seen]) if (!now.has(v)) handle({ variable: null, previous: p });
   }
-  // Listeners of one events cell run in save order: module name, then place among that module's variables.
-  // cells[i], when given, is {cell, module} of a listener: one whose cell has not stored it as its value yet (it attaches
-  // while the cell runs) is placed by that cell's name in that module
-  soundscript.setListenerOrder((values, cells = []) => {
-    const want = new Set(values), at = new Map(), seen = new Map(), named = new Map();
-    const wantName = new Set(cells.filter(Boolean).map((c) => `${c.module}\u0000${c.cell}`));
+  // Listeners of one events cell run in save order: module name, then place among that module's variables (S7.7).
+  // A value is placed by the variable its key names ("<cell> in <module>", as the sweep names variables): a listener
+  // attaches in its cell's run, before the Runtime stores it as the cell's value. By value when the key names none.
+  soundscript.setListenerOrder((values, keys = []) => {
+    const want = new Set(values), at = new Map(), seen = new Map(), wantKey = new Set(keys.filter(Boolean)), atKey = new Map();
+    const named = ss_moduleName.all();
+    for (const [n, x] of ss_engineSessions.sessions) if (!named.has(x.m)) named.set(x.m, n);
+    // an unnamed module (an instance copy, "~…") is named only when a key names a "~" module no named one has
+    const known = new Set(named.values()), open = [...wantKey].some((k) => { const mn = k.slice(k.indexOf(" in ") + 4); return mn.startsWith("~") && !known.has(mn); });
+    const nameOf = (m) => named.get(m) ?? (open ? named.set(m, ss_moduleName(m)).get(m) : null);
     for (const v of runtime._variables) {
       const n = (seen.get(v._module) ?? 0) + 1;
       seen.set(v._module, n);
       if (want.has(v._value) && !at.has(v._value)) at.set(v._value, [v._module, n]);
-      if (wantName.size && typeof v._name === "string") { const k = `${ss_moduleName(v._module)}\u0000${v._name}`; if (wantName.has(k) && !named.has(k)) named.set(k, [v._module, n]); }
+      const mn = wantKey.size && typeof v._name === "string" ? nameOf(v._module) : null, k = mn === null ? null : `${v._name} in ${mn}`;
+      if (k !== null && wantKey.has(k) && !atKey.has(k)) atKey.set(k, [v._module, n]);
     }
-    return values.map((x, i) => {
-      const p = at.get(x) ?? (cells[i] ? named.get(`${cells[i].module}\u0000${cells[i].cell}`) : undefined);
-      return p ? [ss_moduleName(p[0]), p[1]] : null;
-    });
+    return values.map((x, i) => { const p = (keys[i] && atKey.get(keys[i])) || at.get(x); return p ? [nameOf(p[0]) ?? ss_moduleName(p[0]), p[1]] : null; });
   });
   // the name an error report gives an action: the SoundScript cell whose value it is
   soundscript.actionNamer.of = (a) => { for (const v of runtime._variables) if (v._value === a && isSs(v)) return ss_keyOf(v._name); return null; };
@@ -1139,6 +1146,12 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
   const keyOf = ss_keyOf;
   const moduleOf = (variables, cell) => variables.find((v) => v?._module)?._module ?? cell?.module?.module;
   const family = (module, key) => (key.startsWith("type ") ? [soundscript.variableName(key)] : [soundscript.variableName(key), soundscript.handleName(key)]).map((n) => module?._scope?.get(n)).filter(isSs);
+  // a name read before it is defined has the Runtime's placeholder (_type 2), which a definition takes: not defined
+  // (a duplicate, _type 3, is); for apply's duplicate rules (prep, finish) and the imports it adds (importInputs)
+  const defined = (module, n) => !!module?._scope?.has(n) && module._scope.get(n)._type !== 2;
+  // a cell stored as "<name> (2)" because a cell in another language holds <name> keeps its rejected definition:
+  // compiled again it would take <name> (the module's check gives it no message) and break that cell
+  const heldByOther = (module, c) => soundscript.isDuplicateKey(c.key) && ((n) => !!n && defined(module, n) && !isSs(module._scope.get(n)))(soundscript.declaredName(c.text));
   const ownKey = (variables) => { const v = variables.find(isSs); return v ? keyOf(v._name) : null; };
   const sourceOf = (v) => soundscript.decompileVariable(String(v._definition));
 
@@ -1168,7 +1181,7 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
     // an edit that takes the name of another cell is stored as "<name> (2)" and rejected
     const named = soundscript.declaredName(source);
     const takesCell = !!named && named !== oldKey && cells.some((c) => c.key === named);
-    const there0 = named && named !== oldKey ? module?._scope?.get(named) : null;
+    const there0 = named && named !== oldKey && defined(module, named) ? module._scope.get(named) : null;
     const takesOther = !takesCell && !!there0 && !isSs(there0) && !variables.includes(there0);
     let otherHint = null;
     if (takesOther) {
@@ -1189,11 +1202,8 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
     const dups = [];
     let store = true;
     for (const n of C.defNames) {
-      const there = P.module?._scope?.get(n);
-      // an implicit variable (_type 2) is the Runtime's placeholder for a name a cell reads before it is defined: the
-      // definition takes its readers, so it is not a duplicate (a JS cell reading viewof X ahead of state X refused X).
-      // The Runtime's duplicate marker (_type 3, two definitions of the name) is still refused
-      if (there && there._type !== 2 && !own.has(there)) { store = false; dups.push({ line: 1, rule: "duplicate-cell", msg: `${n} is already defined in this module, so this edit is not stored` }); }
+      const there = defined(P.module, n) ? P.module._scope.get(n) : null;
+      if (there && !own.has(there)) { store = false; dups.push({ line: 1, rule: "duplicate-cell", msg: `${n} is already defined in this module, so this edit is not stored` }); }
     }
     const problems = [...dups, ...C.problems];
     return { ...C, ok: problems.length === 0 && C.state === "ok", store, problems };
@@ -1325,8 +1335,6 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
   // the memo stamp when the worker was last sent definitions: an edit that leaves it keeps the worker's memo (ss_sent)
   ss_memoStamp.classify(ss_isSs);
   ss_sent.lint.memoAt = ss_memoStamp.memo();
-  // a name read before it was defined is an implicit variable (_type 2): the import replaces it
-  const defined = (module, i) => module._scope.has(i) && module._scope.get(i)._type !== 2;
   const importInputs = async (module, defs, tx) => {
     // a plain reader of a cell of another module reads it through an import of its own (soundscript importName)
     for (const i of new Set(defs.flatMap((d) => d.inputs))) {
@@ -1367,12 +1375,16 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
     if (tx !== null && !tx.recompile) ss_sent.checked.add(module);
     for (const o of others) ss_sent.checked.add(o.module);
     let k = 0;
+    const freed = [];
     const out = batches.map((b, i) => {
-      const vs = defineNow(module, b.defs, b.old, b.anchor, tx, all.slice(k, (k += b.defs.length)), b.entry ?? null);
+      const vs = defineNow(module, b.defs, b.old, b.anchor, tx, all.slice(k, (k += b.defs.length)), b.entry ?? null, freed);
       if (i === 0) afterFirst?.();
       return vs;
     });
-    for (const o of others) for (const b of o.batches) defineNow(o.module, b.defs, b.old, b.anchor, tx, all.slice(k, (k += b.defs.length)));
+    for (const o of others) for (const b of o.batches) defineNow(o.module, b.defs, b.old, b.anchor, tx, all.slice(k, (k += b.defs.length)), null, freed);
+    // a rename moves the old name's readers to a placeholder (_type 2) before their batches redefine them; one left with
+    // no reader goes, as after a delete, else a later cell of that name is taken for another language's (prep takesOther)
+    for (const [m, n] of freed) { const p = m._scope.get(n); if (p?._type === 2 && !p._outputs.size) m._scope.delete(n); }
     // an apply of the checker or the runtime knows its stamp's verdict: the lint page has no rejected cell under it
     if (tx !== null && (module === ss_checkerModule || module === ss_runtimeModule)) (lintPageOk() ? ss_sent.lint.ok : ss_sent.lint.notOk)(ss_memoStamp());
     // now, not at onCodeChange (it reports after the Runtime computed the edit: 15 to 25 ms later, measured)
@@ -1381,15 +1393,20 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
   };
   const define = async (module, defs, old, anchor, tx = null) => (await defineAll(module, [{ defs, old, anchor }], tx))[0];
   // entry: {name, entry} of a draft (ss_memo), kept on the new definitions of that cell
-  const defineNow = (module, defs, old, anchor, tx, fns, entry = null) => {
-    const fresh = [];
-    const byName = new Set(defs.map((d) => module._scope.get(d.name)).filter((v) => v && old.has(v)));
-    const spare = [...old].filter((v) => !byName.has(v) && v._type === 1);
+  // freed: [module, name] of each old name a rename gave up (defineAll)
+  const defineNow = (module, defs, old, anchor, tx, fns, entry = null, freed = []) => {
+    const fresh = [], renamed = [];
+    // a renamed cell keeps its Variables (and pids): a new name takes an old variable no name took, of the same role
+    const isHandle = (n) => soundscript.handleName(keyOf(n)) === n;
+    const taken = new Set(defs.map((d) => module._scope.get(d.name)).filter((v) => old.has(v)));
+    const spare = [...old].filter((v) => !taken.has(v) && v._type === 1 && isSs(v));
     const next = defs.map((d, i) => {
       let v = module._scope.get(d.name);
-      // a definition with a new name takes an old variable of the cell that no definition took by name, in order:
-      // a renamed cell keeps its Variable and pid (an open editor and its saved options follow it)
-      if (!v || !old.has(v)) v = spare.shift();
+      if (!v || !old.has(v)) {
+        const k = spare.findIndex((s) => isHandle(s._name) === isHandle(d.name));
+        v = k < 0 ? null : spare.splice(k, 1)[0];
+        if (v) { renamed.push(v._value); freed.push([module, v._name]); }
+      }
       if (!v) {
         v = module.variable({});
         v.pid = "_" + Math.random().toString(36).slice(2, 9);
@@ -1401,12 +1418,15 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
       return v;
     });
     // placed before the old variables go, since a deleted anchor has no position
-    if (anchor && fresh.length) {
+    // meta: a deleted anchor (an outside delete came before this write) has no position: the new ones stay last
+    if (anchor && fresh.length && runtime._variables.has(anchor)) {
       let at = [...runtime._variables].indexOf(anchor) + 1;
       for (const v of fresh) repositionSetElement(runtime._variables, v, at++);
     }
     const drop = (v) => { ss_deleted(v); v.delete(); };
     for (const v of old) if (!next.includes(v)) tx ? tx.doomed.push(v) : drop(v);
+    // what the old name's run made ends as a deleted cell's does; invalidation alone would leave a parked listener
+    for (const x of renamed) soundscript.release(x);
     return next;
   };
   const same = (vs, defs) => vs.length === defs.length && defs.every((d) => {
@@ -1516,7 +1536,7 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
     const ctx = W ? null : ss_context(r.texts, module, "apply on this thread");
     const plan = [];
     for (const [i, c] of ss_moduleCells(module).entries()) {
-      if (c.key === r.key || c.key === oldKey) continue;
+      if (c.key === r.key || c.key === oldKey || heldByOther(module, c)) continue;
       const defs = W ? W.plan[i] : soundscript.compileCell(c.text, tsx, ctx, c.key);
       const fam = family(module, c.key);
       if (!same(fam, defs)) plan.push({ defs, fam });
@@ -1541,6 +1561,7 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
         count(module, "readers", "checked");
         const cells = ss_moduleCells(m), rctx = ss_context(cells.map((c) => c.text), m), batches = [];
         for (const c of cells) {
+          if (heldByOther(m, c)) continue;
           const defs = soundscript.compileCell(c.text, tsx, rctx, c.key), fam = family(m, c.key);
           if (!same(fam, defs)) batches.push({ defs, old: new Set(fam), anchor: fam.at(-1) });
         }
@@ -1614,7 +1635,7 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
     const ctx = W ? null : ss_context(cells.map((c) => c.text), module, "recompile on this thread");
     const batches = [];
     for (const [i, c] of cells.entries()) {
-      if (c.key === skip) continue;
+      if (c.key === skip || heldByOther(module, c)) continue;
       const defs = W ? W[i] : soundscript.compileCell(c.text, tsx, ctx, c.key);
       const fam = family(module, c.key);
       if (!same(fam, defs)) batches.push({ defs, old: new Set(fam), anchor: fam.at(-1) });
@@ -2053,7 +2074,8 @@ const _ss63_0 = async function _test_ss_failed_apply_changes_nothing(ss_tests_on
   // apply defines the edit and every cell it recompiles, or none of them
   let end;
   const done = new Promise((r) => (end = r));
-  const snap = (m) => JSON.stringify([...runtime._variables].filter((v) => v._module === m).map((v) => [v._name, String(v._definition), v._inputs.map((i) => i._name)]));
+  // own: defined variables only; the Runtime's placeholders (_type 2) for runtime inputs the edit read are left
+  const snap = (m, own = false) => JSON.stringify([...runtime._variables].filter((v) => v._module === m && (!own || v._type === 1)).map((v) => [v._name, String(v._definition), v._inputs.map((i) => i._name)]));
   try {
     const inst = await ss_instance(ss_module, done);
     const v = inst._scope.get("tally");
@@ -2065,7 +2087,12 @@ const _ss63_0 = async function _test_ss_failed_apply_changes_nothing(ss_tests_on
     try { await ss_language.apply(source, [v]); } catch (e) { threw = e; } finally { ss_language.faults.afterEditDefine = null; }
     if (!threw) throw new Error("the injected fault did not reach apply's caller");
     if (snap(inst) !== before) throw new Error("a failed apply left the module changed");
-    return `the injected fault "${threw.message}" left the module as it was`;
+    // a rename (tally to tally2) that fails gives the Variable its old name back; one writer of the fault, in turn
+    const own = snap(inst, true);
+    ss_language.faults.afterEditDefine = inst;
+    try { await ss_language.apply(source.replace("const tally ", "const tally2 "), [v]); threw = null; } catch (e) { threw = e; } finally { ss_language.faults.afterEditDefine = null; }
+    if (!threw || inst._scope.get("tally") !== v || inst._scope.has("tally2") || snap(inst, true) !== own) throw new Error(`a failed rename: ${threw ? "" : "no fault; "}tally ${inst._scope.get("tally") === v ? "kept" : "lost"} its Variable${inst._scope.has("tally2") ? "; tally2 stayed" : ""}`);
+    return `the injected fault "${threw.message}" left the module as it was, also on a rename`;
   } finally { end(); }
 };
 const _ss64_0 = async function _test_ss_instance_keeps_user_ids(ss_tests_on,ss_instance,ss_module,ss_language) {
@@ -2487,7 +2514,7 @@ const _ss70_0 = async function _test_ss_deleted_state_is_not_inherited(ss_tests_
     const set = await a.value("setKept");
     set();
     if (!(await frames(async () => (await a.value("deletedKept")) === 7))) throw new Error("deletedKept did not become 7");
-    const doomed = [...runtime._variables].filter((v) => v._module === a && v._name !== soundscript.INPUTS.rejected);
+    const doomed = [...runtime._variables].filter((v) => v._module === a && v._name !== soundscript.INPUTS.rejected && !/^(module |@|ss_)/.test(v._name));
     let seen;
     const deletionSeen = new Promise((r) => (seen = r));
     const off = onCodeChange(({ variable, previous }) => { if (variable === null && doomed.includes(previous?.variable)) seen(); });
@@ -2675,6 +2702,230 @@ const _sscompiledmod_0 = async function _test_ss_compiled_cell_names_its_module(
     return `seven compiles to out.cell(..., "seven", ..., ${JSON.stringify(NAME)})`;
   } finally { K.dispose(); }
 };
+const _ssrenamekeeps_0 = async function _test_ss_rename_keeps_the_variable(ss_tests_on,ss_scratch) {
+  ss_tests_on;
+  // An edit that renames a cell redefines the cell's Variable, so its pid (the key of its editor and options) stays.
+  const K = ss_scratch({ bound: true });
+  try {
+    const m = await K.mod(["const a = 1;"]);
+    const v = m._scope.get("a"), pid = v.pid;
+    await K.apply(m, "const b = 1;", [v]);
+    const b = m._scope.get("b");
+    const got = { renamed: !!b, sameVariable: b === v, samePid: b?.pid === pid, oldNameGone: !m._scope.has("a") };
+    if (!Object.values(got).every(Boolean)) throw new Error(JSON.stringify(got));
+    return `a renamed to b: the same Variable, pid ${pid}`;
+  } finally { K.dispose(); }
+};
+const _ssrenamereaders_0 = async function _test_ss_rename_readers(ss_tests_on,ss_scratch) {
+  ss_tests_on;
+  // A reader of the old name sees it gone, as after a delete, and no placeholder of the old name is left; a reader of
+  // the new name reads the cell. The old name defined again is a new Variable, and the old reader reads it.
+  const K = ss_scratch({ bound: true }), { mod } = K;
+  const err = (p) => p.then((x) => `value ${x}`, (e) => String(e?.message ?? e));
+  try {
+    const m = await mod(["const base = () => 6;", "const r = (base: number) => base + 1;"]);
+    const v = m._scope.get("base");
+    await K.apply(m, "const peak = () => 6;", [v]);
+    if (m._scope.has("base")) throw new Error(`after the rename base is a variable of _type ${m._scope.get("base")._type}`);
+    await K.apply(m, "const s = (peak: number) => peak + 1;");
+    const gone = await err(m.value("r")), s = await m.value("s");
+    if (gone.startsWith("value") || s !== 7) throw new Error(`r gave ${gone}; s ${s}`);
+    await K.apply(m, "const base = () => 2;");
+    const again = m._scope.get("base"), r = await err(m.value("r"));
+    if (again === v || r !== "value 3") throw new Error(`base again: ${again === v ? "the renamed Variable" : `a new Variable named ${again?._name}`}; r ${r}`);
+    return `r: ${gone.slice(0, 60)}; s 7; base defined again is a new Variable and r reads it (3)`;
+  } finally { K.dispose(); }
+};
+const _ssrenamedup_0 = async function _test_ss_rename_onto_a_name_in_use(ss_tests_on,ss_scratch) {
+  ss_tests_on;
+  // a rename onto another SoundScript cell's name is not stored: both cells keep their Variables, pids and definitions
+  const K = ss_scratch({ bound: true });
+  const snap = (m) => JSON.stringify([...m._scope.values()].map((v) => [v._name, v.pid ?? null, String(v._definition)]));
+  try {
+    const m = await K.mod(["const a = 1;", "const c = 2;"]);
+    const before = snap(m);
+    const stored = await K.apply(m, "const c = 3;", [m._scope.get("a")]).then(() => true, () => false);
+    if (stored || snap(m) !== before) throw new Error(`onto c: ${stored ? "stored" : "not stored"}, ${snap(m) === before ? "unchanged" : "changed"}`);
+    return "a renamed onto c: not stored; a and c unchanged";
+  } finally { K.dispose(); }
+};
+const _ssrenamestate_0 = async function _test_ss_rename_state_cell(ss_tests_on,ss_scratch,soundscript) {
+  ss_tests_on;
+  // A state cell has two Variables, its value and its handle (viewof): renamed, each keeps its role. A plain cell
+  // renamed into a state cell keeps its Variable as the value; the handle is new.
+  const K = ss_scratch({ bound: true }), H = soundscript.handleName;
+  try {
+    const m = await K.mod(["const t = (): StateCell<number> => state(0);", "const a = 1;"]);
+    const [val, hdl, a] = ["t", H("t"), "a"].map((n) => m._scope.get(n));
+    await K.apply(m, "const u = (): StateCell<number> => state(0);", [val]);
+    if (m._scope.get("u") !== val || m._scope.get(H("u")) !== hdl) throw new Error(`u ${m._scope.get("u") === hdl ? "took the handle" : "is new"}; ${H("u")} ${m._scope.get(H("u")) === val ? "took the value" : "is new"}`);
+    await K.apply(m, "const w = (): StateCell<number> => state(1);", [a]);
+    if (m._scope.get("w") !== a || m._scope.get(H("w")) === a || (await m.value("w")) !== 1) throw new Error(`w ${m._scope.get("w") === a ? "kept" : "lost"} a's Variable`);
+    return `t -> u: value and handle kept by role; a -> state w: a's Variable is the value`;
+  } finally { K.dispose(); }
+};
+const _ssrenamelisten_0 = async function _test_ss_rename_ends_the_old_listener(ss_tests_on,ss_scratch,soundscript) {
+  ss_tests_on;
+  // The old run's listener (key "onNum in <module>") ends with the rename, before any sweep; the new run's is attached.
+  const K = ss_scratch({ bound: true });
+  try {
+    const m = await K.mod(["const nums = function* () {\n  for (let i = 1; i < 1000000; i++) yield i;\n};", "const add = () => action((v: number) => {});", "const onNum = (nums: Events<number>, add: Action<[number]>) => on(nums, add);"]);
+    const h = await m.value("nums"), l0 = await m.value("onNum");
+    await K.apply(m, "const onTwo = (nums: Events<number>, add: Action<[number]>) => on(nums, add);", [m._scope.get("onNum")]);
+    const l1 = await m.value("onTwo"), n = soundscript.running([h]);
+    if (l1 === l0 || n !== 1) throw new Error(`${n} listeners on nums after the rename`);
+    return "one listener on nums after the rename, the new run's";
+  } finally { K.dispose(); }
+};
+const _ssplaceholder_0 = async function _test_ss_placeholder_is_not_a_cell(ss_tests_on,ss_scratch) {
+  ss_tests_on;
+  // A JavaScript cell that reads a name before it is defined makes the Runtime's placeholder (_type 2) for it. A cell
+  // of that name defined later is not a duplicate: it is stored under its own name and the reader reads it.
+  const K = ss_scratch({ bound: true });
+  try {
+    const m = await K.mod([], (x) => { x.variable().define("rY", ["Y"], (y) => y); x.variable().define("rX", ["X"], (v) => v); });
+    const ph = { Y: m._scope.get("Y"), X: m._scope.get("X") };
+    await K.apply(m, "const Y = () => 3;");
+    await K.apply(m, "const X = (): StateCell<number> => state(4);");
+    const own = (n) => m._scope.get(n) !== ph[n] && m._scope.get(n)?._type === 1;
+    const got = { Y: own("Y"), X: own("X"), rY: await m.value("rY").catch((e) => e.message), rX: await m.value("rX").catch((e) => e.message) };
+    if (!got.Y || !got.X || got.rY !== 3 || got.rX !== 4) throw new Error(JSON.stringify(got));
+    return "plain Y and state X over placeholders: stored as Y and X; their readers read 3 and 4";
+  } finally { K.dispose(); }
+};
+const _ssplaceholderview_0 = async function _test_ss_placeholder_of_a_handle_is_not_a_cell(ss_tests_on,ss_scratch,ss_language) {
+  ss_tests_on;
+  // Readers of viewof Z (and of V and viewof V) ahead of the state cell: it is stored. Each name is a new Variable
+  // with a pid, to which the Runtime moves the placeholder's readers.
+  const K = ss_scratch({ bound: true }), state = (n) => `const ${n} = (): StateCell<number> => state(5);`;
+  try {
+    const m = await K.mod([], (x) => { x.variable().define("rz", ["viewof Z"], (h) => h); x.variable().define("rv", ["viewof V", "V"], (h, v) => [h, v]); });
+    const ph = m._scope.get("viewof Z"), r = ss_language.check(state("Z"), [], { module: { module: m } });
+    if (!r.store) throw new Error(`Z not stored: ${JSON.stringify(r.problems.map((p) => p.msg))}`);
+    await K.apply(m, state("Z"));
+    await K.apply(m, state("V"));
+    const h = m._scope.get("viewof Z"), [hv, v] = await m.value("rv");
+    if (h === ph || !h.pid || m._scope.get("rz")._inputs[0] !== h || (await m.value("rz")) !== (await m.value("viewof Z"))) throw new Error(`viewof Z ${h === ph ? "is the placeholder" : "is new"}`);
+    if (hv !== (await m.value("viewof V")) || v !== 5) throw new Error(`rv read ${v}`);
+    return `Z stored; rz reads the new handle (pid ${h.pid}); rv reads V's handle and 5`;
+  } finally { K.dispose(); }
+};
+const _ssrealdup_0 = async function _test_ss_another_languages_cell_is_a_duplicate(ss_tests_on,ss_scratch,ss_language,soundscript) {
+  ss_tests_on;
+  // A defined (_type 1) JavaScript viewof W refuses the state cell W. An edit that takes a JavaScript j's name is stored
+  // as "j (2)", rejected, and stays so when the module is compiled again (settle), until j is deleted.
+  const K = ss_scratch({ bound: true });
+  try {
+    const m = await K.mod([], (x) => { x.variable().define("viewof W", [], () => 1); x.variable().define("j", [], () => 5); });
+    const r = ss_language.check("const W = (): StateCell<number> => state(0);", [], { module: { module: m } });
+    if (r.store || !r.problems.some((p) => p.msg === "viewof W is already defined in this module, so this edit is not stored")) throw new Error(`W: ${JSON.stringify(r.problems.map((p) => p.msg))}`);
+    await K.apply(m, "const j = () => 1;");
+    await ss_language.settle(m);
+    const dup = soundscript.variableName("j (2)"), j = await m.value("j").catch((e) => e.message);
+    if (j !== 5 || !m._scope.has(dup)) throw new Error(`after a settle j is ${JSON.stringify(j)}; ${dup} ${m._scope.has(dup) ? "kept" : "gone"}`);
+    // the JavaScript j deleted: the next compile gives the edit the name j, on its own Variable
+    const v = m._scope.get(dup);
+    m._scope.get("j").delete();
+    await ss_language.settle(m);
+    if (m._scope.get("j") !== v || (await m.value("j")) !== 1) throw new Error(`with j deleted: j is ${m._scope.get("j") === v ? "the edit's Variable" : "another"}`);
+    return `W refused; j stays 5 and the edit stays ${dup} after a settle; with j deleted, the edit is j (1)`;
+  } finally { K.dispose(); }
+};
+const _ssimportshape_0 = async function _test_ss_page_lived_imports_have_the_compiled_shape(ss_tests_on,ss_scratch,ss_language,ss_module,ss_runtimeModule,ss_moduleName) {
+  ss_tests_on;
+  // The modules the core keeps for the page's life import in the compiled shape: a "module <name>" variable, then the
+  // import cell. The exporter, module-map and cell-map attribute that shape. Here: the kernel's forwardEdit, lane 0's observers.
+  const K = ss_scratch();
+  try {
+    const m = await K.mod(["const one = () => 1;"]);
+    const r = await ss_language.checkAsync("const two = () => 2;", [], { module: { module: m } });
+    if (r?.here !== false) return "skipped: the check ran on this thread, so lane 0 of the lint engine did not start";
+    const lp = await ss_module.value("module @tomlarkworthy/soundscript-lint-page");
+    const bad = [], seen = new Set();
+    for (const [from, names] of [[ss_runtimeModule, ["forwardEdit"]], [lp, ["viewof lintNow", "lintNow", "showLint", "lintOnEngine"]]]) {
+      for (const n of names) for (const o of from._scope.get(n)?._outputs ?? []) {
+        if (o._module === from) continue;
+        seen.add(n);
+        if (o._module._scope.get(`module ${ss_moduleName(from)}`)?._value !== from) bad.push(`${n} of ${ss_moduleName(from)}`);
+      }
+    }
+    if (!seen.has("forwardEdit") || !seen.has("showLint")) throw new Error(`no reader in another module of ${seen.has("forwardEdit") ? "showLint" : "forwardEdit"}`);
+    if (bad.length) throw new Error(`imported with no module variable: ${bad.join(", ")}`);
+    return `${[...seen].join(", ")}: each read through a module variable of its module`;
+  } finally { K.dispose(); }
+};
+const _ssimportfollows_0 = async function _test_ss_import_as_follows_an_edit(ss_tests_on,ss_scratch,runtime,ss_engineServices) {
+  ss_tests_on;
+  // an import in the compiled shape is a live import: an edit of the cell it reads reaches its readers
+  const K = ss_scratch(), NAME = "~import-as-follows", km = runtime.module(), seen = [];
+  try {
+    const S = K.name(await K.mod(), NAME);
+    S.define("x", [], () => 1);
+    const made = [...ss_engineServices.importAs(km, S, "x"), km.variable({ fulfilled: (x) => seen.push(x) }).define(null, ["x"], (x) => x)];
+    const first = await km.value("x");
+    S._scope.get("x").define("x", [], () => 2);
+    const second = await km.value("x"), mv = km._scope.get(`module ${NAME}`), named = mv?._definition() === S;
+    made.forEach((v) => v.delete());
+    if (first !== 1 || second !== 2 || !named) throw new Error(`read ${first}, then ${second}; the module variable ${mv ? "gives another module" : "is absent"}`);
+    return `read 1, then 2 after the edit; the observer saw ${JSON.stringify(seen)}`;
+  } finally { K.dispose(); }
+};
+const _sslistengap_0 = async function _test_ss_listener_placed_by_its_cell_before_its_value_is_stored(ss_tests_on,ss_scratch,soundscript,ss_engineSessions,runtime) {
+  ss_tests_on;
+  // S7.7: listeners of one events cell run in the order of their cells (each observed: an unobserved variable is invalidated). a attaches in its cell's run, and a value comes
+  // before the Runtime stores a's listener as a's value: a still runs before b. In a named module and a lint session's.
+  const K = ss_scratch();
+  const order = async (m, NAME) => {
+    const calls = [];
+    let gate, go, wake;
+    const gateP = new Promise((r) => (gate = r)), goP = new Promise((r) => (go = r)), both = new Promise((r) => (wake = r));
+    const act = (c) => () => { calls.push(c); if (calls.length === 2) wake(); };
+    m.variable({}).define("ticks", ["invalidation"], (inv) => soundscript.events(NAME, "ticks", [], async function* () { await gateP; yield 1; await new Promise(() => {}); }, inv));
+    m.variable({}).define("go", [], () => goP);
+    m.variable({}).define("a", ["ticks", "go", "invalidation"], async (h, _, inv) => { const l = soundscript.listen(soundscript.on(h, act("a")), "a", inv, NAME); gate(); await both; return l; });
+    m.variable({}).define("b", ["ticks", "invalidation"], (h, inv) => soundscript.listen(soundscript.on(h, act("b")), "b", inv, NAME));
+    await m.value("b");
+    go();
+    await m.value("a");
+    return calls.join(",");
+  };
+  const S = ss_engineSessions.sessionName("place-test"), sm = runtime.module();
+  try {
+    const named = await order(K.name(await K.mod(), "~listener-gap"), "~listener-gap");
+    ss_engineSessions.sessions.set(S, { m: sm, states: [] });
+    const session = await order(sm, S);
+    if (named !== "a,b" || session !== "a,b") throw new Error(`named module ${named}; lint session ${session}`);
+    return "a then b, in a named module and in a lint session's module";
+  } finally { ss_engineSessions.sessions.delete(S); for (const v of [...sm._scope.values()]) v.delete(); K.dispose(); }
+};
+const _sslistenkeep_0 = async function _test_ss_listener_place_follows_its_cell(ss_tests_on,ss_scratch,soundscript) {
+  ss_tests_on;
+  // A cell run again or renamed keeps its listener's place. z's listener has no module in its key (a JavaScript caller):
+  // it is placed by its value, a's variable before it.
+  const K = ss_scratch(), NAME = "~listener-keep", calls = [], gates = [], waits = [];
+  for (let i = 0; i < 3; i++) gates.push(new Promise((r) => waits.push(r)));
+  let want = 0, wake = null;
+  const act = (c) => () => { calls.push(c); if (calls.length === want) wake(); };
+  const value = (i) => { want = 3 * (i + 1); const p = new Promise((r) => (wake = r)); waits[i](); return p; };
+  const lis = (c, mod = NAME) => (h, inv) => soundscript.listen(soundscript.on(h, act(c)), c, inv, mod);
+  try {
+    const m = K.name(await K.mod(), NAME);
+    m.variable({}).define("ticks", ["invalidation"], (inv) => soundscript.events(NAME, "ticks", [], async function* () { for (const g of gates) { await g; yield 1; } await new Promise(() => {}); }, inv));
+    m.variable({}).define("z", ["ticks", "invalidation"], lis("z", null));
+    m.variable({}).define("a", ["ticks", "invalidation"], lis("a"));
+    m.variable({}).define("b", ["ticks", "invalidation"], lis("b"));
+    await Promise.all(["z", "a", "b"].map((n) => m.value(n)));
+    await value(0);
+    m._scope.get("b").define("b", ["ticks", "invalidation"], lis("b"));
+    await m.value("b");
+    await value(1);
+    m._scope.get("a").define("a2", ["ticks", "invalidation"], lis("a2"));
+    await m.value("a2");
+    await value(2);
+    if (calls.join(",") !== "z,a,b,z,a,b,z,a2,b") throw new Error(`calls ${calls.join(",")}`);
+    return "z,a,b; b run again: z,a,b; a renamed a2: z,a2,b";
+  } finally { K.dispose(); }
+};
 const _ss72_0 = function _ss_test_results(ss_tests_on,htl,tests) {
   ss_tests_on;
   // a long value (an error message) is cut to one line, so the state column stays in view
@@ -2795,6 +3046,18 @@ export default function define(runtime, observer) {
   $def("_ssmainsname_0", "test_ss_module_name_agrees_for_two_mains", ["ss_tests_on","runtime","ss_moduleName"], _ssmainsname_0);
   $def("_sssweeplisten_0", "test_ss_sweep_holds_a_listener_while_its_cell_lives", ["ss_tests_on","ss_scratch","soundscript","ss_sweep"], _sssweeplisten_0);
   $def("_sscompiledmod_0", "test_ss_compiled_cell_names_its_module", ["ss_tests_on","ss_scratch","ss_acorn"], _sscompiledmod_0);
+  $def("_ssrenamekeeps_0", "test_ss_rename_keeps_the_variable", ["ss_tests_on","ss_scratch"], _ssrenamekeeps_0);
+  $def("_ssrenamereaders_0", "test_ss_rename_readers", ["ss_tests_on","ss_scratch"], _ssrenamereaders_0);
+  $def("_ssrenamedup_0", "test_ss_rename_onto_a_name_in_use", ["ss_tests_on","ss_scratch"], _ssrenamedup_0);
+  $def("_ssrenamestate_0", "test_ss_rename_state_cell", ["ss_tests_on","ss_scratch","soundscript"], _ssrenamestate_0);
+  $def("_ssrenamelisten_0", "test_ss_rename_ends_the_old_listener", ["ss_tests_on","ss_scratch","soundscript"], _ssrenamelisten_0);
+  $def("_ssplaceholder_0", "test_ss_placeholder_is_not_a_cell", ["ss_tests_on","ss_scratch"], _ssplaceholder_0);
+  $def("_ssplaceholderview_0", "test_ss_placeholder_of_a_handle_is_not_a_cell", ["ss_tests_on","ss_scratch","ss_language"], _ssplaceholderview_0);
+  $def("_ssrealdup_0", "test_ss_another_languages_cell_is_a_duplicate", ["ss_tests_on","ss_scratch","ss_language","soundscript"], _ssrealdup_0);
+  $def("_ssimportshape_0", "test_ss_page_lived_imports_have_the_compiled_shape", ["ss_tests_on","ss_scratch","ss_language","ss_module","ss_runtimeModule","ss_moduleName"], _ssimportshape_0);
+  $def("_ssimportfollows_0", "test_ss_import_as_follows_an_edit", ["ss_tests_on","ss_scratch","runtime","ss_engineServices"], _ssimportfollows_0);
+  $def("_sslistengap_0", "test_ss_listener_placed_by_its_cell_before_its_value_is_stored", ["ss_tests_on","ss_scratch","soundscript","ss_engineSessions","runtime"], _sslistengap_0);
+  $def("_sslistenkeep_0", "test_ss_listener_place_follows_its_cell", ["ss_tests_on","ss_scratch","soundscript"], _sslistenkeep_0);
   $def("_ss72_0", "ss_test_results", ["ss_tests_on","htl","tests"], _ss72_0);
   main.define("module @tomlarkworthy/runtime-sdk", [], async () => runtime.module((await import("/@tomlarkworthy/runtime-sdk.js?v=4")).default));
   main.define("runtime", ["module @tomlarkworthy/runtime-sdk","@variable"], (_, v) => v.import("runtime", _));

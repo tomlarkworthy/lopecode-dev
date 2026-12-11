@@ -1565,3 +1565,94 @@ On `33a15a9b` with the stopgap (2026-12-10): bun full 623 / 11 / 1, bun `test_sp
 
 Before the upgrade, on the same harness: bun full 568 pass, 10 fail, 1 timed out. The new passes are canonical's new
 tests.
+
+### Moved to canonical `2f193bda`: four fixes taken there (2026-12-11)
+
+The language session put four of meta's core fixes into canonical, in its own form: `593a42aa` (a rename keeps its
+Variable; old and new are paired by role, handle or value), `10f7cb8e` (`duplicate-cell` passes over the implicit
+placeholder; one helper `defined(module, n)`), `a1795591` (`ss_engineServices.importAs`: the kernel module and the lint
+page's observers import in the compiled shape) and `2f193bda` (the runtime gives the placer the keys it keeps; no
+`listenerObjects.cells`). It did not take the `importInputs` recheck: in canonical every `defineAll` runs in the one
+page-wide queue, and meta's installs call `defineAll` on per-module chains, so the overlap is meta's.
+
+How the core was made. Not the `take-canon.py` path above: meta's copies had to come out first, which a merge cannot do.
+
+```
+diff -U0 <4f319c99 core> core.resolved.js(4f319c99)          26 hunks
+python3 keep-hunks.py <4f319c99 core> <udiff> <ours.js> 4,5,6,7,12,13,14,15,16,17,20,21,22,23,24,25
+git merge-file -p <ours.js> <4f319c99 core> <2f193bda core>   1 conflict (the lint session's observeIn: meta's follow
+                                                              kept, canonical's own=true taken)
+python3 anchor-live.py <merged.js> core.resolved.js            then sha256 of 2f193bda's block
+```
+
+The cores are the blocks of `git show <rev>:notebooks/soundscript.html` (`tools/lope cat`, which adds a newline). The
+hunks dropped: 0-3 (import shape, `module ~observed`), 8-11 (placer by cell, `_type 2`), 18-19 (rename). Kept: 4-6 (the
+whole checks' session copies its lint-page imports and follows them), 7, 20-23 (`route`, `meta`), 12-17 (`tx.live`, the
+`importInputs` recheck, the `checked` term), 24-25 (the kept sweep test). `runtime.resolved.js` is 2f193bda's runtime as
+it is: meta's only runtime patch was `listenerObjects.cells`.
+
+Hunks 4-6 were dropped in the first build (final5) and put back. Canonical's whole checks' session still imports the lint
+page with a bare `module.import`, which cell-map cannot attribute. Full bun runs:
+
+```
+canonical 2f193bda alone      test_cell_map_covers_all_runtime_variables  missing Generators
+final5 (4-6 dropped)          the same test                               missing Generators, ss_rejected x2
+final6 (4-6 kept)             the same test                               missing ss_rejected x2
+```
+
+The `ss_rejected` entries are `ss_scratch`'s `K.mod` (`m.import("rejected", …)`, a bare import) in the modules of the two
+listener tests below: they hang, so their `finally` never disposes them. `test_meta_lane1_follows_a_runtime_edit`
+(gated, `#meta_lane_tests`) passes on final6.
+
+`test_meta_grid_conflict_delete` failed on final5 (`before/late: program n,twice,a, Runtime a,n,twice`), and on cores
+merged onto `593a42aa`, `10f7cb8e` and `a1795591` alike, so `593a42aa` brought it. Its `defineNow` takes a spare only when
+`isSs(v)`. A variable deleted by a raw write has no name and no SoundScript definition, so it is no longer reused; the
+grid's write passes that deleted variable as its anchor, and `indexOf(anchor) + 1` is 0, so `a` went first. Meta's
+earlier `defineNow` reused the deleted variable, which left `a` last. A probe of `defineNow` showed the anchor not in
+`runtime._variables` exactly on the failing writes. `anchor-live.py`: new variables are placed after the anchor only while
+it is live. All 11 `test_meta_grid` tests pass with it (filtered, final6). Tried first and not kept: passing meta's
+install anchor as a function evaluated at define time; the grid still failed, because the bad anchor comes from the
+grid's own direct `defineAll`, not from install.
+
+Two failures not fixed here:
+
+1. **A sweep ends a page events handle made in the gap (canonical).** `test_ss_listener_place_follows_its_cell` and
+   `test_ss_listener_placed_by_its_cell_before_its_value_is_stored` time out in full and filtered bun runs of final5
+   and final6, and also with meta out of `mains` and only ss-visualizer booted beside canonical's core. Canonical alone
+   passes them (filtered, 23 s), and one probe run on the visualizer build passed. The runtime feed, logged:
+
+   ```
+   open hid 1438 "ticks in ~listener-keep"; run; make; made
+   open/made ~sweep-unkeyed#1.x, #2.x          canonical's test_ss_sweep_* (ss_sweep() twice)
+   sweep; sweep
+   return 1438; forgetHandle 1438
+   listen hid 1438 "b in ~listener-keep"; a; z   attached to an ended handle; no value comes
+   ```
+
+   `sweep()` holds a plain handle only while it is a value (`values.has(h)`); listeners are held by `liveKeys` and
+   member handles by `cellRuns`. Load-dependent: a slower page puts the second sweep in the gap. Reported; the language
+   session took it as a canonical defect and is fixing it (2026-12-11).
+2. **A cell over another language's name under meta.** `test_ss_another_languages_cell_is_a_duplicate` (new in
+   `10f7cb8e`) fails with meta booted: `after a settle j is "j is defined more than once"; $ss$2$j gone`. It passes on the
+   same build with meta out of `mains`. The test edits an unnamed `mod` module, which meta manages; canonical stores
+   such an edit as `j (2)` and its recompiles skip it (`heldByOther`). Meta's install compiles every cell, so it defines
+   `j` beside the JavaScript `j`. The storing rule (`takesOther`) is in canonical since its first commit, so meta on
+   `4f319c99` behaved the same; only the test is new. Not investigated further.
+
+`test_ui_button_by_text` (ui-testing) failed in both full runs with meta and in neither the canonical run nor the
+`4f319c99` run; ui-testing fails 7 tests in all of them. Not investigated. The 11 `test_lp_*` (ss-lopepage) time out in
+the full runs; they time out filtered on `final4` (4f319c99) too. The `4f319c99` full run skipped 61 tests and these
+skipped 41, so the lp tests likely did not run there.
+
+Checks, 2026-12-11, on `final6.html`, which is the committed notebook:
+
+```
+bun full                      645 pass, 15 fail, 14 timed out   canonical alone: 534 / 11 / 1
+bun test_meta_grid            11 pass
+Chromium test_meta, twice     45 passed, 1 skipped
+Chromium test_spec, twice     176 passed
+```
+
+Beyond canonical's 12: cell-map's glue test, the duplicate test, `test_ui_button_by_text`, `test_reflectsTitleUpdate`
+(the elapsed-time check, 2026-12-04), and the 13 timeouts above (2 listener, 11 lp). The cell-map coverage test fails in
+both, on other entries (`ss_rejected` here, `Generators` in canonical).

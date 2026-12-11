@@ -2544,12 +2544,13 @@ const _ss351_0 = function _feed_cells(emptyDelivery,feedSeen,step,scheduler,gene
       }
       case "place":
         try {
-          const { out, complete } = orderKeyed(e.lids, placeOf([handleObjects.get(e.hid), ...e.lids.map((l) => listenerObjects.get(l))], [null, ...e.lids.map((l) => listenerObjects.cells?.get(l) ?? null)]));
+          const keys = [delivery.handles.get(e.hid)?.key ?? null, ...e.lids.map((l) => delivery.listeners.get(l)?.key ?? null)];
+          const { out, complete } = orderKeyed(e.lids, placeOf([handleObjects.get(e.hid), ...e.lids.map((l) => listenerObjects.get(l))], keys));
           return { t: "placed", hid: e.hid, order: out, complete };
         } catch (err) { feed({ t: "placeFailed", hid: e.hid }); throw err; }
       case "fail": return void console.error(`events ${e.name} threw; it yields nothing more until it runs again:`, e.error);
       case "then": return e.ev;
-      case "forgetListener": listenerObjects.cells?.delete(e.lid); return void listenerObjects.delete(e.lid);
+      case "forgetListener": return void listenerObjects.delete(e.lid);
       // a member's idle record holds its instance's closures: it goes with the handle
       case "forgetHandle": handleObjects.delete(e.hid); return void idleOf.delete(e.hid);
     }
@@ -2586,9 +2587,10 @@ const _ss351_0 = function _feed_cells(emptyDelivery,feedSeen,step,scheduler,gene
   // The order the listeners of one events cell run in, for each value: those of the events cell's own
   // module by their cells' place in its source, then those of other modules by module name and place.
   // The host says where a value's cell is (setListenerOrder): for each of a list of values (the handle,
-  // then the listeners) a [module name, place] or null. A listener it cannot place yet (its variable has
-  // no value yet) runs after the placed ones, in attach order, and the order is worked out again for the
-  // next value. Without a host the order is attach order.
+  // then the listeners) and their keys ("<cell> in <module>" of the run that made each) a [module name, place]
+  // or null. The key places a listener whose cell has not stored it yet (it attaches during its cell's run).
+  // One it cannot place runs after the placed ones, in attach order, and the order is worked out again for
+  // the next value. Without a host the order is attach order.
   let placeOf = null;
   const setListenerOrder = (f) => { placeOf = f; listenerOrderChanged(); };
   // cells were added, moved or deleted: the order is worked out again before the next value
@@ -2664,9 +2666,6 @@ const _ss373_0 = function _listen(isListener,isEvents,idFor,listenerObjects,hand
   if (typeof l.action !== "function") throw new Error(`${cell}: on(...) needs an action`);
   const key = `${cell} in ${module}`, lid = idFor(l), hid = idFor(l.events);
   listenerObjects.set(lid, l); handleObjects.set(hid, l.events);
-  // the placer is given the cell too: a listener attaches while its cell runs, before the cell's value is the
-  // listener, so a value delivered in between could not be placed by value (S7.7: one value to the second cell first)
-  (listenerObjects.cells ??= new Map()).set(lid, { cell, module });
   feed({ t: "listen", hid, lid, key, cell, aid: idFor(l.action), name: l.events.name });
   invalidation?.then(() => feed({ t: "listenerInvalidated", hid, lid, key }));
   return l;
