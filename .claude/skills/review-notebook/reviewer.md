@@ -10,8 +10,8 @@ retry.
 
 ## Notebook target
 
-1. **Read it as a visitor first, before any guide.** `bun tools/lope-reader.ts <notebook.html>`
-   for the spec, then `bun tools/lope-reader.ts <notebook.html> --get-module <id>` for each module
+1. **Read it as a visitor first, before any guide.** `tools/lope ls <notebook.html>`
+   for the spec, then `tools/lope cat <notebook.html>:<id>` for each module
    named in your prompt. Never read the HTML file whole (1-3 MB). Read every cell of each module.
    Write down, before going further: what the notebook is for, who it is for, and what you would
    do first with it. Anything you could not answer is a finding. Do not issue the step-2 reads

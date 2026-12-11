@@ -1,0 +1,72 @@
+---
+scope: [local-development]
+triggers:
+  - "^(Edit|Write|MultiEdit) .*lopecode/cli/"
+  - "^(Edit|Write|MultiEdit) .*modules/@tomlarkworthy/exporter-3\.js"
+  - "(^Bash |^|[;&|] )git +(-C +lopecode +)?tag +cli-v"
+  - "(^Bash |^|[;&|] )bun +tools/channel/sync-module\.ts .*exporter-3"
+  - "(^Bash |^|[;&|] )node +tools/lope-jumpgate\.js .*exporter-3"
+---
+
+# Maintaining the lope CLI
+
+`tools/lope` is how this checkout runs `lope` (`ls`, `cat`, `unbundle`, `bundle`). It runs the
+development copy in `lopecode/cli/` with Bun; the released copy is npm's `@lopecode/cli`. Started
+2026-12-10; 0.1.0 published 2026-12-11. 0.1.1 (the Bun pipe fix below) is committed as
+lopecode `0fea4e5` and passed CI, but is not tagged or published as of 2026-12-11.
+
+## Where it lives
+
+The source is in the **lopecode** repo, not this one: commit changes with `git -C lopecode`.
+
+| file | what it is |
+|------|------------|
+| `lopecode/cli/lope-cli.js` | the CLI itself, the module `@tomlarkworthy/lope-cli`: commands, parsing, `main` |
+| `lopecode/cli/build.mjs` | writes `lope-cli.html`: the exporter-3 notebook with `lope-cli.js` as its only main (git-ignored) |
+| `lopecode/cli/core.js`, `blocks.js`, `fs.js` | boots that notebook in-process and gives `main` file access |
+| `lopecode/cli/adapters/node.mjs`, `bun.ts`; `bin/lope.mjs` | one adapter per runtime; `bin` picks Bun when `globalThis.Bun` is set |
+| `lopecode/cli/commands.test.mjs`, `roundtrip.mjs` | the tests |
+| `lopecode/cli/RELEASING.md` | release steps and the release log |
+| `lopecode/.github/workflows/cli.yml` | CI: tests on Node 22.15.0 and 24, the same tests under Bun, a packed install; publishes on a `cli-v*` tag |
+| `tools/lope` | this checkout's wrapper: rebuilds `lope-cli.html` when `lope-cli.js`, `build.mjs` or the exporter-3 notebook is newer, then runs `bun bin/lope.mjs` |
+
+## A change to the CLI
+
+```sh
+cd lopecode/cli
+npm test            # builds, then 25 command tests under Node and the round trip over notebooks/ (~19 s, 2026-12-11)
+npm run test:bun    # the same 25 command tests under Bun
+```
+
+Run both. On 2026-12-11 the Bun adapter cut output off at 65536 bytes through a slow pipe and Node
+did not, and CI then ran only one `ls` under Bun, so nothing caught it until it was looked for. A
+test now guards that case. npm's 0.1.0 still truncates under `bunx --bun`. Add the test that would have failed before the change.
+
+## A change to exporter-3 is a change to the CLI
+
+`lope-cli.html` is built from `lopecode/notebooks/@tomlarkworthy_exporter-3.html`, and `lope bundle`
+calls exporter-3's `bundle` cell. A sync-module, jumpgate or save-in-place of exporter-3 into lopecode
+therefore changes the CLI's behaviour. `tools/lope` picks the new notebook up on its next run.
+Run `npm test` in `lopecode/cli` after one. `cli.yml` also runs on any push that touches that
+notebook.
+
+## Releasing
+
+Follow `lopecode/cli/RELEASING.md`. In short: set the same version in `package.json` and the `VERSION`
+cell of `lope-cli.js` (a test fails when they differ), push, wait for the `cli` workflow, then
+`git -C lopecode tag cli-vX.Y.Z && git -C lopecode push origin cli-vX.Y.Z`.
+
+- The `NPM_TOKEN` secret on the lopecode repo is a granular token with "bypass 2FA" and an expiry.
+  Without bypass 2FA the publish is a 403 (2026-12-11, first attempt).
+- **On this Mac a fresh release looks missing.** Aikido Device Protection hides versions it has
+  not vetted yet: `npm view` lists none, `npx` fails `ETARGET`, the tarball is a 403. Check the
+  registry from outside this machine (the web-fetch agent on `https://registry.npmjs.org/@lopecode/cli`).
+
+## Not done
+
+- No pre-commit hook runs the CLI tests. CI on push is the guard; a local exporter-3 commit is not
+  stopped by a CLI failure.
+- The knowledge docs shipped into the notebook wiki (`scope: in-notebook`) still say
+  `bun tools/lope-reader.ts`; six such docs mention it (`maintaining-and-updating-…` 11 times,
+  `notebook-programming-concepts.md` 7). The wiki copies had drifted in all 21 notebooks as of
+  2026-12-11, before the `tools/lope` switch, and syncing them is a separate job.

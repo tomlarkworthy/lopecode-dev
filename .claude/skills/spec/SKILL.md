@@ -142,7 +142,7 @@ then read the module back from the file and check the status cell, that there ar
 The implementing agent reads the spec as text:
 
 ```
-bun tools/lope-reader.ts plan/specs/<slug>.html --get-module @spec/<slug>
+tools/lope cat plan/specs/<slug>.html:@spec/<slug>
 ```
 
 Prose is in the `md` literals, each drawing is the SVG literal in its `artboard_*` cell,

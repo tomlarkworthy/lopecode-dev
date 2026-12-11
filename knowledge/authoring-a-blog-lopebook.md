@@ -41,7 +41,7 @@ Fork `lopebooks/notebooks/@tomlarkworthy_coding_harness_tuning_blog.html` — th
    ```
    Also set `<title>`.
 
-5. **Validate**: `bun tools/lope-reader.ts lopebooks/notebooks/@tomlarkworthy_<slug>.html` — check title/mains/hash and the module cells.
+5. **Validate**: `tools/lope ls lopebooks/notebooks/@tomlarkworthy_<slug>.html` — check the title, what it boots and the layout; `tools/lope ls …html:@tomlarkworthy/<slug>` for the module's cells.
 
 ## Roles of each main
 

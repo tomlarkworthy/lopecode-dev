@@ -37,7 +37,7 @@ The reference class, all hand-written by Tom. Match the genre you are writing.
 | `@tomlarkworthy/observable-notes` | explainer | one mechanism per cell, drawbacks adjacent |
 | `@tomlarkworthy/blog-netlify-deployment-manager` | blog / narrative | motive before mechanism, links as evidence |
 
-Extract them with `bun tools/lope-reader.ts <notebook.html> --get-module <module>`.
+Extract them with `tools/lope cat <notebook.html>:<module>`.
 
 ## Work records and architecture docs
 

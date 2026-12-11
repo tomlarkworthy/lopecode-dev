@@ -67,7 +67,7 @@ grep -lE '<pattern A>' lopecode/notebooks/*.html lopebooks/notebooks/*.html | wc
 grep -lE '<pattern B>' lopecode/notebooks/*.html lopebooks/notebooks/*.html | wc -l
 ```
 Counts include embedded copies of the same module, so also name the distinct modules. Read a
-cited cell with `bun tools/lope-reader.ts <file> --get-module <module>`. If the corpus has no
+cited cell with `tools/lope cat <file>:<module>#<cell>`. If the corpus has no
 precedent, say so in the proposal: a novel idiom needs the user's judgement, not just a passing eval.
 
 **No tactical fixes.** A change must hold for tasks other than the one that exposed it. "When

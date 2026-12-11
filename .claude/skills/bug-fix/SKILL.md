@@ -32,7 +32,7 @@ Many steps below reference `<id>` and `<slug>` placeholders. Pick them once at t
    - **Description-driven:** transcribe the user's description into a one-line symptom (becomes the working bug title) and an ordered list of repro steps as you understand them. If repro steps are missing or ambiguous, ask the user to clarify **before** opening any worktrees — speculative repro on a vague description usually wastes a Phase 1 cycle. Once you have a working title, pick `<slug>` from it and confirm with the user if non-obvious.
 2. **Identify the canonical module.** Most bugs trace to a single Observable module. If the issue names it ("in editor-5"), you're done. Otherwise:
    - `grep -l "<symptom keyword>" lopecode/notebooks/*.html lopebooks/notebooks/*.html`
-   - `bun tools/lope-reader.ts <suspect.html>` to list modules; `--get-module @user/foo` to read source.
+   - `tools/lope ls <suspect.html>` to list modules; `tools/lope cat <suspect.html>:@user/foo` to read source (`#cell` for one cell).
 3. **Read `qa/per-notebook/<slug>.md`** if it exists — prior knowledge on this notebook's quirks, controls, known issues. (`<slug>` = the notebook's basename, e.g. `editor-5`.)
 4. **Re-read `qa/general.md`** — the targeted QA at the end uses the same vocabulary as a full QA pass. Don't rely on memory.
 5. **Skim the relevant `knowledge/*.md`:**

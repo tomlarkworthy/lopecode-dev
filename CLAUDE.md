@@ -39,7 +39,8 @@ lopecode-dev/
 ├── tools/                       # Core tools at the top (indexed in tools/README.md); projects in tools/<project>/
 │   ├── lope-runtime.js         # Core library: loadNotebook() -> LopecodeExecution
 │   ├── tools.js                # Shared Observable runtime utilities
-│   ├── lope-reader.ts          # Fast static analysis (no browser, Bun)
+│   ├── lope                    # The lope CLI (ls/cat/unbundle/bundle) from lopecode/cli, run with Bun
+│   ├── lope-reader.ts          # JSON spec, per-module imports, corpus manifest (no browser, Bun)
 │   ├── notebook-import.ts      # Import one module's cells into a node script (headless runtime, no copy)
 │   ├── lope-browser-runner.ts          # One-off runtime execution (Playwright)
 │   ├── lope-jumpgate.js        # Automated jumpgate export (Playwright); drives lopecode/notebooks/jumpgates.html
@@ -66,6 +67,7 @@ nonzero when a notebook's copy differs from the tagged set.
 | File | When to read |
 |------|-------------|
 | `knowledge/maintaining-and-updating-lopecode-and-lopebook-content-repositories.md` | Exporting/updating notebooks, using lope-reader.ts, lope-browser-runner.ts, lope-jumpgate.js |
+| `knowledge/maintaining-the-lope-cli.md` | Changing `lopecode/cli` (the `lope` CLI `tools/lope` runs), its tests under Node and Bun, why an exporter-3 change is a CLI change, releasing `@lopecode/cli` |
 | `knowledge/bulk-exporting-lopebooks.md` | Bulk export, QC, smoke testing |
 | `knowledge/pushing-cells-to-observablehq.md` | Pushing cell changes back to Observable |
 | `knowledge/live-collaboration-with-claude-code-pairing.md` | Claude Code pairing: setup, user journeys, MCP tools, distribution |
@@ -93,10 +95,9 @@ nonzero when a notebook's copy differs from the tagged set.
 
 | Task | Tool | Speed |
 |------|------|-------|
-| **List a notebook's modules, files, boot list; a module's cells and imports** | `tools/lope ls nb.html[:@user/mod]` (`--json`) | ~0.1s |
-| **Print a module, one cell, a file or any block** | `tools/lope cat nb.html:@user/mod[#cell \| /file.csv]`, `nb.html:bootconf.json` | ~0.1s |
-| Notebook ↔ directory of files (modules/, files/, lopecode.json) | `tools/lope unbundle nb.html dir/`, `tools/lope bundle dir/ -o nb.html` — for one notebook's own edits; corpus module sync stays with `lope-sync.ts`/`sync-module.ts` | ~0.2s |
-| List modules, read module source | `lope-reader.ts` | Instant |
+| **List a notebook's modules, files, boot list; a module's cells and imports** | `tools/lope ls nb.html[:@user/mod]` (`--json`) | ~0.07s |
+| **Print a module, one cell, a file or any block** | `tools/lope cat nb.html:@user/mod[#cell \| /file.csv]`, `nb.html:bootconf.json` | ~0.06s |
+| Notebook ↔ directory of files (modules/, files/, lopecode.json) | `tools/lope unbundle nb.html dir/`, `tools/lope bundle dir/ -o nb.html` — for one notebook's own edits; corpus module sync stays with `lope-sync.ts`/`sync-module.ts` | ~0.1s |
 | **Get a module `.js` to edit** | `lope-sync.ts checkout` (never grep for a copy) | Instant |
 | **Check a working copy is still fresh** | `lope-sync.ts status` | ~1s |
 | **Find modules whose copies have drifted** | `lope-sync.ts audit [--module X]` | ~1s |
@@ -106,7 +107,7 @@ nonzero when a notebook's copy differs from the tagged set.
 | Is a minority canonical ahead or behind? | `triage/cellwise.ts --all-minority` (asks Observable; compares cells, deps and imported symbols) | ~15s whole corpus |
 | **Why does a cell differ from Observable?** | `triage/cellwise-diff.ts @a/b <lopecode\|lopebooks\|path.js>` — prints both sides of everything cellwise counts | ~1s |
 | Reuse a notebook module's functions in a script | `notebook-import.ts` (don't copy code) | Instant |
-| Check file attachments, generate manifest | `lope-reader.ts` | Instant |
+| Notebook spec as JSON for a script; per-module `dependsOn`/`dependedBy`; manifest of a directory of notebooks | `lope-reader.ts` (default, `--compute-imports`, `--manifest`) | Instant / ~3s |
 | One-off test run, get computed values | `lope-browser-runner.ts` | ~10s startup |
 | Iterative development, pair programming | Pairing channel + MCP tools | Real-time |
 | Export notebook via jumpgate | `lope-jumpgate.js` | ~7s |
@@ -186,7 +187,7 @@ bun test lopecode-plugin/tests/lopecode-channel.test.ts
 ### Tips for Agents
 
 1. **Never read entire HTML files** - Use the tools to extract relevant parts
-2. **Start with spec** - Run `tools/lope ls <nb.html>` (or `bun tools/lope-reader.ts`) first to understand a notebook
+2. **Start with spec** - Run `tools/lope ls <nb.html>` first to understand a notebook, then `tools/lope cat <nb.html>:<module>` to read a module. `tools/lope` runs the development `lope` CLI from `lopecode/cli` with Bun; changing the CLI itself: `knowledge/maintaining-the-lope-cli.md`
 3. **Use pairing channel for iteration** - Connect via MCP for live define/eval/watch
 4. **Provide precise instructions** - Reference cells by `module.cellName`
 5. **Tests need observation** - Either force reachability or use hash URL with tests module
