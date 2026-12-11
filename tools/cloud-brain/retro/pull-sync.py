@@ -19,12 +19,17 @@ while True:
 json.dump(events,open(S+"/events.json","w"))
 print(len(events),"events, last seq",after, "first at", events[0]["at"] if events else None, "last at", events[-1]["at"] if events else None,file=sys.stderr)
 now=int(time.time()*1000)
-# one day a call: 7 days in one call passed brain.ts curl's 30 s on 2026-12-07 (1,430 lines a day, 4,348 a week on 12-06)
+# one day a call: 7 days in one call passed brain.ts curl's 30 s on 2026-12-07 (1,430 lines a day, 4,348 a week on 12-06).
+# A window that does not answer is read again as two halves, down to 15 minutes: from 12-09 one day answered 504 on 5 of 7 days
+# (about 6,000 deploy.released lines a day, retro 2026-12-11).
 dep={"from":now-7*86400000,"to":now,"lines":[],"restores":[]}
-for i in range(7,0,-1):
-    r=subprocess.run(["bun","tools/cloud-brain/brain.ts","curl",f"/xrpc/com.lopecode.brain.logs.deploys?from={now-i*86400000}&to={now-(i-1)*86400000}",*WHO],capture_output=True,text=True)
-    try: d=json.loads(r.stdout); dep["lines"]+=d["lines"]; dep["restores"]+=[x for x in d.get("restores",[]) if x not in dep["restores"]]
-    except Exception: print(f"logs.deploys not read, day {8-i} of 7:",r.stdout[:200],r.stderr[:200],file=sys.stderr); dep=None; break
+def deploys(f,t):
+    r=subprocess.run(["bun","tools/cloud-brain/brain.ts","curl",f"/xrpc/com.lopecode.brain.logs.deploys?from={f}&to={t}",*WHO],capture_output=True,text=True)
+    try: d=json.loads(r.stdout); dep["lines"].extend(d["lines"]); dep["restores"].extend(x for x in d.get("restores",[]) if x not in dep["restores"]); return True
+    except Exception:
+        if t-f<=900000: print(f"logs.deploys not read, {f} to {t}:",r.stdout[:200],r.stderr[:200],file=sys.stderr); return False
+        m=(f+t)//2; return deploys(f,m) and deploys(m,t)
+if not all(deploys(now-i*86400000,now-(i-1)*86400000) for i in range(7,0,-1)): dep=None
 if dep: json.dump(dep,open(S+"/deploys7d.json","w")); print(len(dep["lines"]),"deploy lines, 7 d",file=sys.stderr)
 r=subprocess.run(["bun","tools/cloud-brain/brain.ts","curl","/xrpc/com.lopecode.brain.config.get?worker=brain-x-loop",*WHO],capture_output=True,text=True)
 try: d=json.loads(r.stdout); json.dump(d,open(S+"/loopcfg.json","w")); print("brain-x-loop budgetUsd",d.get("values",{}).get("budgetUsd"),file=sys.stderr)
