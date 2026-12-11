@@ -735,3 +735,4 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
   What the author had not seen: the shipped README said "not yet published", which turns false on publish (moved to an unpacked
   RELEASING.md); CI only passes with the exporter-3 change committed alongside; npm automation tokens no longer exist; tools/lope
   rebuilt lope-cli.html non-atomically.
+- 2026-12-11 `plan/retros/2026-12-11.md`, whole: BLOCK, 7 findings, all confirmed and taken (2 tracker comments correct the issues opened). 102k subagent tokens, 4m14s. What the author had not seen: the hold watch's self-hold half had worked (it opened `hold-unreported-4af81365`), and the oldest `logs.deploys` window that 504'd had no `deploy.released` line, so the report's cause for the 504s was timing only.

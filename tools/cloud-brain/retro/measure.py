@@ -72,6 +72,16 @@ if DEP:
         P(w,"verified:",sum(ver.values()),dict(ver),"| put-back:",c["deploy.put-back"],"waiting:",c["deploy.waiting"],"approved:",c["deploy.approved"],"refused:",c["deploy.refused"],"failed:",c["deploy.failed"])
     P("by (who deployed), 7d:",dict(collections.Counter(l.get("by") for l in L if l["at"]=="deploy.reason")))
     P("restores 7d:",[(r["target"],iso(r["putBack"]),round(r["ms"]/H,1) if r["ms"] is not None else "not restored") for r in DEP["restores"]])
+    # Lines of each kind by 24 h window, the last against the median of the six before: a kind that rose 3 times and by 500, or
+    # is new at 500, is marked. deploy.released went from none to ~6,000 a day at 12-09 00:41 and was seen by no one for 2 days
+    # (retro 2026-12-11, deployer-released-every-tick).
+    byk=collections.defaultdict(lambda:[0]*7)
+    for l in L:
+        k=int((NOW-l["t"])//(24*H))
+        if 0<=k<7: byk[l["at"]][6-k]+=1
+    P("deployer lines by kind, 7 windows of 24 h to now (oldest first); '<' a rise of 3x and 500 over the median of the six before:")
+    for k,v in sorted(byk.items(),key=lambda x:-x[1][6])[:12]:
+        m=statistics.median(v[:6]); P(f"   {k:28s} {v} {'<' if v[6]>=3*m and v[6]-m>=500 else ''}")
     # A line of the four kinds that label an issue, made while a live wait named its Worker@hash12, and no receive/ comment
     # of that kind on that issue: the tracker never heard it. issue.receive refused keys over 100 characters until
     # brain-x-issues db051d31b47f (retro 2026-10-28: five approvals of fb-loop-assign-step-reads-every-list lost).
