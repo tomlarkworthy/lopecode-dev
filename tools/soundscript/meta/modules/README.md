@@ -1680,3 +1680,45 @@ Chromium test_spec, final8 twice                176 passed
 Beyond canonical 9731d1d6's failures: the duplicate test, `test_ui_button_by_text`, `test_reflectsTitleUpdate` (the
 elapsed-time check, 2026-12-04) and the 11 lp timeouts. Canonical's cell-map coverage failure (`Generators`) does not
 occur with meta (the copied imports of hunks 4-6).
+
+### Moved to canonical `c85942c1`, then `78499779`: the lint-session copy out (2026-12-11)
+
+The other session moved canonical three commits past `9731d1d6` (`e2652a81` test waits count a frame only while the
+queue is idle; `913011c0` `sweep(values, liveKeys, eventKeys)`; `c85942c1` the whole checks' session imports with
+`importAs`), then `78499779` (four listener tests make `ticks` in the compiled shape). The runtime changed only at
+`913011c0` and is canonical's as it is.
+
+```
+git merge-file -p core.resolved.js(9731d1d6) <9731d1d6 core> <c85942c1 core>   2 conflicts
+git merge-file -p <that> <c85942c1 core> <78499779 core>                       0 conflicts
+```
+
+- `startWhole`: canonical's whole. Meta's hunks 4-6 (each lint-page import copied as a value, lane 1 follows the copies)
+  are gone; `importAs` makes a real import, which cell-map attributes and which follows an edit itself. The fork note
+  bullet for `lint-session-import-shape.py` / `lane1-follow.py` is removed.
+- The `ss_language` export line: meta's `route`, `meta` kept beside canonical's `busy()`.
+- Meta calls no `sweep` directly, only canonical's `ss_sweep`, so `eventKeys` came with the merge.
+
+Meta's core differs from canonical's by 68 diff lines (79 on `9731d1d6`): hunks 7, 12-17, 20-25 and anchor-live.
+
+**On `c85942c1`, two listener tests hung under meta and not alone.** `test_ss_listener_place_follows_its_cell` and
+`test_ss_listener_placed_by_its_cell_before_its_value_is_stored` timed out at 400 s (final10); cell-map then failed on
+`ss_rejected` in their scratch modules. Their `ticks` was a JavaScript cell calling `soundscript.events` with no events
+input, so `913011c0` held its handle only as a stored value, and meta's more frequent sweeps fell in the gap before the
+value landed. Read from the diff and the test, not traced. The other session kept the rule (no compiled form opens a
+keyed handle without the events input, by an AST walk of 13 modules; meta's five modules call no `.events(` at all) and
+changed the tests in `78499779`.
+
+Checks, 2026-12-11, bun-verify from `soundscript-experiment` `4594ef81`:
+
+```
+bun full, final10 (c85942c1)    648 pass, 15 fail, 14 timed out   + 2 listener timeouts, 2 cell-map, 1 ssviz
+bun full, canonical c85942c1    539 pass, 10 fail,  1 timed out
+bun full, final11 (78499779)    652 pass, 13 fail, 12 timed out   same set as final8
+Chromium test_meta, final10 and final11 twice each   45 passed, 1 skipped
+Chromium test_spec, final10 and final11 twice each   176 passed
+```
+
+Beyond canonical's failures on final11: the duplicate test, `test_reflectsTitleUpdate`, the 11 lp timeouts, and
+`test_ui_button_by_text`, which passed in final10 and failed in final11 (not investigated). The committed notebook is
+`final11.html`, lopebooks branch `soundscript-meta-rebase` `0e4ad653` on `78499779`.

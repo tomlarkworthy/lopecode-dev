@@ -138,7 +138,8 @@ const _sskit_0 = function _ss_scratch(ss_language,runtime,soundscript,ss_runtime
     })();
     return Promise.race([p, cap]).finally(() => { done = true; });
   };
-  K.frames = async (f, n = 600) => { for (let i = 0; i < n && !(await f()); i++) await frame(); return f(); };
+  // a frame counts toward n only while no step of the apply queue runs: a cold checker step holds it ~14 s (S11.15)
+  K.frames = async (f, n = 600) => { for (let i = 0; i < n && !(await f()); ) { await frame(); if (!ss_language.busy()) i++; } return f(); };
   K.apply = async (m, t, old = []) => { K.at = `apply ${t}`; if (await K.hang(ss_language.apply(t, old, { module: { module: m } })) === undefined) throw new Error(`not stored: ${t}`); };
   K.mod = async (texts = [], setup = () => {}) => {
     const m = runtime.module();
@@ -942,12 +943,9 @@ const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watch
     const mname = `${LP}${ss_engineServices.sessionName("whole")}`, m = runtime.module(), states = latest().outside.stateCellsNamed(LP);
     // copy only the variables the session reads and their inputs, as built; @variable and invalidation are its own
     // With no ss_rejected the module is not one the tooling hosts, so no edit pass checks it.
-    const need = new Set(), walk = (n) => { const v = lp._scope.get(n); if (!v || need.has(n) || n === "@variable" || n === "invalidation") return; need.add(n); if (!(v._inputs.length === 1 && v._inputs[0]._module !== lp)) for (const i of v._inputs) walk(i._name); };
+    // An implicit variable (a builtin such as Generators) is not copied: this module resolves its own.
+    const need = new Set(), walk = (n) => { const v = lp._scope.get(n); if (!v || v._type !== 1 || need.has(n) || n === "@variable" || n === "invalidation") return; need.add(n); if (!(v._inputs.length === 1 && v._inputs[0]._module !== lp)) for (const i of v._inputs) walk(i._name); };
     for (const n of ["lintNow", "showLint", "lintOnEngine", "askLint", "storeLint"]) walk(n);
-    // an import of the lint page is defined here as the value it has now, a cell cell-map covers (a bare import in a
-    // module with no name it cannot attribute; a module variable there fails module-map's build, 2026-12-04). An edit
-    // of a runtime cell the page cells take reaches them through follow (below)
-    const follow = [];
     for (const name of need) {
       const v = lp._scope.get(name);
       const from = v._inputs.length === 1 && v._inputs[0]._module !== lp ? v._inputs[0] : null;
@@ -956,16 +954,16 @@ const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watch
       else if (name === "ss_listen") m.define(name, [], () => (l, cell, inv, mod) => listen(l, cell, inv, mod === LP ? mname : mod));
       else if (name === "ss_out") m.define(name, [], () => Object.assign((...a) => out(...a), out, { cell: (f, cell, mode, mod) => out.cell(f, cell, mode, mod === LP ? mname : mod) }));
       else if (name.startsWith("ss_imp_")) m.define(name, [], () => wholeEngine);
-      else if (from) { const val = await lp.value(name); m.define(name, [], () => val); follow.push([name, val]); }
+      // importAs may have made it: a second definition would make both fail
+      else if (m._scope.get(name)?._type === 1) continue;
+      // in the compiled shape, which module-map and cell-map attribute
+      else if (from) ss_engineServices.importAs(m, from._module, from._name, name);
       else m.variable().define(name, v._inputs.map((i) => i._name), v._definition);
     }
     ss_engineServices.sessions.set(mname, { m, states });
     let f = () => {}, e = () => {};
     const E = errorsTo((why) => e(why));
-    // each copied import defined again when the lint page's value changes (an edit of a runtime cell): the session's
-    // lintOnEngine is then made again and the lane is handed over (onInstance), as with the bare imports before
-    const stopFollow = follow.length ? observeIn(lp, follow.map(([n, first]) => { let last = first; return [n, (x) => { if (x === last) return; last = x; m._scope.get(n)?.define(n, [], () => x); }]; }), []) : () => {};
-    const stop0 = observeIn(m, [["lintNow", (x) => f(x)], ["showLint", null, E.rejected], ["lintOnEngine", null, E.rejected]], states, true), stop = () => { E.off(); stop0(); stopFollow(); };
+    const stop0 = observeIn(m, [["lintNow", (x) => f(x)], ["showLint", null, E.rejected], ["lintOnEngine", null, E.rejected]], states, true), stop = () => { E.off(); stop0(); };
     // g: the instance remade (a checker record settle) or failed; the client moves this lane's requests to lane 0
     let g = () => {};
     m.variable({ pending: () => g("pending"), fulfilled: () => g("ok"), rejected: () => g("failed") }).define(null, ["lintOnEngine"], (x) => x);
@@ -1051,15 +1049,23 @@ const _ss44_0 = function _ss_instance(ss_pageVars,ss_isSs,realize,runtime,ss_ins
   invalidation.then(() => { cancels.forEach((c) => c()); for (const { variable: v } of ss_pageVars.of(inst)) { ss_deleted(v); v.delete(); } });
   return inst;
 });};
-const _sssweep_0 = function _ss_sweep(ss_moduleName,ss_engineSessions,runtime,soundscript) {return (() => {
+const _sssweep_0 = function _ss_sweep(ss_moduleName,ss_engineSessions,ss_runtimeModule,soundscript,runtime) {return (() => {
   // Stops listeners and events that no variable holds. The keys ("<cell> in <module>" of every variable) hold what a
   // cell's run made until the runtime stores its value, some microtasks later: a sweep can fall between.
   // A lint session's module is a bare module: its name is its sessions entry, the name its cells' runs give.
-  const values = new Set(), keys = new Set(), named = ss_moduleName.all();
+  // eventKeys: the keys of events cells, the one compiled cell that takes the events runtime cell (tcExprParts)
+  const values = new Set(), keys = new Set(), eventKeys = new Set(), named = ss_moduleName.all();
   for (const [n, x] of ss_engineSessions.sessions) if (!named.has(x.m)) named.set(x.m, n);
   const nameOf = (m) => { if (!named.has(m)) named.set(m, ss_moduleName(m)); return named.get(m); };
-  for (const x of runtime._variables) { values.add(x._value); if (typeof x._name === "string") keys.add(`${x._name} in ${nameOf(x._module)}`); }
-  soundscript.sweep(values, keys);
+  const isEvents = (x) => { const ev = x._module === ss_runtimeModule ? "events" : soundscript.INPUTS.events; return x._inputs.some((i) => i._name === ev); };
+  for (const x of runtime._variables) {
+    values.add(x._value);
+    if (typeof x._name !== "string") continue;
+    const k = `${x._name} in ${nameOf(x._module)}`;
+    keys.add(k);
+    if (isEvents(x)) eventKeys.add(k);
+  }
+  soundscript.sweep(values, keys, eventKeys);
 });};
 const _ss45_0 = function _ss_lifecycle(ss_isSs,ss_wait,ss_sweep,soundscript,ss_language,ss_outside,ss_engineSessions,queueMicrotask,ss_instances,ss_deleted,onCodeChange,runtime,ss_moduleName,ss_keyOf,invalidation) {
   // onCodeChange diffs snapshots: a variable added and deleted between two gives no event; settle recompiles all.
@@ -1852,7 +1858,8 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
   // edits and recompiles run one at a time, so a recompile never reads a half-defined module
   // settle(module) queues at most one pending recompile per module
   let queue = Promise.resolve();
-  // moves: a step started or ended, what ss_scratch's watchdog reads
+  // moves: a step started or ended, what ss_scratch's watchdog reads; odd while a step runs (busy): a step's end is
+  // counted before the next step starts
   let moves = 0;
   const serial = (f) => { const r = queue.then(() => { moves++; return f(); }); r.then(() => moves++, () => moves++); queue = r.catch(() => {}); return r; };
   const apply = (...a) => serial(() => applyNow(...a));
@@ -1882,6 +1889,7 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
     moves: () => moves,
     route,
     meta: { defineAll, same, family, ownKey, moduleOf },
+    busy: () => moves % 2 === 1,
     faults,
     tuning,
     workerTakes,
@@ -2641,7 +2649,9 @@ const _sssweepevents_0 = async function _test_ss_sweep_holds_an_events_handle_wh
   try {
     const m = K.name(await K.mod(), NAME);
     // observed, as a page's cells are: an unobserved variable is invalidated after m.value, which ends its listener
-    m.variable({}).define("ticks", ["invalidation"], (inv) => { const h = soundscript.events(NAME, "ticks", [], async function* () { yield 1; yield 2; }, inv); ss_sweep(); ss_sweep(); inGap = objs.has(idFor(h)); return h; });
+    // the compiled shape: an events cell takes the events runtime cell
+    m.define(soundscript.INPUTS.events, [], () => soundscript.events);
+    m.variable({}).define("ticks", [soundscript.INPUTS.events, "invalidation"], (ev, inv) => { const h = ev(NAME, "ticks", [], async function* () { yield 1; yield 2; }, inv); ss_sweep(); ss_sweep(); inGap = objs.has(idFor(h)); return h; });
     m.variable({}).define("onTicks", ["ticks", "invalidation"], (h, inv) => soundscript.out.run(() => soundscript.listen(soundscript.on(h, (v) => got(v)), "onTicks", inv, NAME)));
     const h = await m.value("ticks");
     if (!inGap) throw new Error("two sweeps between the events cell's run and its stored value ended the handle");
@@ -2653,6 +2663,38 @@ const _sssweepevents_0 = async function _test_ss_sweep_holds_an_events_handle_wh
     return `held through two sweeps in the gap; a listener got ${v}; swept after a delete`;
   } finally { K.dispose(); }
 };
+const _sssweepplain_0 = async function _test_ss_sweep_ends_an_events_handle_when_its_cell_becomes_plain(ss_tests_on,ss_scratch,ss_runtimeModule,soundscript,ss_sweep) {
+  ss_tests_on;
+  // An events cell redefined as a plain cell of the same name, directly or by the editor's apply (which keeps the
+  // variable): two sweeps end the handle, and its generator's finally runs.
+  const K = ss_scratch(), A = "~sweep-plain-a", B = "~sweep-plain-b";
+  const [objs, idFor] = await Promise.all(["handleObjects", "idFor"].map((n) => ss_runtimeModule.value(n)));
+  let returned = false, got;
+  const first = new Promise((r) => (got = r));
+  try {
+    const a = K.name(await K.mod(), A);
+    a.define(soundscript.INPUTS.events, [], () => soundscript.events);
+    a.variable({}).define("ticks", [soundscript.INPUTS.events, "invalidation"], (ev, inv) => ev(A, "ticks", [], function* () { try { while (true) yield 1; } finally { returned = true; } }, inv));
+    a.variable({}).define("onTicks", ["ticks", "invalidation"], (h, inv) => soundscript.out.run(() => soundscript.listen(soundscript.on(h, (v) => got(v)), "onTicks", inv, A)));
+    const ha = await a.value("ticks");
+    await a.value("onTicks");
+    await first;
+    a._scope.get("onTicks").delete();
+    a._scope.get("ticks").define("ticks", [], () => 1);
+    await a.value("ticks");
+    ss_sweep(); ss_sweep();
+    const b = K.name(await K.mod(), B);
+    await K.apply(b, "const ticks = function* () {\n  yield 1;\n};");
+    await K.apply(b, "const took = (ticks: Events<number>) => 1;");
+    const hb = await b.value("ticks");
+    await K.apply(b, "const ticks = () => 1;", [b._scope.get("ticks")]);
+    await b.value("ticks");
+    ss_sweep(); ss_sweep();
+    const kept = [objs.has(idFor(ha)), returned, objs.has(idFor(hb))];
+    if (kept[0] || !kept[1] || kept[2]) throw new Error(`after two sweeps: direct redefine handle kept ${kept[0]}, finally ran ${kept[1]}; editor apply handle kept ${kept[2]}`);
+    return "redefined as a plain cell, directly and by apply: two sweeps end the handle and its generator returns";
+  } finally { K.dispose(); }
+};
 const _sssweepparked_0 = async function _test_ss_sweep_releases_a_parked_listener_whose_cell_failed(ss_tests_on,ss_scratch,soundscript,ss_runtimeModule,ss_sweep) {
   ss_tests_on;
   // Parked (its events cell pending when its cell was invalidated), then the cell failed: not a value, so not held.
@@ -2660,7 +2702,8 @@ const _sssweepparked_0 = async function _test_ss_sweep_releases_a_parked_listene
   const [feed, idFor] = await Promise.all(["feed", "idFor"].map((n) => ss_runtimeModule.value(n)));
   try {
     const m = K.name(await K.mod(), NAME);
-    m.define("ticks", ["invalidation"], (inv) => soundscript.events(NAME, "ticks", [], function* () { while (true) yield 1; }, inv));
+    m.define(soundscript.INPUTS.events, [], () => soundscript.events);
+    m.define("ticks", [soundscript.INPUTS.events, "invalidation"], (ev, inv) => ev(NAME, "ticks", [], function* () { while (true) yield 1; }, inv));
     m.define("onTicks", ["ticks", "invalidation"], (h, inv) => out.run(() => soundscript.listen(soundscript.on(h, () => {}), "onTicks", inv, NAME)));
     const h = await m.value("ticks"), l = await m.value("onTicks");
     // the two invalidations in the runtime's order, fed here so no other sweep falls between them and the count
@@ -2694,7 +2737,8 @@ const _sssweeplisten_0 = async function _test_ss_sweep_holds_a_listener_while_it
   const inGap = [];
   try {
     const m = K.name(await K.mod(), NAME);
-    m.define("ticks", ["invalidation"], (inv) => soundscript.events(NAME, "ticks", [], function* () { while (true) yield 1; }, inv));
+    m.define(soundscript.INPUTS.events, [], () => soundscript.events);
+    m.define("ticks", [soundscript.INPUTS.events, "invalidation"], (ev, inv) => ev(NAME, "ticks", [], function* () { while (true) yield 1; }, inv));
     const def = (h, inv) => out.run(() => { const l = soundscript.listen(soundscript.on(h, () => {}), "onTicks", inv, NAME); sweep2(); inGap.push(soundscript.running([h])); return l; });
     m.define("onTicks", ["ticks", "invalidation"], def);
     const h = await m.value("ticks");
@@ -2854,10 +2898,11 @@ const _ssrealdup_0 = async function _test_ss_another_languages_cell_is_a_duplica
     return `W refused; j stays 5 and the edit stays ${dup} after a settle; with j deleted, the edit is j (1)`;
   } finally { K.dispose(); }
 };
-const _ssimportshape_0 = async function _test_ss_page_lived_imports_have_the_compiled_shape(ss_tests_on,ss_scratch,ss_language,ss_module,ss_runtimeModule,ss_moduleName) {
+const _ssimportshape_0 = async function _test_ss_page_lived_imports_have_the_compiled_shape(ss_tests_on,ss_scratch,ss_language,ss_module,ss_runtimeModule,ss_moduleName,ss_engineSessions) {
   ss_tests_on;
   // The modules the core keeps for the page's life import in the compiled shape: a "module <name>" variable, then the
-  // import cell. The exporter, module-map and cell-map attribute that shape. Here: the kernel's forwardEdit, lane 0's observers.
+  // import cell. The exporter, module-map and cell-map attribute that shape. Here: the kernel's forwardEdit, lane 0's observers,
+  // and every import of the whole-page lint session's module (a builtin it resolves itself, not copied).
   const K = ss_scratch();
   try {
     const m = await K.mod(["const one = () => 1;"]);
@@ -2873,8 +2918,17 @@ const _ssimportshape_0 = async function _test_ss_page_lived_imports_have_the_com
       }
     }
     if (!seen.has("forwardEdit") || !seen.has("showLint")) throw new Error(`no reader in another module of ${seen.has("forwardEdit") ? "showLint" : "forwardEdit"}`);
+    const whole = [...ss_engineSessions.sessions].find(([n]) => n.startsWith(`${ss_moduleName(lp)}~whole`))?.[1].m;
+    if (!whole) throw new Error("no whole-page lint session");
+    let n = 0;
+    for (const v of whole._scope.values()) {
+      const from = v._type === 1 && v._inputs.length === 1 && !String(v._name).startsWith("dynamic ") ? v._inputs[0]._module : whole;
+      if (from === whole) continue;
+      n++;
+      if (whole._scope.get(`module ${ss_moduleName(from)}`)?._value !== from) bad.push(`${v._name} of the whole-page session`);
+    }
     if (bad.length) throw new Error(`imported with no module variable: ${bad.join(", ")}`);
-    return `${[...seen].join(", ")}: each read through a module variable of its module`;
+    return `${[...seen].join(", ")} and ${n} imports of the whole-page session: each read through a module variable of its module`;
   } finally { K.dispose(); }
 };
 const _ssimportfollows_0 = async function _test_ss_import_as_follows_an_edit(ss_tests_on,ss_scratch,runtime,ss_engineServices) {
@@ -2903,7 +2957,8 @@ const _sslistengap_0 = async function _test_ss_listener_placed_by_its_cell_befor
     let gate, go, wake;
     const gateP = new Promise((r) => (gate = r)), goP = new Promise((r) => (go = r)), both = new Promise((r) => (wake = r));
     const act = (c) => () => { calls.push(c); if (calls.length === 2) wake(); };
-    m.variable({}).define("ticks", ["invalidation"], (inv) => soundscript.events(NAME, "ticks", [], async function* () { await gateP; yield 1; await new Promise(() => {}); }, inv));
+    m.define(soundscript.INPUTS.events, [], () => soundscript.events);
+    m.variable({}).define("ticks", [soundscript.INPUTS.events, "invalidation"], (ev, inv) => ev(NAME, "ticks", [], async function* () { await gateP; yield 1; await new Promise(() => {}); }, inv));
     m.variable({}).define("go", [], () => goP);
     m.variable({}).define("a", ["ticks", "go", "invalidation"], async (h, _, inv) => { const l = soundscript.listen(soundscript.on(h, act("a")), "a", inv, NAME); gate(); await both; return l; });
     m.variable({}).define("b", ["ticks", "invalidation"], (h, inv) => soundscript.listen(soundscript.on(h, act("b")), "b", inv, NAME));
@@ -2933,7 +2988,8 @@ const _sslistenkeep_0 = async function _test_ss_listener_place_follows_its_cell(
   const lis = (c, mod = NAME) => (h, inv) => soundscript.listen(soundscript.on(h, act(c)), c, inv, mod);
   try {
     const m = K.name(await K.mod(), NAME);
-    m.variable({}).define("ticks", ["invalidation"], (inv) => soundscript.events(NAME, "ticks", [], async function* () { for (const g of gates) { await g; yield 1; } await new Promise(() => {}); }, inv));
+    m.define(soundscript.INPUTS.events, [], () => soundscript.events);
+    m.variable({}).define("ticks", [soundscript.INPUTS.events, "invalidation"], (ev, inv) => ev(NAME, "ticks", [], async function* () { for (const g of gates) { await g; yield 1; } await new Promise(() => {}); }, inv));
     m.variable({}).define("z", ["ticks", "invalidation"], lis("z", null));
     m.variable({}).define("a", ["ticks", "invalidation"], lis("a"));
     m.variable({}).define("b", ["ticks", "invalidation"], lis("b"));
@@ -3022,7 +3078,7 @@ export default function define(runtime, observer) {
   $def("_ss42_0", "ss_instances", [], _ss42_0);
   $def("_ss43_0", "ss_deleted", ["soundscript"], _ss43_0);
   $def("_ss44_0", "ss_instance", ["ss_pageVars","ss_isSs","realize","runtime","ss_instances","ss_moduleName","soundscript","observe","ss_deleted"], _ss44_0);
-  $def("_sssweep_0", "ss_sweep", ["ss_moduleName","ss_engineSessions","runtime","soundscript"], _sssweep_0);
+  $def("_sssweep_0", "ss_sweep", ["ss_moduleName","ss_engineSessions","ss_runtimeModule","soundscript","runtime"], _sssweep_0);
   $def("_ss45_0", "ss_lifecycle", ["ss_isSs","ss_wait","ss_sweep","soundscript","ss_language","ss_outside","ss_engineSessions","queueMicrotask","ss_instances","ss_deleted","onCodeChange","runtime","ss_moduleName","ss_keyOf","invalidation"], _ss45_0);
   $def("_ss46_0", "ss_language", ["ss_isSs","ss_keyOf","soundscript","ss_moduleCells","ss_outside","ss_runtimeModule","ss_moduleName","ss_memo","ss_checkerModule","ss_engineSessions","ss_lintEngine","ss_sent","ss_pageVars","ss_memoStamp","ss_check","globalThis","realize","runtime","ss_module","ss_keepEntry","repositionSetElement","ss_deleted","ss_memoStore","ss_context","ss_defsOf","ss_wait","EventTarget","Inspector","ss_highlight"], _ss46_0);
   $def("_ss47_0", "ss_registration", ["plugins","ss_language","invalidation","md"], _ss47_0);
@@ -3066,6 +3122,7 @@ export default function define(runtime, observer) {
   $def("_sssweepkeyless_0", "test_ss_sweep_needs_keys_and_holds_an_unkeyed_instance", ["ss_tests_on","ss_runtimeModule","soundscript","ss_sweep"], _sssweepkeyless_0);
   $def("_sssweepsession_0", "test_ss_sweep_holds_what_a_lint_session_makes", ["ss_tests_on","soundscript","ss_engineSessions","runtime","ss_runtimeModule","ss_sweep"], _sssweepsession_0);
   $def("_sssweepevents_0", "test_ss_sweep_holds_an_events_handle_while_its_cell_lives", ["ss_tests_on","ss_scratch","ss_runtimeModule","soundscript","ss_sweep"], _sssweepevents_0);
+  $def("_sssweepplain_0", "test_ss_sweep_ends_an_events_handle_when_its_cell_becomes_plain", ["ss_tests_on","ss_scratch","ss_runtimeModule","soundscript","ss_sweep"], _sssweepplain_0);
   $def("_sssweepparked_0", "test_ss_sweep_releases_a_parked_listener_whose_cell_failed", ["ss_tests_on","ss_scratch","soundscript","ss_runtimeModule","ss_sweep"], _sssweepparked_0);
   $def("_ssmainsname_0", "test_ss_module_name_agrees_for_two_mains", ["ss_tests_on","runtime","ss_moduleName"], _ssmainsname_0);
   $def("_sssweeplisten_0", "test_ss_sweep_holds_a_listener_while_its_cell_lives", ["ss_tests_on","ss_scratch","soundscript","ss_sweep"], _sssweeplisten_0);
@@ -3078,7 +3135,7 @@ export default function define(runtime, observer) {
   $def("_ssplaceholder_0", "test_ss_placeholder_is_not_a_cell", ["ss_tests_on","ss_scratch"], _ssplaceholder_0);
   $def("_ssplaceholderview_0", "test_ss_placeholder_of_a_handle_is_not_a_cell", ["ss_tests_on","ss_scratch","ss_language"], _ssplaceholderview_0);
   $def("_ssrealdup_0", "test_ss_another_languages_cell_is_a_duplicate", ["ss_tests_on","ss_scratch","ss_language","soundscript"], _ssrealdup_0);
-  $def("_ssimportshape_0", "test_ss_page_lived_imports_have_the_compiled_shape", ["ss_tests_on","ss_scratch","ss_language","ss_module","ss_runtimeModule","ss_moduleName"], _ssimportshape_0);
+  $def("_ssimportshape_0", "test_ss_page_lived_imports_have_the_compiled_shape", ["ss_tests_on","ss_scratch","ss_language","ss_module","ss_runtimeModule","ss_moduleName","ss_engineSessions"], _ssimportshape_0);
   $def("_ssimportfollows_0", "test_ss_import_as_follows_an_edit", ["ss_tests_on","ss_scratch","runtime","ss_engineServices"], _ssimportfollows_0);
   $def("_sslistengap_0", "test_ss_listener_placed_by_its_cell_before_its_value_is_stored", ["ss_tests_on","ss_scratch","soundscript","ss_engineSessions","runtime"], _sslistengap_0);
   $def("_sslistenkeep_0", "test_ss_listener_place_follows_its_cell", ["ss_tests_on","ss_scratch","soundscript"], _sslistenkeep_0);

@@ -2598,16 +2598,16 @@ const _ss351_0 = function _feed_cells(emptyDelivery,feedSeen,step,scheduler,gene
   // Detaches listeners and stops generators that nothing holds. One not held is spared at its first sweep and released at
   // the next; a parked one not held is released at once. liveKeys: "<cell> in <module>" of every variable that exists.
   // A listener is held while it is a value, or while it is not parked and its cell's variable exists (listen ends the
-  // one its last run attached). An events handle is held while it is a value or its cell's variable exists: its key is
-  // its cell's, and a run of that cell keeps it. A member handle (engines) is held while its instance is a value or was
+  // one its last run attached). An events handle is held while it is a value or its key's variable exists and is an events
+  // cell (eventKeys): a run of that cell keeps it; redefined as another kind of cell, it no longer holds it. A member handle (engines) is held while its instance is a value or was
   // made by its cell's newest run of a live key (cellRuns); an instance made outside a keyed run (a JavaScript caller,
   // a cell compiled with no module) is held until release() ends its members.
-  function sweep(values, liveKeys) {
-    if (!(liveKeys instanceof Set)) throw new Error("sweep(values, liveKeys): the keys of the live variables are required");
+  function sweep(values, liveKeys, eventKeys) {
+    if (!(liveKeys instanceof Set) || !(eventKeys instanceof Set)) throw new Error("sweep(values, liveKeys, eventKeys): the keys of the live variables and of the events cells are required");
     for (const k of [...cellRuns.runs.keys()]) if (!liveKeys.has(k)) cellRuns.runs.delete(k);
     const c = sweepCandidates(delivery);
     const ran = (at) => at === null || (at !== undefined && cellRuns.runs.get(at.key) === at);
-    const held = (h, key) => !!h && (values.has(h) || liveKeys.has(key) || (owners.has(h) && (values.has(owners.get(h)) || ran(madeIn.get(owners.get(h))))));
+    const held = (h, key) => !!h && (values.has(h) || eventKeys.has(key) || (owners.has(h) && (values.has(owners.get(h)) || ran(madeIn.get(owners.get(h))))));
     const heldListener = (i) => { const l = delivery.listeners.get(i); return values.has(listenerObjects.get(i)) || (l?.parked !== true && liveKeys.has(l?.key)); };
     feed({ t: "sweep", heldListeners: c.lids.filter(heldListener), heldHandles: c.hids.filter((i) => held(handleObjects.get(i), delivery.handles.get(i)?.key)) });
   }
