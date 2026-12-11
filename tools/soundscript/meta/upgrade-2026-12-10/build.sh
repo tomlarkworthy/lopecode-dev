@@ -5,7 +5,9 @@
 # SoundScript modules through the new compiler, then memos for this runtime.
 # BASE_REV: the canonical lopebooks/notebooks/soundscript-meta.html's core and runtime are at (eaefd7e9 for the first
 # build, then 33a15a9b, now 4f319c99). core.resolved.js and runtime.resolved.js are meta on 4f319c99 (take-canon.py); upgrade.ts
-# refuses either once canon's block changes. CORE, RUNTIME: other resolved files.
+# refuses either once canon's block changes. CORE, RUNTIME: other resolved files, or none for a raw merge (a conflict
+# then stops upgrade.ts and leaves <out>.<module>.js for take-canon.py). META: the meta notebook to start from (default
+# lopebooks/notebooks/soundscript-meta.html; the rebase is on lopebooks branch soundscript-meta-rebase until merged).
 # Not tracked on main: tools/lang-experiment/nb/memo.ts (branch soundscript-experiment, 0f7ec0ce), and $R (scratch).
 set -euo pipefail
 cd "$(dirname "$0")/../../../.."
@@ -14,7 +16,9 @@ CANON=$1 OUT=$2
 BASE_REV=${BASE_REV:-4f319c99}
 BASE=$R/base-$BASE_REV.html
 [ -f $BASE ] || git -C lopebooks show $BASE_REV:notebooks/soundscript.html > $BASE
-bun tools/soundscript/meta/upgrade.ts lopebooks/notebooks/soundscript-meta.html "$CANON" $BASE "$OUT" --core "${CORE:-$D/core.resolved.js}" --runtime "${RUNTIME:-$D/runtime.resolved.js}" | grep -v '^attachment'
+META=${META:-lopebooks/notebooks/soundscript-meta.html} CORE=${CORE:-$D/core.resolved.js} RUNTIME=${RUNTIME:-$D/runtime.resolved.js}
+RES=(); [ "$CORE" = none ] || RES+=(--core "$CORE"); [ "$RUNTIME" = none ] || RES+=(--runtime "$RUNTIME")
+bun tools/soundscript/meta/upgrade.ts "$META" "$CANON" $BASE "$OUT" ${RES[@]+"${RES[@]}"} | grep -v '^attachment'
 cp $M/soundscript-meta.txt $R/final-meta.txt; cp $M/soundscript-meta.txt.stamp $R/final-meta.txt.stamp
 bun tools/soundscript/meta/ss-module.ts push "$OUT" @tomlarkworthy/soundscript-meta $R/final-meta.txt | grep 'not ok'
 for m in ss-graph ss-visualizer ss-editor ss-lopepage; do

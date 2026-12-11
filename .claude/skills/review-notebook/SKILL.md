@@ -84,3 +84,8 @@ Append one line per run to `runs.md` beside this file: date, target, verdict, fi
   lacked (preflight `missing-import`); the tracked `ss-graph.txt` lacked the fix the build patched into a scratch checkout;
   and the README's "12 of 15 conflicts were comments" was false. Fixing the first showed the author's own fix overbroad
   (only modules a test names are in `ss_named`).
+- 2026-12-11 the same README section and `upgrade-2026-12-10/`, changes in `0e73773f` (the move from `33a15a9b` to
+  `4f319c99`: `take-canon.py`, `--runtime`, the stopgap removed): FIX, 6 findings (3 confirmed, 3 plausible), all taken.
+  92k subagent tokens, 2m14s. It rebuilt both resolved files byte for byte from the scratch inputs. What the author had
+  not seen: the resolution step had no command in the doc and no way through `build.sh`, "6 of 6 sweep tests" counted
+  one meta kept from its removed patch, and `build.sh` read lopebooks `main`'s old notebook once the rebase moved to a branch.

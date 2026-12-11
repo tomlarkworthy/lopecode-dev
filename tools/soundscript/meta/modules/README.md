@@ -1434,7 +1434,7 @@ tools/soundscript/meta/upgrade-2026-12-10/build.sh <canon.html> <out.html>
 
 - `upgrade.ts`: the checker, spec, tutorial, breakout, reducer, model and both mandelbrot modules have no meta changes
   and are taken as they are, with every soundscript attachment canonical has (the tutorial's example files were stale:
-  `test_examples_check_as_expected` gave `counter: 6 cells, 0 rejected; want 12, 0` until they were taken). The runtime
+  `test_examples_check_as_expected` gave `counter: 6 cells, 0 rejected; want 12, 0` in bun-verify until they were taken). The runtime
   is three-way merged with `git merge-file` (clean until `a72c17ad`). The core had 15 conflicts against `39f0d36f`;
   `python3 resolve.py <merged.js> <out.js>` made the first `core.resolved.js`. Canonical's core then
   stayed the same (sha256 of its block) until `a72c17ad`; the resolution on `4f319c99` is described below. `--core` (and `--runtime`, added for
@@ -1443,7 +1443,9 @@ tools/soundscript/meta/upgrade-2026-12-10/build.sh <canon.html> <out.html>
   imports `@tomlarkworthy/annotate`, which meta lacked (`lope-preflight.ts`: `missing-import`, found by review);
   `upgrade.ts` copies it, and `build.sh` ends with the preflight's `missing-import` lines.
 - `build.sh` reads the installed notebook, so its merge base is the canonical that notebook is at: `BASE_REV`, now
-  `4f319c99` (the first build used `eaefd7e9`). It is read only for a module with no resolved file. It needs two inputs not tracked on main: `tools/lang-experiment/nb/memo.ts`
+  `4f319c99` (the first build used `eaefd7e9`). It is read only for a module with no resolved file. The rebased
+  notebook is on lopebooks branch `soundscript-meta-rebase` (c385e25e, not pushed, 2026-12-11) until it is merged;
+  lopebooks `main` still has the `eaefd7e9` fork. Until then give `META=` a copy of the branch's notebook. It needs two inputs not tracked on main: `tools/lang-experiment/nb/memo.ts`
   (branch `soundscript-experiment`) and the scratch directory `tools/soundscript/meta/redo/`.
 - The 15 conflicts by what `resolve.py` does with each (corrected 2026-12-11; this list first said 12 were reworded
   comments, which a review found false):
@@ -1501,7 +1503,8 @@ Two defects the move exposed, both canonical's, both handed to the language sess
    names its module (`out.cell(f, name, mode, module)`), and a member handle is held while the run that made its
    instance is the newest run of a live key. `sweep(values, liveKeys)` now throws without the keys; meta's `install`
    calls the core's `ss_sweep`, which passes them. Without the stopgap, on `4f319c99`: no S12 test failed in a full
-   bun run, and the runtime's `test_ss_sweep_*` passed 6 of 6.
+   bun run, and the core's `test_ss_sweep_*` passed 6 of 6: canonical's 5 and meta's
+   `test_ss_sweep_keeps_a_listener_until_its_variable_goes`, kept, which now calls canonical's `ss_sweep`.
 2. **S11_10 fails on a cold memo.** In Chromium, `test_spec_S11_10` (`s11_late_twice was not checked again when
    s11_late was renamed`) failed 3 of 3 runs with canonical's memos and meta's runtime. Suite `test_spec_S1`, two runs
    each:
@@ -1530,6 +1533,19 @@ Not changed: the test's control assumes the core's lifecycle.
 Moving from `33a15a9b` to `4f319c99` (2026-12-11): the core merge had 3 conflicts and the runtime 2, all in the sweep.
 `take-canon.py` takes canonical's side of each, except runtime conflict 1, where `forgetListener` keeps meta's
 `listenerObjects.cells` delete and `forgetHandle` takes canonical's `idleOf` delete (`runtime-4f319c99-1.js`).
+To do such a move again: build meta on the old canonical, then merge without the resolved files, then resolve:
+
+```
+CORE=none RUNTIME=none META=<meta on the old canon> BASE_REV=<old canon> build.sh <new canon.html> <out.html>
+                                     # stops at a conflict; leaves <out>.soundscript.js and <out>.soundscript-runtime.js
+python3 take-canon.py <out>.soundscript.js core.resolved.js <n> [<k>=<file> ...]
+python3 take-canon.py <out>.soundscript-runtime.js runtime.resolved.js <n> [<k>=<file> ...]
+                                     # then write each .canon.sha256: sha256 of the new canon's block
+```
+
+For `4f319c99` the inputs were `redo/final2.html` (meta on `33a15a9b`, scratch) and `BASE_REV=33a15a9b`, with `3` and
+`2 1=runtime-4f319c99-1.js`. Any other meta input gives other conflicts (the build from `a72c17ad` gives 4 and 7), and
+the count check fails.
 `core.resolved.js` and `runtime.resolved.js` are now meta on `4f319c99`; they differ from canonical by 112 and 7 lines.
 `test_examples_check_as_expected` times out in Chromium with or without meta (canonical `33a15a9b`, hash
 `S100(@tomlarkworthy/soundscript)`): it waits on the tutorial's `tests_on`.
