@@ -4,8 +4,8 @@
 # Steps: upgrade.ts (take the unchanged modules, three-way merge the runtime, the resolved core), push meta and its four
 # SoundScript modules through the new compiler, then memos for this runtime.
 # BASE_REV: the canonical lopebooks/notebooks/soundscript-meta.html's core and runtime are at (eaefd7e9 for the first
-# build, then 33a15a9b, 4f319c99, now 2f193bda). core.resolved.js is meta on 2f193bda (keep-hunks.py, git merge-file, anchor-live.py;
-# README); runtime.resolved.js is 2f193bda's runtime as it is. upgrade.ts refuses either once canon's block changes. CORE, RUNTIME: other resolved files, or none for a raw merge (a conflict
+# build, then 33a15a9b, 4f319c99, 2f193bda, now 9731d1d6). core.resolved.js is meta on 9731d1d6 (keep-hunks.py, git merge-file, anchor-live.py;
+# README); runtime.resolved.js is 9731d1d6's runtime as it is. upgrade.ts refuses either once canon's block changes. CORE, RUNTIME: other resolved files, or none for a raw merge (a conflict
 # then stops upgrade.ts and leaves <out>.<module>.js for take-canon.py). META: the meta notebook to start from (default
 # lopebooks/notebooks/soundscript-meta.html; the rebase is on lopebooks branch soundscript-meta-rebase until merged).
 # Not tracked on main: tools/lang-experiment/nb/memo.ts (branch soundscript-experiment, 0f7ec0ce), and $R (scratch).
@@ -13,19 +13,19 @@ set -euo pipefail
 cd "$(dirname "$0")/../../../.."
 D=tools/soundscript/meta/upgrade-2026-12-10 M=tools/soundscript/meta/modules R=tools/soundscript/meta/redo
 CANON=$1 OUT=$2
-BASE_REV=${BASE_REV:-2f193bda}
+BASE_REV=${BASE_REV:-9731d1d6}
 BASE=$R/base-$BASE_REV.html
 [ -f $BASE ] || git -C lopebooks show $BASE_REV:notebooks/soundscript.html > $BASE
 META=${META:-lopebooks/notebooks/soundscript-meta.html} CORE=${CORE:-$D/core.resolved.js} RUNTIME=${RUNTIME:-$D/runtime.resolved.js}
 RES=(); [ "$CORE" = none ] || RES+=(--core "$CORE"); [ "$RUNTIME" = none ] || RES+=(--runtime "$RUNTIME")
 bun tools/soundscript/meta/upgrade.ts "$META" "$CANON" $BASE "$OUT" ${RES[@]+"${RES[@]}"} | grep -v '^attachment'
 cp $M/soundscript-meta.txt $R/final-meta.txt; cp $M/soundscript-meta.txt.stamp $R/final-meta.txt.stamp
-bun tools/soundscript/meta/ss-module.ts push "$OUT" @tomlarkworthy/soundscript-meta $R/final-meta.txt | grep 'not ok'
+bun tools/soundscript/meta/ss-module.ts push "$OUT" @tomlarkworthy/soundscript-meta $R/final-meta.txt | grep -E 'not ok|refused'
 for m in ss-graph ss-visualizer ss-editor ss-lopepage; do
   bun tools/soundscript/meta/ss-module.ts checkout "$OUT" @tomlarkworthy/$m $R/final-$m.txt > /dev/null
   # ss-graph: graph_door resolves a copy of a record (S11.4 copies a JavaScript caller's arguments) by id
   [ $m = ss-graph ] && python3 $D/graph-door-copies.py $R/final-$m.txt
-  bun tools/soundscript/meta/ss-module.ts push "$OUT" @tomlarkworthy/$m $R/final-$m.txt | grep 'not ok'
+  bun tools/soundscript/meta/ss-module.ts push "$OUT" @tomlarkworthy/$m $R/final-$m.txt | grep -E 'not ok|refused'
 done
 bun tools/lang-experiment/nb/memo.ts "$OUT" --keep-file-ids | grep -v '^{"idleMs\|^{"checked'
 # a module a taken module imports and the notebook lacks shows here as missing-import

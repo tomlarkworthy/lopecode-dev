@@ -9,7 +9,7 @@ import { createHash } from "crypto";
 import { spawnSync } from "child_process";
 import { findSpan, blockContent, rawBlock, blocks } from "../../lib/notebook-blocks.ts";
 
-const TAKE = ["soundscript-checker", "soundscript-spec", "soundscript-tutorial", "soundscript-breakout", "soundscript-reducer", "soundscript-model", "soundscript-mandelbrot-band", "soundscript-mandelbrot"].map((m) => `@tomlarkworthy/${m}`);
+const TAKE = ["soundscript-checker", "soundscript-spec", "soundscript-tutorial", "soundscript-breakout", "soundscript-reducer", "soundscript-model", "soundscript-mandelbrot-band", "soundscript-mandelbrot", "soundscript-area", "soundscript-polyglot", "soundscript-lint-page"].map((m) => `@tomlarkworthy/${m}`);
 // modules a TAKE module imports that meta may lack (the tutorial imports annotate since 2026-12): canon's, added if missing
 const DEPS = ["annotate"].map((m) => `@tomlarkworthy/${m}`);
 const MERGE = ["soundscript-runtime", "soundscript"].map((m) => `@tomlarkworthy/${m}`);

@@ -2630,6 +2630,29 @@ const _sssweepsession_0 = async function _test_ss_sweep_holds_what_a_lint_sessio
     return "a session's instance held through two sweeps in the gap; swept after the session closed";
   } finally { ss_engineSessions.sessions.delete(NAME); for (const v of [...m._scope.values()]) v.delete(); }
 };
+const _sssweepevents_0 = async function _test_ss_sweep_holds_an_events_handle_while_its_cell_lives(ss_tests_on,ss_scratch,ss_runtimeModule,soundscript,ss_sweep) {
+  ss_tests_on;
+  // An events cell's run opens its handle; the runtime stores it some microtasks later. Two sweeps in that gap keep it,
+  // and a listener then gets its values. Two sweeps after the cell is deleted (no release) end it.
+  const K = ss_scratch(), NAME = "~sweep-events";
+  const [objs, idFor] = await Promise.all(["handleObjects", "idFor"].map((n) => ss_runtimeModule.value(n)));
+  let inGap = null, got;
+  const first = new Promise((r) => (got = r));
+  try {
+    const m = K.name(await K.mod(), NAME);
+    // observed, as a page's cells are: an unobserved variable is invalidated after m.value, which ends its listener
+    m.variable({}).define("ticks", ["invalidation"], (inv) => { const h = soundscript.events(NAME, "ticks", [], async function* () { yield 1; yield 2; }, inv); ss_sweep(); ss_sweep(); inGap = objs.has(idFor(h)); return h; });
+    m.variable({}).define("onTicks", ["ticks", "invalidation"], (h, inv) => soundscript.out.run(() => soundscript.listen(soundscript.on(h, (v) => got(v)), "onTicks", inv, NAME)));
+    const h = await m.value("ticks");
+    if (!inGap) throw new Error("two sweeps between the events cell's run and its stored value ended the handle");
+    await m.value("onTicks");
+    const v = await first;
+    for (const c of ["onTicks", "ticks"]) m._scope.get(c).delete();
+    ss_sweep(); ss_sweep();
+    if (objs.has(idFor(h))) throw new Error("ticks deleted with no release: the handle was kept after two sweeps");
+    return `held through two sweeps in the gap; a listener got ${v}; swept after a delete`;
+  } finally { K.dispose(); }
+};
 const _sssweepparked_0 = async function _test_ss_sweep_releases_a_parked_listener_whose_cell_failed(ss_tests_on,ss_scratch,soundscript,ss_runtimeModule,ss_sweep) {
   ss_tests_on;
   // Parked (its events cell pending when its cell was invalidated), then the cell failed: not a value, so not held.
@@ -3042,6 +3065,7 @@ export default function define(runtime, observer) {
   $def("_sssweepinst_0", "test_ss_sweep_holds_an_instance_while_its_cell_lives", ["ss_tests_on","ss_scratch","soundscript","ss_runtimeModule","ss_sweep"], _sssweepinst_0);
   $def("_sssweepkeyless_0", "test_ss_sweep_needs_keys_and_holds_an_unkeyed_instance", ["ss_tests_on","ss_runtimeModule","soundscript","ss_sweep"], _sssweepkeyless_0);
   $def("_sssweepsession_0", "test_ss_sweep_holds_what_a_lint_session_makes", ["ss_tests_on","soundscript","ss_engineSessions","runtime","ss_runtimeModule","ss_sweep"], _sssweepsession_0);
+  $def("_sssweepevents_0", "test_ss_sweep_holds_an_events_handle_while_its_cell_lives", ["ss_tests_on","ss_scratch","ss_runtimeModule","soundscript","ss_sweep"], _sssweepevents_0);
   $def("_sssweepparked_0", "test_ss_sweep_releases_a_parked_listener_whose_cell_failed", ["ss_tests_on","ss_scratch","soundscript","ss_runtimeModule","ss_sweep"], _sssweepparked_0);
   $def("_ssmainsname_0", "test_ss_module_name_agrees_for_two_mains", ["ss_tests_on","runtime","ss_moduleName"], _ssmainsname_0);
   $def("_sssweeplisten_0", "test_ss_sweep_holds_a_listener_while_its_cell_lives", ["ss_tests_on","ss_scratch","soundscript","ss_sweep"], _sssweeplisten_0);

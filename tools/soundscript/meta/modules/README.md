@@ -1566,7 +1566,7 @@ On `33a15a9b` with the stopgap (2026-12-10): bun full 623 / 11 / 1, bun `test_sp
 Before the upgrade, on the same harness: bun full 568 pass, 10 fail, 1 timed out. The new passes are canonical's new
 tests.
 
-### Moved to canonical `2f193bda`: four fixes taken there (2026-12-11)
+### Moved to canonical `2f193bda`, then `9731d1d6`: four fixes taken there (2026-12-11)
 
 The language session put four of meta's core fixes into canonical, in its own form: `593a42aa` (a rename keeps its
 Variable; old and new are paired by role, handle or value), `10f7cb8e` (`duplicate-cell` passes over the implicit
@@ -1614,45 +1614,60 @@ it is live. All 11 `test_meta_grid` tests pass with it (filtered, final6). Tried
 install anchor as a function evaluated at define time; the grid still failed, because the bad anchor comes from the
 grid's own direct `defineAll`, not from install.
 
-Two failures not fixed here:
+Then `9731d1d6` (canonical's fix of the sweep race below) by a three-way merge of `core.resolved.js` against `2f193bda`'s
+core: no conflict. The runtime is again canonical's block.
 
-1. **A sweep ends a page events handle made in the gap (canonical).** `test_ss_listener_place_follows_its_cell` and
-   `test_ss_listener_placed_by_its_cell_before_its_value_is_stored` time out in full and filtered bun runs of final5
-   and final6, and also with meta out of `mains` and only ss-visualizer booted beside canonical's core. Canonical alone
-   passes them (filtered, 23 s), and one probe run on the visualizer build passed. The runtime feed, logged:
-
-   ```
-   open hid 1438 "ticks in ~listener-keep"; run; make; made
-   open/made ~sweep-unkeyed#1.x, #2.x          canonical's test_ss_sweep_* (ss_sweep() twice)
-   sweep; sweep
-   return 1438; forgetHandle 1438
-   listen hid 1438 "b in ~listener-keep"; a; z   attached to an ended handle; no value comes
-   ```
-
-   `sweep()` holds a plain handle only while it is a value (`values.has(h)`); listeners are held by `liveKeys` and
-   member handles by `cellRuns`. Load-dependent: a slower page puts the second sweep in the gap. Reported; the language
-   session took it as a canonical defect and is fixing it (2026-12-11).
-2. **A cell over another language's name under meta.** `test_ss_another_languages_cell_is_a_duplicate` (new in
-   `10f7cb8e`) fails with meta booted: `after a settle j is "j is defined more than once"; $ss$2$j gone`. It passes on the
-   same build with meta out of `mains`. The test edits an unnamed `mod` module, which meta manages; canonical stores
-   such an edit as `j (2)` and its recompiles skip it (`heldByOther`). Meta's install compiles every cell, so it defines
-   `j` beside the JavaScript `j`. The storing rule (`takesOther`) is in canonical since its first commit, so meta on
-   `4f319c99` behaved the same; only the test is new. Not investigated further.
-
-`test_ui_button_by_text` (ui-testing) failed in both full runs with meta and in neither the canonical run nor the
-`4f319c99` run; ui-testing fails 7 tests in all of them. Not investigated. The 11 `test_lp_*` (ss-lopepage) time out in
-the full runs; they time out filtered on `final4` (4f319c99) too. The `4f319c99` full run skipped 61 tests and these
-skipped 41, so the lp tests likely did not run there.
-
-Checks, 2026-12-11, on `final6.html`, which is the committed notebook:
+**The sweep race (canonical's, fixed in `9731d1d6`).** On `2f193bda`, `test_ss_listener_place_follows_its_cell` and
+`test_ss_listener_placed_by_its_cell_before_its_value_is_stored` timed out in full and filtered bun runs with meta. They
+also timed out with meta out of `mains` and only ss-visualizer booted beside canonical's core. Canonical alone passed them
+(filtered, 23 s). The runtime feed, logged:
 
 ```
-bun full                      645 pass, 15 fail, 14 timed out   canonical alone: 534 / 11 / 1
-bun test_meta_grid            11 pass
+open hid 1438 "ticks in ~listener-keep"; run; make; made
+open/made ~sweep-unkeyed#1.x, #2.x          canonical's test_ss_sweep_* (ss_sweep() twice)
+sweep; sweep
+return 1438; forgetHandle 1438
+listen hid 1438 "b in ~listener-keep"; a; z   attached to an ended handle; no value comes
+```
+
+`sweep()` held a plain handle only while it was a value (`values.has(h)`). Load-dependent: a slower page put the second
+sweep in the gap. The language session took it as a canonical defect. In `9731d1d6` a handle is also held while its key
+names a live variable. With meta on `9731d1d6` both tests pass in the full run, and both cell-map tests too: the
+`ss_rejected` entries were the hung tests' scratch modules (`ss_scratch`'s `K.mod`, a bare `m.import("rejected", …)`),
+which their `finally` never disposed.
+
+**A cell over another language's name under meta (open).** `test_ss_another_languages_cell_is_a_duplicate` (new in
+`10f7cb8e`) fails with meta booted: `after a settle j is "j is defined more than once"; $ss$2$j gone`. It passes on the
+same build with meta out of `mains`. The test edits an unnamed `mod` module, which meta manages; canonical stores such an
+edit as `j (2)` and its recompiles skip it (`heldByOther`). Meta's install compiles every cell, so it defines `j` beside
+the JavaScript `j`. The storing rule (`takesOther`) is in canonical since its first commit, so meta on `4f319c99` behaved
+the same; only the test is new. Not investigated further.
+
+**`build.sh` stopped without a message (found by review).** The first commit of this move (lopebooks `13ef0abd`) held a
+build that had stopped at the meta push: the stamp `modules/soundscript-meta.txt.stamp` was from an older checkout,
+`ss-module.ts` printed `refused: … changed since checkout`, and `| grep 'not ok'` hid that line, so `set -e` ended the
+script after `upgrade.ts` had written its output. That notebook had the old fork note, the ss-* modules as compiled on
+`4f319c99` and the old memos. Its checks passed (they are recorded in `e25e7041`), but it was not the build described
+here. The grep now passes `refused`, and the stamp was taken again from the branch notebook (its text differed from the
+txt only in this round's edits).
+
+**Three stale modules (found by review).** `soundscript-area`, `soundscript-polyglot` and `soundscript-lint-page` were
+canonical `eaefd7e9`'s blocks unchanged (sha256 equal) since the first rebase: `upgrade.ts`'s `TAKE` did not list them.
+Canonical's compiled cells now name their module (`ss_out.cell(…, "area", 1, "@tomlarkworthy/soundscript-area")`). They
+are now in `TAKE`.
+
+`test_ui_button_by_text` (ui-testing) fails in the full runs with meta and not in the canonical run or the `4f319c99`
+run; ui-testing fails 7 tests in all of them. Not investigated. The 11 `test_lp_*` (ss-lopepage) time out in the full
+runs; they time out filtered on `final4` (4f319c99) too. The `4f319c99` full run skipped 61 tests and these skipped 41,
+so the lp tests likely did not run there.
+
+Checks, 2026-12-11, on `final8.html` (meta on `9731d1d6`), which is the committed notebook:
+
+```
+bun full                      650 pass, 13 fail, 12 timed out   canonical 2f193bda alone: 534 / 11 / 1
 Chromium test_meta, twice     45 passed, 1 skipped
 Chromium test_spec, twice     176 passed
 ```
 
-Beyond canonical's 12: cell-map's glue test, the duplicate test, `test_ui_button_by_text`, `test_reflectsTitleUpdate`
-(the elapsed-time check, 2026-12-04), and the 13 timeouts above (2 listener, 11 lp). The cell-map coverage test fails in
-both, on other entries (`ss_rejected` here, `Generators` in canonical).
+Beyond canonical's failures: the duplicate test, `test_ui_button_by_text`, `test_reflectsTitleUpdate` (the elapsed-time
+check, 2026-12-04) and the 11 lp timeouts. Canonical's own cell-map failure (`Generators`) does not occur.
