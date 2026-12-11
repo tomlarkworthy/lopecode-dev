@@ -350,9 +350,10 @@ Both found 2026-12-10.
 
 ## 18. Smaller items left open on 2026-12-10 and 2026-12-11
 
-- The sweep: `release(instance)` does nothing; only `release` on each member handle ends an unkeyed instance. Handles
-  of events cells are held by stored value only, so the gap the sweep fix closed (`a72c17ad`) may exist when a new
-  events handle opens. The lint-session test uses a stand-in session.
+- The sweep: `release(instance)` does nothing; only `release` on each member handle ends an unkeyed instance. The gap
+  between an events cell's run and its stored value was real (seen by the soundscript-meta session on a slow page) and
+  is closed in `9731d1d6`: the handle is held while its key names a live variable. Not run again on a slow page here.
+  The lint page's whole-page session does not remap the module name given to `ss_events` (it has no events cells). The lint-session test uses a stand-in session.
 - One stall, once, while a builder recompiled `soundscript-lint-page` on an in-between copy with another test run
   going: "load work still pending, nothing moved for 180 s: record waiters". Not seen again; not investigated.
 - A failed apply that brought in runtime inputs leaves an `@variable` placeholder (`_type 2`). It has no effect since
@@ -362,3 +363,7 @@ Both found 2026-12-10.
   it was not checked.
 - The `importInputs` recheck of soundscript-meta was not taken: in canonical every caller goes through the one queue
   `serial`, so two calls cannot overlap. Not checked in Chromium.
+- `defineNow` (core) places new variables at `indexOf(anchor) + 1`. An anchor that was deleted before `defineNow` runs
+  gives 0, so the cell goes first on the page. soundscript-meta reached this and now places only after a live anchor.
+  Canonical was not seen to reach it; a JavaScript delete of the anchor during the awaits of `defineAll` could. Order
+  only, no wrong value. To do: a failing test, then place only when the anchor is found.
