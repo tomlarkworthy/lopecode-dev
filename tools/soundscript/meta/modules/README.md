@@ -1742,7 +1742,7 @@ Canonical moved four commits past `78499779`: `a4a18ba5` (`ss_scratch`'s `K.mod`
 `git merge-file -p core.resolved.js(78499779) <78499779 core> <fd8389a9 core>` gave no conflict. Meta's `importInputs`
 recheck changes only the runtime-input part after the `realize` await; canonical's `ss_imp_` part comes before it with no
 await, and the runtime-input entries keep canonical's `{from, remote}`. soundscript-meta and its four SoundScript modules
-do not write `ss_sent.importing`, call `importInputs` or use `ss_moduleName.own`. Meta's core differs from canonical's by
+do not write `ss_sent.importing`, call `importInputs` or use `ss_moduleName.own` (new in `d592a4a1`: it maps a generated `~name` back to its module). Meta's core differs from canonical's by
 68 diff lines, as on `78499779`.
 
 Checks, 2026-12-11, bun-verify from `soundscript-experiment` `4594ef81` (`dc574810` has no bun-verify change):
@@ -1754,4 +1754,5 @@ Chromium test_meta, final13 twice   45 passed, 1 skipped
 Chromium test_spec, final13 twice   176 passed
 ```
 
-The committed notebook is `final13.html`, lopebooks branch `soundscript-meta-rebase` on `fd8389a9`.
+The committed notebook is `final13.html`, lopebooks branch `soundscript-meta-rebase` `d607ae3d`, a merge of `fd8389a9`.
+That commit is local until the branch is pushed; the remote branch is at `ef0948e0` (the `78499779` build).

@@ -743,3 +743,4 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
 - 2026-12-11 `lopecode/cli/` `ls --spec` (uncommitted diff) and `knowledge/maintaining-the-lope-cli.md`: FIX, 4 findings (3
   confirmed, 1 plausible) plus 1 cosmetic, all taken. 82k subagent tokens, 3m. What the author had not seen: a file ending inside
   `</script` sent the scanner back to the top forever; lope-reader returned at once on the same file.
+- 2026-12-11 `soundscript-meta` moved on to canonical `fd8389a9` (README section, fork note, `build.sh`, `core.resolved.js`; changes since `7098b727~1`): FIX, 2 findings, both taken: the section now says `d607ae3d` is local (remote branch at `ef0948e0`), and names `d592a4a1` as where `ss_moduleName.own` comes from. 80k subagent tokens, 1m45s. It re-derived the merge byte for byte and found every hash and count in the section correct.
