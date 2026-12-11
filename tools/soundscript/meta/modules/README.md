@@ -1683,7 +1683,7 @@ occur with meta (the copied imports of hunks 4-6).
 
 ### Moved to canonical `c85942c1`, then `78499779`: the lint-session copy out (2026-12-11)
 
-The other session moved canonical three commits past `9731d1d6` (`e2652a81` test waits count a frame only while the
+Canonical moved three commits past `9731d1d6` (`e2652a81` test waits count a frame only while the
 queue is idle; `913011c0` `sweep(values, liveKeys, eventKeys)`; `c85942c1` the whole checks' session imports with
 `importAs`), then `78499779` (four listener tests make `ticks` in the compiled shape). The runtime changed only at
 `913011c0` and is canonical's as it is.
@@ -1701,24 +1701,33 @@ git merge-file -p <that> <c85942c1 core> <78499779 core>                       0
 
 Meta's core differs from canonical's by 68 diff lines (79 on `9731d1d6`): hunks 7, 12-17, 20-25 and anchor-live.
 
+The previous section's cell-map `Generators` failure (canonical alone, avoided by meta's hunks 4-6) is fixed in canonical:
+`c85942c1`'s `startWhole` does not copy an implicit variable, and canonical `c85942c1` alone passes both cell-map tests
+(`check10-canon.log`). Meta on `78499779` passes them too, without hunks 4-6.
+
 **On `c85942c1`, two listener tests hung under meta and not alone.** `test_ss_listener_place_follows_its_cell` and
-`test_ss_listener_placed_by_its_cell_before_its_value_is_stored` timed out at 400 s (final10); cell-map then failed on
+`test_ss_listener_placed_by_its_cell_before_its_value_is_stored` timed out at 400 s (final10); `test_ssviz_viewof_renders_one_node_holding_the_view` failed (ui.serial scenario still running after
+30000ms; it passed on final8 and final11, not investigated); cell-map then failed on
 `ss_rejected` in their scratch modules. Their `ticks` was a JavaScript cell calling `soundscript.events` with no events
 input, so `913011c0` held its handle only as a stored value, and meta's more frequent sweeps fell in the gap before the
-value landed. Read from the diff and the test, not traced. The other session kept the rule (no compiled form opens a
-keyed handle without the events input, by an AST walk of 13 modules; meta's five modules call no `.events(` at all) and
-changed the tests in `78499779`.
+value landed. Read from the diff and the test, not traced. Canonical kept the rule (no compiled form opens a
+keyed handle without the events input, by an AST walk of 13 modules in the session that owns canonical; soundscript-meta and its four SoundScript modules call no
+`.events(` at all) and canonical changed the tests in `78499779`.
 
 Checks, 2026-12-11, bun-verify from `soundscript-experiment` `4594ef81`:
 
 ```
-bun full, final10 (c85942c1)    648 pass, 15 fail, 14 timed out   + 2 listener timeouts, 2 cell-map, 1 ssviz
+bun full, final10 (c85942c1)    648 pass, 15 fail, 14 timed out   + 2 listener timeouts, 2 cell-map, 1 ssviz; test_ui_button_by_text passed
 bun full, canonical c85942c1    539 pass, 10 fail,  1 timed out
 bun full, final11 (78499779)    652 pass, 13 fail, 12 timed out   same set as final8
+bun full, canonical 78499779    539 pass, 10 fail,  1 timed out   same set as canonical c85942c1
 Chromium test_meta, final10 and final11 twice each   45 passed, 1 skipped
 Chromium test_spec, final10 and final11 twice each   176 passed
+Chromium test_meta, final12 once                     45 passed, 1 skipped
 ```
 
-Beyond canonical's failures on final11: the duplicate test, `test_reflectsTitleUpdate`, the 11 lp timeouts, and
+Beyond canonical 78499779's failures on final11: the duplicate test, `test_reflectsTitleUpdate`, the 11 lp timeouts, and
 `test_ui_button_by_text`, which passed in final10 and failed in final11 (not investigated). The committed notebook is
-`final11.html`, lopebooks branch `soundscript-meta-rebase` `0e4ad653` on `78499779`.
+`final12.html` (final11 with the fork note's `sweep` signature corrected, review), lopebooks branch
+`soundscript-meta-rebase` on `78499779`. That branch is local until it is merged into lopebooks `main` and pushed; until
+then lopebooks `main`'s `soundscript-meta.html` is the `9731d1d6` build, and `build.sh`'s default `META` reads that one.
