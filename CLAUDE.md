@@ -40,7 +40,7 @@ lopecode-dev/
 │   ├── lope-runtime.js         # Core library: loadNotebook() -> LopecodeExecution
 │   ├── tools.js                # Shared Observable runtime utilities
 │   ├── lope                    # The lope CLI (ls/cat/unbundle/bundle) from lopecode/cli, run with Bun
-│   ├── lope-reader.ts          # JSON spec, per-module imports, corpus manifest (no browser, Bun)
+│   ├── lope-reader.ts          # The older reader; lope-sync.ts and lope-jumpgate.js still call it for specs
 │   ├── notebook-import.ts      # Import one module's cells into a node script (headless runtime, no copy)
 │   ├── lope-browser-runner.ts          # One-off runtime execution (Playwright)
 │   ├── lope-jumpgate.js        # Automated jumpgate export (Playwright); drives lopecode/notebooks/jumpgates.html
@@ -107,7 +107,7 @@ nonzero when a notebook's copy differs from the tagged set.
 | Is a minority canonical ahead or behind? | `triage/cellwise.ts --all-minority` (asks Observable; compares cells, deps and imported symbols) | ~15s whole corpus |
 | **Why does a cell differ from Observable?** | `triage/cellwise-diff.ts @a/b <lopecode\|lopebooks\|path.js>` — prints both sides of everything cellwise counts | ~1s |
 | Reuse a notebook module's functions in a script | `notebook-import.ts` (don't copy code) | Instant |
-| Notebook spec as JSON for a script; per-module `dependsOn`/`dependedBy`; manifest of a directory of notebooks | `lope-reader.ts` (default, `--compute-imports`, `--manifest`) | Instant / ~3s |
+| **Notebook spec JSON** (a notebook's sibling `.json`: md5 per module, `dependsOn`/`dependedBy`); one per notebook for a directory | `tools/lope ls nb.html --spec`, `tools/lope ls dir/ --spec` — same bytes as `lope-reader.ts --compute-imports` / `--manifest` | ~0.8s / ~3s for lopebooks |
 | One-off test run, get computed values | `lope-browser-runner.ts` | ~10s startup |
 | Iterative development, pair programming | Pairing channel + MCP tools | Real-time |
 | Export notebook via jumpgate | `lope-jumpgate.js` | ~7s |

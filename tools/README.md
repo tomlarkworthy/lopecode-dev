@@ -46,7 +46,7 @@ the rest:
 | File | Does |
 |---|---|
 | `lope` | The `lope` CLI (`ls`, `cat`, `unbundle`, `bundle`) run with Bun from `lopecode/cli/`, the development version of npm's `@lopecode/cli`; rebuilds it when its source or exporter-3 changed. `tools/lope help` |
-| `lope-reader.ts` | A notebook's spec as JSON, per-module imports (`--compute-imports`) and a directory manifest (`--manifest`); to list or print a notebook's contents use `lope` |
+| `lope-reader.ts` | The older reader. `lope-sync.ts` and `lope-jumpgate.js` still call its `--compute-imports` and `--manifest` for spec files; `lope ls --spec` gives the same bytes. To read a notebook use `lope` |
 | `lope-sync.ts` | Module checkout, staleness and drift tracking against `modules/canonical.json`; edits bootconf `mains` |
 | `lope-preflight.ts` | Static integrity check over the whole corpus; prek hook in both content repos |
 | `preflight-baseline.json` | The baseline `lope-preflight.ts --baseline` compares against |

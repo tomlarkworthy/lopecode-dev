@@ -12,8 +12,8 @@ triggers:
 
 `tools/lope` is how this checkout runs `lope` (`ls`, `cat`, `unbundle`, `bundle`). It runs the
 development copy in `lopecode/cli/` with Bun; the released copy is npm's `@lopecode/cli`. Started
-2026-12-10; 0.1.0 published 2026-12-11. 0.1.1 (the Bun pipe fix below) is committed as
-lopecode `0fea4e5` and passed CI, but is not tagged or published as of 2026-12-11.
+2026-12-10; 0.1.0 published 2026-12-11. 0.1.1 (the Bun pipe fix below, lopecode `0fea4e5`, and
+`ls --spec`, `bee9755`) is committed and pushed but not tagged or published as of 2026-12-11.
 
 ## Where it lives
 
@@ -34,8 +34,8 @@ The source is in the **lopecode** repo, not this one: commit changes with `git -
 
 ```sh
 cd lopecode/cli
-npm test            # builds, then 25 command tests under Node and the round trip over notebooks/ (~19 s, 2026-12-11)
-npm run test:bun    # the same 25 command tests under Bun
+npm test            # builds, then 30 command tests under Node and the round trip over notebooks/ (~19 s, 2026-12-11)
+npm run test:bun    # the same 30 command tests under Bun
 ```
 
 Run both. On 2026-12-11 the Bun adapter cut output off at 65536 bytes through a slow pipe and Node
@@ -49,6 +49,32 @@ calls exporter-3's `bundle` cell. A sync-module, jumpgate or save-in-place of ex
 therefore changes the CLI's behaviour. `tools/lope` picks the new notebook up on its next run.
 Run `npm test` in `lopecode/cli` after one. `cli.yml` also runs on any push that touches that
 notebook.
+
+## `ls --spec` must stay byte-identical to lope-reader
+
+`ls --spec` reproduces `lope-reader.ts --compute-imports` (and, for a directory, `--manifest`),
+quirks included: any `<script id>`, trimmed text hashed with md5, every `<title>` joined, HTML
+comments skipped. `dependsOn` comes from the toolchain's own `extractModuleInfo`, imported, not
+copied. The spec files and `lope-sync.ts` compare against that output, so check a change to the
+`spec` cell over the whole corpus, not only with the tests:
+
+```sh
+S=$(mktemp -d)   # outside the repo
+for r in lopecode lopebooks; do
+  bun tools/lope-reader.ts --manifest $r/notebooks --compute-imports > $S/reader-$r.json 2>/dev/null
+  tools/lope ls $r/notebooks --spec > $S/lope-$r.json
+  node -e 'const [a,b]=process.argv.slice(1).map(p=>JSON.parse(require("fs").readFileSync(p)));
+    const B=new Map(b.map(s=>[s.notebook,JSON.stringify(s)]));
+    const bad=a.filter(s=>B.get(s.notebook)!==JSON.stringify(s)).map(s=>s.notebook);
+    console.log(a.length,b.length,"differ:",bad.length,bad.slice(0,5))' $S/reader-$r.json $S/lope-$r.json
+done
+```
+
+2026-12-11: 52 and 208 notebooks, 0 differing. The first version got 40 titles empty: those pages
+open with a comment that mentions `<script … id="...">`, which the scanner took for a script. The
+directory order differs (lope sorts by path; lope-reader takes Bun's glob order), which is why the
+check compares per notebook. `lope-sync.ts` and `lope-jumpgate.js` still call lope-reader; switching
+them is not done.
 
 ## Releasing
 

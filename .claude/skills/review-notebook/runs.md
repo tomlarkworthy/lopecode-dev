@@ -740,3 +740,6 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
 - 2026-12-11 `knowledge/maintaining-the-lope-cli.md` (new: maintaining the lope CLI), whole: FIX, 3 findings (all confirmed), all
   taken. 78k subagent tokens, 2m10s. What the author had not seen: the exporter-3 trigger fired only on a hand edit, not on the
   sync-module or jumpgate the doc itself names as the risk.
+- 2026-12-11 `lopecode/cli/` `ls --spec` (uncommitted diff) and `knowledge/maintaining-the-lope-cli.md`: FIX, 4 findings (3
+  confirmed, 1 plausible) plus 1 cosmetic, all taken. 82k subagent tokens, 3m. What the author had not seen: a file ending inside
+  `</script` sent the scanner back to the top forever; lope-reader returned at once on the same file.
