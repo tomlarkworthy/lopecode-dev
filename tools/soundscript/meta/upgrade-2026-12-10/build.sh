@@ -19,6 +19,8 @@ BASE=$R/base-$BASE_REV.html
 META=${META:-lopebooks/notebooks/soundscript-meta.html} CORE=${CORE:-$D/core.resolved.js} RUNTIME=${RUNTIME:-$D/runtime.resolved.js}
 RES=(); [ "$CORE" = none ] || RES+=(--core "$CORE"); [ "$RUNTIME" = none ] || RES+=(--runtime "$RUNTIME")
 bun tools/soundscript/meta/upgrade.ts "$META" "$CANON" $BASE "$OUT" ${RES[@]+"${RES[@]}"} | grep -v '^attachment'
+# the stamp is local (not tracked): ss-module.ts checkout writes it; push refuses the txt if META's block is not that one
+[ -f $M/soundscript-meta.txt.stamp ] || { echo "no $M/soundscript-meta.txt.stamp: ss-module.ts checkout \"$META\" @tomlarkworthy/soundscript-meta into a scratch file, then carry its .stamp over after checking the texts differ only by your edits" >&2; exit 1; }
 cp $M/soundscript-meta.txt $R/final-meta.txt; cp $M/soundscript-meta.txt.stamp $R/final-meta.txt.stamp
 bun tools/soundscript/meta/ss-module.ts push "$OUT" @tomlarkworthy/soundscript-meta $R/final-meta.txt | grep -E 'not ok|refused'
 for m in ss-graph ss-visualizer ss-editor ss-lopepage; do

@@ -1614,8 +1614,13 @@ it is live. All 11 `test_meta_grid` tests pass with it (filtered, final6). Tried
 install anchor as a function evaluated at define time; the grid still failed, because the bad anchor comes from the
 grid's own direct `defineAll`, not from install.
 
-Then `9731d1d6` (canonical's fix of the sweep race below) by a three-way merge of `core.resolved.js` against `2f193bda`'s
-core: no conflict. The runtime is again canonical's block.
+Then `9731d1d6` (canonical's fix of the sweep race below), with the cores as above:
+
+```
+git merge-file -p core.resolved.js(2f193bda) <2f193bda core> <9731d1d6 core>   no conflict -> core.resolved.js
+runtime.resolved.js = <9731d1d6 runtime>
+each .canon.sha256 = sha256 of 9731d1d6's block (what upgrade.ts compares)
+```
 
 **The sweep race (canonical's, fixed in `9731d1d6`).** On `2f193bda`, `test_ss_listener_place_follows_its_cell` and
 `test_ss_listener_placed_by_its_cell_before_its_value_is_stored` timed out in full and filtered bun runs with meta. They
@@ -1649,7 +1654,8 @@ build that had stopped at the meta push: the stamp `modules/soundscript-meta.txt
 script after `upgrade.ts` had written its output. That notebook had the old fork note, the ss-* modules as compiled on
 `4f319c99` and the old memos. Its checks passed (they are recorded in `e25e7041`), but it was not the build described
 here. The grep now passes `refused`, and the stamp was taken again from the branch notebook (its text differed from the
-txt only in this round's edits).
+txt only in this round's edits). The stamp is a local file, not tracked; `build.sh` now stops with a message when it is
+missing.
 
 **Three stale modules (found by review).** `soundscript-area`, `soundscript-polyglot` and `soundscript-lint-page` were
 canonical `eaefd7e9`'s blocks unchanged (sha256 equal) since the first rebase: `upgrade.ts`'s `TAKE` did not list them.
@@ -1661,13 +1667,16 @@ run; ui-testing fails 7 tests in all of them. Not investigated. The 11 `test_lp_
 runs; they time out filtered on `final4` (4f319c99) too. The `4f319c99` full run skipped 61 tests and these skipped 41,
 so the lp tests likely did not run there.
 
-Checks, 2026-12-11, on `final8.html` (meta on `9731d1d6`), which is the committed notebook:
+Checks, 2026-12-11. The committed notebook is `final9.html`; it differs from `final8.html` only in the fork note's text
+(review 2: "six" sweep tests, the lint page named).
 
 ```
-bun full                      650 pass, 13 fail, 12 timed out   canonical 2f193bda alone: 534 / 11 / 1
-Chromium test_meta, twice     45 passed, 1 skipped
-Chromium test_spec, twice     176 passed
+bun full, final8              650 pass, 13 fail, 12 timed out
+bun full, canonical 9731d1d6  535 pass, 11 fail,  1 timed out   same failures as 2f193bda alone (534 / 11 / 1)
+Chromium test_meta, final8 twice, final9 once   45 passed, 1 skipped
+Chromium test_spec, final8 twice                176 passed
 ```
 
-Beyond canonical's failures: the duplicate test, `test_ui_button_by_text`, `test_reflectsTitleUpdate` (the elapsed-time
-check, 2026-12-04) and the 11 lp timeouts. Canonical's own cell-map failure (`Generators`) does not occur.
+Beyond canonical 9731d1d6's failures: the duplicate test, `test_ui_button_by_text`, `test_reflectsTitleUpdate` (the
+elapsed-time check, 2026-12-04) and the 11 lp timeouts. Canonical's cell-map coverage failure (`Generators`) does not
+occur with meta (the copied imports of hunks 4-6).
