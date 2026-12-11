@@ -1731,3 +1731,27 @@ Beyond canonical 78499779's failures on final11: the duplicate test, `test_refle
 `final12.html` (final11 with the fork note's `sweep` signature corrected, review), lopebooks branch
 `soundscript-meta-rebase` on `78499779`. That branch is local until it is merged into lopebooks `main` and pushed; until
 then lopebooks `main`'s `soundscript-meta.html` is the `9731d1d6` build, and `build.sh`'s default `META` reads that one.
+
+### Moved to canonical `fd8389a9` (2026-12-11)
+
+Canonical moved four commits past `78499779`: `a4a18ba5` (`ss_scratch`'s `K.mod` imports `ss_rejected` with `importAs`),
+`d592a4a1` (an import cell that has not run is still an import; the checker takes only the exact compiled form as one),
+`66a8b8f6` (`importInputs` makes the hidden `ss_imp_` import with `importAs`; `ss_sent.importing` entries for it are
+`{module, remote}`), `fd8389a9` (review fixes). The runtime block is unchanged (`d5ec013c`).
+
+`git merge-file -p core.resolved.js(78499779) <78499779 core> <fd8389a9 core>` gave no conflict. Meta's `importInputs`
+recheck changes only the runtime-input part after the `realize` await; canonical's `ss_imp_` part comes before it with no
+await, and the runtime-input entries keep canonical's `{from, remote}`. soundscript-meta and its four SoundScript modules
+do not write `ss_sent.importing`, call `importInputs` or use `ss_moduleName.own`. Meta's core differs from canonical's by
+68 diff lines, as on `78499779`.
+
+Checks, 2026-12-11, bun-verify from `soundscript-experiment` `4594ef81` (`dc574810` has no bun-verify change):
+
+```
+bun full, final13 (fd8389a9)    656 pass, 13 fail, 12 timed out   same set as final11
+bun full, canonical fd8389a9    543 pass, 10 fail,  1 timed out   same set as canonical 78499779
+Chromium test_meta, final13 twice   45 passed, 1 skipped
+Chromium test_spec, final13 twice   176 passed
+```
+
+The committed notebook is `final13.html`, lopebooks branch `soundscript-meta-rebase` on `fd8389a9`.

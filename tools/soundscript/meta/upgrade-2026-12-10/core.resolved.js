@@ -114,7 +114,7 @@ const _sssteps_0 = function _ss_steps(runtime,ss_pageVars) {return (async (n) =>
   const cap = (async () => { for (let i = 0; i < 600 + n && !stop; i++) await new Promise((r) => requestAnimationFrame(r)); throw new Error(`the runtime stepped a generator ${k} of ${n} times`); })();
   try { await Promise.race([got, cap]); } finally { stop = true; for (const r of ss_pageVars.of(m)) r.variable.delete(); }
 });};
-const _sskit_0 = function _ss_scratch(ss_language,runtime,soundscript,ss_runtimeModule,ss_named,ss_check,getFileAttachmentsMap,FileAttachment,ss_memoFile) {return (({ bound = false, moves = ss_language.moves } = {}) => {
+const _sskit_0 = function _ss_scratch(ss_language,runtime,ss_engineServices,ss_runtimeModule,soundscript,ss_named,ss_check,getFileAttachmentsMap,FileAttachment,ss_memoFile) {return (({ bound = false, moves = ss_language.moves } = {}) => {
   // A test's own modules; name registers in ss_named, which an export (it reads runtime.mains) never saves.
   // dispose goes in reverse order: a module that instantiates another must go first.
   // With { bound: true }, apply and value fail with what was running (at) after 600 frames in which no step of the
@@ -145,7 +145,8 @@ const _sskit_0 = function _ss_scratch(ss_language,runtime,soundscript,ss_runtime
     const m = runtime.module();
     made.push(m);
     // imported as a SoundScript module imports it: a Worker engine that holds an instance has the runtime, not soundscript
-    m.import("rejected", soundscript.INPUTS.rejected, ss_runtimeModule);
+    // in the compiled shape, which cell-map attributes
+    ss_engineServices.importAs(m, ss_runtimeModule, "rejected", soundscript.INPUTS.rejected);
     setup(m);
     for (const t of texts) await K.apply(m, t);
     return m;
@@ -196,9 +197,10 @@ const _sspagevars_0 = function _ss_pageVars(ss_module,runtime) {
     row, importOf
   };
 };
-const _ss20_0 = function _ss_moduleName(runtime,ss_named,ss_pageVars) {
+const _ss20_0 = function _ss_moduleName(FinalizationRegistry,runtime,ss_named,ss_pageVars,WeakRef) {
   // A module's name in runtime.mains, else its import name, else a name of its own that stays the same.
-  const unnamed = new WeakMap();
+  // own(name): the module a name of its own was given to, while it lives
+  const unnamed = new WeakMap(), back = new Map(), gone = new FinalizationRegistry((n) => back.delete(n));
   // all(): every named module -> its name in one scan; the first main of a module wins, as in the lookup below.
   const all = () => {
     const by = new Map();
@@ -212,9 +214,9 @@ const _ss20_0 = function _ss_moduleName(runtime,ss_named,ss_pageVars) {
     for (const [n, m] of ss_named) if (m === module) return n;
     const r = ss_pageVars.find((r) => r.value === module && typeof r.name === "string" && r.name.startsWith("module "));
     if (r) return r.name.slice(7);
-    if (!unnamed.has(module)) unnamed.set(module, `~${Math.random().toString(36).slice(2, 10)}`);
+    if (!unnamed.has(module)) { const n = `~${Math.random().toString(36).slice(2, 10)}`; unnamed.set(module, n); back.set(n, new WeakRef(module)); gone.register(module, n); }
     return unnamed.get(module);
-  }, { all });
+  }, { all, own: (name) => back.get(name)?.deref() ?? null });
 };
 const _ss21_0 = function _ss_isSs(soundscript) {return ((v) => {
   // True if the definition carries the language marker, or for a state cell value variable (it holds no source).
@@ -429,13 +431,20 @@ const _ss31_0 = function _ss_keepEntry() {return ((def, name, entry) => {
   // Stores a cell's entry on its compiled definition (ss_memo); a frozen function keeps none.
   try { Object.defineProperty(def, Symbol.for("soundscript.incr.entry"), { value: { name, entry }, configurable: true, writable: true }); } catch {}
 });};
-const _ss32_0 = function _ss_outside(ss_module,ss_pageVars,ss_instances,ss_runtimeModule,soundscript,ss_keyOf,ss_defsOf,ss_checkerModule,ss_engineSessions,ss_memoStore,ss_moduleName,ss_memoStamp,ss_moduleCells,ss_memo,ss_isSs,runtime,ss_named,ss_outsideNames,globalThis) {
+const _ss32_0 = function _ss_outside(ss_module,ss_pageVars,soundscript,ss_instances,ss_runtimeModule,ss_keyOf,ss_defsOf,ss_checkerModule,ss_engineSessions,ss_memoStore,ss_moduleName,ss_memoStamp,ss_moduleCells,ss_memo,ss_isSs,runtime,ss_named,ss_outsideNames,globalThis) {
   // outside(module): the module's non-SoundScript cells by name; view: it also has viewof <name> (taken as State)
   // imp: a plain import of a SoundScript cell gets that cell's type from its module's check
   // An import with `with` reads a copy whose injections can change its values, so it gets no type.
   const identity = () => ss_module._scope.get("soundscript")?._definition;
+  // an import that has not run (inputs "module <name>", @variable, the exporter's definition) reads the cell it names
+  const importRow = (v) => {
+    const w = ss_pageVars.importOf(v);
+    if (w || v?._type !== 1 || v._inputs.length !== 2 || v._inputs[1]._name !== "@variable" || !String(v._inputs[0]._name).startsWith("module ")) return w;
+    const from = moduleNamed(v._inputs[0]._name.slice(7)), cell = from && soundscript.importedCellOf(String(v._definition));
+    return cell ? ss_pageVars.row(from._scope.get(cell) ?? { _module: from, _name: cell, _type: 2, _inputs: [] }) : null;
+  };
   const sourceOf = (v) => {
-    const w = ss_pageVars.importOf(v), from = w?.module;
+    const w = importRow(v), from = w?.module;
     if (!w || from === v._module || from._source != null || ss_instances.has(from)) return null;
     if (from !== ss_runtimeModule && !from._scope.has(soundscript.INPUTS.rejected)) return null;
     // a name the source module does not define (implicit _type 2, or a deleted cell) gives [import-unknown]
@@ -482,7 +491,7 @@ const _ss32_0 = function _ss_outside(ss_module,ss_pageVars,ss_instances,ss_runti
   };
   const importOf = (v) => {
     // an import of an engine cell of the runtime module (a JavaScript cell) is typed Engine
-    const w = ss_pageVars.importOf(v);
+    const w = importRow(v);
     if (w && w.module === ss_runtimeModule && soundscript.ENGINE_CELLS.includes(w.name)) return soundscript.engineImport(w.name);
     const src = sourceOf(v);
     if (src === null) return null;
@@ -548,7 +557,7 @@ const _ss32_0 = function _ss_outside(ss_module,ss_pageVars,ss_instances,ss_runti
       return { types: r?.exports?.types ?? new Map(), decls: r?.exports?.decls ?? new Map() };
     },
   }, ss_engineSessions.records);
-  const moduleNamed = (name) => runtime.mains?.get(name) ?? ss_named.get(name) ?? ss_module._scope.get(`module ${name}`)?._value ?? null;
+  const moduleNamed = (name) => runtime.mains?.get(name) ?? ss_named.get(name) ?? ss_module._scope.get(`module ${name}`)?._value ?? ss_moduleName.own(name);
   const outside = (module, extra = []) => {
     if (!stack.length) { lastCycle = null; round = new Map(); }
     stack.push(module);
@@ -706,7 +715,10 @@ const _ss34_0 = function _ss_engineServices(ss_engineSessions,runtime,ss_pageVar
   // cell-map attribute; a bare module.import() is unattributed. from must be named: the variable names it (ss_moduleName)
   const importAs = (m, from, remote, local = remote) => {
     const mv = `module ${ss_moduleName(from)}`, made = m._scope.get(mv)?._type === 1 ? [] : [m.define(mv, [], () => from)];
-    return [...made, m.define(local, [mv, "@variable"], (_, v) => v.import(remote, local, _))];
+    // its text is the exporter's, with the names written in: an export saves it, and importedCellOf reads it unrun
+    const def = (_, v) => v.import(remote, local, _);
+    def.toString = () => `(_, v) => v.import(${JSON.stringify(remote)}, ${JSON.stringify(local)}, _)`;
+    return [...made, m.define(local, [mv, "@variable"], def)];
   };
   const held = [], km = runtime.module();
   const imps = importAs(km, ss_runtimeModule, "forwardEdit");
@@ -725,11 +737,11 @@ const _ss35_0 = function _ss_sent(ss_pageVars,ss_moduleName,ss_memoStamp,ss_engi
   // a variable made for a name read (_type 2, implicit) or a duplicate (_type 3) is not one the page defined
   const own = (r, n) => n !== LP && r.type === 1 && typeof r.name === "string" && !r.name.startsWith("module ") && !r.name.startsWith("dynamic ") && !r.name.startsWith("@") && !(n === RTM && r.name === "engineServices");
   // an import is sent as defineAll sends it; one from an unnamed module or a builtin is not sent
-  // importing: a variable defined to become an import of a runtime cell (ss_language importInputs), {from, remote}:
+  // importing: a variable defined to become an import (ss_language importInputs), {from, remote} or {module, remote}:
   // sent as that import before the Runtime has computed it into one
   let by = new Map();
   const importing = new WeakMap();
-  const importOf = (v) => { const w = ss_pageVars.importOf(v); return w ? { from: by.get(w.module) ?? null, remote: w.name } : importing.get(v) ?? null; };
+  const importOf = (v) => { const w = ss_pageVars.importOf(v) ?? importing.get(v); return w ? { from: w.from ?? by.get(w.module) ?? null, remote: w.remote ?? w.name } : null; };
   const inputsOf = (v) => { const i = importOf(v); return i ? `import ${i.from} ${i.remote}` : v._inputs.map((x) => x._name).join(","); };
   // base: name -> variable name -> {def, inputs, text}; a module first seen counts as sent as it is
   const base = new Map(), modOf = new Map();
@@ -922,8 +934,9 @@ const watchOn = (watched, watchAdd: Action<[${T}]>) => on(watched.${name}, watch
     const vars = texts.flatMap((t) => ss.compileCell(t, true, ctx, null));
     const m = runtime.module(), imps = [], R = RUNTIME();
     for (const i of new Set(vars.flatMap((v) => v.inputs))) {
-      if (R.has(i)) imps.push(m.import(R.get(i), i, ss_runtimeModule));
-      else if (i.startsWith("ss_imp_")) imps.push(m.import(ENGINE, i, ss_runtimeModule));
+      // in the compiled shape, which module-map and cell-map attribute
+      if (R.has(i)) imps.push(...ss_engineServices.importAs(m, ss_runtimeModule, R.get(i), i));
+      else if (i.startsWith("ss_imp_")) imps.push(...ss_engineServices.importAs(m, ss_runtimeModule, ENGINE, i));
     }
     const fns = await realize(vars.map((v) => v.definition), runtime);
     const made = vars.map((v, k) => m.variable().define(v.name, v.inputs, fns[k]));
@@ -1146,7 +1159,7 @@ const _ss45_0 = function _ss_lifecycle(ss_isSs,ss_wait,ss_sweep,soundscript,ss_l
   invalidation.then(() => { off(); soundscript.setListenerOrder(null); soundscript.actionNamer.of = null; });
   return "a change outside apply recompiles its module and stops listeners and events no variable holds";
 };
-const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCells,ss_outside,ss_runtimeModule,ss_moduleName,ss_memo,ss_checkerModule,ss_engineSessions,ss_lintEngine,ss_sent,ss_pageVars,ss_memoStamp,ss_check,globalThis,realize,runtime,ss_module,ss_keepEntry,repositionSetElement,ss_deleted,ss_memoStore,ss_context,ss_defsOf,ss_wait,EventTarget,Inspector,ss_highlight) {
+const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCells,ss_outside,ss_runtimeModule,ss_moduleName,ss_memo,ss_checkerModule,ss_engineSessions,ss_lintEngine,ss_sent,ss_pageVars,ss_memoStamp,ss_check,globalThis,ss_engineServices,realize,runtime,ss_module,ss_keepEntry,repositionSetElement,ss_deleted,ss_memoStore,ss_context,ss_defsOf,ss_wait,EventTarget,Inspector,ss_highlight) {
   const tsx = true;
   const isSs = ss_isSs;
   const keyOf = ss_keyOf;
@@ -1348,7 +1361,8 @@ const _ss46_0 = function _ss_language(ss_isSs,ss_keyOf,soundscript,ss_moduleCell
       const text = i.slice(7).replace(/\$([0-9a-f]+)\$/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
       const at = text.lastIndexOf(" "), from = ss_outside.sourceNamed(text.slice(0, at));
       // no such module known: the reader reads an undefined name and throws
-      if (from) { const v = module.import(text.slice(at + 1), i, from); tx?.made.push(v); }
+      // in the compiled shape: its module variable loads, which is how cell-map attributes it (a bare import is not)
+      if (from) { const made = ss_engineServices.importAs(module, from, text.slice(at + 1), i); ss_sent.importing.set(made.at(-1), { module: from, remote: text.slice(at + 1) }); tx?.made.push(...made); }
     }
     const want = [...new Set(defs.flatMap((d) => d.inputs))].filter((i) => RUNTIME.has(i) && !defined(module, i));
     if (!want.length) return;
@@ -2120,13 +2134,13 @@ const _ss64_0 = async function _test_ss_instance_keeps_user_ids(ss_tests_on,ss_i
     return `tagged keeps id "anon"; the copy's definition is the same text`;
   } finally { end(); }
 };
-const _sstypesfollow_0 = async function _test_ss_types_follow_imports(ss_tests_on,ss_scratch,ss_language) {
+const _sstypesfollow_0 = async function _test_ss_types_follow_imports(ss_tests_on,ss_scratch,ss_engineServices,ss_language) {
   ss_tests_on;
   const K = ss_scratch({ bound: true }), { mod } = K;
   // A reader's shown type follows a type change of the cell it imports, also when the reader's own definition is unchanged.
   try {
     const S = await mod(["const rows = (): number[] => [1];"]);
-    const M = await mod(["const first = (rows) => rows[0];"], (m) => m.import("rows", S));
+    const M = await mod(["const first = (rows) => rows[0];"], (m) => ss_engineServices.importAs(m, S, "rows"));
     const shown = () => ss_language.header([M._scope.get("first")])?.type ?? null;
     const before = shown(), def = M._scope.get("first")._definition;
     if (!String(before).includes("number")) throw new Error(`before the edit first shows ${before}`);
@@ -2136,14 +2150,14 @@ const _sstypesfollow_0 = async function _test_ss_types_follow_imports(ss_tests_o
     return `first shows ${before}, then ${after} once rows is string[] (its definition ${same ? "unchanged" : "changed"})`;
   } finally { K.dispose(); }
 };
-const _sshdrthrows_0 = async function _test_ss_header_when_outside_throws(ss_tests_on,ss_scratch,ss_pageVars,ss_language) {
+const _sshdrthrows_0 = async function _test_ss_header_when_outside_throws(ss_tests_on,ss_scratch,ss_pageVars,ss_engineServices,ss_language) {
   ss_tests_on;
   const K = ss_scratch({ bound: true }), { mod } = K;
   // A cell's header has no type, and does not throw, when its module's outside cannot be read (here the import's lookup throws).
   const importOf0 = ss_pageVars.importOf;
   try {
     const S = await mod(["const rows = (): number[] => [1];"]);
-    const M = await mod(["const first = (rows) => rows[0];"], (m) => m.import("rows", S));
+    const M = await mod(["const first = (rows) => rows[0];"], (m) => ss_engineServices.importAs(m, S, "rows"));
     const imp = M._scope.get("rows");
     // first's types are known (kept under its key) before the lookup throws, so the readers ask for the key
     if (!String(ss_language.header([M._scope.get("first")])?.type).includes("number")) throw new Error("first's type is not known before the test");
@@ -2157,7 +2171,7 @@ const _sshdrthrows_0 = async function _test_ss_header_when_outside_throws(ss_tes
     return `with the import's lookup throwing, first's header has no type (${h.type}), inspect leaves it to the Inspector, and neither throws`;
   } finally { ss_pageVars.importOf = importOf0; K.dispose(); }
 };
-const _sscpengine_0 = async function _test_ss_complete_engine_members(ss_tests_on,ss_scratch,ss_language,ss_runtimeModule) {
+const _sscpengine_0 = async function _test_ss_complete_engine_members(ss_tests_on,ss_scratch,ss_language,ss_engineServices,ss_runtimeModule) {
   ss_tests_on;
   const K = ss_scratch({ bound: true }), { mod } = K;
   // Completion offers the one member an Engine has (instantiate) and, inside on(...), the cells of an instance's module.
@@ -2171,7 +2185,7 @@ const _sscpengine_0 = async function _test_ss_complete_engine_members(ss_tests_o
     const F = await mod([INST,
       "const seen = (): StateCell<readonly number[]> => state<readonly number[]>([]);",
       "const add = (seen: State<readonly number[]>) => action((v: number) => seen.update((l) => [...l, v]));",
-      LN, "const rec = (): { a: number } => ({ a: 1 });", "const useRec = (rec) => rec.a;"], (m) => m.import("workerEngine", ss_runtimeModule));
+      LN, "const rec = (): { a: number } => ({ a: 1 });", "const useRec = (rec) => rec.a;"], (m) => ss_engineServices.importAs(m, ss_runtimeModule, "workerEngine"));
     const got = {
       record: labels(F, "useRec", "const useRec = (rec) => rec.a;", at("const useRec = (rec) => rec.a;", "rec) => rec.")),
       engine: labels(F, "inst", INST, at(INST, "workerEngine) => workerEngine.")),
@@ -2186,7 +2200,7 @@ const _sscpengine_0 = async function _test_ss_complete_engine_members(ss_tests_o
     return `offered: rec. ${got.record}; workerEngine. ${got.engine}; on(inst. ${got.instance}; and while typing ${got.typing}`;
   } finally { K.dispose(); }
 };
-const _ssengreplace_0 = async function _test_ss_engine_replaced(ss_tests_on,ss_scratch,ss_runtimeModule) {
+const _ssengreplace_0 = async function _test_ss_engine_replaced(ss_tests_on,ss_scratch,ss_engineServices,ss_runtimeModule) {
   ss_tests_on;
   const K = ss_scratch({ bound: true }), { frames, mod, value } = K;
   // An engine cell that runs again closes the old engine once (close ends its Worker; out of liveEngines) and the instance
@@ -2202,7 +2216,7 @@ const _ssengreplace_0 = async function _test_ss_engine_replaced(ss_tests_on,ss_s
     // inst is not checked, so it stands in for a SoundScript instantiator only while x checks (a checker edit can reject it)
     if (K.verdict(M, "x") !== "ok") throw new Error(`x does not check (${K.verdict(M, "x")}): no instance is made`);
     const F = K.name(await mod([], (m) => {
-      for (const [remote, local] of [["engineFor", "engineFor"], ["engineServices", "engineServices"], ["out", "ss_out"], ["on", "ss_on"], ["listen", "ss_listen"]]) m.import(remote, local, ss_runtimeModule);
+      for (const [remote, local] of [["engineFor", "engineFor"], ["engineServices", "engineServices"], ["out", "ss_out"], ["on", "ss_on"], ["listen", "ss_listen"]]) ss_engineServices.importAs(m, ss_runtimeModule, remote, local);
     }), USER);
     for (const t of ["const seen = (): StateCell<readonly number[]> => state<readonly number[]>([]);",
       "const add = (seen: State<readonly number[]>) => action((v: number) => seen.update((l) => [...l, v]));"]) await K.apply(F, t);
@@ -2267,18 +2281,18 @@ const _ssmemorace_0 = async function _test_ss_memo_save_after_dispose(ss_tests_o
     return `a save compressing while the module was disposed wrote no ${ss_memoFile(NAME)}`;
   } finally { Response.prototype.blob = blob0; globalThis.Blob = Blob0; release(); files.delete(ss_memoFile(NAME)); K.dispose(); }
 };
-const _ss65_0 = async function _test_ss_typed_import(ss_tests_on,ss_scratch,ss_language) {
+const _ss65_0 = async function _test_ss_typed_import(ss_tests_on,ss_scratch,ss_engineServices,ss_language) {
   ss_tests_on;
   const K = ss_scratch({ bound: true }), { mod, frames, value, verdict } = K;
   // A plain import of a SoundScript cell gives its type without annotation; a `with` import does not.
   const READER = "const total = (rows) => rows.reduce((a, r) => a + r.v, 0);";
   try {
     const S = await mod(["type Row = { v: number };", "const rows = (): Row[] => [{ v: 1 }, { v: 2 }];"]);
-    const M = await mod([READER], (m) => m.import("rows", S));
+    const M = await mod([READER], (m) => ss_engineServices.importAs(m, S, "rows"));
     if (verdict(M, "total") !== "ok" || (await value(M, "total")) !== 3) throw new Error(`plain import: ${verdict(M, "total")}, ${await value(M, "total")}`);
-    const W = await mod([READER], (m) => m.import("rows", S.derive([], m)));
+    const W = await mod([READER], (m) => ss_engineServices.importAs(m, S.derive([], m), "rows"));
     if (!verdict(W, "total").startsWith("rejected boundary-unannotated")) throw new Error(`with import: ${verdict(W, "total")}`);
-    const R = await mod([READER], (m) => m.import("rows", S));
+    const R = await mod([READER], (m) => ss_engineServices.importAs(m, S, "rows"));
     if ((await value(R, "total")) !== 3) throw new Error("R.total is not 3");
     R._scope.get("rows").define("rows", [], () => [{ v: 5 }]);
     if (!(await frames(async () => String(await value(R, "total")).startsWith("throws")))) throw new Error(`a redefined import was not checked again: ${verdict(R, "total")}, ${await value(R, "total")}`);
@@ -2288,7 +2302,7 @@ const _ss65_0 = async function _test_ss_typed_import(ss_tests_on,ss_scratch,ss_l
     return "a plain import is typed from its module; with `with`, a redefined import and an edit of the source the reader is checked again";
   } finally { K.dispose(); }
 };
-const _ss66_0 = async function _test_ss_typed_import_plain(ss_tests_on,ss_scratch,soundscript,ss_moduleName,ss_language) {
+const _ss66_0 = async function _test_ss_typed_import_plain(ss_tests_on,ss_scratch,ss_engineServices,soundscript,ss_moduleName,ss_language) {
   ss_tests_on;
   const K = ss_scratch({ bound: true }), { mod, frames, value, verdict } = K;
   // A plain reader reads the compiler import with no boundary, so a function cell crosses (S11.3 would refuse it).
@@ -2296,20 +2310,20 @@ const _ss66_0 = async function _test_ss_typed_import_plain(ss_tests_on,ss_scratc
   const READER = "const six = (curried) => curried(2)(3);";
   try {
     const S = await mod(["const curried = () => (k: number) => (x: number): number => k * x;"]);
-    const M = await mod([READER], (m) => m.import("curried", S));
+    const M = await mod([READER], (m) => ss_engineServices.importAs(m, S, "curried"));
     const hidden = soundscript.importName(ss_moduleName(S), "curried");
     if (verdict(M, "six") !== "ok" || (await value(M, "six")) !== 6) throw new Error(`plain reader: ${verdict(M, "six")}, ${await value(M, "six")}`);
     const ins = M._scope.get("six")._inputs.map((i) => i._name);
     if (!ins.includes(hidden) || ins.includes("curried")) throw new Error(`six reads ${ins.join(", ")}`);
-    const W = await mod([READER], (m) => m.import("curried", S.derive([], m)));
+    const W = await mod([READER], (m) => ss_engineServices.importAs(m, S.derive([], m), "curried"));
     if (!verdict(W, "six").startsWith("rejected boundary-unannotated")) throw new Error(`with import: ${verdict(W, "six")}`);
-    const R = await mod([READER], (m) => m.import("curried", S));
+    const R = await mod([READER], (m) => ss_engineServices.importAs(m, S, "curried"));
     const seen = [];
     R._scope.get("curried").define("curried", [], () => { seen.push("redefined"); return () => () => "not a number"; });
     if (!(await frames(async () => String(await value(R, "six")).startsWith("throws")))) throw new Error(`a redefined import: ${verdict(R, "six")}, ${await value(R, "six")}`);
     const B = await mod(["const curried = (): number => 1;"]);
     await ss_language.apply('const curried = (): number => "a";', [B._scope.get("curried")], { module: { module: B } });
-    const N = await mod([READER], (m) => m.import("curried", B));
+    const N = await mod([READER], (m) => ss_engineServices.importAs(m, B, "curried"));
     if (verdict(N, "six") !== "blocked") throw new Error(`a reader of a cell that is not ok: ${verdict(N, "six")}`);
     // an edit of the source that keeps the type of what the reader imports does not check the reader again
     const k0 = { ...ss_language.countsOf(S).readers };
@@ -2331,7 +2345,7 @@ const _ss66_0 = async function _test_ss_typed_import_plain(ss_tests_on,ss_scratc
     return `a plain reader takes a curried function from another module with no boundary; an import with "with" keeps it; a redefined import does not reach the reader; a reader of a cell that is not ok is blocked; an edit of the source defines the reader again in the same step, on this thread (lint worker usable: ${workerUsable})`;
   } finally { K.dispose(); }
 };
-const _ss67_0 = async function _test_ss_engine_recheck(ss_tests_on,ss_scratch,soundscript,ss_runtimeModule,ss_language) {
+const _ss67_0 = async function _test_ss_engine_recheck(ss_tests_on,ss_scratch,soundscript,ss_engineServices,ss_runtimeModule,ss_language) {
   ss_tests_on;
   const K = ss_scratch({ bound: true }), { frames, apply, mod } = K;
   // An instantiator of m reads m's record, so a record change recompiles it: through apply in the edit's own step.
@@ -2345,7 +2359,7 @@ const _ss67_0 = async function _test_ss_engine_recheck(ss_tests_on,ss_scratch,so
     const F = await mod([`const inst = (workerEngine) => workerEngine.instantiate(${JSON.stringify(NAME)});`,
       "const seen = (): StateCell<readonly number[]> => state<readonly number[]>([]);",
       "const add = (seen: State<readonly number[]>) => action((v: number) => seen.update((l) => [...l, v]));",
-      "const ln = (inst, add: Action<[number]>) => on(inst.x, add);"], (m) => m.import("workerEngine", ss_runtimeModule));
+      "const ln = (inst, add: Action<[number]>) => on(inst.x, add);"], (m) => ss_engineServices.importAs(m, ss_runtimeModule, "workerEngine"));
     if (lnKind(F) !== "rejected") throw new Error(`ln with j not vouched for: ${lnKind(F)}`);
     // outside apply: j is vouched for; the lifecycle settles F after M
     M._scope.get("j").define("j", [], () => /** pure */ 1);
@@ -2358,14 +2372,14 @@ const _ss67_0 = async function _test_ss_engine_recheck(ss_tests_on,ss_scratch,so
     return "a module that instantiates m is compiled again when m's record changes: a JavaScript cell of m vouched for outside apply (the lifecycle), and an edit of m through apply in its own step";
   } finally { K.dispose(); }
 };
-const _ssrefusal_0 = async function _test_ss_refusal_settle_outlives_it(ss_tests_on,ss_scratch,ss_runtimeModule,ss_engineSessions) {
+const _ssrefusal_0 = async function _test_ss_refusal_settle_outlives_it(ss_tests_on,ss_scratch,ss_engineServices,ss_runtimeModule,ss_engineSessions) {
   ss_tests_on;
   // An instantiate of the checker from a module compiled against an older record is refused, and the module is
   // settled again. A lint lane's start takes that settle from settling and waits on it, also when the refusal reaches
   // the start after the settle ended. That order is forced here: settling is read only after the settle.
   const K = ss_scratch({ bound: true }), CK = "@tomlarkworthy/soundscript-checker", NAME = "@tomlarkworthy/soundscript-test-refusal";
   try {
-    const F = K.name(await K.mod([], (m) => m.import("workerEngine", ss_runtimeModule)), NAME);
+    const F = K.name(await K.mod([], (m) => ss_engineServices.importAs(m, ss_runtimeModule, "workerEngine")), NAME);
     await K.apply(F, "const asks = (): StateCell<LintAsk | null> => state<LintAsk | null>(null);");
     await K.apply(F, "const stored = (): StateCell<string> => state<string>(\"\");");
     await K.apply(F, `const inst = (workerEngine, asks: Variable<LintAsk | null>, stored: Variable<string>) => workerEngine.instantiate(${JSON.stringify(CK)}, { lintAsk: asks, lintStored: stored });`);
@@ -2482,15 +2496,15 @@ const _ss68_0 = async function _test_ss_typed_import_saved(ss_tests_on,ss_scratc
     for (const k of [...files.keys()]) if (!had.has(k)) files.delete(k);
   }
 };
-const _ss69_0 = async function _test_ss_typed_import_cycle(ss_tests_on,ss_scratch,ss_moduleName) {
+const _ss69_0 = async function _test_ss_typed_import_cycle(ss_tests_on,ss_scratch,ss_engineServices,ss_moduleName) {
   ss_tests_on;
   const K = ss_scratch({ bound: true }), { mod, value, cellOf, verdict } = K;
   // Two modules that read each other's cells give [import-cycle] naming both.
   try {
     // the cells first: an import first would put an implicit b in B, and the edit would be stored as "b (2)"
     const A = await mod(["const a = (b) => 1;"]), B = await mod(["const b = (a) => a;"]);
-    A.import("b", B);
-    B.import("a", A);
+    ss_engineServices.importAs(A, B, "b");
+    ss_engineServices.importAs(B, A, "a");
     const nA = ss_moduleName(A), nB = ss_moduleName(B);
     for (const [m, n] of [[A, "a"], [B, "b"]]) {
       if (verdict(m, n) !== "rejected import-cycle") throw new Error(`${n}: ${verdict(m, n)}`);
@@ -2660,7 +2674,14 @@ const _sssweepevents_0 = async function _test_ss_sweep_holds_an_events_handle_wh
     for (const c of ["onTicks", "ticks"]) m._scope.get(c).delete();
     ss_sweep(); ss_sweep();
     if (objs.has(idFor(h))) throw new Error("ticks deleted with no release: the handle was kept after two sweeps");
-    return `held through two sweeps in the gap; a listener got ${v}; swept after a delete`;
+    // a JavaScript cell that opens a handle with soundscript.events and does not take the events input: held only
+    // as a stored value, so two sweeps before the value is stored end it
+    const J = K.name(await K.mod(), `${NAME}-js`);
+    let jsGap = null;
+    J.variable({}).define("ticks", ["invalidation"], (inv) => { const h = soundscript.events(`${NAME}-js`, "ticks", [], function* () { yield 1; }, inv); ss_sweep(); ss_sweep(); jsGap = objs.has(idFor(h)); return h; });
+    await J.value("ticks");
+    if (jsGap !== false) throw new Error(`a JavaScript cell with no events input: its handle after two sweeps in the gap: ${jsGap ? "held" : "never opened"}`);
+    return `held through two sweeps in the gap; a listener got ${v}; swept after a delete; a JavaScript cell's handle is not held in the gap`;
   } finally { K.dispose(); }
 };
 const _sssweepplain_0 = async function _test_ss_sweep_ends_an_events_handle_when_its_cell_becomes_plain(ss_tests_on,ss_scratch,ss_runtimeModule,soundscript,ss_sweep) {
@@ -2898,6 +2919,106 @@ const _ssrealdup_0 = async function _test_ss_another_languages_cell_is_a_duplica
     return `W refused; j stays 5 and the edit stays ${dup} after a settle; with j deleted, the edit is j (1)`;
   } finally { K.dispose(); }
 };
+const _sskitshape_0 = async function _test_ss_scratch_module_imports_have_the_compiled_shape(ss_tests_on,ss_scratch,ss_moduleName,ss_runtimeModule,soundscript) {
+  ss_tests_on;
+  // A test's module imports ss_rejected as the build does: a "module <name>" variable, then the import cell, which
+  // cell-map attributes; a bare module.import() is unattributed while the test runs, before any apply defines that
+  // variable. Its cells still compile and run.
+  const K = ss_scratch();
+  try {
+    const m = await K.mod();
+    const mv = m._scope.get(`module ${ss_moduleName(ss_runtimeModule)}`);
+    const shaped = mv?._type === 1 && (await m.value(mv._name)) === ss_runtimeModule;
+    await K.value(m, soundscript.INPUTS.rejected);
+    const r = m._scope.get(soundscript.INPUTS.rejected);
+    await K.apply(m, "const one = () => 1;");
+    const one = await K.value(m, "one");
+    if (!shaped || one !== 1) throw new Error(`module variable ${mv ? "present" : "absent"}, ${soundscript.INPUTS.rejected} reads ${r?._inputs.map((i) => i._name)}; one is ${one}`);
+    return `${soundscript.INPUTS.rejected} is read through ${mv._name}; one is 1`;
+  } finally { K.dispose(); }
+};
+const _ssunrunimport_0 = async function _test_ss_reader_of_an_import_that_has_not_run(ss_tests_on,ss_scratch,ss_engineServices,ss_runtimeModule,ss_language) {
+  ss_tests_on;
+  // An import cell as the exporter writes it ("module <name>", @variable; (_, v) => v.import(...)) is an import
+  // before it runs: an edit of a reader, and a recompile of a stored reader (as at boot), see the source's cell.
+  // A cell with those inputs whose definition is not exactly that form stays a cell of another language.
+  const K = ss_scratch(), SRC = "~unrun-src";
+  try {
+    const S = K.name(await K.mod(), SRC);
+    await K.apply(S, "const x = (): number => 1;");
+    const U = K.name(await K.mod(), "~unrun-reader");
+    ss_engineServices.importAs(U, S, "x");
+    await K.apply(U, "const y = (x) => x + 1;");
+    // a source with no name of its own: the import's module variable has the name ss_moduleName gave it
+    const S2 = await K.mod(["const x = (): number => 2;"]), U2 = await K.mod();
+    ss_engineServices.importAs(U2, S2, "x");
+    await K.apply(U2, "const y = (x) => x + 1;");
+    const edited = `${K.verdict(U, "y")} ${await K.value(U, "y")}, ${K.verdict(U2, "y")} ${await K.value(U2, "y")}`;
+    const y = U._scope.get("y"), hidden = y._inputs.map((i) => i._name).find((n) => n.startsWith("ss_imp_"));
+    const B = K.name(await K.mod(), "~unrun-boot");
+    ss_engineServices.importAs(B, S, "x");
+    if (hidden) ss_engineServices.importAs(B, S, "x", hidden);
+    ss_engineServices.importAs(B, ss_runtimeModule, "out", "ss_out");
+    B.define("y", y._inputs.map((i) => i._name), y._definition);
+    await ss_language.recompile(B);
+    const booted = `${K.verdict(B, "y")} ${await K.value(B, "y")}`;
+    const L = K.name(await K.mod(), "~unrun-lookalike");
+    ss_engineServices.importAs(L, S, "x", "other");
+    L.define("x", [`module ${SRC}`, "@variable"], (_, v) => _.import("x", v));
+    await K.apply(L, "const y = (x) => x + 1;");
+    const lookalike = K.verdict(L, "y");
+    if (edited !== "ok 2, ok 3" || booted !== "ok 2" || !lookalike.startsWith("rejected boundary-unannotated")) throw new Error(`edited reader: ${edited}; recompiled stored reader: ${booted}; reader of a look-alike: ${lookalike}`);
+    return "a reader of an import that has not run checks as a reader of the source's cell, edited and recompiled; a look-alike stays a cell of another language";
+  } finally { K.dispose(); }
+};
+const _sswatchshape_0 = async function _test_ss_lint_watch_imports_have_the_compiled_shape(ss_tests_on,ss_engineSessions,ss_sent,ss_moduleName) {
+  ss_tests_on;
+  // A lint watch's module imports the runtime cells and its engine in the compiled shape ("module <name>", then the
+  // import cell), which cell-map attributes; a bare module.import() is unattributed while the watch runs.
+  const before = new Set(ss_engineSessions.sessions.keys());
+  const close = await ss_sent.lint.client.watch("@tomlarkworthy/soundscript-area", "area", () => {}, "number");
+  try {
+    const [name, x] = [...ss_engineSessions.sessions].find(([n]) => !before.has(n) && n.includes("lint-watch")) ?? [];
+    if (!x) throw new Error("no lint-watch session");
+    const bad = [], seen = [];
+    for (const v of x.m._scope.values()) {
+      const from = v._type === 1 && v._inputs.length === 1 ? v._inputs[0]._module : x.m;
+      if (from === x.m) continue;
+      seen.push(v._name);
+      if (x.m._scope.get(`module ${ss_moduleName(from)}`)?._value !== from) bad.push(v._name);
+    }
+    if (!seen.length || bad.length) throw new Error(`${name}: imported with no module variable: ${bad.join(", ") || "(no imports)"}`);
+    return `${name}: ${seen.length} imports, each read through a module variable of its module`;
+  } finally { close(); }
+};
+const _sshiddenimport_0 = async function _test_ss_hidden_import_of_a_reader_is_attributed(ss_tests_on,ss_scratch,ss_language,ss_moduleName,ss_engineServices) {
+  ss_tests_on;
+  // A plain reader of an import reads it through a hidden ss_imp_ import, made in the compiled shape. cell-map
+  // attributes an import to the "module <name>" variable that loaded it; one only the unrun import cell reads
+  // never loads, so a bare import beside it was unattributed. A failed apply removes what it made and keeps a
+  // module variable that another import cell reads.
+  const K = ss_scratch();
+  const own = (m) => JSON.stringify([...m._scope.values()].filter((v) => v._type === 1).map((v) => [v._name, v._inputs.map((i) => i._name)]).sort());
+  const failed = async (m, t) => { ss_language.faults.afterEditDefine = m; try { await K.apply(m, t); return false; } catch { return true; } finally { ss_language.faults.afterEditDefine = null; } };
+  try {
+    const S = K.name(await K.mod(), "@ss-hidden/src");
+    await K.apply(S, "const x = (): number => 1;");
+    const mv = `module ${ss_moduleName(S)}`;
+    const U = K.name(await K.mod(), "@ss-hidden/reader");
+    ss_engineServices.importAs(U, S, "x");
+    await K.apply(U, "const y = (x) => x + 1;");
+    const read = `${K.verdict(U, "y")} ${await K.value(U, "y")}`, loaded = U._scope.get(mv)?._value === S;
+    const R = K.name(await K.mod(), "@ss-hidden/held");
+    ss_engineServices.importAs(R, S, "x");
+    const r0 = own(R), rFailed = await failed(R, "const y = (x) => x + 1;"), rKept = own(R) === r0;
+    const B = K.name(await K.mod(), "@ss-hidden/bare");
+    B.import("x", S);
+    await B.value("x");
+    const b0 = own(B), bFailed = await failed(B, "const y = (x) => x + 1;"), bKept = own(B) === b0;
+    if (read !== "ok 2" || !loaded || !rFailed || !rKept || !bFailed || !bKept) throw new Error(`reader: ${read}, ${mv} ${loaded ? "loaded" : "never loaded"}; failed apply beside an import cell: ${rFailed ? (rKept ? "kept" : `left ${own(R)}`) : "did not fail"}; beside a bare import: ${bFailed ? (bKept ? "kept" : `left ${own(B)}`) : "did not fail"}`);
+    return "the hidden import loads through its module variable; a failed apply leaves each module as it was";
+  } finally { K.dispose(); }
+};
 const _ssimportshape_0 = async function _test_ss_page_lived_imports_have_the_compiled_shape(ss_tests_on,ss_scratch,ss_language,ss_module,ss_runtimeModule,ss_moduleName,ss_engineSessions) {
   ss_tests_on;
   // The modules the core keeps for the page's life import in the compiled shape: a "module <name>" variable, then the
@@ -3050,9 +3171,9 @@ export default function define(runtime, observer) {
   $def("_ss19_0", "ss_keyOf", ["soundscript"], _ss19_0);
   $def("_ssnamed_0", "ss_named", [], _ssnamed_0);
   $def("_sssteps_0", "ss_steps", ["runtime","ss_pageVars"], _sssteps_0);
-  $def("_sskit_0", "ss_scratch", ["ss_language","runtime","soundscript","ss_runtimeModule","ss_named","ss_check","getFileAttachmentsMap","FileAttachment","ss_memoFile"], _sskit_0);
+  $def("_sskit_0", "ss_scratch", ["ss_language","runtime","ss_engineServices","ss_runtimeModule","soundscript","ss_named","ss_check","getFileAttachmentsMap","FileAttachment","ss_memoFile"], _sskit_0);
   $def("_sspagevars_0", "ss_pageVars", ["ss_module","runtime"], _sspagevars_0);
-  $def("_ss20_0", "ss_moduleName", ["runtime","ss_named","ss_pageVars"], _ss20_0);
+  $def("_ss20_0", "ss_moduleName", ["FinalizationRegistry","runtime","ss_named","ss_pageVars","WeakRef"], _ss20_0);
   $def("_ss21_0", "ss_isSs", ["soundscript"], _ss21_0);
   $def("_ss22_0", "ss_defsOf", ["ss_pageVars","ss_isSs"], _ss22_0);
   $def("_ss23_0", "ss_moduleCells", ["ss_pageVars","ss_isSs","soundscript","ss_keyOf"], _ss23_0);
@@ -3064,7 +3185,7 @@ export default function define(runtime, observer) {
   $def("_ss29_0", "ss_memoSave", ["ss_mapSetJson","getFileAttachmentsMap","FileAttachment","ss_moduleName","ss_moduleCells","ss_memoStore","ss_entryStamps","Response","CompressionStream","ss_memoFile","ss_memoStamp","globalThis","runtime"], _ss29_0);
   $def("_ss30_0", "ss_memoStamp", ["runtime","ss_checkerModule","ss_runtimeModule","ss_acorn","globalThis"], _ss30_0);
   $def("_ss31_0", "ss_keepEntry", [], _ss31_0);
-  $def("_ss32_0", "ss_outside", ["ss_module","ss_pageVars","ss_instances","ss_runtimeModule","soundscript","ss_keyOf","ss_defsOf","ss_checkerModule","ss_engineSessions","ss_memoStore","ss_moduleName","ss_memoStamp","ss_moduleCells","ss_memo","ss_isSs","runtime","ss_named","ss_outsideNames","globalThis"], _ss32_0);
+  $def("_ss32_0", "ss_outside", ["ss_module","ss_pageVars","soundscript","ss_instances","ss_runtimeModule","ss_keyOf","ss_defsOf","ss_checkerModule","ss_engineSessions","ss_memoStore","ss_moduleName","ss_memoStamp","ss_moduleCells","ss_memo","ss_isSs","runtime","ss_named","ss_outsideNames","globalThis"], _ss32_0);
   $def("_sswait_0", "ss_wait", [], _sswait_0);
   $def("_ss33_0", "ss_engineSessions", [], _ss33_0);
   $def("_ss34_0", "ss_engineServices", ["ss_engineSessions","runtime","ss_pageVars","ss_moduleName","ss_module","exportModuleJS","buildModuleNames","ss_named","ss_runtimeModule","invalidation"], _ss34_0);
@@ -3080,7 +3201,7 @@ export default function define(runtime, observer) {
   $def("_ss44_0", "ss_instance", ["ss_pageVars","ss_isSs","realize","runtime","ss_instances","ss_moduleName","soundscript","observe","ss_deleted"], _ss44_0);
   $def("_sssweep_0", "ss_sweep", ["ss_moduleName","ss_engineSessions","ss_runtimeModule","soundscript","runtime"], _sssweep_0);
   $def("_ss45_0", "ss_lifecycle", ["ss_isSs","ss_wait","ss_sweep","soundscript","ss_language","ss_outside","ss_engineSessions","queueMicrotask","ss_instances","ss_deleted","onCodeChange","runtime","ss_moduleName","ss_keyOf","invalidation"], _ss45_0);
-  $def("_ss46_0", "ss_language", ["ss_isSs","ss_keyOf","soundscript","ss_moduleCells","ss_outside","ss_runtimeModule","ss_moduleName","ss_memo","ss_checkerModule","ss_engineSessions","ss_lintEngine","ss_sent","ss_pageVars","ss_memoStamp","ss_check","globalThis","realize","runtime","ss_module","ss_keepEntry","repositionSetElement","ss_deleted","ss_memoStore","ss_context","ss_defsOf","ss_wait","EventTarget","Inspector","ss_highlight"], _ss46_0);
+  $def("_ss46_0", "ss_language", ["ss_isSs","ss_keyOf","soundscript","ss_moduleCells","ss_outside","ss_runtimeModule","ss_moduleName","ss_memo","ss_checkerModule","ss_engineSessions","ss_lintEngine","ss_sent","ss_pageVars","ss_memoStamp","ss_check","globalThis","ss_engineServices","realize","runtime","ss_module","ss_keepEntry","repositionSetElement","ss_deleted","ss_memoStore","ss_context","ss_defsOf","ss_wait","EventTarget","Inspector","ss_highlight"], _ss46_0);
   $def("_ss47_0", "ss_registration", ["plugins","ss_language","invalidation","md"], _ss47_0);
   $def("_ss48_0", "ss_highlight", ["codemirror","lezerhighlight"], _ss48_0);
   $def("_ss49_0", "ss_highlightCode", ["ss_highlight"], _ss49_0);
@@ -3100,20 +3221,20 @@ export default function define(runtime, observer) {
   $def("_ss62_0", "test_ss_copy_keeps_its_name", ["ss_tests_on","ss_instance","ss_module","ss_moduleCells","ss_language","runtime"], _ss62_0);
   $def("_ss63_0", "test_ss_failed_apply_changes_nothing", ["ss_tests_on","runtime","ss_instance","ss_module","ss_language"], _ss63_0);
   $def("_ss64_0", "test_ss_instance_keeps_user_ids", ["ss_tests_on","ss_instance","ss_module","ss_language"], _ss64_0);
-  $def("_sstypesfollow_0", "test_ss_types_follow_imports", ["ss_tests_on","ss_scratch","ss_language"], _sstypesfollow_0);
-  $def("_sshdrthrows_0", "test_ss_header_when_outside_throws", ["ss_tests_on","ss_scratch","ss_pageVars","ss_language"], _sshdrthrows_0);
-  $def("_sscpengine_0", "test_ss_complete_engine_members", ["ss_tests_on","ss_scratch","ss_language","ss_runtimeModule"], _sscpengine_0);
-  $def("_ssengreplace_0", "test_ss_engine_replaced", ["ss_tests_on","ss_scratch","ss_runtimeModule"], _ssengreplace_0);
+  $def("_sstypesfollow_0", "test_ss_types_follow_imports", ["ss_tests_on","ss_scratch","ss_engineServices","ss_language"], _sstypesfollow_0);
+  $def("_sshdrthrows_0", "test_ss_header_when_outside_throws", ["ss_tests_on","ss_scratch","ss_pageVars","ss_engineServices","ss_language"], _sshdrthrows_0);
+  $def("_sscpengine_0", "test_ss_complete_engine_members", ["ss_tests_on","ss_scratch","ss_language","ss_engineServices","ss_runtimeModule"], _sscpengine_0);
+  $def("_ssengreplace_0", "test_ss_engine_replaced", ["ss_tests_on","ss_scratch","ss_engineServices","ss_runtimeModule"], _ssengreplace_0);
   $def("_ssimponce_0", "test_ss_runtime_import_sent_once", ["ss_tests_on","ss_scratch","ss_engineServices"], _ssimponce_0);
   $def("_ssmemorace_0", "test_ss_memo_save_after_dispose", ["ss_tests_on","ss_scratch","getFileAttachmentsMap","FileAttachment","Response","globalThis","ss_memoSave","ss_memoFile"], _ssmemorace_0);
-  $def("_ss65_0", "test_ss_typed_import", ["ss_tests_on","ss_scratch","ss_language"], _ss65_0);
-  $def("_ss66_0", "test_ss_typed_import_plain", ["ss_tests_on","ss_scratch","soundscript","ss_moduleName","ss_language"], _ss66_0);
-  $def("_ss67_0", "test_ss_engine_recheck", ["ss_tests_on","ss_scratch","soundscript","ss_runtimeModule","ss_language"], _ss67_0);
-  $def("_ssrefusal_0", "test_ss_refusal_settle_outlives_it", ["ss_tests_on","ss_scratch","ss_runtimeModule","ss_engineSessions"], _ssrefusal_0);
+  $def("_ss65_0", "test_ss_typed_import", ["ss_tests_on","ss_scratch","ss_engineServices","ss_language"], _ss65_0);
+  $def("_ss66_0", "test_ss_typed_import_plain", ["ss_tests_on","ss_scratch","ss_engineServices","soundscript","ss_moduleName","ss_language"], _ss66_0);
+  $def("_ss67_0", "test_ss_engine_recheck", ["ss_tests_on","ss_scratch","soundscript","ss_engineServices","ss_runtimeModule","ss_language"], _ss67_0);
+  $def("_ssrefusal_0", "test_ss_refusal_settle_outlives_it", ["ss_tests_on","ss_scratch","ss_engineServices","ss_runtimeModule","ss_engineSessions"], _ssrefusal_0);
   $def("_ssrefstart_0", "test_ss_refused_start_takes_its_settle", ["ss_tests_on","ss_engineSessions","ss_checkerModule"], _ssrefstart_0);
   $def("_sslpstart_0", "test_ss_failed_lint_start_stays_failed", ["ss_tests_on","ss_moduleName","onCodeChange","ss_checkerModule","ss_sent","ss_pageVars"], _sslpstart_0);
   $def("_ss68_0", "test_ss_typed_import_saved", ["ss_tests_on","ss_scratch","getFileAttachmentsMap","FileAttachment","exporterRoundTrip","ss_language","ss_runtimeModule","exportModuleJS","runtime","soundscript"], _ss68_0);
-  $def("_ss69_0", "test_ss_typed_import_cycle", ["ss_tests_on","ss_scratch","ss_moduleName"], _ss69_0);
+  $def("_ss69_0", "test_ss_typed_import_cycle", ["ss_tests_on","ss_scratch","ss_engineServices","ss_moduleName"], _ss69_0);
   $def("_ss70_0", "test_ss_deleted_state_is_not_inherited", ["ss_tests_on","ss_scratch","runtime","soundscript","onCodeChange"], _ss70_0);
   $def("_ss73_0", "test_ss_hang_watchdog", ["ss_tests_on","ss_scratch"], _ss73_0);
   $def("_ss70b_0", "test_ss_sweep_keeps_a_listener_until_its_variable_goes", ["ss_tests_on","runtime","soundscript","ss_language","ss_sweep"], _ss70b_0);
@@ -3135,6 +3256,10 @@ export default function define(runtime, observer) {
   $def("_ssplaceholder_0", "test_ss_placeholder_is_not_a_cell", ["ss_tests_on","ss_scratch"], _ssplaceholder_0);
   $def("_ssplaceholderview_0", "test_ss_placeholder_of_a_handle_is_not_a_cell", ["ss_tests_on","ss_scratch","ss_language"], _ssplaceholderview_0);
   $def("_ssrealdup_0", "test_ss_another_languages_cell_is_a_duplicate", ["ss_tests_on","ss_scratch","ss_language","soundscript"], _ssrealdup_0);
+  $def("_sskitshape_0", "test_ss_scratch_module_imports_have_the_compiled_shape", ["ss_tests_on","ss_scratch","ss_moduleName","ss_runtimeModule","soundscript"], _sskitshape_0);
+  $def("_ssunrunimport_0", "test_ss_reader_of_an_import_that_has_not_run", ["ss_tests_on","ss_scratch","ss_engineServices","ss_runtimeModule","ss_language"], _ssunrunimport_0);
+  $def("_sswatchshape_0", "test_ss_lint_watch_imports_have_the_compiled_shape", ["ss_tests_on","ss_engineSessions","ss_sent","ss_moduleName"], _sswatchshape_0);
+  $def("_sshiddenimport_0", "test_ss_hidden_import_of_a_reader_is_attributed", ["ss_tests_on","ss_scratch","ss_language","ss_moduleName","ss_engineServices"], _sshiddenimport_0);
   $def("_ssimportshape_0", "test_ss_page_lived_imports_have_the_compiled_shape", ["ss_tests_on","ss_scratch","ss_language","ss_module","ss_runtimeModule","ss_moduleName","ss_engineSessions"], _ssimportshape_0);
   $def("_ssimportfollows_0", "test_ss_import_as_follows_an_edit", ["ss_tests_on","ss_scratch","runtime","ss_engineServices"], _ssimportfollows_0);
   $def("_sslistengap_0", "test_ss_listener_placed_by_its_cell_before_its_value_is_stored", ["ss_tests_on","ss_scratch","soundscript","ss_engineSessions","runtime"], _sslistengap_0);
