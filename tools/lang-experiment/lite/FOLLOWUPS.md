@@ -367,3 +367,22 @@ Both found 2026-12-10.
   gives 0, so the cell goes first on the page. soundscript-meta reached this and now places only after a live anchor.
   Canonical was not seen to reach it; a JavaScript delete of the anchor during the awaits of `defineAll` could. Order
   only, no wrong value. To do: a failing test, then place only when the anchor is found.
+
+## 19. State on 2026-12-11 after the stale-memo work and the review of 4f319c99..9731d1d6
+
+- Item 17, second point, is corrected: the bun gate always runs with a cold memo (bun's stamp never matches the stored
+  memo). `test_spec_S11_10` and `S11_15` failed because their 600-frame cap ran out behind the checker's boot recheck,
+  which holds the queue `serial` for 13.6 s in bun and 9.5 s in Chromium. Nothing was lost. Since lopebooks `e2652a81`
+  the waits count a frame only while the queue is idle, and the skip is gone. Still missing: a cold run in Chromium in
+  the gate (copy the notebook, add `void 0;` to `sweep`, `memo.ts --probe` shows 0 reused, run S11 and S12).
+- Open decision (Tom): on a cold memo every edit waits behind that recheck. Options: defer the boot recheck as held
+  edits are deferred; run it outside `serial` and check the stamp again; leave it.
+- `K.hang` with `bound: true` still fails after 600 frames with no step starting or ending; a test that used it during
+  a cold boot would fail.
+- The spec module holds a stray stored cell `s11_late_twice`, rejected with `[inject-unknown]`.
+- Item 15: on canonical alone both cell-map tests pass since `c85942c1` (the whole-page session imports in the compiled
+  shape). With the spec tests in the hash they still fail on modules that other tests make and that are alive when
+  the cell-map tests run (`~` scratch modules, `curried`, `box`, `rows`; missing `ss_rejected, @variable, ss_exit,
+  ss_out, ss_closure`). The count moves with timing (40+ in one run, 13 in the next). Not fixed.
+- `startWhole` hung the boot when `importAs` and the copy loop both defined `module @tomlarkworthy/soundscript-runtime`;
+  a skip of names already defined removed the hang. The cause was read from that, not traced.
