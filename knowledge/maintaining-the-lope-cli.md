@@ -75,15 +75,19 @@ open with a comment that mentions `<script … id="...">`, which the scanner too
 directory order differs (lope sorts by path; lope-reader takes Bun's glob order), which is why the
 check compares per notebook.
 
-`lope-sync.ts` (`spec-sync`, including its pre-commit hook path) and `lope-jumpgate.js` write spec
-files with `tools/lope ls --spec` since 2026-12-11; before that they called lope-reader. Checked
+`lope-sync.ts` (`spec-sync`, including its pre-commit hook path), `lope-jumpgate.js` and
+`bulk-export/lope-bulk-jumpgate.js` write spec files with `tools/lope ls --spec` since 2026-12-11; before that they called lope-reader. Checked
 the same day: `lope-sync.ts spec-sync --check --rebuild` over both repos printed the same 251 lines
 with the old and new code apart from the "regenerating … via" label (19.4 s → 5.4 s; both exit 1
 on 499 stale entries already in the corpus), and the hook's add-a-dropped-entry path restored
 `@tomlarkworthy/flow-queue` in a copy of `@tomlarkworthy_modules.json` identical to the committed
-entry. A full jumpgate was not run; its call was run alone on exporter-3 and matched lope-reader.
+entry. The automated version of that check, the last test in `tests/tools/lope-sync.test.ts`,
+fails in this harness with `posix_spawn EBADF`, with the old code as well. A full jumpgate or bulk
+jumpgate was not run; each one's call was run alone (exporter-3; a directory of two notebooks) and
+matched lope-reader.
 A broken `lope` therefore now breaks spec-sync and jumpgate: run the CLI tests before committing a
-CLI change. lope-reader is kept as the reference for the check above.
+CLI change. lope-reader is still the reference for the check above, and four scripts still call it
+to read modules (listed in `tools/README.md`).
 
 ## Releasing
 

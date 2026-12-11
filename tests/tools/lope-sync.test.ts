@@ -157,6 +157,7 @@ test("spec-sync fails when an unlisted module cannot be added, and --check never
 });
 
 // End to end through the real `tools/lope ls --spec` on a copy of a corpus notebook.
+// Fails with posix_spawn EBADF under the metadev harness (2026-12-11, old code too); run it in a plain shell.
 const real = join(ROOT, "lopecode/notebooks/@tomlarkworthy_modules.html");
 test.skipIf(!existsSync(real))("spec-sync CLI adds a dropped entry back via lope ls --spec", () => {
   const dir = tmpDir("specsync-real-");

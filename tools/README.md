@@ -46,7 +46,7 @@ the rest:
 | File | Does |
 |---|---|
 | `lope` | The `lope` CLI (`ls`, `cat`, `unbundle`, `bundle`) run with Bun from `lopecode/cli/`, the development version of npm's `@lopecode/cli`; rebuilds it when its source or exporter-3 changed. `tools/lope help` |
-| `lope-reader.ts` | The older reader. Nothing in `tools/` calls it for spec files since 2026-12-11 (`lope-sync.ts` and `lope-jumpgate.js` use `lope ls --spec`, same bytes); it stays as the reference the corpus check in `knowledge/maintaining-the-lope-cli.md` compares against. To read a notebook use `lope` |
+| `lope-reader.ts` | The older reader. Since 2026-12-11 nothing in `tools/` writes spec files with it (`lope-sync.ts`, `lope-jumpgate.js` and `bulk-export/lope-bulk-jumpgate.js` use `lope ls --spec`, same bytes). Still called with `--get-module` by `robocoop-5/rc5-sandbox.sh`, `prose-qa/pangram-score.ts`, `cloud-brain/library-homes.ts`, and plain by `bulk-export/bulk-export-qc.js`; also the reference the corpus check in `knowledge/maintaining-the-lope-cli.md` compares against. To read a notebook use `lope` |
 | `lope-sync.ts` | Module checkout, staleness and drift tracking against `modules/canonical.json`; edits bootconf `mains` |
 | `lope-preflight.ts` | Static integrity check over the whole corpus; prek hook in both content repos |
 | `preflight-baseline.json` | The baseline `lope-preflight.ts --baseline` compares against |

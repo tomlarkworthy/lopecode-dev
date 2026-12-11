@@ -292,14 +292,13 @@ if (downloadPromises.length > 0) {
 }
 
 // Generate .json specs for all exported HTMLs in a single pass.
-// --compute-imports needs to boot @tomlarkworthy/observablejs-toolchain via
-// lope-runtime (~3s); manifest mode amortizes that boot across the whole batch.
+// `lope ls <dir> --spec` boots the CLI once for the whole batch.
 const htmlFiles = downloadedFiles.filter(f => f.endsWith('.html'));
-const lopeReaderPath = resolve(__dirname, '..', 'lope-reader.ts');
+const lopePath = resolve(__dirname, '..', 'lope');
 try {
   const manifestStr = execFileSync(
-    'bun',
-    [lopeReaderPath, '--manifest', outputDir, '--compute-imports'],
+    lopePath,
+    ['ls', outputDir, '--spec'],
     { encoding: 'utf-8', timeout: 600000, maxBuffer: 100 * 1024 * 1024 },
   );
   const specs = new Map(JSON.parse(manifestStr).map((s) => [s.notebook, s]));
