@@ -6,7 +6,7 @@
 // after its last commit in the range. REVIEW_GATE_SKIP=1 before the git command lets it run.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { segments } from "./tree-overwrite-guard.ts";
 
@@ -53,6 +53,21 @@ const lopeCat = (file: string, id: string) => {
   return r.status === 0 ? r.stdout : null;
 };
 
+// A module synced into a consumer is the canonical's copy: its review belongs to the canonical's home, so a
+// consumer whose copy has the md5 of the home's committed spec is not asked for one.
+const CANONICAL = (() => { try { return JSON.parse(readFileSync(process.env.REVIEW_GATE_CANONICAL ?? join(ROOT, "modules/canonical.json"), "utf8")); } catch { return {}; } })();
+function syncedFromCanonical(top: string, path: string, m: string, hash: string | undefined): boolean {
+  const here = join(basename(top), path);
+  for (const [repo, home] of Object.entries(CANONICAL[m] ?? {})) {
+    if (repo === "upstream" || typeof home !== "string" || home === here) continue;
+    try {
+      const spec = JSON.parse(readFileSync(join(dirname(top), home.replace(/\.html$/, ".json")), "utf8"));
+      if (hash && spec?.modules?.[m]?.hash === hash) return true;
+    } catch {}
+  }
+  return false;
+}
+
 // The notebook's own mains whose block differs between up and HEAD. The committed sibling spec (.json, kept by
 // the content repos' pre-commit hook) has an md5 per module; with no spec at HEAD the blocks are read with lope.
 function changedMains(top: string, up: string, path: string, tmp: string): string[] {
@@ -61,7 +76,7 @@ function changedMains(top: string, up: string, path: string, tmp: string): strin
   const headSpec = spec("HEAD");
   if (headSpec?.modules && headSpec?.bootconf) {
     const baseSpec = spec(up);
-    return own(headSpec.bootconf.mains).filter((m) => headSpec.modules[m]?.hash !== baseSpec?.modules?.[m]?.hash);
+    return own(headSpec.bootconf.mains).filter((m) => headSpec.modules[m]?.hash !== baseSpec?.modules?.[m]?.hash && !syncedFromCanonical(top, path, m, headSpec.modules[m]?.hash));
   }
   const head = join(tmp, "head.html");
   const base = join(tmp, "base.html");

@@ -80,4 +80,17 @@ check "spec: main module's md5 changed: refused" 2 "$(hook "$R" "git push" "$EMP
 R=$(mkspecrepo); spechash "$R" "@tomlarkworthy/jest-expect-standalone"
 check "spec: dependency's md5 changed: passes" 0 "$(hook "$R" "git push" "$EMPTY")" ""
 
+# A consumer holding the canonical home's copy of a main module was synced, not edited.
+R=$(mkspecrepo); spechash "$R" "@tomlarkworthy/npm-stage"
+HOME_DIR=$(mktemp -d); mkdir -p "$HOME_DIR/lopebooks/notebooks"
+python3 - "$R/notebooks/nb.json" "$HOME_DIR/lopebooks/notebooks/home.json" <<'PY'
+import sys,shutil; shutil.copy(sys.argv[1], sys.argv[2])
+PY
+CANON=$(mktemp); printf '{"@tomlarkworthy/npm-stage":{"lopebooks":"lopebooks/notebooks/home.html"}}' > "$CANON"
+# the gate looks for the home beside the pushed repo, so point it at a canonical.json naming a path there
+ln -s "$HOME_DIR/lopebooks/notebooks/home.json" "$R/../lopebooks/notebooks/home.json" 2>/dev/null || cp "$HOME_DIR/lopebooks/notebooks/home.json" "$R/notebooks/home.json"
+check "consumer with the canonical home's md5: passes" 0 "$(hook "$R" "git push" "$EMPTY" REVIEW_GATE_CANONICAL="$CANON")" ""
+printf '{"@tomlarkworthy/npm-stage":{"lopebooks":"lopebooks/notebooks/nb.html"}}' > "$CANON"
+check "the canonical home itself: refused" 2 "$(hook "$R" "git push" "$EMPTY" REVIEW_GATE_CANONICAL="$CANON")" "npm-stage"
+
 echo "$PASS passed, $FAIL failed"; [ "$FAIL" = 0 ]
