@@ -1,12 +1,43 @@
 ---
 name: document
-description: Use whenever writing or substantially editing prose that will be read later — a `knowledge/*.md` file, a `plan/*.md` design doc, notebook `md` cells, a README, a PR body, or a long commit message. Triggers on "document this", "write up X", "add a doc for", "explain this in the docs", "write the README". Encodes the house documentation standard, drawn from Tom's hand-written docs, and names the failure modes Claude's unaided prose falls into in this repo.
-version: 0.2.0
+description: Use whenever writing or substantially editing prose that will be read later — a `knowledge/*.md` file, a `plan/*.md` design doc, notebook `md` cells, a README, a PR body, or a long commit message. Triggers on "document this", "write up X", "add a doc for", "explain this in the docs", "write the README". Encodes the house documentation standard, drawn from Tom's hand-written docs, and names the failure modes Claude's unaided prose falls into in this repo. Starts by naming the reader and choosing the mode: record, user-facing or spec.
+version: 0.3.0
 ---
 
 # Writing documentation
 
-A doc here is **a record of work that was done**, not a description of a thing that exists.
+## First: name the reader
+
+Before the first sentence, write down two lines and keep them in view:
+
+```
+Reader: <who opens this>
+They came to: <what they want to do when they open it>
+```
+
+Then pick the mode from the reader, not from the file you are editing:
+
+| mode | where | reader | what they get first |
+|---|---|---|---|
+| **Record** | `knowledge/*.md`, a `plan/*.md` written after the work, commit messages, post-mortems | a later maintainer, often an agent, checking what is true | the claim and its evidence ([Records](#records), [Work records](#work-records-and-architecture-docs), [Reporting a change](#reporting-a-change--commit-messages-changelogs-pr-bodies)) |
+| **User-facing** | the `md` cells of a notebook that ships a feature or library, a README | someone who wants to use the thing | it working, then how to call it ([Reference and library docs](#reference-and-library-docs)) |
+| **Explainer or narrative** | the `md` cells of an explainer or blog notebook | someone who came to understand an idea or follow an argument | the motive, then one mechanism at a time ([Explainers](#explainers), [Narrative and blog](#narrative-and-blog)) |
+| **Spec** | a design or plan before the work: `plan/specs/*.html` from the `spec` skill, not a new `plan/*.md` | the implementer and the owner reviewing the design | requirements, states and checks (the `spec` skill) |
+
+A notebook that ships a feature reads in this order: title, the live widget or demo, a short paragraph on
+what it is for, usage (the import and one annotated call, options in a table), how it works, tests.
+Nothing about how it was built, which versions came before, or what the implementer had to decide
+goes above usage, and most of it goes nowhere. (2026-12-12: the first `@tomlarkworthy/npm-stage`,
+lopebooks `80a90cdf`, opened `# npm-stage`, then "The panel, top to bottom" and "Calls": a spec
+carried into a user's notebook. Tom: "The notebook should be about the feature, not how you got
+there, and secondary to the widget.")
+
+One file can hold two modes. A notebook's "How it works" section is for a reader who wants to
+change the code; it still describes the code as it is now, not its history.
+
+## Records
+
+A record is **a record of work that was done**, not a description of a thing that exists.
 A description can be written by reading the code, so it can also be written by guessing, and the
 reader cannot tell which happened. A record carries the observations that produced it, so a reader
 can check it and a later session can falsify it.
@@ -228,13 +259,21 @@ editing and rendering medium rather than about prose.
 
 ## Before finishing
 
+Every mode:
+
+- [ ] The reader and the mode are named, and the first screen serves that reader. In a user-facing
+      notebook: the widget comes before the prose, usage comes before internals, and no sentence
+      needs the previous version to make sense.
+- [ ] Limits sit next to the features they limit.
+- [ ] No paragraph opens by defining the subject in terms of itself.
+- [ ] Nothing was re-described in prose that a code block or quoted artifact already said.
+- [ ] Nothing is written that would survive unchanged if the code were different.
+
+Records also:
+
 - [ ] Every non-obvious claim points at a command, file:line, output, test, or measurement.
 - [ ] Anything unverified is labelled unverified.
 - [ ] At least one raw artifact is quoted where a conclusion was drawn from it.
 - [ ] Dead ends and rejected approaches are recorded.
 - [ ] Measured numbers carry their date.
 - [ ] Where a decision was made, the alternative and its cost are stated.
-- [ ] Limits sit next to the features they limit.
-- [ ] No paragraph opens by defining the subject in terms of itself.
-- [ ] Nothing was re-described in prose that a code block or quoted artifact already said.
-- [ ] Nothing is written that would survive unchanged if the code were different.

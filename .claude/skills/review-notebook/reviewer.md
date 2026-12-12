@@ -16,6 +16,17 @@ retry.
    Write down, before going further: what the notebook is for, who it is for, and what you would
    do first with it. Anything you could not answer is a finding. Do not issue the step-2 reads
    in the same batch as these: the answers are only worth having if written first.
+
+   Then judge the first screen against that reader. For a notebook that ships a feature, each of
+   these is a finding (`knowledge/what-makes-a-great-lopebook.md` § 6b):
+   - prose above the usage section written for someone other than the user: how it was built,
+     what an earlier version did, what the implementer had to decide, a walk through the UI's
+     parts in place of the UI itself;
+   - the widget is not near the top, or usage (import, one call, options) comes after internals;
+   - a UI meant for reuse is one cell reading the notebook's other cells, not a function of
+     options that the demo calls;
+   - the feature does more than its title names, where the extra could be a separate notebook
+     composed with it.
 2. **Read the standards**: `knowledge/reviewing-a-notebook-module.md` (defect classes that survive
    "every cell computes") and `knowledge/what-makes-a-great-lopebook.md`. For prose,
    `.claude/skills/document/SKILL.md`, its anti-patterns list in particular.

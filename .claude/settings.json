@@ -125,6 +125,11 @@
           {
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR\"/scripts/tree-overwrite-guard.sh"
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/scripts/review-push-gate.sh",
+            "timeout": 300
           }
         ]
       }

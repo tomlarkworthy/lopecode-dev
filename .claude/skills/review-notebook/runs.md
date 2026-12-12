@@ -748,3 +748,9 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
 - 2026-12-12 `lopebooks/notebooks/@tomlarkworthy_npm-stage.html`, npm-stage, commit `7c543447` (package only `pkg` and `files`): FIX, 2 findings, both taken
   (lopebooks next commit). 104k subagent tokens, 2m58s. The prose pointed at file attachments, whose `ArrayBuffer` broke `tgz`; and `files()` runs on every draw, not every press.
 - 2026-12-12 `soundscript-meta` moved to canonical `48f228c6`, gaps probed again (README section, fork note and install comment, `gaps.ts`, `build.sh`; changes since `29b2f7e4~1`): FIX, 4 findings (3 confirmed, 1 plausible), all taken (lopebooks `2d0df93b`): `build.sh` said the runtime was unchanged in the commit that changed it; a sha256 prefix written as a commit; the lopebooks commit not named; the install comment no longer said why meta keeps its own fault set. 86k subagent tokens, 1m55s. It reran `gaps.ts` on final13 and final14 and every row of the table held.
+- 2026-12-12 `knowledge/publishing-and-reading-atproto-records.md`, changes since HEAD (module records, paging bug): FIX, 2 findings, both taken. 111k subagent tokens, 1m07s. What the author had not seen: the example `curl` answers the oldest 100 of 283 records with nothing saying so, and a publish of equal text adds no record.
+- 2026-12-12 `knowledge/what-makes-a-great-lopebook.md`, § 6b (feature notebooks) and its trigger: FIX, 2 findings. 1 taken (exporter-3 is
+  no model for the order: its pitch is 8 bullets ending in its history), 1 declined (a `create_module` trigger fired 0 times in 7 days of
+  replay; `lope bundle` fired 4, all true). 77k subagent tokens, 1m07s.
+- 2026-12-12 `.claude/skills/document/SKILL.md`, the name-the-reader step: FIX, 4 findings, all taken (no row for explainers and blogs;
+  "the rest of this skill" pointed records at the user-facing rules; `plan/*.md` design docs belong to the spec skill; version). 69k subagent tokens, 37s.
