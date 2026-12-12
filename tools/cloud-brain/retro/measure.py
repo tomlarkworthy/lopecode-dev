@@ -373,6 +373,19 @@ for i,v in st.items():
         reads.append((min(e["at"] for e in ev if e["seq"]>=put-3),i))
 for t,i in sorted(reads): P(" ",iso(t),i,"|",ISSUE.get(i,{}).get("title","")[:80])
 P("reads asked of the owner:",len(reads))
+# An ask stays on the owner's list until he flips its label, and no persona reads an issue at needs-owner (each role's
+# labels-not). On 12-12, 5 of 19 had been answered days before: GC_TOKEN set out of the tracker (gc-forks nightly since 12-06),
+# deploy.dm in the deployer's log (a read of the retro's token), the kernel unchanged by every boot (retro 2026-12-12).
+RETRO_READ=re.compile(r"logs\.deploys|usage\.account|metric\.query|deploy\.dm|fly\.status|loop\.status|your inbox")
+P("\n## open issues at needs-owner: the asks a read of the retro's token may answer, and each ask's last event of any kind (an ask with none for 72 h, the retro re-reads against the system)")
+for i,v in sorted(st.items(),key=lambda x:x[0]):
+    if v in ENDED or "needs-owner" not in lab[i]: continue
+    ev=BYID.get(i,[]); put=max([e["seq"] for e in ev if e["type"]=="labelled" and "needs-owner" in (e.get("add") or [])] or [0])
+    since=[e for e in ev if e["seq"]>=put-3 and e["at"]<=NOW]
+    rr=any(e["type"] in("commented","opened") and RETRO_READ.search(e.get("body") or "") for e in since)
+    quiet=[e for e in ev if e["seq"]>put and e["at"]<=NOW and not (e["type"]=="commented" and "DIGEST_DM_TO" in (e.get("body") or ""))]
+    last=max([e["at"] for e in quiet] or [min([e["at"] for e in since] or [NOW])])
+    P(f"  {'retro-read ' if rr else '           '}{(NOW-last)/H:6.1f} h since its last event  {i} | {ISSUE.get(i,{}).get('title','')[:70]}")
 
 # ---- a wait on a deploy line that no line answers (retro 2026-11-03: rls-7-specs-ws-line waited 2.3 days at waiting-deploy for
 # a deploy.confirmed of a page hash that a shared-only apply never uploads). The newest deploy wait of an open waiting-deploy issue,
