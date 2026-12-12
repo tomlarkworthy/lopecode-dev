@@ -1995,7 +1995,12 @@ const _ss308_0 = function _copyEnter_cells(primFits,mismatch,copyJs,copyOpen,pla
   function copyEnter(v, s, path, run, stack) {
     switch (s.k) {
       case "num": case "str": case "bool": case "null": case "undef": case "lit": if (primFits(s, v)) return v; throw mismatch(v, s, path);
-      case "fn": throw new TypeError(`${path}: a function shape inside a value`); case "js": return copyJs(v, run.out);
+      case "fn":
+        // S11.5: only an inbound crossing (cross) gives run.fn; the function's holder (the top frame) is its this
+        if (run.fn === null || run.out) throw new TypeError(`${path}: a function shape inside a value`);
+        if (typeof v !== "function") throw mismatch(v, s, path);
+        return run.fn(v, s, path, stack.at(-1)?.v);
+      case "js": return copyJs(v, run.out);
       case "defs": run.defs = new Map(s.defs); run.done = new Map(); return copyEnter(v, s.body, path, run, stack);
       case "ref": {
         const d = run.defs?.get(s.n);
@@ -2216,8 +2221,9 @@ const _ss321_0 = function _refusal(mismatchText,trimPath) {
 };
 const _ss322_0 = function _newRun() {
   /** pure */
-  // out: the value leaves SoundScript (a function of another language's argument), so a Js part of it is frozen (S11.18)
-  const newRun = (out = false) => ({ defs: null, seen: new Set(), done: null, out });
+  // out: the value leaves SoundScript (a function of another language's argument), so a Js part of it is frozen (S11.18);
+  // fn(f, s, path, holder): the wrapper for a function inside the value, given only when the value comes in (cross)
+  const newRun = (out = false, fn = null) => ({ defs: null, seen: new Set(), done: null, out, fn });
   return newRun;
 };
 const _ss323_0 = function _sameCopy(OPAQUE,SsMap,SsSet) {return (function sameCopy(a, b) {
@@ -2270,7 +2276,7 @@ const _ss326_0 = function _cross(crossFn,newRun,copy,Mismatch,refusal,crossings,
   const at = path.slice(path.indexOf(".") + 1);
   const key = `${path} in ${module}`;
   if (shape.k === "fn") return crossFn(value, shape, at, key);
-  const run = newRun();
+  const run = newRun(false, (f, s, p, holder) => crossFn(f, s, p, `${key} ${p}`, holder));
   let out;
   try { out = copy(value, shape, at, run); } catch (e) {
     if (e instanceof Mismatch) throw refusal(e, run);
@@ -2312,12 +2318,21 @@ const _ss328_0 = function _cast(newRun,copy,Mismatch,trimPath,refusal,errorText)
 const _ss329_0 = function _fnWrappers() {
   /** pure */
   // A function from another language as the checked cell receives it: a frozen function of the boundary's own. Each call
-  // hands the function deep-frozen copies of the arguments, calls it with no this, and checks and copies the result with
+  // hands the function deep-frozen copies of the arguments, calls it with no this (a function in a record or an array: with
+  // that record or array of the other language as this), and checks and copies the result with
   // no reuse between calls. A throw, a mismatch or a throw while the result is read is a fresh TypeError naming the
   // function, so nothing the other language made reaches the cell. Per module, reading cell and parameter, the same
-  // function under the same shape gives the same wrapper.
+  // function under the same shape gives the same wrapper. A function read from a record or an array has its wrapper in
+  // heldWrappers instead.
   const fnWrappers = new Map();
   return fnWrappers;
+};
+const _ssheldwrappers_0 = function _heldWrappers() {
+  /** pure */
+  // per holder (the record or array of the other language a function was read from), per place and shape, its wrapper:
+  // an entry lives as long as its holder, and each member of a union has its own (S11.6)
+  const heldWrappers = new WeakMap();
+  return heldWrappers;
 };
 const _ss330_0 = function _fnThrown(errorText,describe,thrownText) {return (function fnThrown(name, what, e) {
   /** pure */
@@ -2339,24 +2354,30 @@ const _ss331_0 = function _fnResult(newRun,copy,Mismatch,refusal,fnThrown) {retu
   }
   throw bad;
 });};
-const _ss332_0 = function _crossFn(mismatchText,describe,fnWrappers,fnPlan,checkShape,fnThrown,fnResult) {return (function crossFn(f, s, name, key) {
+const _ss332_0 = function _crossFn(mismatchText,describe,fnWrappers,heldWrappers,fnPlan,checkShape,fnThrown,fnResult) {return (function crossFn(f, s, name, key, holder = undefined) {
   /** pure */
   if (typeof f !== "function") throw new TypeError(mismatchText(name, s, describe(f)));
   const shapeJson = JSON.stringify(s);
-  const hit = fnWrappers.get(key);
+  let slots = fnWrappers, at = key;
+  if (holder !== undefined) {
+    slots = heldWrappers.get(holder);
+    if (!slots) heldWrappers.set(holder, (slots = new Map()));
+    at = `${key} ${shapeJson}`;
+  }
+  const hit = slots.get(at);
   if (hit && hit.raw === f && hit.key === shapeJson) return hit.w;
   const plan = fnPlan(name, s);
   const w = Object.freeze((...args) => {
     const xs = plan.args.map((a, i) => checkShape(args[i], a.shape, a.path, true));
     let r;
-    try { r = Reflect.apply(f, undefined, xs); } catch (e) { throw fnThrown(name, " threw", e); }
+    try { r = Reflect.apply(f, holder, xs); } catch (e) { throw fnThrown(name, " threw", e); }
     if (!s.async) return fnResult(r, s.ret, name, plan.result);
     // Promise.resolve reads a promise's constructor, and then may be an own property: either can throw
     return new Promise((res, rej) => {
       try { Promise.resolve(r).then((v) => { try { res(fnResult(v, s.ret, name, plan.result)); } catch (e) { rej(e); } }, (e) => rej(fnThrown(name, " threw", e))); } catch (e) { rej(fnThrown(name, " threw", e)); }
     });
   });
-  fnWrappers.set(key, { raw: f, key: shapeJson, w });
+  slots.set(at, { raw: f, key: shapeJson, w });
   return w;
 });};
 const _ssexit_0 = function _exit(fnPlan,checkShape,PUBLISHED,GUARDS) {
@@ -3495,6 +3516,42 @@ const _sstestexit_0 = function _test_runtime_exit_checks_each_argument_of_a_call
   if (out.raw(g) !== f || out.raw(f) !== f || exit(f, s, "p10") !== g || exit(3, s, "x") !== 3) throw new Error("raw or identity");
   return msg;
 };
+const _sstestheld_0 = function _test_runtime_a_held_function_has_one_wrapper_per_holder(fnWrappers,cross) {
+  // S11.6: a function read from a holder has its wrapper by holder, field and shape; fnWrappers keeps one per parameter, for a lone function
+  const fn = { k: "fn", ps: [{ k: "num" }], ret: { k: "num" }, async: false }, fs = { k: "fn", ps: [{ k: "str" }], ret: { k: "num" }, async: false };
+  const n0 = fnWrappers.size;
+  for (let i = 0; i < 100; i++) cross(new Map([[`k${i}`, { f: (x) => x }]]), { k: "map", key: { k: "str" }, val: { k: "rec", props: [["f", fn, false]] } }, "t.m", "rt-held");
+  cross(Array.from({ length: 50 }, () => ({ f: (x) => x })), { k: "arr", el: { k: "rec", props: [["f", fn, false]] } }, "t.a", "rt-held");
+  const grew = fnWrappers.size - n0;
+  // an untagged union: the member that fails after its function field does not take the slot of the one that fits
+  const u = { k: "union", ts: [{ k: "rec", props: [["f", fs, false], ["a", { k: "num" }, false]] }, { k: "rec", props: [["f", fn, false], ["b", { k: "num" }, false]] }] };
+  const raw = { f: (x) => x, b: 1 }, c1 = cross(raw, u, "t.u", "rt-held"), c2 = cross(raw, u, "t.u", "rt-held");
+  const lone = (x) => x, l1 = cross(lone, fn, "t.l", "rt-held"), l2 = cross(lone, fn, "t.l", "rt-held");
+  const bad = [grew !== 0 && `fnWrappers grew by ${grew}`, (c1 !== c2 || c1.f !== c2.f) && "the same object under a union gave a new copy or function", l1 !== l2 && "a lone function gave a new wrapper"].filter(Boolean);
+  if (bad.length) throw new Error(bad.join("; "));
+  return "100 Map crossings and an array of 50 add no entry to fnWrappers; the same object under an untagged union gives the same copy and function; a lone function delivered twice gives one wrapper";
+};
+const _sstestrecfn_0 = function _test_runtime_a_function_in_a_record_is_held_as_a_lone_crossed_one(cross,memo,madeFnIn,reachesFn,PUBLISHED,publishOut,sameCopy) {
+  // S11.5, S11.9: each mechanism that meets a function treats the wrapper of a record's field as the wrapper of a lone function
+  const fn = { k: "fn", ps: [{ k: "num" }], ret: { k: "num" }, async: false };
+  const raw = { b: 10, scale(x) { return x * this.b; } };
+  const lone = cross((x) => x, fn, "t.f", "rt-recfn"), rec = cross(raw, { k: "rec", props: [["scale", fn, false]] }, "t.r", "rt-recfn");
+  const w = rec.scale, pair = (f) => [f(lone), f(w)];
+  let calls = 0;
+  const m = memo((x) => ++calls);
+  const made = pair((f) => madeFnIn({ f }) === f), reach = pair((f) => reachesFn({ f }, new Set(), { hit: false }));
+  const memoed = pair((f) => (m(f), m(f), calls));
+  const before = pair((f) => PUBLISHED.has(f));
+  publishOut({ a: lone }, "t1");
+  publishOut(rec, "t2");
+  const after = pair((f) => PUBLISHED.has(f));
+  const again = cross(raw, { k: "rec", props: [["scale", fn, false]] }, "t.r", "rt-recfn");
+  const pairs = { madeFnIn: made, reachesFn: reach, published: before, publishedAfter: after };
+  const bad = [...Object.entries(pairs).filter(([, p]) => p[0] !== p[1]).map(([k, p]) => `${k} ${p}`), String(memoed) !== "2,4" && `memo ${memoed}`,
+    (!Object.isFrozen(rec) || !Object.isFrozen(w)) && "not frozen", (again !== rec || !sameCopy(again, rec)) && "the same record again is not the same copy", w(2) !== 20 && "this"].filter(Boolean);
+  if (bad.length) throw new Error(bad.join("; "));
+  return `lone and field wrapper alike: ${Object.entries(pairs).map(([k, p]) => `${k} ${p[0]}`).join(", ")}, memo stores neither; the copy and the wrapper are frozen; the same record again is the same copy; the method sees its object as this`;
+};
 const _sstestjs_0 = function _test_runtime_js_shape_holds_a_value_by_identity(cross,deepFreeze,checkShape,memo,action,cast) {
   // a class instance stands for a Runtime module or a Variable
   class Mod { constructor() { this.n = 0; } }
@@ -3923,7 +3980,8 @@ export default function define(runtime, observer) {
   $def("_ss329_0", "fnWrappers", [], _ss329_0);
   $def("_ss330_0", "fnThrown", ["errorText","describe","thrownText"], _ss330_0);
   $def("_ss331_0", "fnResult", ["newRun","copy","Mismatch","refusal","fnThrown"], _ss331_0);
-  $def("_ss332_0", "crossFn", ["mismatchText","describe","fnWrappers","fnPlan","checkShape","fnThrown","fnResult"], _ss332_0);
+  $def("_ssheldwrappers_0", "heldWrappers", [], _ssheldwrappers_0);
+  $def("_ss332_0", "crossFn", ["mismatchText","describe","fnWrappers","heldWrappers","fnPlan","checkShape","fnThrown","fnResult"], _ss332_0);
   $def("_ssexit_0", "exit", ["fnPlan","checkShape","PUBLISHED","GUARDS"], _ssexit_0);
   $def("_ss333_0", null, ["md"], _ss333_0);
   $def("_ss334_0", "elementsMade", [], _ss334_0);
@@ -4021,6 +4079,8 @@ export default function define(runtime, observer) {
   $def("_ss424_0", "test_runtime_crossed_value_is_a_deep_frozen_copy", ["cross"], _ss424_0);
   $def("_sstestjsid_0", "test_runtime_js_crossing_compares_by_identity_and_reads_nothing", ["cross"], _sstestjsid_0);
   $def("_sstestjsview_0", "test_runtime_js_view_write_is_frozen", ["EventTarget","viewRef","action","read"], _sstestjsview_0);
+  $def("_sstestheld_0", "test_runtime_a_held_function_has_one_wrapper_per_holder", ["fnWrappers","cross"], _sstestheld_0);
+  $def("_sstestrecfn_0", "test_runtime_a_function_in_a_record_is_held_as_a_lone_crossed_one", ["cross","memo","madeFnIn","reachesFn","PUBLISHED","publishOut","sameCopy"], _sstestrecfn_0);
   $def("_sstestjs_0", "test_runtime_js_shape_holds_a_value_by_identity", ["cross","deepFreeze","checkShape","memo","action","cast"], _sstestjs_0);
   $def("_sstestexit_0", "test_runtime_exit_checks_each_argument_of_a_call_from_another_language", ["exit","out"], _sstestexit_0);
   $def("_sstesterrrealm_0", "test_runtime_thrown_error_from_another_realm_keeps_its_message", ["DOMException","fnThrown","messageOf"], _sstesterrrealm_0);

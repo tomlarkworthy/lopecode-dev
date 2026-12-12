@@ -3,6 +3,7 @@
 import { loadNotebook } from "../../../lope-runtime.js";
 import { ALL } from "../../../lang-experiment/bun-verify/capabilities.ts";
 import { resolve } from "path";
+import vm from "node:vm";
 
 for (const k of ["log", "info", "warn", "error", "debug", "trace"] as const) (console as any)[k] = () => {};
 process.on("unhandledRejection", () => {});
@@ -24,6 +25,8 @@ module.define("js_value", [], () => new Map());
 module.define("js_fn", [], () => (name: string) => name.length);
 module.define("js_map_fn", [], () => () => new Map());
 module.define("js_record_of_fns", [], () => ({ count: (name: string) => name.length }));
+// the same record made in the page's realm (its Object.prototype), as a cell of the notebook would make it
+module.define("js_record_page", [], () => vm.runInContext("({ count: (name) => name.length })", ex.context));
 module.define("js_sink", [], () => (e: unknown) => {});
 module.define("js_throws", [], () => () => { throw new Error("boom"); });
 module.define("js_bad", [], () => (name: string) => ({ not: "a number" }));
@@ -52,7 +55,10 @@ for (const [what, src] of probes) {
 const at = { module: { module } };
 const runs: [string, string, (f: any) => unknown][] = [
   ["p6", "const p6 = (js_fn: (name: string) => number) => (n: string): number => js_fn(n);", (f) => f("abc")],
-  ["p9", "const p9 = (js_throws: () => number, js_sink: (e: unknown) => void) => (): number => { try { return js_throws(); } catch (e) { js_sink(e); return -1; } };", (f) => f()],
+  ["p8", "const p8 = (js_record_of_fns: { readonly count: (name: string) => number }) => (n: string): number => js_record_of_fns.count(n);", (f) => f("abcd")],
+  ["p8page", "const p8page = (js_record_page: { readonly count: (name: string) => number }) => (n: string): number => js_record_page.count(n);", (f) => f("abcd")],
+  ["p9js", "const p9js = (js_throws: () => number, js_sink: (e: Js) => void) => (): number => { try { return js_throws(); } catch (e) { js_sink(e); return -1; } };", (f) => f()],
+  ["p9", "const p9 =(js_throws: () => number, js_sink: (e: unknown) => void) => (): number => { try { return js_throws(); } catch (e) { js_sink(e); return -1; } };", (f) => f()],
   ["p11", "const p11 = (js_throws: () => number) => (): string => { try { js_throws(); return \"no throw\"; } catch (e) { return messageOf(e); } };", (f) => f()],
   ["p12", "const p12 = (js_bad: (name: string) => number) => (n: string): number => js_bad(n) + 1;", (f) => f("abc")],
   ["p10", "const p10 = () => (a: Map<string, string>): number => a.size;", (f) => f(1)],

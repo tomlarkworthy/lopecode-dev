@@ -1756,3 +1756,54 @@ Chromium test_spec, final13 twice   176 passed
 
 The committed notebook is `final13.html`, lopebooks branch `soundscript-meta-rebase` `d607ae3d`, a merge of `fd8389a9`.
 That commit is local until the branch is pushed; the remote branch is at `ef0948e0` (the `78499779` build).
+
+### Moved to canonical `48f228c6`; the language gaps again (2026-12-12)
+
+Canonical moved past `fd8389a9`: `c8740ca8` (S11.3, a record of functions crosses from another language), `f55aeb02`
+(S11.6, one wrapper per holder; runtime cell `heldWrappers`), `48f228c6` (`ss_language.faults.afterEditDefine` is a Set
+of modules, not one slot). The runtime changed (`14197ccd`) and is canonical's as it is. `git merge-file` of the core
+from `fd8389a9` gave no conflict; meta's core differs from canonical's by 68 diff lines, as before.
+
+One meta change: the install's fault check read the slot as one module (`afterEditDefine === module`); it is
+`afterEditDefine.has(module)` now. The comment above it described the one slot and had a sentence cut in two; both fixed.
+Meta's own tests do not set `afterEditDefine` (they use `meta_registry.test.faults`).
+
+Checks, 2026-12-12, bun-verify from `soundscript-experiment` `4594ef81`:
+
+```
+bun full, final14 (48f228c6)    662 pass, 14 fail, 12 timed out
+bun full, canonical 48f228c6    550 pass, 10 fail,  1 timed out   same set as canonical fd8389a9
+Chromium test_meta, final14 twice    45 passed, 1 skipped
+Chromium test_spec, final14 twice    181 passed
+Chromium test_ssviz, final14 twice   22 passed
+```
+
+Against final13, final14 adds `test_ssviz_custom_inspector_nodes_carry_their_variable` and
+`test_ssviz_error_and_pending_states` (`ui.serial: scenario still running after 30000ms`) and drops
+`test_ui_button_by_text`. The 30 s is ui-testing's limit on one scenario's own turn. The same message failed one other
+ssviz test on final10 and none on final8, final11 or final13; the suite passes 22 of 22 in Chromium on its own. Not
+traced; the ssviz tests are plain JavaScript scenarios and `48f228c6` does not touch ss-visualizer.
+
+**The language gaps, probed again** with `tools/soundscript/meta/probe/gaps.ts` (2026-12-12; it now also runs `p8` with
+the record made in bun's realm and in the page's (`p8page`), and `p9js`, a caught value handed to a sink typed `Js`):
+
+```
+                                   fd8389a9                          c8740ca8 / 48f228c6
+p8      record of functions        [boundary-type] refused           checks; bun-realm record refused at run time
+p8page  record made in the page    (does not check)                  gave 4
+p9      caught value, sink unknown expected data, found a TypeError  same
+p9js    caught value, sink Js      gave -1                           gave -1
+p11     message of a JS throw      "js_throws(...) threw: boom"      same
+p10     JS caller's argument       expected a Map, found number 1    same
+```
+
+Gap 1 (a record of functions) is closed in canonical `c8740ca8`. The bun-realm refusal of `p8` is the probe's, as `p12`'s
+is: a notebook cell makes the record in the page's realm. Gap 2 is closed in part: the message is kept since `ef8627b8`
+(2026-12-10), and a caught value goes back to JavaScript by the `Js` type (`327f4244`, `33a15a9b`, `544a15bf`); at
+`unknown` it is refused by design. Gap 5 is closed by `ef8627b8`, except for generic and rest functions, recursive alias
+parameters, async cells and nested functions (`tools/lang-experiment/lite/FOLLOWUPS.md` item 16 on
+`soundscript-experiment`). Gaps 3 (a Runtime module or Variable held) and 4 (core cells as inputs) stand. Commits from
+the session that owns canonical; the probe results are this session's.
+
+The committed notebook is `final14.html`, lopebooks branch `soundscript-meta-rebase`, a merge of `48f228c6`. That commit
+is local until the branch is pushed.
