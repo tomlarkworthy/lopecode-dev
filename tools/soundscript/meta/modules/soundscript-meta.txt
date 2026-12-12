@@ -120,7 +120,8 @@ install = {
     for (const key of removedKeys(ss_moduleCells(module).map((c) => c.key), m.cells, from)) batches.push({ defs: [], old: new Set(family(module, key)), anchor: null });
     // one transaction, as the core's apply: if a define throws, what it made is deleted and every touched variable gets
     // its old definition back. ss_language.faults.afterEditDefine injects such a throw after the first batch (S8.8); it is
-    // a set of modules (canonical 48f228c6), as meta_registry.test.faults is, which meta's own tests use. readers:
+    // a set of modules since canonical 48f228c6. meta_registry.test.faults, which meta's own tests use, was kept when
+    // canonical's was one slot that tests running at once overwrote; it is redundant now and not removed. readers:
     // the readers of this module in other modules, checked against the texts this install stores (the core apply's
     // readers step, S11.17): a reader whose import records (type key, status) are unchanged is skipped; one whose records
     // changed is compiled again and defined in the same step as this module's cells, so it never runs on a value of a

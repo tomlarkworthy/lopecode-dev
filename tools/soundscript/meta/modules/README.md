@@ -1761,12 +1761,14 @@ That commit is local until the branch is pushed; the remote branch is at `ef0948
 
 Canonical moved past `fd8389a9`: `c8740ca8` (S11.3, a record of functions crosses from another language), `f55aeb02`
 (S11.6, one wrapper per holder; runtime cell `heldWrappers`), `48f228c6` (`ss_language.faults.afterEditDefine` is a Set
-of modules, not one slot). The runtime changed (`14197ccd`) and is canonical's as it is. `git merge-file` of the core
+of modules, not one slot). The runtime block changed (sha256 `14197ccd`, `runtime.resolved.canon.sha256`) and is canonical's as it is. `git merge-file` of the core
 from `fd8389a9` gave no conflict; meta's core differs from canonical's by 68 diff lines, as before.
 
 One meta change: the install's fault check read the slot as one module (`afterEditDefine === module`); it is
 `afterEditDefine.has(module)` now. The comment above it described the one slot and had a sentence cut in two; both fixed.
-Meta's own tests do not set `afterEditDefine` (they use `meta_registry.test.faults`).
+Meta's own tests do not set `afterEditDefine` (they use `meta_registry.test.faults`). That set was kept because
+canonical's one slot was overwritten by tests running at once; canonical's Set makes it redundant. It is not removed:
+meta's tests would have to move to canonical's Set.
 
 Checks, 2026-12-12, bun-verify from `soundscript-experiment` `4594ef81`:
 
@@ -1776,6 +1778,7 @@ bun full, canonical 48f228c6    550 pass, 10 fail,  1 timed out   same set as ca
 Chromium test_meta, final14 twice    45 passed, 1 skipped
 Chromium test_spec, final14 twice    181 passed
 Chromium test_ssviz, final14 twice   22 passed
+Chromium test_meta, final15 once     45 passed, 1 skipped
 ```
 
 Against final13, final14 adds `test_ssviz_custom_inspector_nodes_carry_their_variable` and
@@ -1805,5 +1808,6 @@ parameters, async cells and nested functions (`tools/lang-experiment/lite/FOLLOW
 `soundscript-experiment`). Gaps 3 (a Runtime module or Variable held) and 4 (core cells as inputs) stand. Commits from
 the session that owns canonical; the probe results are this session's.
 
-The committed notebook is `final14.html`, lopebooks branch `soundscript-meta-rebase`, a merge of `48f228c6`. That commit
-is local until the branch is pushed.
+The committed notebook is `final15.html` (final14 with the install comment below, review), lopebooks branch
+`soundscript-meta-rebase`, a merge of `48f228c6` on top of `4f2c81c3` (final14). It is local until the branch is pushed; the
+remote branch is at `ef0948e0`.
