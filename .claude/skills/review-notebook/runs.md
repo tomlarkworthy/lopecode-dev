@@ -755,3 +755,4 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
 - 2026-12-12 `.claude/skills/document/SKILL.md`, the name-the-reader step: FIX, 4 findings, all taken (no row for explainers and blogs;
   "the rest of this skill" pointed records at the user-facing rules; `plan/*.md` design docs belong to the spec skill; version). 69k subagent tokens, 37s.
 - 2026-12-12 `specs/atproto.md`, changes since HEAD (Cloud Brain on atproto: PDS address, module records): FIX, 1 finding, taken. 102k subagent tokens, 0m58s. What the author had not seen: a tracker slug named with no word that it is a task, or that it is done.
+- 2026-12-12 `tools/soundscript/meta/modules/README.md`, changes since `c7218823~1` (the ssviz 30 s failures were the harness): FIX, 4 findings, all confirmed and taken. 80k subagent tokens, 1m08s.
