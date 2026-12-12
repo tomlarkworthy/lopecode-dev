@@ -919,5 +919,9 @@
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_stdlib-table.html",
     "lopecode": "lopecode/notebooks/@tomlarkworthy_stdlib-table.html",
     "upstream": null
+  },
+  "@tomlarkworthy/npm-stage": {
+    "lopebooks": "lopebooks/notebooks/@tomlarkworthy_npm-stage.html",
+    "upstream": null
   }
 }
