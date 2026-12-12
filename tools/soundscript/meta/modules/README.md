@@ -1784,8 +1784,22 @@ Chromium test_meta, final15 once     45 passed, 1 skipped
 Against final13, final14 adds `test_ssviz_custom_inspector_nodes_carry_their_variable` and
 `test_ssviz_error_and_pending_states` (`ui.serial: scenario still running after 30000ms`) and drops
 `test_ui_button_by_text`. The 30 s is ui-testing's limit on one scenario's own turn. The same message failed one other
-ssviz test on final10 and none on final8, final11 or final13; the suite passes 22 of 22 in Chromium on its own. Not
-traced; the ssviz tests are plain JavaScript scenarios and `48f228c6` does not touch ss-visualizer.
+ssviz test on final10 and none on final8, final11 or final13; the suite passes 22 of 22 in Chromium on its own.
+
+Traced by the canonical session (2026-12-12): a harness fault. `check10.sh` to `check14.sh` ran bun-verify from a
+worktree at `4594ef81`, which lacks the `mutation-observers-past-gc` capability (`fc04b7ed`, branch
+`bun-verify-mo-gc`). Without it, happy-dom drops a MutationObserver's report function at a GC, and `vt.until` never
+wakes. Its measurement, ss-visualizer alone with `--gc 2`: without the capability, 18/4/0 twice and 7/6/9; with it, 22/22
+three times. Rerun here with the harness at `78cd25e9`, which has it (`check16-bw-*.log`):
+
+```
+bun full, final15, harness 78cd25e9           663 pass, 13 fail, 12 timed out   no ssviz failure
+bun full, canonical 48f228c6, harness 78cd25e9  550 pass, 10 fail,  1 timed out   same set as before
+```
+
+The harness fix accounts for the ssviz failures only. The 11 `test_lp_*` timeouts at 400 s, `test_reflectsTitleUpdate`,
+`test_ui_button_by_text` and meta's duplicate test still fail, and canonical's 10 failures and 1 timeout are unchanged.
+Check scripts after `check14.sh` should run bun-verify from a revision at or after `fc04b7ed`.
 
 **The language gaps, probed again** with `tools/soundscript/meta/probe/gaps.ts` (2026-12-12; it now also runs `p8` with
 the record made in bun's realm and in the page's (`p8page`), and `p9js`, a caught value handed to a sink typed `Js`):
