@@ -39,7 +39,7 @@ lopecode-dev/
 ├── tools/                       # Core tools at the top (indexed in tools/README.md); projects in tools/<project>/
 │   ├── lope-runtime.js         # Core library: loadNotebook() -> LopecodeExecution
 │   ├── tools.js                # Shared Observable runtime utilities
-│   ├── lope                    # The lope CLI (ls/cat/unbundle/bundle) from lopecode/cli, run with Bun
+│   ├── lope                    # The lope CLI (ls/cat/unbundle/bundle/test) from lopecode/cli, run with Bun
 │   ├── lope-reader.ts          # The older reader; the reference `lope ls --spec` is checked against, and a few scripts' --get-module
 │   ├── notebook-import.ts      # Import one module's cells into a node script (headless runtime, no copy)
 │   ├── lope-browser-runner.ts          # One-off runtime execution (Playwright)
@@ -97,6 +97,7 @@ nonzero when a notebook's copy differs from the tagged set.
 |------|------|-------|
 | **List a notebook's modules, files, boot list; a module's cells and imports** | `tools/lope ls nb.html[:@user/mod]` (`--json`) | ~0.07s |
 | **Print a module, one cell, a file or any block** | `tools/lope cat nb.html:@user/mod[#cell \| /file.csv]`, `nb.html:bootconf.json` | ~0.06s |
+| **Run a notebook's `test_*` cells, no browser** | `tools/lope test nb.html[:@user/mod[#test_x]]` (`--filter`, `--boot`, `--hash`, `--setup`, `--report`/`--baseline`) | ~2s + the tests |
 | Notebook ↔ directory of files (modules/, files/, lopecode.json) | `tools/lope unbundle nb.html dir/`, `tools/lope bundle dir/ -o nb.html` — for one notebook's own edits; corpus module sync stays with `lope-sync.ts`/`sync-module.ts` | ~0.1s |
 | **Get a module `.js` to edit** | `lope-sync.ts checkout` (never grep for a copy) | Instant |
 | **Check a working copy is still fresh** | `lope-sync.ts status` | ~1s |

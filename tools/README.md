@@ -45,7 +45,7 @@ the rest:
 
 | File | Does |
 |---|---|
-| `lope` | The `lope` CLI (`ls`, `cat`, `unbundle`, `bundle`) run with Bun from `lopecode/cli/`, the development version of npm's `@lopecode/cli`; rebuilds it when its source or exporter-3 changed. `tools/lope help` |
+| `lope` | The `lope` CLI (`ls`, `cat`, `unbundle`, `bundle`, `test`) run with Bun from `lopecode/cli/`, the development version of npm's `@lopecode/cli`; rebuilds it when its source or exporter-3 changed. `tools/lope help` |
 | `lope-reader.ts` | The older reader. Since 2026-12-11 nothing in `tools/` writes spec files with it (`lope-sync.ts`, `lope-jumpgate.js` and `bulk-export/lope-bulk-jumpgate.js` use `lope ls --spec`, same bytes). Still called with `--get-module` by `robocoop-5/rc5-sandbox.sh`, `prose-qa/pangram-score.ts`, `cloud-brain/library-homes.ts`, and plain by `bulk-export/bulk-export-qc.js`; also the reference the corpus check in `knowledge/maintaining-the-lope-cli.md` compares against. To read a notebook use `lope` |
 | `lope-sync.ts` | Module checkout, staleness and drift tracking against `modules/canonical.json`; edits bootconf `mains` |
 | `lope-preflight.ts` | Static integrity check over the whole corpus; prek hook in both content repos |
@@ -58,8 +58,8 @@ the rest:
 | File | Does |
 |---|---|
 | `notebook-import.ts` | Load one module into a headless runtime and read its cells from a script |
-| `lope-runtime.js` | `loadNotebook()`: boot a whole notebook in Node (happy-dom) |
-| `lope-tests.ts` | Run every `test_*` cell of a notebook, no browser |
+| `lope-runtime.js` | `loadNotebook()`: boot a whole notebook in Node (happy-dom). Re-exports `lopecode/cli/headless/load-notebook.js` |
+| `lope-tests.ts` | Run every `test_*` cell of a notebook, no browser. `lope test` does the same with more of a browser's behaviour; use it for new work |
 | `lope-browser-runner.ts` | Run a notebook in headless Chromium (Playwright) and read values |
 | `tools.js` | Runtime helpers evaluated in page context by the Playwright tools |
 | `headless-pairing-host.ts` | Hold a notebook open in headless Chromium for a pairing session |

@@ -10,10 +10,12 @@ triggers:
 
 # Maintaining the lope CLI
 
-`tools/lope` is how this checkout runs `lope` (`ls`, `cat`, `unbundle`, `bundle`). It runs the
+`tools/lope` is how this checkout runs `lope` (`ls`, `cat`, `unbundle`, `bundle`, `test`). It runs the
 development copy in `lopecode/cli/` with Bun; the released copy is npm's `@lopecode/cli`. Started
 2026-12-10; 0.1.0 published 2026-12-11. 0.1.1 (the Bun pipe fix below, lopecode `0fea4e5`, and
-`ls --spec`, `bee9755`) was tagged `cli-v0.1.1` and published 2026-12-11 09:54Z (run 48758311728).
+`ls --spec`, `bee9755`) was tagged `cli-v0.1.1` and published 2026-12-11 09:54Z (run 48758311728). 0.2.0 (`lope test`,
+lopecode `693ddc3`) was published 2026-12-12 17:30Z, 5 minutes after its job ended (run 49003487412;
+its red second attempt is explained in `RELEASING.md`).
 
 ## Where it lives
 
@@ -25,17 +27,19 @@ The source is in the **lopecode** repo, not this one: commit changes with `git -
 | `lopecode/cli/build.mjs` | writes `lope-cli.html`: the exporter-3 notebook with `lope-cli.js` as its only main (git-ignored) |
 | `lopecode/cli/core.js`, `blocks.js`, `fs.js` | boots that notebook in-process and gives `main` file access |
 | `lopecode/cli/adapters/node.mjs`, `bun.ts`; `bin/lope.mjs` | one adapter per runtime; `bin` picks Bun when `globalThis.Bun` is set |
-| `lopecode/cli/commands.test.mjs`, `roundtrip.mjs` | the tests |
+| `lopecode/cli/headless/` | `lope test`: `host.js` starts `run-tests.js` in its own process, which boots the notebook with `load-notebook.js` and `capabilities.js` |
+| `lopecode/cli/commands.test.mjs`, `test-command.test.mjs`, `roundtrip.mjs` | the tests |
 | `lopecode/cli/RELEASING.md` | release steps and the release log |
-| `lopecode/.github/workflows/cli.yml` | CI: tests on Node 22.15.0 and 24, the same tests under Bun, a packed install; publishes on a `cli-v*` tag |
+| `lopecode/.github/workflows/cli.yml` | CI: tests on Node 22.15.0 and 24, the command tests again under Bun, a packed install that runs `ls` and `test`; publishes on a `cli-v*` tag |
 | `tools/lope` | this checkout's wrapper: rebuilds `lope-cli.html` when `lope-cli.js`, `build.mjs` or the exporter-3 notebook is newer, then runs `bun bin/lope.mjs` |
 
 ## A change to the CLI
 
 ```sh
 cd lopecode/cli
-npm test            # builds, then 30 command tests under Node and the round trip over notebooks/ (~19 s, 2026-12-11)
-npm run test:bun    # the same 30 command tests under Bun
+npm test            # builds, then 30 command tests under Node, 18 of `lope test` (they start bun, so it must be on PATH),
+                    # and the round trip over notebooks/ (the 48 tests alone: 32 s, 2026-12-12)
+npm run test:bun    # the 30 command tests again, under Bun
 ```
 
 Run both. On 2026-12-11 the Bun adapter cut output off at 65536 bytes through a slow pipe and Node
@@ -49,6 +53,16 @@ calls exporter-3's `bundle` cell. A sync-module, jumpgate or save-in-place of ex
 therefore changes the CLI's behaviour. `tools/lope` picks the new notebook up on its next run.
 Run `npm test` in `lopecode/cli` after one. `cli.yml` also runs on any push that touches that
 notebook.
+
+## `tools/lope-runtime.js` is the CLI's file
+
+Since 2026-12-12 it re-exports `lopecode/cli/headless/load-notebook.js`, so a change there reaches
+`lope-tests.ts`, `lope-push-ws.js` and the smoke tests as well as `lope test`.
+
+**Do not run `npm install` in `lopecode/cli` of this checkout.** It would put a second happy-dom there.
+`tools/lang-experiment/bun-verify/capabilities.ts` (branch `soundscript-experiment`) patches the copy in the root `node_modules`, and its patches
+would then do nothing, with no error. The root copy is 20.8.4, the version `package.json` pins; a
+newer one at the root needs `test-command.test.mjs` run first, since the capabilities patch happy-dom's internals.
 
 ## `ls --spec` must stay byte-identical to lope-reader
 

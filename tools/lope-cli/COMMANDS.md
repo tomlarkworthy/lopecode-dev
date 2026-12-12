@@ -1,6 +1,6 @@
 # `lope`: a command line for lopecode developers
 
-A design, 2026-12-10. `ls`, `cat`, `unbundle`, `bundle`, `help` and `version` are built, in `lopecode/cli/`, packaged as `@lopecode/cli` (not yet published) and run in lopecode-dev as `tools/lope`; nothing else is.
+A design, 2026-12-10. `ls`, `cat`, `unbundle`, `bundle`, `test` (0.2.0, 2026-12-12), `help` and `version` are built, in `lopecode/cli/`, packaged as `@lopecode/cli` and run in lopecode-dev as `tools/lope`; nothing else is.
 
 The reader is someone who makes lopecode notebooks: one or a few, in their own directory, without
 this checkout's corpus tooling. Maintaining the lopecode and lopebooks corpus is a separate job;
@@ -163,7 +163,7 @@ layout.
 
 ## Example sessions
 
-The commands below come from these sessions. Only `ls`, `cat`, `unbundle` and `bundle` run yet (without `--into`).
+The commands below come from these sessions. Only `ls`, `cat`, `unbundle`, `bundle` (without `--into`) and `test` (without `--on`) run yet.
 
 ```sh
 # start a notebook and work on it in the browser
@@ -236,7 +236,7 @@ git's or cargo's, reads better.
 | `meta <nb> [key [value]]` | Get or set title, description, image, any other `<meta>`, and `layout` |
 | `meta <nb> boot [add\|rm <@mod> [--before @m]]` | List or change which modules boot |
 | `run <addr> [--on node\|browser\|<session>]` | Compute cells and print their values |
-| `test <addr> [--filter s] [--on …]` | Run the `test_*` cells |
+| `test <addr> [--filter s] [--hash h] [--boot @m,…] [--setup f] [--json] [--verbose] [--timeout ms] [--report f] [--baseline f] [--without c] [--gc ms] [--on …]` | Run the `test_*` cells. The flags come from "What `test` has to do" below |
 | `check <nb…>` | Static checks, with no execution |
 | `publish <addr> [--to lopecode\|observable]` | A notebook to lopecode.com, a module to the registry, or a module to Observable |
 | `login <lopecode\|observable> [--cookies f]` | Store credentials. Observable takes a cookie file exported from a signed-in browser |
@@ -247,6 +247,147 @@ git's or cargo's, reads better.
 
 `live <tool>` runs a tool that the open notebook registers itself (`register-tools` in the pairing
 protocol). This is how a notebook adds commands to the CLI.
+
+## What `test` has to do
+
+**Built 2026-12-12, in 0.2.0**, except `--on browser`. What differs from the plan below:
+- The host moved to `lopecode/cli/headless/`, and `tools/lope-runtime.js` re-exports it. The eight
+  capabilities are on for `lope test` only. `loadNotebook` alone does not add them, because its other
+  callers (`lope-tests.ts`, the push and smoke tools) were not tested with them. So items 1 and 2 of "Order of
+  work" were not done; `lope-tests.ts` is as it was.
+- **`--setup file`** is new. The plan missed a step of `bun-verify`: `boot-wait.ts` holds the tests until
+  SoundScript's checker has done its load work. Without it, 21 core tests failed with `hung at apply …`.
+  (Two other tests failed too, which also fail on a slow machine with the wait.) The flag awaits a function between boot and the tests. SoundScript's is
+  `tools/soundscript/lope-test-setup.ts`; it also turns on the toggles of item 5, so neither option there was
+  needed.
+- Item 3: any `"skipped: …"` value is a skip, whether or not it names a capability. A gated test that ran
+  before its gate makes SoundScript's setup throw, so no test runs (exit 1), where the plan has that test fail.
+- Bun only (item 7).
+
+`lope test` gave the results of `bun-verify`, below, so it can replace it as SoundScript's browserless gate.
+`bun-verify` is still on its branch, and other probes import its `capabilities.ts`.
+
+`lopebooks/notebooks/soundscript.html` at `48f228c6`, every module, `&sse_tests&lp_tests&ssviz_tests`, against
+`bun-verify` at `78cd25e9`, compared by test name over 599 tests:
+
+```
+boot about 24 s        bun-verify   550 passed, 10 failed, 1 timed out, 38 skipped
+                       lope test    the same outcome for every test (the packed 0.2.0)
+boot about 105-135 s   bun-verify   547 passed, 13 failed, 1 timed out, 38 skipped
+                       lope test    the same outcome for every test, three runs
+```
+
+The machine was slower for part of the day; why was not found. The three tests that fail only then, in both harnesses, are
+`test_reflectsDelete`, `test_reflectsTitleUpdate` and `test_ui_button_by_text`.
+
+```
+tools/lope test lopebooks/notebooks/soundscript.html --setup tools/soundscript/lope-test-setup.ts --timeout 180000
+```
+
+Added 2026-12-12. The requirements come from the one notebook that already has a browserless test
+gate stricter than `lope-tests.ts`: `lopebooks/notebooks/soundscript.html`. Its harness is
+`tools/lang-experiment/bun-verify/` (`run.ts`, `capabilities.ts`, `README.md`), on two branches:
+- `soundscript-experiment` (pushed; `4594ef81` on 2026-12-11) has seven capabilities;
+- `bun-verify-mo-gc` (local, not merged; `fc04b7ed` of 2026-12-05 and `78cd25e9`) adds the eighth,
+  `mutation-observers-past-gc`, and the `--gc` flag.
+
+This section reads the second. It boots through `tools/lope-runtime.js`, as `lope-tests.ts` does,
+and adds what that runner lacks. `lope test` replaces the harness only when it does all of the
+below.
+
+The difference, from the harness's README (2026-11-21, one file, every module):
+
+```
+bun-verify --all                           414 pass,  6 fail,  3 timed out, 38 skipped   19.3 s
+lope-tests.ts --timeout 60000, no capabilities  348 pass, 14 fail, 62 timed out, 37 skipped   63.6 s
+```
+
+**1. The headless host covers eight gaps.** Each is a behaviour of happy-dom or Bun that a test
+depends on and a browser has. `capabilities.ts` adds them from `loadNotebook`'s `instrument` hook;
+the shared tools are not edited. "Tests lost" was measured on 2026-11-21 with `--all --without X`.
+
+| capability | gap | tests lost |
+|---|---|---|
+| `inline-module-shim` | an inline `<script type="module-shim">` does not run, so runtime-sdk's `realize` never resolves | 55 |
+| `script-innerhtml-is-text` | `script.innerHTML = s` is parsed as HTML; `StateCell<number>` loses `<number>` | 16 |
+| `frames` | `requestAnimationFrame` is one `setImmediate` per callback, not one batch per frame | 1 |
+| `symbol-keys-on-form-proxies` | `Object.hasOwn(form, symbol)` throws | 2 |
+| `worker` | the realm has no `Worker` | the tests of the worker engines |
+| `realm-structured-clone` | `structuredClone` is node's, so its results have node's prototypes and a freeze that tells kinds by prototype leaves them unfrozen | not measured alone |
+| `realm-messages` | message data from a port or a `Worker` is made in Bun's realm, so a `Map` fails a prototype check | 1 |
+| `mutation-observers-past-gc` | happy-dom holds an observer's report function by `WeakRef`; after a GC the observer reports nothing | 0 to 4 per run, by GC timing |
+
+None is specific to SoundScript. The last one fails any test that waits on a `MutationObserver`.
+Not measured: how many tests of other notebooks change result with the eight added.
+
+**2. The flags.** Each comes from `run.ts` or from `lope-tests.ts` (`--baseline`); `--on browser` is new.
+
+| flag | need |
+|---|---|
+| the address | `lope test nb.html:@me/mod` runs one module's tests. The harness's default scope is a module-name pattern; the address form replaces it |
+| `--filter s` | a substring of the test name |
+| `--hash h` | sets `location.hash`. Suites are armed by a hash flag (`&ssviz_tests`, `&lp_tests`, `&sse_tests`) |
+| `--boot @a,@b` | boots only these modules, in place of `bootconf.json`'s list. A two-module boot runs 149 tests in 2.5 s; the full boot takes 5.3 s. It also bisects a failure that depends on a neighbour module. `--mains` in `run.ts`; `boot` is this design's word |
+| `--timeout ms` | per test. The default of `lope-tests.ts` is 10 s. SoundScript's checker holds its queue for about 13.6 s at boot in Bun (measured 2026-12-11), so its runs pass 180000 or more |
+| `--report f`, `--baseline f` | the CTRF report and the regression diff that `lope-tests.ts` has |
+| `--without c` | removes one capability. This is the control that shows a capability is the cause |
+| `--gc ms` | a full GC every `ms`. A fault that depends on GC timing then shows in most runs |
+| `--on browser` | the same selection, hash and report in Chromium. A race is confirmed there too, because Bun's timing differs |
+
+**3. How a result is read.**
+- A test's outcome is its latest value. `test_detectsNewModule` fails on its first value and passes
+  on its second.
+- A skip is reported as a skip and names the capability that is missing. A skip with no measured
+  cause is reported as a failure or a timeout.
+- A test behind a gate that has a value before the gate opens is a failure.
+- Exit code 3 on any failure or timeout (Conventions).
+
+**4. The summary names the harness.** It prints the CLI version and the list of capabilities in
+force. Evidence, 2026-12-12: two ss-visualizer tests failed with `ui.serial: scenario still running
+after 30000ms` in a full run and passed 22 of 22 alone. The cause was the harness, not a notebook.
+The run used `soundscript-experiment` at `4594ef81`, which never received
+`mutation-observers-past-gc` from the unmerged `bun-verify-mo-gc`. Nothing in the output said which
+harness had run. The reproduction:
+
+```
+--mains ss-visualizer --filter test_ssviz --gc 2 --without mutation-observers-past-gc   18/4/0, 18/4/0, 7/6/9   (pass/fail/timed out)
+--mains ss-visualizer --filter test_ssviz --gc 2                                        22/0/0 three times
+```
+
+**5. Gated tests.** 19 tests of the SoundScript core and tutorial wait on a "run the tests" toggle
+(`tests_on = run_tests ? true : invalidation`). The harness sets the toggle as a click does, from a
+name pattern in `run.ts`. Two ways to carry this into `lope test`:
+- `test` learns to turn on a named view (`--set run_tests=true`). Cost: a general flag that one
+  notebook uses.
+- SoundScript arms the toggle from a hash flag, as every other suite does, and `test` needs
+  nothing. Cost: a change to the notebook.
+
+Recommendation: the second. Not needed since 2026-12-12: the `--setup` file sets the toggles.
+
+**6. The settle loop stays as it is until its effect is understood.** `lope-runtime.js` calls
+`runtime._computeNow()` on every poll, a compute outside any frame that a browser never makes. With
+a loop that only counts, `test_spec_S7_7` failed 5 of 5 runs. At `--poll 100` it passes 20 of 20.
+The cause is not found (harness README, "Not settled"). `test` keeps the loop and the 100 ms poll.
+
+**7. Runtimes.** The CLI's own tests run under Node and Bun. `worker` uses Bun's `Worker` on a blob
+URL, and `realm-messages` corrects a Bun fault. Not checked: either under Node. `test` may be
+Bun-only at first, with a message under Node.
+
+**8. What stays outside.** 381 of 649 lines of SoundScript's browser gate need a real browser:
+export and reopen, save and reload, typing, layout in px, touch (harness README, "What needs the
+browser", 2026-11-21). `--on browser` runs test cells; it does not replace that gate.
+
+**`check`.** SoundScript's commit step counts occurrences of the pairing token (`LOPE-<port>-…`) in
+the file and stops above 0. `check` already lists "no pairing token in the layout"; it has to look
+in the whole file, since an export also writes the token into `bootconf.json`'s hash.
+
+**Order of work.**
+1. Move the eight capabilities into `tools/lope-runtime.js`, one at a time, with `lope-tests.ts`
+   run on a sample of notebooks before and after each. `lope-tests.ts` gains them with no release.
+2. Give `lope-tests.ts` `--boot`, `--without`, `--gc` and the latest-outcome rule.
+3. Build `lope test` over that runner. This adds happy-dom to a package that has no DOM dependency
+   today.
+4. Reduce `bun-verify` to nothing, or to the gate of item 5 if that is not decided.
 
 ## Where modules come from and go to
 
