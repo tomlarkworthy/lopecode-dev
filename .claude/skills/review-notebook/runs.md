@@ -743,3 +743,4 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
 - 2026-12-11 `lopecode/cli/` `ls --spec` (uncommitted diff) and `knowledge/maintaining-the-lope-cli.md`: FIX, 4 findings (3
   confirmed, 1 plausible) plus 1 cosmetic, all taken. 82k subagent tokens, 3m. What the author had not seen: a file ending inside
   `</script` sent the scanner back to the top forever; lope-reader returned at once on the same file.
+- 2026-12-12 `plan/retros/2026-12-12.md`, whole: FIX, 6 findings, all confirmed and taken. 106k subagent tokens, 3m17s. What the author had not seen: the report's count of its own tracker writes was wrong (7 and 4 for 5 and 3), and its owner's table pointed at a superseded brain-db block.

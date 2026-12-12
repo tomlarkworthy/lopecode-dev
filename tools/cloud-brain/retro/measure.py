@@ -374,8 +374,8 @@ for i,v in st.items():
 for t,i in sorted(reads): P(" ",iso(t),i,"|",ISSUE.get(i,{}).get("title","")[:80])
 P("reads asked of the owner:",len(reads))
 # An ask stays on the owner's list until he flips its label, and no persona reads an issue at needs-owner (each role's
-# labels-not). On 12-12, 5 of 19 had been answered days before: GC_TOKEN set out of the tracker (gc-forks nightly since 12-06),
-# deploy.dm in the deployer's log (a read of the retro's token), the kernel unchanged by every boot (retro 2026-12-12).
+# labels-not). On 12-12, of 19: 2 answered days before (GC_TOKEN set out of the tracker, gc-forks nightly since 12-06; deploy.dm
+# in the deployer's log, a read of the retro's token), 2 with a changed premise (a boot leaves the kernel; the test passes) (retro 2026-12-12).
 RETRO_READ=re.compile(r"logs\.deploys|usage\.account|metric\.query|deploy\.dm|fly\.status|loop\.status|your inbox")
 P("\n## open issues at needs-owner: the asks a read of the retro's token may answer, and each ask's last event of any kind (an ask with none for 72 h, the retro re-reads against the system)")
 for i,v in sorted(st.items(),key=lambda x:x[0]):
