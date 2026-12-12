@@ -19,7 +19,7 @@ what goes wrong.
 |---|---|---|---|
 | The owner; lexicon authority of `lopecode.com` | `did:plc:j7nm3lrd5h7fm3sfhcv3lhfv` | `larkworthy.bsky.social` | `https://earthstar.us-east.host.bsky.network` |
 | The feed curator (`app.bsky.feed.generator/lopecode`) | `did:plc:a5yddar7vebmgjithmy4skj6` | `trendingnotebooks.bsky.social` | `https://poisonpie.us-west.host.bsky.network` |
-| Cloud Brain's cluster identity; will hold module records (brain-x-library) | `did:plc:4gi7shchl6byhpebkv5qt53d` | `root.cloudbrain.social` | `https://cb4.endpointservices.workers.dev` (brain-x-pds) |
+| Cloud Brain's cluster identity; holds the module records (brain-x-library) | `did:plc:4gi7shchl6byhpebkv5qt53d` | `root.cloudbrain.social` | `https://cloudbrain.social` (brain-x-pds; plc.directory, 2026-12-12) |
 
 Read the PDS from the DID document (`https://plc.directory/<did>`), never guess it: the owner's is
 earthstar, not amanita (`project_atproto_ci_publish` memory, 2026-08-25). An older memory gave the
@@ -109,7 +109,7 @@ From each service's guide as cb4 ran it on 2026-11-07
 | Worker | What |
 |---|---|
 | `brain-x-pds` | A PDS: mints `did:plc` identities for the owner, members and their Workers with no password; keeps their signed repos; validates `com.lopecode.module` and 18 `app.bsky`/`chat.bsky` collections before a write (`InvalidRecord`). |
-| `brain-x-library` | Notebooks at `<brain>/library/<name>`; publishes `com.lopecode.module` records in `root.cloudbrain.social`'s repo (none yet on 2026-11-07). |
+| `brain-x-library` | Notebooks at `<brain>/library/<name>`; publishes `com.lopecode.module` records in `root.cloudbrain.social`'s repo: 283 records of 117 modules on 2026-12-12, the first of 2026-11-07. A publish of changed text adds a record, and `prev` names the version before (absent on the first); an equal text writes nothing. |
 | `brain-x-bluesky` | The Brain's Bluesky account: chat DMs to and from the inbox, group chats. |
 | `brain-x-feed` | Feed generators served by the Brain; a caller fills a feed with post URIs. |
 | `brain-x-delve` | The Brain's account in Delvetown (atproto): mentions in, replies out, a record of the bots it meets. |
@@ -118,9 +118,20 @@ From each service's guide as cb4 ran it on 2026-11-07
   `*.cloudbrain.social/.well-known/atproto-did` made by hand, outside the deployer. After a kernel
   deploy, check `https://root.cloudbrain.social/.well-known/atproto-did` still answers the DID; it did
   after the deploy of 21:19 UTC that day.
-- **`repo` must be a DID on brain-x-pds.** `describeRepo?repo=root.cloudbrain.social` answers 404
-  `RepoNotFound`; the DID answers 200. atproto allows either; tracker task
-  `pds-repo-param-accepts-handle` (opened 2026-11-07).
+- **`repo` may be a handle or a DID on brain-x-pds.** `describeRepo` and `listRecords` with
+  `repo=root.cloudbrain.social` answer 200 (2026-12-12). On 2026-11-07 a handle was 404 `RepoNotFound`;
+  tracker task `pds-repo-param-accepts-handle`, done.
+- **Who has module records.** A relay lists the repos that hold a collection, and each repo's PDS lists its
+  records. On 2026-12-12 this relay named one repo, the cluster's; the owner's own had none:
+
+  ```
+  curl -s 'https://relay1.us-west.bsky.network/xrpc/com.atproto.sync.listReposByCollection?collection=com.lopecode.module'
+  curl -s 'https://cloudbrain.social/xrpc/com.atproto.repo.listRecords?repo=root.cloudbrain.social&collection=com.lopecode.module&limit=100'
+  ```
+
+  The second answers the first page, oldest first. Pass its `cursor` as `&cursor=` until an answer has
+  none, and keep one row a URI (the `listRecords` entry below). For the newest version of one module,
+  `library.module.get` of brain-x-library.
 
 ## Things that went wrong, and what they were
 
@@ -133,6 +144,10 @@ From each service's guide as cb4 ran it on 2026-11-07
   yet" from "not draining".
 - **The PDS ignores `rkeyStart`/`rkeyEnd` on `listRecords`.** at-write's version lookup returned
   another bundle's snapshot until it paged and filtered by the `${rkey}--` prefix itself (2026-08-25).
+- **`listRecords` on brain-x-pds repeats the record its cursor names.** 2026-12-12, `com.lopecode.module`:
+  `limit=100` gave 287 rows for 283 records, each record at a page's end three times. Use `limit=100` and
+  keep one row a URI. With `limit` 1 or 2 the cursor never moves and a paging loop does not end, and
+  `reverse=true` does not give the newest records. Tracker task `pds-list-records-paging`, open that day.
 - **OAuth from `file://` cannot bridge the popup** (COOP severs the opener; storage partitioning breaks
   BroadcastChannel). App passwords for anything headless; the memory `feedback_oauth_popup_bridging`
   has the attempts.
