@@ -1,10 +1,10 @@
 // bun tools/lang-experiment/nb/push.ts <module> [--no-verify] [--timeout <ms>] [--toolchain-on-disk] [--allow-rejected]
-// --timeout: bun-verify's per-test limit (its default when not given)
+// --timeout: lope test's per-test limit (180000 when not given: the slowest of our tests took 55 s on a loaded machine, 2026-12-12)
 // The loop after an edit of modules/<module>.js (a lope-sync checkout): normalise -> jstrip -> a temp copy of the notebook with
-// the block -> the memo step on the copy (only when the checker or runtime block changed) -> bun-verify on the copy
+// the block -> the memo step on the copy (only when the checker or runtime block changed) -> lope test on the copy
 // -> sync-module into lopebooks/notebooks/soundscript.html (and the copy's memo blocks) -> the real file must equal
 // the tested copy -> lope-sync spec-sync for the sibling .json. Stops at the first failure; the notebook is written
-// only after bun-verify passed on the copy.
+// only after lope test passed on the copy.
 import { spawnSync } from "child_process";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "fs";
 import { join, relative } from "path";
@@ -69,12 +69,20 @@ if (memo) {
   if (m.code) fail("memo", "refused (above)");
 } else out("memo: skipped (neither the checker nor the runtime changed)");
 
-// 4. bun-verify on the copy
+// 4. lope test on the copy, with SoundScript's setup file. The whole notebook runs (--filter matches cell names, not
+// modules); the gate is the tests of our modules, read from the report. Other modules' tests fail here without us.
 if (!argv.includes("--no-verify")) {
-  const v = run(["tools/lang-experiment/bun-verify/run.ts", copy, ...(argv.includes("--timeout") ? ["--timeout", argv[argv.indexOf("--timeout") + 1]!] : [])]);
-  out(`bun-verify: ${last(v.text, /^bun-verify:/)}`);
-  if (v.code) fail("bun-verify", v.text.split("\n").filter((l) => /^(FAIL|TIMEOUT)/.test(l)).slice(0, 10).join("\n  ") || `exit ${v.code}`);
-} else out("bun-verify: skipped (--no-verify)");
+  const report = copy.replace(/\.html$/, ".ctrf.json");
+  const t = spawnSync(join(ROOT, "tools/lope"), ["test", copy, "--setup", "tools/soundscript/lope-test-setup.ts", "--timeout",
+    argv.includes("--timeout") ? argv[argv.indexOf("--timeout") + 1]! : "180000", "--report", report], { cwd: ROOT, encoding: "utf8", maxBuffer: 256 << 20 });
+  const text = (t.stdout ?? "") + (t.stderr ?? "");
+  if (t.status !== 0 && t.status !== 3) fail("lope test", last(text) || `exit ${t.status}`);
+  const ours = (JSON.parse(readFileSync(report, "utf8")).results.tests as { name: string; suite: string; status: string; message?: string }[]).filter((x) => OURS.includes(x.suite));
+  const n = (st: string) => ours.filter((x) => x.status === st).length, bad = ours.filter((x) => x.status !== "passed" && x.status !== "skipped");
+  out(`lope test: ${n("passed")} pass, ${bad.length} fail, ${n("skipped")} skipped, in our modules; ${last(text, /^lope \d/)}`);
+  if (!ours.length) fail("lope test", "the report has no test of our modules");
+  if (bad.length) fail("lope test", bad.slice(0, 10).map((x) => `${x.suite}#${x.name}: ${(x.message ?? "").slice(0, 160)}`).join("\n  "));
+} else out("lope test: skipped (--no-verify)");
 
 // 5. push: sync-module, then the copy's memo blocks; the notebook must then be the tested copy
 const s = run(["tools/channel/sync-module.ts", "--module", mod, "--source", jsRel, "--target", relative(ROOT, NOTEBOOK)]);
