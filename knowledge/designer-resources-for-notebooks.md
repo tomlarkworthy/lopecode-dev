@@ -10,13 +10,38 @@ A record of getting lopecode's input vocabulary in front of designers who work i
 converts a repo into that format and uploads it. Lopecode is not React, so what ships is a thin
 mounting layer over the real thing.
 
+## Moved into Claude, 2026-12-13
+
+claude.ai/design [closes on 2026-12-14](https://claude.com/changelog/claude-design-has-moved-into-claude); a design
+system is now an artifact. Tom moved the projects on 2026-12-13. Read that day with `list_files` and `read_file` of the
+`claude-artifacts` server:
+
+| project | artifact now |
+|---|---|
+| Lopecode Design System (`69267aa4`) | [Lopecode Design System](https://claude.ai/artifact/4UxkccqzaWyQJiW5udiNTs), slug `1c32db2c-0799-4af4-a119-270bcd825db2` |
+| the project with `Lopefeed Dark.html` and `Ledger Dark v2.html` | [Lopecode](https://claude.ai/artifact/16UWm559TviHN82wo1k2xP) |
+| the project with `Shipyard Concepts.dc.html` and `Landing Screen.dc.html` | [Corepox](https://claude.ai/artifact/UhXPheVEgzZUFgb6yzKXkm) |
+
+- The design system's files kept their paths, under `project/`. `project/_ds_bundle.js` has sha256 `23e3fae52aab…`, the
+  bundle of the table below. Its move report says nothing was dropped.
+- `lopecode/design/` is still the source. The artifact is a copy, private to Tom.
+- The [help center](https://support.claude.com/en/articles/17440474-move-from-standalone-claude-design-to-claude) says
+  the standalone MCP server, `/design-login` and `/design-sync` to a standalone project stop after 2026-12-14, and that `/design-sync` from Claude Code 2.1.329 publishes to Claude instead. **Not run here**: whether it
+  updates this artifact or makes a second one is not known.
+- The help center says a moved design system shows "Finish setting up", which reorganises its files and cannot be undone.
+  The Cloud Brain's design seat reads the files by path (`roles/design.md` of `cloud-brain-dev`, since `07d0dcc`), so
+  that could break it; not tried.
+- `lopecode/design/README.md` was corrected the same day from the help center's words, and says the new sync is untried.
+
+The rest of this file is the record of 2026-08 and describes the standalone site.
+
 ## What exists
 
 | artifact | where | state (2026-08-29) |
 |---|---|---|
 | Package source | `lopecode/design/` (lopecode repo, commit `cb777fc`) | canonical; self-contained, no submodule |
 | Claude Design project | "Lopecode Design System", `69267aa4-420f-4bb0-bb9c-15b738446e84` | 17 components, all graded good, anchored to the committed `ds-bundle/` (`bundleSha12 23e3fae52aab`) |
-| Hand-off for others | `lopecode/design/README.md` § "Sync it to claude.ai/design" | clone → `npm ci && npm run build` → `/design-sync`; config carries no `projectId`, so a stranger's run creates their own project |
+| Hand-off for others | `lopecode/design/README.md` § "Sync it to Claude" ("Sync it to claude.ai/design" until 2026-12-13) | clone → `npm ci && npm run build` → `/design-sync`; config carries no `projectId`, so a stranger's run creates their own project |
 | Design agent's brief | `lopecode/design/.design-sync/conventions.md` | prepended to the generated README; every token and prop name in it validated against the build |
 
 The 17 components are the Observable Inputs (`Button Checkbox Color DateInput DatetimeInput
