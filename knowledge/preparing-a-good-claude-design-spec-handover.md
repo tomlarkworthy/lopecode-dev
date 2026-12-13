@@ -12,6 +12,12 @@ did not, and what separated them. The designer is a language model working in cl
 with the Lopecode Design System bound (`knowledge/designer-resources-for-notebooks.md`); it cannot
 open Claude Code artifacts, so the brief travels as a zip.
 
+Since 2026-12-13 the design system and both handovers' designs are artifacts in Claude, as claude.ai/design closes on
+2026-12-14 (`knowledge/designer-resources-for-notebooks.md`, "Moved into Claude"). What follows on how a brief is written
+does not depend on the site. The zip under "Packaging" was needed by the old design agent; whether Claude Design in Claude
+can open an artifact was not tried. The artifact "Lopecode" holds `Ledger Dark v2.html`, so a v2 design was made after
+"Not covered" below was written; it was not compared with the brief.
+
 ## The two handovers
 
 | | Lopefeed (`plan/lopefeed-design-brief.md`) | Ledger v1 (same day, superseded) |
