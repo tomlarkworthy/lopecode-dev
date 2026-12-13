@@ -744,3 +744,4 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
   confirmed, 1 plausible) plus 1 cosmetic, all taken. 82k subagent tokens, 3m. What the author had not seen: a file ending inside
   `</script` sent the scanner back to the top forever; lope-reader returned at once on the same file.
 - 2026-12-12 `plan/retros/2026-12-12.md`, whole: FIX, 6 findings, all confirmed and taken. 106k subagent tokens, 3m17s. What the author had not seen: the report's count of its own tracker writes was wrong (7 and 4 for 5 and 3), and its owner's table pointed at a superseded brain-db block.
+- 2026-12-13 `plan/retros/2026-12-13.md`, whole: FIX, 9 findings (7 confirmed, 2 plausible), all taken. 95k subagent tokens, 4m. What the author had not seen: the minute table showed only slow calls while the prose said every caller failed (3 calls answered in under 1.2 s), and an hours figure of 12-12 belonged to another issue.
