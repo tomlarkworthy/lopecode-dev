@@ -1,8 +1,8 @@
 ---
 scope: [local-development]
-topics: atproto; Bluesky; PDS; DID; handle; lexicon; com.lopecode.bundle; com.lopecode.module; com.atproto.lexicon.schema; _lexicon DNS; at-write; atproto-publish.ts; atproto-publish-lexicons.ts; site.standard; Jetstream; brain-x-pds; brain-x-library; brain-x-bluesky; brain-x-feed; brain-x-delve; cloudbrain.social
+topics: atproto; Bluesky; PDS; DID; handle; lexicon; com.lopecode.bundle; com.lopecode.module; com.atproto.lexicon.schema; _lexicon DNS; at-write; atproto-publish.ts; atproto-publish-lexicons.ts; site.standard; Jetstream; private records; permissioned data; spaces; com.atproto.space; brain-x-pds; brain-x-library; brain-x-bluesky; brain-x-feed; brain-x-delve; cloudbrain.social
 triggers:
-  - "^(Edit|Write|MultiEdit) .*(lopecode/lexicons/|tools/atproto-publish|at-write|at-login|atproto-login)"
+  - "^(Edit|Write|MultiEdit) .*(lopecode/lexicons/|tools/atproto-publish|at-write|at-login|atproto-login|tools/session/)"
 ---
 
 # Publishing and reading atproto records
@@ -19,7 +19,7 @@ what goes wrong.
 |---|---|---|---|
 | The owner; lexicon authority of `lopecode.com` | `did:plc:j7nm3lrd5h7fm3sfhcv3lhfv` | `larkworthy.bsky.social` | `https://earthstar.us-east.host.bsky.network` |
 | The feed curator (`app.bsky.feed.generator/lopecode`) | `did:plc:a5yddar7vebmgjithmy4skj6` | `trendingnotebooks.bsky.social` | `https://poisonpie.us-west.host.bsky.network` |
-| Cloud Brain's cluster identity; will hold module records (brain-x-library) | `did:plc:4gi7shchl6byhpebkv5qt53d` | `root.cloudbrain.social` | `https://cb4.endpointservices.workers.dev` (brain-x-pds) |
+| Cloud Brain's cluster identity; holds the module records (brain-x-library) | `did:plc:4gi7shchl6byhpebkv5qt53d` | `root.cloudbrain.social` | `https://cloudbrain.social` (brain-x-pds; plc.directory, 2026-12-12) |
 
 Read the PDS from the DID document (`https://plc.directory/<did>`), never guess it: the owner's is
 earthstar, not amanita (`project_atproto_ci_publish` memory, 2026-08-25). An older memory gave the
@@ -100,6 +100,64 @@ at-write is the publisher; its prose, "What one publish writes", is the referenc
 - **Blobs** are CID v1 raw + sha-256 and dedupe per repo, across bundles: a republish uploaded 0 of 84
   blocks because another notebook's run had uploaded the 2 changed ones (lopebooks run 32820057761).
 
+## Private records (spaces)
+
+A record in a public repo can be read by anyone. A **space** holds records that need a grant. The protocol is
+[proposal 0016](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data); the reference PDS got it in
+bluesky-social/atproto commit "Atproto spaces (#6031)", 2026-11-30. It is access control, not encryption: the proposal says
+the PDS and the apps you authorize can read the data.
+
+Tested 2026-12-13 with `tools/session/private-draft.mjs <handle>` against `larkworthy.bsky.social`
+(`earthstar.us-east.host.bsky.network`), signed in with OAuth. The script makes a space, writes to it and deletes it.
+The calls and their answers, from the script's first run (it has had calls added since, and prints more rows):
+
+```
+create the space                   200 537 ms    com.atproto.space.createSpace, policy com.atproto.personalspace.policy
+upload a 2.6 MB blob               200 1343 ms   com.atproto.repo.uploadBlob, the same call as for a public record
+save                               200 580 ms    com.atproto.space.putRecord
+save again                         200 143 ms
+reopen                             200 122 ms    com.atproto.space.getRecord
+read the blob                      200 222 ms    com.atproto.space.getBlob, same bytes
+list spaces, no spaceDid           403           com.atproto.space.listSpaces: Missing required scope "space:com.lopecode.session?authority=*&action=read_self"
+STRANGER reads the record          401
+STRANGER reads the blob (space)    401
+STRANGER reads the blob (public)   400           com.atproto.sync.getBlob: BlobNotFound
+draft token touches a bundle       403           Missing required scope "repo:com.lopecode.bundle?action=delete"
+delete the space                   200 127 ms
+```
+
+- The scope that did this: `atproto blob:*/* space:<type>?collection=<nsid>&action=read&action=create&action=update&action=delete&manage=create&manage=delete`.
+- A space is `at:space/<did>/<type>/<key>`, with no `//`.
+- `listSpaces` checks the grant against its filters (`authority: spaceDid ?? '*'` in the PDS's `listSpaces.ts`), so without
+  `spaceDid` it needs `authority=*`. With `spaceDid=<own did>` the scope above covers it: 200 in the second
+  run, 2026-12-13. `listRecords` and `deleteRecord` in a space answered 200 in that run too. A listed row is
+  `{collection, rkey, cid, value}`, with no `uri`.
+- **A scope is compared word for word with the client's metadata.** `repo:com.lopecode.module?action=create`, asked by a client
+  that declares `repo:com.lopecode.module`, is `invalid_scope` ("is not declared in the client metadata"), though it asks for less.
+  `node tools/session/scope-probe.mjs` shows it on `bsky.social` with no sign-in (2026-12-13).
+- **The granted space scope comes back in another spelling**: the actions dropped, `authority=<did>` added. Asked for again in
+  that spelling it is refused as above, so a union of the held and the new scopes (at-login's `ensureScopes`) failed. at-login
+  keeps the spelling that was asked since lopecode `1be3556` (2026-12-13); ObservableHQ's copy does not yet.
+- A second sign-in of the same client with `atproto repo:com.lopecode.module?action=create` left the first token working, before
+  and after the second was revoked (second run of `private-draft.mjs`, 2026-12-13). The cid `putRecord` answers is the one `getRecord` gives.
+- An app password cannot use spaces. The proposal says a PDS should not accept such a session on these methods, and the PDS's
+  `putRecord.ts` asks for `ACCESS_FULL`, which leaves it out (source, not tried). So CI and at-login's app-password route
+  cannot write a private record. OAuth can. The source also admits a session made with the full account password; the
+  proposal says only that a PDS may accept one (not tried).
+- No type declaration is published for `com.lopecode.session`. The server granted it all the same.
+- The test used atproto's localhost development client. `https://lopecode.com/oauth/client.json` declares the session's
+  `space:` scope and `repo:com.lopecode.module?action=create` since 2026-12-13 17:31 CET (`brain-x-lopecode`
+  `d958230ce726`). Before that bsky.social refused the request with
+  `invalid_scope`. A scope the client does not declare is still refused.
+- The first draft from a notebook, 2026-12-13 17:40 CET: `session.html` opened from `file://` in Safari, signed in with
+  OAuth, page of 3,260,889 characters. The owner's session read it back whole. With no sign-in:
+  ```
+  repo.listRecords collection=com.lopecode.session   200 {"records":[]}
+  space.getRecord                                    401 AuthMissing
+  sync.getBlob, the page's blob                      400 BlobNotFound
+  ```
+- `cloudbrain.social` answers `MethodNotImplemented` to `com.atproto.space.*`. Other hosts were not tried.
+
 ## Cloud Brain's atproto services
 
 From each service's guide as cb4 ran it on 2026-11-07
@@ -109,7 +167,7 @@ From each service's guide as cb4 ran it on 2026-11-07
 | Worker | What |
 |---|---|
 | `brain-x-pds` | A PDS: mints `did:plc` identities for the owner, members and their Workers with no password; keeps their signed repos; validates `com.lopecode.module` and 18 `app.bsky`/`chat.bsky` collections before a write (`InvalidRecord`). |
-| `brain-x-library` | Notebooks at `<brain>/library/<name>`; publishes `com.lopecode.module` records in `root.cloudbrain.social`'s repo (none yet on 2026-11-07). |
+| `brain-x-library` | Notebooks at `<brain>/library/<name>`; publishes `com.lopecode.module` records in `root.cloudbrain.social`'s repo: 283 records of 117 modules on 2026-12-12, the first of 2026-11-07. A publish of changed text adds a record, and `prev` names the version before (absent on the first); an equal text writes nothing. |
 | `brain-x-bluesky` | The Brain's Bluesky account: chat DMs to and from the inbox, group chats. |
 | `brain-x-feed` | Feed generators served by the Brain; a caller fills a feed with post URIs. |
 | `brain-x-delve` | The Brain's account in Delvetown (atproto): mentions in, replies out, a record of the bots it meets. |
@@ -118,9 +176,20 @@ From each service's guide as cb4 ran it on 2026-11-07
   `*.cloudbrain.social/.well-known/atproto-did` made by hand, outside the deployer. After a kernel
   deploy, check `https://root.cloudbrain.social/.well-known/atproto-did` still answers the DID; it did
   after the deploy of 21:19 UTC that day.
-- **`repo` must be a DID on brain-x-pds.** `describeRepo?repo=root.cloudbrain.social` answers 404
-  `RepoNotFound`; the DID answers 200. atproto allows either; tracker task
-  `pds-repo-param-accepts-handle` (opened 2026-11-07).
+- **`repo` may be a handle or a DID on brain-x-pds.** `describeRepo` and `listRecords` with
+  `repo=root.cloudbrain.social` answer 200 (2026-12-12). On 2026-11-07 a handle was 404 `RepoNotFound`;
+  tracker task `pds-repo-param-accepts-handle`, done.
+- **Who has module records.** A relay lists the repos that hold a collection, and each repo's PDS lists its
+  records. On 2026-12-12 this relay named one repo, the cluster's; the owner's own had none:
+
+  ```
+  curl -s 'https://relay1.us-west.bsky.network/xrpc/com.atproto.sync.listReposByCollection?collection=com.lopecode.module'
+  curl -s 'https://cloudbrain.social/xrpc/com.atproto.repo.listRecords?repo=root.cloudbrain.social&collection=com.lopecode.module&limit=100'
+  ```
+
+  The second answers the first page, oldest first. Pass its `cursor` as `&cursor=` until an answer has
+  none, and keep one row a URI (the `listRecords` entry below). For the newest version of one module,
+  `library.module.get` of brain-x-library.
 
 ## Things that went wrong, and what they were
 
@@ -133,9 +202,14 @@ From each service's guide as cb4 ran it on 2026-11-07
   yet" from "not draining".
 - **The PDS ignores `rkeyStart`/`rkeyEnd` on `listRecords`.** at-write's version lookup returned
   another bundle's snapshot until it paged and filtered by the `${rkey}--` prefix itself (2026-08-25).
-- **OAuth from `file://` cannot bridge the popup** (COOP severs the opener; storage partitioning breaks
-  BroadcastChannel). App passwords for anything headless; the memory `feedback_oauth_popup_bridging`
-  has the attempts.
+- **`listRecords` on brain-x-pds repeats the record its cursor names.** 2026-12-12, `com.lopecode.module`:
+  `limit=100` gave 287 rows for 283 records, each record at a page's end three times. Use `limit=100` and
+  keep one row a URI. With `limit` 1 or 2 the cursor never moves and a paging loop does not end, and
+  `reverse=true` does not give the newest records. Tracker task `pds-list-records-paging`, open that day.
+- **OAuth from `file://` works through the callback's server, not through the browser.** COOP severs the opener and
+  storage partitioning breaks BroadcastChannel, so `postMessage` from the popup never arrives; at-login reads the answer
+  from lopecode.com by the OAuth `state` (the memory `feedback_oauth_popup_bridging` has the attempts). A sign-in from a
+  `file://` page in Safari finished that way on 2026-12-13. App passwords for anything headless.
 - **No DNS in this sandbox.** `dig` times out; use DNS-over-HTTPS:
   `curl -s -H 'accept: application/dns-json' 'https://cloudflare-dns.com/dns-query?name=_lexicon.lopecode.com&type=TXT'`.
 

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Session</title>
+</head>
+<body>
+<script>
+(function () {
+  // A private session: the server cannot read it. The page is the copy @tomlarkworthy/at-session (localSessions)
+  // keeps in this browser; the Ledger at /sessions brings a copy here and comes back.
+  var id = location.pathname.split("/")[2];
+  var away = function () { location.replace("/sessions?session=" + id); };
+  var db = indexedDB.open("lopecode-sessions", 1);
+  db.onupgradeneeded = function () { db.result.createObjectStore("pages"); db.result.createObjectStore("info"); };
+  db.onerror = away;
+  db.onsuccess = function () {
+    if (!db.result.objectStoreNames.contains("info")) return away();
+    var read = db.result.transaction(["pages", "info"]), html = read.objectStore("pages").get(id), info = read.objectStore("info").get(id);
+    read.onerror = away;
+    read.oncomplete = function () {
+      db.result.close();
+      if (!html.result) return away();
+      window.lopecodeSession = info.result;
+      document.open();
+      document.write(html.result);
+      document.close();
+    };
+  };
+})();
+</script>
+</body>
+</html>
