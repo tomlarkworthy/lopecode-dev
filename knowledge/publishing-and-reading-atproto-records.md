@@ -137,7 +137,7 @@ delete the space                   200 127 ms
   `node tools/session/scope-probe.mjs` shows it on `bsky.social` with no sign-in (2026-12-13).
 - **The granted space scope comes back in another spelling**: the actions dropped, `authority=<did>` added. Asked for again in
   that spelling it is refused as above, so a union of the held and the new scopes (at-login's `ensureScopes`) failed. at-login
-  keeps the spelling that was asked since lopecode `1be3556` (2026-12-13); ObservableHQ's copy does not yet.
+  keeps the spelling that was asked since lopecode `1be3556` (2026-12-13), on ObservableHQ since version 128.
 - A second sign-in of the same client with `atproto repo:com.lopecode.module?action=create` left the first token working, before
   and after the second was revoked (second run of `private-draft.mjs`, 2026-12-13). The cid `putRecord` answers is the one `getRecord` gives.
 - An app password cannot use spaces. The proposal says a PDS should not accept such a session on these methods, and the PDS's
