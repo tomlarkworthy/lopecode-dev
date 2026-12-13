@@ -502,6 +502,9 @@ for i,v in ISSUE.items():
     if not put or NOW-put["at"]<H: continue
     off=max([e["seq"] for e in BYID[i] if e["type"]=="labelled" and "needs-owner" in (e.get("remove") or []) and e["seq"]<put["seq"]] or [0])
     if not any(e["type"]=="commented" and e["seq"]>off and str(e.get("key") or "").startswith(f"deliver/{i}/") for e in BYID[i]):
+        # a reread's yield noted `stands:` gets no second DM by design (accept.ts ownerAsk; mvc-panel-qa-reviewer-browser, retro 2026-12-13)
+        y=[e for e in BYID[i] if e["type"]=="waits" and e["seq"]>put["seq"]]
+        if y and str(y[-1].get("note") or "").startswith("stands:") and any(e["seq"]<put["seq"] and str(e.get("key") or "").startswith(f"drain/{i}/ask-reread/") for e in BYID[i]): continue
         nodm.append((put["at"],i,put["type"]))
 for at,i,t in sorted(nodm): P(f"  {iso(at)} {i} | needs-owner by {t}")
 P("asks with no DM:",len(nodm))
