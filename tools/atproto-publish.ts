@@ -43,6 +43,9 @@
  * Usage:
  *   bun tools/atproto-publish.ts --file <notebook.html> --publisher <atproto.html> [opts]
  *   bun tools/atproto-publish.ts --changed <paths.txt> --repo-root <dir> --publisher <atproto.html> [opts]
+ *   bun tools/atproto-publish.ts --check-live --publisher <atproto.html> <notebook.html>…
+ *                       The pre-commit hook: exit 1 when a live bundle is not a version git knows. No credentials; a server
+ *                       that cannot be reached is a warning.
  *
  * Options:
  *   --repo-root <dir>   Content repo root (holds notebooks/); required for --changed
@@ -336,6 +339,25 @@ async function commitOfLive(pub: any, live: any, versions: Iterable<Version>): P
   return null;
 }
 
+const movedMessage = (htmlPath: string, rkey: string, cid: string) =>
+  `the live com.lopecode.bundle/${rkey} (${cid}) is in none of the last ${MAX_VERSIONS} commits of ${basename(htmlPath)}: ` +
+  `it was published from somewhere else, and this publish would replace it. Bring what it holds into the notebook, ` +
+  `then set publish.atproto.base to "${cid}" in the sidecar.`;
+
+// --check-live: the publish job's question, asked before the commit. The file itself counts as a version, so a commit that
+// brings the live bundle into git passes. Null when there is nothing to stop for.
+async function checkLive(pub: any, htmlPath: string, decl: Decl, versions: (htmlPath: string) => Iterable<Version> = gitVersions): Promise<string | null> {
+  const { pds } = await pub.resolvePds(decl.did);
+  const live = await getBundle(pds, decl.did, decl.rkey);
+  if (!live || live.cid === decl.base) return null;
+  const all = function* () {
+    yield { commit: "this file", html: readFileSync(htmlPath, "utf8"), title: decl.title ?? null };
+    yield* versions(htmlPath);
+  };
+  if (await commitOfLive(pub, live.value, all())) return null;
+  return `${movedMessage(htmlPath, decl.rkey, live.cid)} If another checkout pushed it, git pull is enough.`;
+}
+
 // ---------------------------------------------------------------- session
 
 async function makeSession(createAppPasswordSession: any) {
@@ -416,11 +438,7 @@ async function publishNotebook(
   if (prior && !backfill && prior.cid !== decl.base) {
     liveCommit = await commitOfLive(pub, prior.value, versions(htmlPath));
     if (!liveCommit) {
-      throw new Error(
-        `the live com.lopecode.bundle/${rkey} (${prior.cid}) is in none of the last ${MAX_VERSIONS} commits of ${basename(htmlPath)}: ` +
-        `it was published from somewhere else, and this publish would replace it. Bring what it holds into the notebook, ` +
-        `then set publish.atproto.base to "${prior.cid}" in the sidecar.`,
-      );
+      throw new Error(movedMessage(htmlPath, rkey, prior.cid));
     }
   }
 
@@ -603,13 +621,31 @@ function stemsFromChangedFile(path: string): string[] {
   return stems;
 }
 
-export { loadPublisher, publishNotebook, readDeclaration, stemsFromChangedFile, gitVersions, commitOfLive };
+export { loadPublisher, publishNotebook, readDeclaration, stemsFromChangedFile, gitVersions, commitOfLive, checkLive };
 export type { Decl, Opts, Version };
 
 // --------------------------------------------------------------------- main
 
 // Guarded so the module can be imported by tests without running the CLI.
 if (import.meta.main) {
+
+  if (process.argv[2] === "--check-live") {
+    const [, publisher, ...paths] = process.argv.slice(2).filter((a) => a !== "--publisher");
+    if (!publisher) die("--check-live --publisher <atproto.html> <notebook.html>…");
+    const declared = paths.map((p) => ({ p, ...readDeclaration(p.replace(/\.html$/, ".json")) })).filter((x) => x.armed);
+    if (!declared.length) process.exit(0);
+    const pub = await loadPublisher(resolve(publisher));
+    let moved = 0;
+    for (const { p, decl } of declared) {
+      try {
+        const why = await checkLive(pub, resolve(p), decl!);
+        if (why) { moved++; console.error(`${basename(p)}: ${why}`); }
+      } catch (e: any) {
+        console.error(`${basename(p)}: not checked against atproto (${e.message}); the publish job asks again`);
+      }
+    }
+    process.exit(moved ? 1 : 0);
+  }
 
   const opts = parseArgs(process.argv.slice(2));
 

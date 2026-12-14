@@ -13,7 +13,7 @@ import { existsSync, writeFileSync, mkdtempSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { loadPublisher, publishNotebook, gitVersions, type Opts, type Decl } from "../../tools/atproto-publish.ts";
+import { loadPublisher, publishNotebook, checkLive, gitVersions, type Opts, type Decl } from "../../tools/atproto-publish.ts";
 import { testNeeding } from "./needs.ts";
 
 // ATPROTO_HTML names another atproto.html. In a checkout whose lopecode is empty the tests are skipped, with one line.
@@ -362,4 +362,25 @@ test("gitVersions reads past the edge of a shallow checkout", () => {
   const cut = join(root, "cut");
   execFileSync("git", ["clone", "-q", "--depth=1", `file://${origin}`, cut], { stdio: "ignore" });
   expect(() => { for (const v of gitVersions(join(cut, "nb.html"))) if (v.html === V2) renameSync(origin, `${origin}-gone`); }).toThrow();
+});
+
+// --- --check-live, the pre-commit question
+test("check-live passes when the live bundle is a commit, the file itself, the declared base or absent", async () => {
+  const { pds, pub, file } = rig(notebookHtml("const a=2;"));
+  expect(await checkLive(pub as any, file, decl, committed())).toBeNull();
+  await live(pds, notebookHtml("const a=1;"));
+  expect(await checkLive(pub as any, file, decl, committed(notebookHtml("const a=1;")))).toBeNull();
+  await live(pds, notebookHtml("const a=2;"));
+  expect(await checkLive(pub as any, file, decl, committed())).toBeNull();
+  const foreign = await live(pds, notebookHtml("const a=9;"));
+  expect(await checkLive(pub as any, file, { ...decl, base: foreign.cid }, committed())).toBeNull();
+});
+
+test("check-live stops when the live bundle was published from somewhere else, and writes nothing", async () => {
+  const { pds, pub, file } = rig(notebookHtml("const a=2;"));
+  const foreign = await live(pds, notebookHtml("const a=9;"));
+  const why = await checkLive(pub as any, file, decl, committed(notebookHtml("const a=1;")));
+  expect(why).toContain("published from somewhere else");
+  expect(why).toContain(foreign.cid);
+  expect(pds.writes).toEqual([]);
 });

@@ -105,6 +105,11 @@ at-write is the publisher; its prose, "What one publish writes", is the referenc
   On 2026-12-14, 19 of the 205 declared bundles were live, and all 19 matched the newest commit; a first version that looked only at commits
   of the `.html` refused 8 of them, whose titles were declared later in the `.json` alone. A refusal in CI can take minutes
   (61 versions read in 198 s from a shallow clone), a match takes seconds.
+- **The same question is asked before the commit**, by the `lope-atproto-live` hook in both content repos:
+  `atproto-publish.ts --check-live --publisher lopecode/notebooks/atproto.html <notebook.html>`. It needs no credentials. The file being
+  committed counts as a version too, so a commit that brings the live bundle into git passes. A server that cannot be reached is a warning,
+  and a lopecode-dev checkout whose `atproto-publish.ts` has no `--check-live` skips the hook; CI asks again in both cases. 1.5 s for
+  `ledger` and `lopefeed` (2026-12-14). A refusal has been seen only on the fake server of `tests/tools/atproto-publish.test.ts`.
 - **The bundle's write is conditional** in at-write's `publishBundleVersion`: it reads the repo's commit, checks the bundle is
   still the one read before, and sends `applyWrites` with `swapCommit`. `swapCommit` covers the whole repo, so `InvalidSwap` is
   any other write to it, and it looks again, up to 5 times; a moved bundle is `BundleMoved`. Tested on fake servers and read in

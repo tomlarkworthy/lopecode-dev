@@ -8,6 +8,45 @@ triggers:
 
 # Resyncing modules across the corpus
 
+## Since 2026-12-14: `lopecode/modules/`, one notebook at a time
+
+`lopecode/modules/` holds the latest version of 76 shared modules, and the hash of every earlier version of each. A notebook is
+compared with it when it is committed or published, and no other notebook is touched. Tom decided this on 2026-12-14: no more
+backfills. The format, the drafts and the two things the check reports are in `lopecode/modules/README.md`; the
+commands are `lope outdated`, `update`, `publish` and `diff` (`lopecode/cli/README.md`).
+
+```
+tools/lope outdated lopecode/notebooks/ledger.html --from lopecode/modules     # what is behind; exit 3
+tools/lope test     lopecode/notebooks/ledger.html --report before.json
+tools/lope update   lopecode/notebooks/ledger.html --from lopecode/modules
+tools/lope test     lopecode/notebooks/ledger.html --baseline before.json      # exit 3 on a regression
+```
+
+Direction, which the sections below call undecidable from a hash, is decided by the list of earlier hashes. Measured 2026-12-14 over
+both repos, with `outdated` and `update --dry-run` on every notebook: 6448 copies current, 5543 old, 6 changed, 0 updates refused. The 6
+are SoundScript's own `editor-5`, `cell-map` and `visualizer` in its two notebooks, which list them under `draft`.
+
+What an update does to a notebook, on Ledger the same day: 21 modules replaced and 2 added (`js-toolchain`, `ui-testing`, which
+`editor-5` now imports). The file went from 2.73 to 3.08 MB. Of its 178 headless tests none regressed and 2 began to pass. The new modules bring 146 more tests; in the full headless run 7 fail and 6 time out, and the ones
+that are new are `ui-testing`'s own, 4 of which fail headless in its own notebook too.
+
+- **Which copies are here.** Each came from the module's notebook in `modules/canonical.json`. `themes` had two that differed; the
+  lopebooks one was taken, because the lopecode one lacked `inject`, which Observable has. `markdown-wiki` is left out, since
+  `sync-wiki.ts` writes it.
+- **Where the history came from.** Every version in the git history of both repos, except those made only in the SoundScript notebooks. A
+  version that was never canonical counts as old. Its cells were compared with the canonical ones on 2026-12-14, and nothing newer was lost.
+- **`canonical.json` is still needed** by `lope-sync checkout` and `sync-module`. `modules/` is not written by them: after a push
+  to the canonical notebook, run `check-modules.mjs` on it and then the `lope publish … --base` it prints.
+- **`--base` is there because of a review on 2026-12-14.** The first `publish` took a copy made from an old version, and the newer version
+  then counted as old in every notebook. Now a stale base is refused. It covers the code; for files only `check-modules.mjs` looks, at the
+  notebook's last commits.
+- **The check runs in three places:** the `lope-modules` hook in both content repos, the publish job (only for notebooks with
+  `publish.atproto.auto`), and by hand: `node lopecode/scripts/check-modules.mjs <notebook.html>`.
+
+The rest of this page is the record of the sweeps until then, and what can break a notebook when its modules change. The second still holds.
+
+## The sweeps, until 2026-12-14
+
 A module is embedded in up to 220 notebooks and most copies are old. This is the
 procedure for pushing the declared canonical out to those consumers without breaking
 them. Measured on the corpus as of 2026-07-26: 221 notebooks, 217 managed modules,

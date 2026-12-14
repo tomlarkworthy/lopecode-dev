@@ -7,6 +7,9 @@ this checkout's corpus tooling. Maintaining the lopecode and lopebooks corpus is
 its commands are kept out of the tree (see "Maintainer commands" at the end). `README.md`
 compares the wrappers (compiled Bun, Node through npx, QuickJS); none is chosen yet.
 
+**Built 2026-12-14 (0.3.0):** `diff`, and `outdated`, `update` and `publish --to <dir>` with a directory of modules or a notebook as the
+other side, named by `--from` or `--to`. A recorded origin, the registry and the servers below are still design.
+
 Decisions marked **(Tom, 2026-12-10)** were made in review of an earlier draft.
 
 ## The model
