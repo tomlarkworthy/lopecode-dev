@@ -245,3 +245,25 @@ test("diagnostics flag a template spanning two modules", async () => {
   expect(inst.diagnostics.map((d) => d.code)).toContain("warn/mixed-modules");
   make.destroy();
 });
+
+// cb4 fb-a2tzvhmt2g-bridge: variable.delete() redefines the holder as an unnamed noop and the runtime
+// still calls its observer, with undefined. Every follower read that undefined, and so did later instances.
+test("a bridge whose holder another hand deletes keeps its followers' last value; a new instance reads the origin", async () => {
+  const { main } = primary((m) => {
+    m.define("base", [], () => 1);
+    m.define("doubled", ["base"], (b) => b * 2);
+  });
+  const make = instantiateDataflowFactory(Runtime, { builtins: lib });
+  const a = make(pick(main, ["doubled"]));
+  expect(await a.value("doubled")).toBe(2);
+
+  const holder = [...main._runtime._variables].find((v) => String(v._name).startsWith("dynamic bridge base"));
+  holder.delete();
+  main._scope.get("base").define("base", [], () => 5);
+  await settle();
+  expect(await a.value("doubled")).toBe(2);
+
+  const b = make(pick(main, ["doubled"]));
+  expect(await b.value("doubled")).toBe(10);
+  make.destroy();
+});
