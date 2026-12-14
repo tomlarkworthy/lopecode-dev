@@ -13,8 +13,11 @@
  * @observablehq/stdlib `Library` (at-login has a `mutable` cell), read from the
  * vendored `@tomlarkworthy/observablehq-stdlib-5-8-8` attachment in
  * `@tomlarkworthy_stdlib-table.html` beside the publisher. This tool adds only CI policy: declared
- * rkeys, the idempotence gate, refuse-to-create, carry-forward defaults, and the
- * pre-write CAS check.
+ * rkeys, the idempotence gate, refuse-to-create, carry-forward defaults, and
+ * refuse-to-overwrite: a live bundle whose content no commit of the notebook holds
+ * was published from somewhere else, and is not replaced. Content is the files, title
+ * and description; a cover changed alone on the web is not noticed. The write itself is
+ * conditional in at-write's `publishBundleVersion` (`swapCommit`).
  *
  * Records written, in the browser widget's order (at-write `onPublish`):
  * `site.standard.publication` (upsert, TID) → `site.standard.document` (the TID
@@ -32,6 +35,8 @@
  *
  *   "publish": { "atproto": { "did": "did:plc:…", "rkey": "…", "auto": true } }
  *
+ * Optional `base` is the cid of a live bundle published from somewhere else and since
+ * brought into git: that bundle, and no other foreign one, may be replaced.
  * Optional `title` and `cover` override the HTML head. `cover` is an image URL or
  * a bsky.app post URL (its first image, via the Bluesky CDN's fullsize JPEG).
  *
@@ -56,6 +61,7 @@ import { readFileSync, existsSync, writeFileSync, mkdtempSync, readdirSync } fro
 import { join, resolve, basename, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
+import { execFileSync } from "node:child_process";
 import { DOMParser } from "linkedom";
 import { importNotebookModule } from "./notebook-import.ts";
 import { extractModuleContent } from "./channel/sync-module.ts";
@@ -63,7 +69,7 @@ import { extractModuleContent } from "./channel/sync-module.ts";
 const MAX_BLOCK_BYTES = 1_000_000;
 const MAX_COVER_BYTES = 1_000_000;
 
-type Decl = { did: string; rkey: string; auto?: boolean; title?: string; cover?: string };
+type Decl = { did: string; rkey: string; auto?: boolean; title?: string; cover?: string; base?: string };
 
 // ---------------------------------------------------------------- args
 
@@ -283,6 +289,53 @@ function readCard(pub: any, html: string) {
   return { title, description, coverSrc };
 }
 
+// ---------------------------------------------------------------- history
+
+const MAX_VERSIONS = 60;
+
+type Version = { commit: string; html: string; title: string | null };
+
+// The notebook as each commit that touched it or its sidecar (which may hold the title) left it, newest first. CI's checkout is shallow, so the
+// commits behind its first one are fetched without their files, and git fetches each file as it is read.
+function* gitVersions(htmlPath: string): Generator<Version> {
+  const cwd = dirname(resolve(htmlPath)), name = basename(htmlPath), sidecar = name.replace(/\.html$/, ".json");
+  const git = (...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
+  const commits = () => git("log", `--max-count=${MAX_VERSIONS}`, "--format=%H", "--", name, sidecar).split("\n").filter(Boolean);
+  const seen = new Set<string>();
+  const read = function* () {
+    for (const commit of commits()) {
+      if (seen.has(commit)) continue;
+      seen.add(commit);
+      // Which of the two the commit holds is asked first: a `git show` that fails after that is a fetch that failed.
+      const held = git("ls-tree", "--name-only", "-z", commit, "--", `./${name}`, `./${sidecar}`).split("\0");
+      if (!held.includes(name)) continue;
+      const html = git("show", `${commit}:./${name}`);
+      const title = held.includes(sidecar) ? JSON.parse(git("show", `${commit}:./${sidecar}`)).publish?.atproto?.title ?? null : null;
+      yield { commit, html, title };
+    }
+  };
+  yield* read();
+  if (git("rev-parse", "--is-shallow-repository").trim() === "true") {
+    git("fetch", "--quiet", "--unshallow", "--filter=blob:none", "origin");
+    yield* read();
+  }
+}
+
+// The commit whose notebook is the live bundle, or null. CI's own publishes are found here too, also when
+// the next push was made before they were live.
+async function commitOfLive(pub: any, live: any, versions: Iterable<Version>): Promise<string | null> {
+  const cids = new Map<string, string>((live.files || []).map((f: any) => [f.id, f.blob?.ref?.$link]));
+  for (const v of versions) {
+    const files = await pub.extractFiles(v.html);
+    if (files.length !== cids.size || !files.every((f: any) => cids.get(f.id) === f.cid)) continue;
+    const card = readCard(pub, v.html), title = v.title ?? card.title;
+    if (title && title !== live.title) continue;
+    if (card.description && card.description !== live.description) continue;
+    return v.commit;
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------- session
 
 async function makeSession(createAppPasswordSession: any) {
@@ -302,6 +355,7 @@ async function publishNotebook(
   decl: Decl,
   opts: Opts,
   session: any | null,
+  versions: (htmlPath: string) => Iterable<Version> = gitVersions,
 ): Promise<Result> {
   const log = (s: string) => { if (!opts.json) console.log(s); };
   const html = readFileSync(htmlPath, "utf8");
@@ -358,6 +412,18 @@ async function publishNotebook(
     log(`${basename(htmlPath)}: content unchanged but the bundle has no stdDocUri — writing the standard.site records and republishing to bind them`);
   }
 
+  let liveCommit: string | null = null;
+  if (prior && !backfill && prior.cid !== decl.base) {
+    liveCommit = await commitOfLive(pub, prior.value, versions(htmlPath));
+    if (!liveCommit) {
+      throw new Error(
+        `the live com.lopecode.bundle/${rkey} (${prior.cid}) is in none of the last ${MAX_VERSIONS} commits of ${basename(htmlPath)}: ` +
+        `it was published from somewhere else, and this publish would replace it. Bring what it holds into the notebook, ` +
+        `then set publish.atproto.base to "${prior.cid}" in the sidecar.`,
+      );
+    }
+  }
+
   const known: Set<string> = opts.blobCache ? await pub.knownCidsFromPds({ pds, did }) : new Set<string>();
 
   // coverImage: project the local og:image to a PDS blob (not a bundle file), else carry the
@@ -405,6 +471,7 @@ async function publishNotebook(
     console.log(`identity  ${did}`);
     console.log(`          pds ${pds}`);
     console.log(`rkey      ${rkey}  ${prior ? `EXISTS (cid ${prior.cid})` : "NEW"}`);
+    if (prior) console.log(`          live content is ${liveCommit ? `commit ${liveCommit.slice(0, 9)}` : backfill ? "this file" : "the declared base"}`);
     console.log(`title     ${JSON.stringify(title)}${decl.title ? " (declared)" : card.title ? " (local)" : " (carried from prior)"}`);
     console.log(`blocks    ${files.length} local · ${known.size} blobs already on the PDS`);
     console.log(`          ${identical} identical · ${changed} changed · ${added} added · ${removed} removed`);
@@ -441,9 +508,7 @@ async function publishNotebook(
     return { ...base, status: "dry-run" };
   }
 
-  // CAS. applyWrites has no per-op swapRecord (at-write:1501-1506), so re-reading the
-  // record immediately before the write is the only guard against clobbering a human
-  // who published between our first getRecord and now.
+  // Looked at again before the sidecars are written; at-write makes the bundle's own write conditional.
   const fresh = await getBundle(pds, did, rkey);
   if ((fresh?.cid ?? null) !== (prior?.cid ?? null)) {
     throw new Error(`bundle ${rkey} changed under us (${prior?.cid} → ${fresh?.cid}); re-run against the new revision`);
@@ -538,8 +603,8 @@ function stemsFromChangedFile(path: string): string[] {
   return stems;
 }
 
-export { loadPublisher, publishNotebook, readDeclaration, stemsFromChangedFile };
-export type { Decl, Opts };
+export { loadPublisher, publishNotebook, readDeclaration, stemsFromChangedFile, gitVersions, commitOfLive };
+export type { Decl, Opts, Version };
 
 // --------------------------------------------------------------------- main
 

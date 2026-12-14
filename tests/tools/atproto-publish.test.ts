@@ -9,10 +9,11 @@
 //
 //   bun test tests/tools/atproto-publish.test.ts
 import { expect, beforeAll, afterAll } from "bun:test";
-import { existsSync, writeFileSync, mkdtempSync } from "node:fs";
+import { existsSync, writeFileSync, mkdtempSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { loadPublisher, publishNotebook, type Opts, type Decl } from "../../tools/atproto-publish.ts";
+import { execFileSync } from "node:child_process";
+import { loadPublisher, publishNotebook, gitVersions, type Opts, type Decl } from "../../tools/atproto-publish.ts";
 import { testNeeding } from "./needs.ts";
 
 // ATPROTO_HTML names another atproto.html. In a checkout whose lopecode is empty the tests are skipped, with one line.
@@ -41,12 +42,15 @@ class FakePds {
   writes: Write[] = [];
   refuse: string | null = null; // collection whose writes 403
   private n = 0;
+  commit = "commit0";
+  beforeApply: (() => void) | null = null; // another writer, just before the bundle is written
   private cid() { return `cid${++this.n}`; }
   private tid() { return `3mtid${String(++this.n).padStart(8, "a")}`.slice(0, 13); }
 
   put(collection: string, rkey: string, value: any) {
     if (!this.repo.has(collection)) this.repo.set(collection, new Map());
     const rec = { cid: this.cid(), value };
+    this.commit = `commit${this.n}`;
     this.repo.get(collection)!.set(rkey, rec);
     return rec;
   }
@@ -79,6 +83,7 @@ class FakePds {
         return this.json({ blob: { $type: "blob", ref: { $link: this.cid() }, mimeType: "application/octet-stream", size: 1 } });
       case "com.atproto.repo.putRecord": {
         if (this.refuse === body.collection) return this.json({ error: "Forbidden" }, 403);
+        if ("swapRecord" in body && (this.get(body.collection, body.rkey)?.cid ?? null) !== body.swapRecord) return this.json({ error: "InvalidSwap" }, 400);
         const rec = this.put(body.collection, body.rkey, body.record);
         this.writes.push({ op: "put", collection: body.collection, rkey: body.rkey });
         return this.json({ uri: this.uri(body.collection, body.rkey), cid: rec.cid });
@@ -94,7 +99,13 @@ class FakePds {
         this.repo.get(body.collection)?.delete(body.rkey);
         return this.json({});
       }
+      case "com.atproto.sync.getLatestCommit":
+        return this.json({ cid: this.commit, rev: "rev" });
       case "com.atproto.repo.applyWrites": {
+        const other = this.beforeApply;
+        this.beforeApply = null;
+        other?.();
+        if (body.swapCommit !== this.commit) return this.json({ error: "InvalidSwap", message: `Commit was at ${this.commit}` }, 400);
         const results = body.writes.map((w: any) => {
           const rkey = w.rkey;
           const rec = this.put(w.collection, rkey, w.value);
@@ -145,6 +156,8 @@ function rig(html: string) {
   writeFileSync(file, html);
   return { pds, pub, file };
 }
+
+const committed = (...htmls: string[]) => () => htmls.map((html, i) => ({ commit: `c${i}`, html, title: null }));
 
 // Build a prior bundle whose file table matches `html` byte for byte.
 async function priorFiles(html: string) {
@@ -199,7 +212,7 @@ test("republish with a prior stdDocUri: same document TID, updated in place", as
   });
   pds.writes = [];
 
-  const res = await publishNotebook(pub as any, file, decl, opts(), session);
+  const res = await publishNotebook(pub as any, file, decl, opts(), session, committed(oldHtml));
 
   expect(res.status).toBe("published");
   expect(pds.all("site.standard.document").length).toBe(1);
@@ -269,4 +282,84 @@ test("a sidecar failure warns and still publishes the bundle", async () => {
   expect(pds.get("com.lopecode.bundle", RKEY)).not.toBeNull();
   expect(pds.get("com.lopecode.bundle", RKEY)!.value.stdDocUri).toBeUndefined();
   expect(pds.all("site.standard.document").length).toBe(0);
+});
+
+// ------------------------------------------- the live bundle came from somewhere else
+
+const live = async (pds: FakePds, html: string, over: any = {}) => {
+  const rec = pds.put("com.lopecode.bundle", RKEY, {
+    $type: "com.lopecode.bundle", title: "Test Bundle", description: "a test bundle",
+    files: await priorFiles(html), createdAt: "2026-01-01T00:00:00.000Z", ...over,
+  });
+  pds.writes = [];
+  return rec;
+};
+const [V1, V2, V3, WEB] = ["const a=1;", "const a=2;", "const a=3;", "const a='web';"].map(notebookHtml);
+
+test("a live bundle no commit holds is not replaced, and nothing is written", async () => {
+  const { pds, pub, file } = rig(V3);
+  const web = await live(pds, WEB);
+  await expect(publishNotebook(pub as any, file, decl, opts(), session, committed(V3, V2, V1))).rejects.toThrow(web.cid);
+  expect(pds.writes).toEqual([]);
+  // Declared as brought in, that one may be replaced.
+  const res = await publishNotebook(pub as any, file, { ...decl, base: web.cid }, opts(), session, committed(V3, V2, V1));
+  expect(res.status).toBe("published");
+});
+
+test("a title edited on the web alone is not replaced", async () => {
+  const { pds, pub, file } = rig(V2);
+  await live(pds, V1, { title: "Renamed on the web" });
+  await expect(publishNotebook(pub as any, file, decl, opts(), session, committed(V2, V1))).rejects.toThrow("somewhere else");
+  expect(pds.writes).toEqual([]);
+});
+
+test("two quick pushes: the live bundle may be any earlier commit", async () => {
+  const { pds, pub, file } = rig(V3);
+  await live(pds, V1);
+  expect((await publishNotebook(pub as any, file, decl, opts(), session, committed(V3, V2, V1))).status).toBe("published");
+});
+
+test("a bundle published between the last read and the write is kept", async () => {
+  const { pds, pub, file } = rig(V2);
+  await live(pds, V1);
+  pds.beforeApply = () => void pds.put("com.lopecode.bundle", RKEY, { title: "web" });
+  await expect(publishNotebook(pub as any, file, decl, opts(), session, committed(V2, V1))).rejects.toThrow("BundleMoved");
+  expect(pds.get("com.lopecode.bundle", RKEY)!.value.title).toBe("web");
+});
+
+test("an unrelated write at that moment does not stop the publish", async () => {
+  const { pds, pub, file } = rig(V2);
+  await live(pds, V1);
+  pds.beforeApply = () => void pds.put("app.bsky.feed.like", "3mlike", {});
+  expect((await publishNotebook(pub as any, file, decl, opts(), session, committed(V2, V1))).status).toBe("published");
+});
+
+test("a bundle created while a first publish runs is kept", async () => {
+  const { pds, pub, file } = rig(V2);
+  const put = pds.xrpc;
+  (pub as any).xrpc = async (s: any, path: string, init: any) => {
+    if (path === "com.atproto.repo.putRecord" && JSON.parse(init.body).collection === "com.lopecode.bundle") pds.put("com.lopecode.bundle", RKEY, { title: "web" });
+    return put(s, path, init);
+  };
+  await expect(publishNotebook(pub as any, file, decl, opts(), session)).rejects.toThrow("BundleMoved");
+  expect(pds.get("com.lopecode.bundle", RKEY)!.value.title).toBe("web");
+});
+
+test("gitVersions reads past the edge of a shallow checkout", () => {
+  const root = mkdtempSync(join(tmpdir(), "atpub-git-"));
+  const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const origin = join(root, "origin"), clone = join(root, "clone");
+  execFileSync("git", ["init", "-q", origin]);
+  git(origin, "config", "uploadpack.allowFilter", "true");
+  git(origin, "config", "uploadpack.allowAnySHA1InWant", "true");
+  const commit = (name: string, text: string) => { writeFileSync(join(origin, name), text); git(origin, "add", "."); git(origin, "commit", "-qm", "v"); };
+  for (const v of [V1, V2, V3]) commit("nb.html", v);
+  commit("nb.json", JSON.stringify({ publish: { atproto: { title: "Declared later" } } }));
+  execFileSync("git", ["clone", "-q", "--depth=1", `file://${origin}`, clone], { stdio: "ignore" });
+  expect([...gitVersions(join(clone, "nb.html"))].map((v) => [v.html, v.title])).toEqual([[V3, "Declared later"], [V3, null], [V2, null], [V1, null]]);
+
+  // A file that cannot be fetched is an error, not a version that does not match.
+  const cut = join(root, "cut");
+  execFileSync("git", ["clone", "-q", "--depth=1", `file://${origin}`, cut], { stdio: "ignore" });
+  expect(() => { for (const v of gitVersions(join(cut, "nb.html"))) if (v.html === V2) renameSync(origin, `${origin}-gone`); }).toThrow();
 });

@@ -97,6 +97,19 @@ at-write is the publisher; its prose, "What one publish writes", is the referenc
   The rkey is declared, never derived from the title: deriving it from the titles of 2026-08-25 would
   have orphaned 9 of 10 live bundles. The tool runs at-write's cells headlessly (`notebook-import.ts`)
   and adds only CI policy. CI writes no `app.bsky.feed.post`.
+- **CI does not replace a bundle published from somewhere else** (written 2026-12-14). `atproto-publish.ts` compares the live
+  bundle's files, title and description with the last 60 commits of the notebook and its sidecar. If none matches, the
+  notebook fails and nothing of it is written. To go on: bring what the live bundle holds into the notebook, then set
+  `publish.atproto.base` to the cid the error names. A cover changed alone on the web is not noticed, and an `og:image` in git
+  replaces it. A renamed notebook stops too, because the search does not follow renames.
+  On 2026-12-14, 19 of the 205 declared bundles were live, and all 19 matched the newest commit; a first version that looked only at commits
+  of the `.html` refused 8 of them, whose titles were declared later in the `.json` alone. A refusal in CI can take minutes
+  (61 versions read in 198 s from a shallow clone), a match takes seconds.
+- **The bundle's write is conditional** in at-write's `publishBundleVersion`: it reads the repo's commit, checks the bundle is
+  still the one read before, and sends `applyWrites` with `swapCommit`. `swapCommit` covers the whole repo, so `InvalidSwap` is
+  any other write to it, and it looks again, up to 5 times; a moved bundle is `BundleMoved`. Tested on fake servers and read in
+  the PDS source (`applyWrites.ts`); a refusal by a real PDS has not been seen. The standard.site records (and, from the
+  widget, the poster and a shared post) are written before the bundle, so a `BundleMoved` at that last moment leaves them.
 - **Blobs** are CID v1 raw + sha-256 and dedupe per repo, across bundles: a republish uploaded 0 of 84
   blocks because another notebook's run had uploaded the 2 changed ones (lopebooks run 32820057761).
 
