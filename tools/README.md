@@ -23,7 +23,7 @@ A core tool does not move. Both content repos call some by path from outside thi
   `check-content-index.ts` and `build-sitemaps.ts`, and read `preflight-baseline.json`. A hook
   skips silently (`test -f … || exit 0`) when its file is missing.
 - their `atproto-publish.yml` CI checks out this repo's `main` and runs `tools/atproto-publish.ts`
-  and `tools/atproto-publish-lexicons.ts`, with no skip: the publish job fails.
+  and, for lopecode, `tools/atproto-publish-lexicons.ts` and `tools/atproto-publish-modules.ts`, with no skip: the publish job fails.
 
 Layout decided and applied 2026-12-09. Before it, the top level held about 720 files on disk (591
 tracked), 210 of them `corepox-*` and 234 `probe-*` counting untracked ones, because CLAUDE.md tip 7 sent all working files to `tools/`.
@@ -89,6 +89,7 @@ the rest:
 |---|---|
 | `atproto-publish.ts` | Publish a notebook as a new revision of an atproto bundle; content-repo CI runs it |
 | `atproto-publish-lexicons.ts` | Publish lexicon JSON as `com.atproto.lexicon.schema` records |
+| `atproto-publish-modules.ts` | Publish the modules of lopecode's `modules/` as `com.lopecode.module` records; lopecode's CI runs it |
 | `build-sitemaps.ts` | Sitemaps for tomlarkworthy.github.io; `--check` is a prek hook in both content repos |
 
 ### Agent support

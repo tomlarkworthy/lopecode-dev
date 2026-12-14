@@ -118,6 +118,24 @@ at-write is the publisher; its prose, "What one publish writes", is the referenc
 - **Blobs** are CID v1 raw + sha-256 and dedupe per repo, across bundles: a republish uploaded 0 of 84
   blocks because another notebook's run had uploaded the 2 changed ones (lopebooks run 32820057761).
 
+## Publishing the shared modules
+
+`tools/atproto-publish-modules.ts` publishes lopecode's `modules/` as `com.lopecode.module` records in the owner's repo. lopecode's publish
+job runs it on a push that changes `modules/`, and by hand with `notebooks: modules/@tomlarkworthy/view.js`, or `modules` for all of them.
+With no credentials: `--dry-run --all --did <did> --modules lopecode/modules --publisher lopecode/notebooks/atproto.html` (15 s for 76
+modules, 2026-12-14).
+
+- The newest record of the module in the owner's repo is read first. The same text and files: nothing is written. An earlier version of
+  `modules/<id>.json`: the new record names it as `prev`. Any other: refused, because it was published from somewhere else.
+- `prev` of a module's first record is the cluster's newest one, when `modules/` knows its text. Compared on 2026-12-14, the cluster had 60
+  of the 76: 47 the latest, 11 earlier, 2 unknown. The unknown `dataflow-templating` has the same bridge fix plus an example cell and a
+  paragraph; the unknown `reversible-attachment` lacks one anonymous cell. Those two have no `prev`.
+- Only the latest version of each was published, not the 1567 earlier ones that `modules/` has hashes of. A record is never rewritten, so
+  they cannot be put in front of these later.
+- An import that nobody has published is named with no `ref`, as at-module does: `d/57d79353bac56631` in 5 modules, `d/1f41fef8b019cf4e`
+  in one. The lexicon asks for a `ref`, so those records do not validate against it.
+- The read and the write are two calls. Another writer between them leaves two records with the same `prev`; nothing is lost.
+
 ## Private records (spaces)
 
 A record in a public repo can be read by anyone. A **space** holds records that need a grant. The protocol is
