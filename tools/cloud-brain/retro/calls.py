@@ -53,6 +53,8 @@ for k,d in sorted(by.items(),key=lambda kv:-kv[1].get(last,{"sum":0})["sum"]):
 # (feedGenSkeletonTimeout, atproto #5528) and its reader sees "feed unavailable"; the feed's operator is told nothing. The
 # week-on-week table marked /lc/feed/* and db.sql from 12-11 and no run traced them (retro 2026-12-14). So each day's tail.
 f=q("feed",by="method,status",worker="brain-x-feed",percentiles="90,95,99",step=D,since=until-7*D,until=until)
+# /lc/feed/* holds did.json and describeFeedGenerator too (about half its 200s), which brain-x-feed answers itself; only
+# getFeedSkeleton asks bundles.posts. The metric names no path below /lc/feed/*, so bundles.posts' count is the skeleton calls.
 print("brain-x-feed /lc/feed/* 200s by 24 h, against the AppView's 5,000 ms ('<' p99 over 4,000 ms or max over 5,000):")
 for r in sorted(f["series"],key=lambda r:r["t"]):
     if r["method"]=="/lc/feed/*" and r["status"]==200:
