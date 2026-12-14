@@ -49,3 +49,11 @@ for k,d in sorted(by.items(),key=lambda kv:-kv[1].get(last,{"sum":0})["sum"]):
         a,b=d[prev]["percentiles"],d[last]["percentiles"]
         up=(b["50"]>1.3*a["50"] and b["50"]-a["50"]>20) or (b["95"]>1.3*a["95"] and b["95"]-a["95"]>50)
         print(f"  {k:34} n {d[prev]['n']:7}->{d[last]['n']:<7} p50 {a['50']:6}->{b['50']:<6} p95 {a['95']:6}->{b['95']:<6}{' <' if up else ''}")
+# A public answer with a limit set outside the Brain: Bluesky's AppView drops a getFeedSkeleton answer after 5,000 ms
+# (feedGenSkeletonTimeout, atproto #5528) and its reader sees "feed unavailable"; the feed's operator is told nothing. The
+# week-on-week table marked /lc/feed/* and db.sql from 12-11 and no run traced them (retro 2026-12-14). So each day's tail.
+f=q("feed",by="method,status",worker="brain-x-feed",percentiles="90,95,99",step=D,since=until-7*D,until=until)
+print("brain-x-feed /lc/feed/* 200s by 24 h, against the AppView's 5,000 ms ('<' p99 over 4,000 ms or max over 5,000):")
+for r in sorted(f["series"],key=lambda r:r["t"]):
+    if r["method"]=="/lc/feed/*" and r["status"]==200:
+        pc=r["percentiles"]; print(f"  {day(r['t'])} n {r['n']:5}  p90 {pc['90']:5}  p95 {pc['95']:5}  p99 {pc['99']:5}  max {r['max']:6}{' <' if pc['99']>4000 or r['max']>5000 else ''}")
