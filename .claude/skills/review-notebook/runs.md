@@ -764,3 +764,8 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
   `tools/atproto-publish.ts` (CI stops when the live bundle is not one git knows), its tests and the knowledge page: BLOCK, 5
   findings, all taken. What the author had not seen: a failed `git fetch` was reported as a foreign publish; the prose said
   `BundleMoved` writes nothing, when the sidecar records are already written. The fixes were not reviewed again.
+- 2026-12-14 `lopecode/notebooks/@tomlarkworthy_lopepage-2.html` (lopepage-2 and its tests: a tab boots a module that is only in
+  the file) and `lopebooks/notebooks/@tomlarkworthy_stream-operators.html` (`debugger` removed): FIX, 4 findings, 3 taken, 1
+  declined (stream-operators has no tests; not part of the change). 160k subagent tokens, 16m40s. What the author had not seen: `+`
+  offered to create a module the file already held, and the next save wrote the empty one over its source; opening the
+  bootloader added it to the boot list. The fixes were not reviewed again.
