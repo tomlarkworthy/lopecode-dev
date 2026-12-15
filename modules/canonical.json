@@ -936,6 +936,66 @@
     "lopecode": "lopecode/notebooks/@tomlarkworthy_stdlib-table.html",
     "upstream": null
   },
+  "@tomlarkworthy/raw-cells": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-meta": {
+    "lopebooks": "lopebooks/notebooks/soundscript-meta.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-area": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-breakout": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-checker": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-lint-page": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-mandelbrot": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-mandelbrot-band": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-model": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-polyglot": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-reducer": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-runtime": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-spec": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/soundscript-tutorial": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
   "@tomlarkworthy/npm-stage": {
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_npm-stage.html",
     "upstream": null
