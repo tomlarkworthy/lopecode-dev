@@ -80,7 +80,7 @@ nonzero when a notebook's copy differs from the tagged set.
 | `knowledge/js-toolchain-notebook-kit-2-cells.md` | Notebook Kit 2.0 cell compile/decompile (`@tomlarkworthy/js-toolchain`): invertability, multi-out cell model, import handling, ts mode |
 | `knowledge/svg-editor-architecture.md` | Growing `@tomlarkworthy/svg-lens` into an SVG editor: layering, the three write-back sinks (source lens / upstream viewof / numerical inversion), interpolated-template holes, gap list |
 | `knowledge/training-robocoop-5.md` | Benchmark-driven robocoop-5 improvement: system-vs-raw arms, fidelity anchoring, failure autopsy, what moved numbers, deployment chain |
-| `knowledge/resyncing-modules-across-the-corpus.md` | Pushing a canonical out to the consumers that embed an older copy: verifying direction before sweeping, the dependency-gap and block-ordering hazards, the browserless `lope-preflight.ts` gate and why it is differential |
+| `knowledge/resyncing-modules-across-the-corpus.md` | How a notebook gets the latest shared modules (`lopecode/modules/`, since 2026-12-14), and the older corpus sweeps: verifying direction before sweeping, the dependency-gap and block-ordering hazards, the browserless `lope-preflight.ts` gate and why it is differential |
 | `knowledge/diagnosing-new-observable-platform-differences.md` | Debugging our notebooks on `new.observablehq.com` (notebook-kit runtime): viewed-vs-imported environments, the `newobs-*.ts` probe tools, offline repro against `vendor/notebook-kit`, in-flight fix testing, per-importer import resolution, known `Mutable`/`FileAttachment`/naming differences |
 | `knowledge/designer-resources-for-notebooks.md` | Lopecode's inputs + themes as a Claude Design system: what is in `lopecode/design`, how `/design-sync` is run against it, the three overflow defects and their measurements, how to check a designer's bound copy is current, what is not done |
 | `knowledge/preparing-a-good-claude-design-spec-handover.md` | Writing a brief for the Claude Design agent: the boxed not-your-concern list, the from-source inventory of every control/message/state, named artboards, zip packaging — and the Ledger v1 handover that failed without them |
@@ -104,7 +104,9 @@ nonzero when a notebook's copy differs from the tagged set.
 | **Find modules whose copies have drifted** | `lope-sync.ts audit [--module X]` | ~1s |
 | **Change which modules a notebook boots** | `lope-sync.ts mains list\|add\|remove <nb.html> [@a/b] [--before @c/d]` — edits `bootconf.json` `mains` only; never edit it with a regex (exporter-3's source contains a bootconf template that a regex matches) | Instant |
 | **Check the corpus for broken notebooks (no browser)** | `lope-preflight.ts [--baseline f] [--boot]` — module graph + per-cell dep skew (`unused-dep`/`undeclared-ref`). Also a prek pre-commit hook in both content repos, judged against `tools/preflight-baseline.json`, scoped to the notebooks being committed | ~7s / ~60min |
-| **Push a canonical out to every stale consumer** | `sync-module.ts --all-canonical` (verify direction first) | ~30s |
+| **Is a notebook behind the shared modules?** | `tools/lope outdated nb.html --from lopecode/modules` | ~0.1s |
+| **Bring one notebook up to date** | `tools/lope update nb.html --from lopecode/modules`, then `tools/lope test nb.html`. Only the notebook being committed; there are no corpus sweeps since 2026-12-14 | ~0.1s + the tests |
+| **Make a notebook's copy of a module the shared latest** | `node lopecode/scripts/check-modules.mjs nb.html` prints the `tools/lope publish … --base <hash>` to run | ~0.2s |
 | Is a minority canonical ahead or behind? | `triage/cellwise.ts --all-minority` (asks Observable; compares cells, deps and imported symbols) | ~15s whole corpus |
 | **Why does a cell differ from Observable?** | `triage/cellwise-diff.ts @a/b <lopecode\|lopebooks\|path.js>` — prints both sides of everything cellwise counts | ~1s |
 | Reuse a notebook module's functions in a script | `notebook-import.ts` (don't copy code) | Instant |
@@ -201,8 +203,14 @@ bun test lopecode-plugin/tests/lopecode-channel.test.ts
    bun tools/lope-sync.ts status                           # clean / modified / STALE / DIVERGED
    bun tools/channel/sync-module.ts --module @tomlarkworthy/foo \
      --source modules/@tomlarkworthy/foo.js \
-     --target <canonical>.html --target "lopebooks/notebooks/*.html"
+     --target <canonical>.html
    ```
+   Give the canonical as the only `--target`. Other notebooks take the change when they are next committed. If the module is in
+   `lopecode/modules/` (76 that many notebooks share; `lopecode/modules/README.md`), then also
+   run `node lopecode/scripts/check-modules.mjs <canonical>.html` before you commit, run the `lope publish … --base` it prints (with `tools/lope`), and commit both. If it
+   says newer changes may be missing, bring them in first: a publish on top of them removes them everywhere. The pre-commit hook refuses a notebook
+   that is behind `lopecode/modules/` or that changed a shared module without publishing it or listing it under `draft` in its `.json`.
+
    Then tell the user to hard reload (Cmd+Shift+R). `--target` takes multiple values or a quoted glob; the source is auto-excluded so it never overwrites itself. Sync-module only handles the module `<script>` block — if the module owns file attachments and the target lacks them, re-jumpgate that target.
 
    **Never pick a canonical by grepping.** A module is embedded in up to 218 notebooks and most copies are stale; `modules/canonical.json` declares the real one per repo (23 modules are canonical in *both* — lopebooks is staging, lopecode is published). `sync-module` refuses a `--source` that isn't declared canonical, and refuses a push whose canonical moved since checkout (a save-in-place, a jumpgate, another agent). Those refusals are the safety net — don't `--force` past one without understanding why it fired; run `lope-sync.ts pull` instead.

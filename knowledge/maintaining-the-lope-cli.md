@@ -46,6 +46,19 @@ Run both. On 2026-12-11 the Bun adapter cut output off at 65536 bytes through a 
 did not, and CI then ran only one `ls` under Bun, so nothing caught it until it was looked for. A
 test now guards that case. npm's 0.1.0 still truncates under `bunx --bun`. Add the test that would have failed before the change.
 
+## `outdated`, `update`, `publish`, `diff`
+
+`update`, `publish` and `dependsOn` in a module's `.json` read imports only after the last `export default function define`: robocoop-5's prompts hold
+example imports in strings, which the reader of `ls --spec` counts.
+
+In 0.3.0 (2026-12-14, not published to npm yet). The check of `lopecode/modules/` calls `outdated --json`
+(`lopecode/scripts/check-modules.mjs`, with its own tests, which `npm test` runs). A module's hash is the one `ls --spec` prints: md5
+of the trimmed text. `lope-sync.ts` strips one newline at each end instead; 227 blocks in the two repos hash differently under the two rules
+(2026-12-14), so do not mix them.
+
+`update` writes blocks with exporter-3's `lopemodule` and puts them where the old ones were. It does not go through
+`unbundle` and `bundle`, which would write the whole page again and change the block order.
+
 ## A change to exporter-3 is a change to the CLI
 
 `lope-cli.html` is built from `lopecode/notebooks/@tomlarkworthy_exporter-3.html`, and `lope bundle`

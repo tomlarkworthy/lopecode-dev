@@ -1,8 +1,8 @@
 ---
 scope: [local-development]
-topics: atproto; Bluesky; PDS; DID; handle; lexicon; com.lopecode.bundle; com.lopecode.module; com.atproto.lexicon.schema; _lexicon DNS; at-write; atproto-publish.ts; atproto-publish-lexicons.ts; site.standard; Jetstream; brain-x-pds; brain-x-library; brain-x-bluesky; brain-x-feed; brain-x-delve; cloudbrain.social
+topics: atproto; Bluesky; PDS; DID; handle; lexicon; com.lopecode.bundle; com.lopecode.module; com.atproto.lexicon.schema; _lexicon DNS; at-write; atproto-publish.ts; atproto-publish-lexicons.ts; site.standard; Jetstream; private records; permissioned data; spaces; com.atproto.space; brain-x-pds; brain-x-library; brain-x-bluesky; brain-x-feed; brain-x-delve; cloudbrain.social
 triggers:
-  - "^(Edit|Write|MultiEdit) .*(lopecode/lexicons/|tools/atproto-publish|at-write|at-login|atproto-login)"
+  - "^(Edit|Write|MultiEdit) .*(lopecode/lexicons/|tools/atproto-publish|at-write|at-login|atproto-login|tools/session/)"
 ---
 
 # Publishing and reading atproto records
@@ -97,8 +97,106 @@ at-write is the publisher; its prose, "What one publish writes", is the referenc
   The rkey is declared, never derived from the title: deriving it from the titles of 2026-08-25 would
   have orphaned 9 of 10 live bundles. The tool runs at-write's cells headlessly (`notebook-import.ts`)
   and adds only CI policy. CI writes no `app.bsky.feed.post`.
+- **CI does not replace a bundle published from somewhere else** (written 2026-12-14). `atproto-publish.ts` compares the live
+  bundle's files, title and description with the last 60 commits of the notebook and its sidecar. If none matches, the
+  notebook fails and nothing of it is written. To go on: bring what the live bundle holds into the notebook, then set
+  `publish.atproto.base` to the cid the error names. A cover changed alone on the web is not noticed, and an `og:image` in git
+  replaces it. A renamed notebook stops too, because the search does not follow renames.
+  On 2026-12-14, 19 of the 205 declared bundles were live, and all 19 matched the newest commit; a first version that looked only at commits
+  of the `.html` refused 8 of them, whose titles were declared later in the `.json` alone. A refusal in CI can take minutes
+  (61 versions read in 198 s from a shallow clone), a match takes seconds.
+- **The same question is asked before the commit**, by the `lope-atproto-live` hook in both content repos:
+  `atproto-publish.ts --check-live --publisher lopecode/notebooks/atproto.html <notebook.html>`. It needs no credentials. The file being
+  committed counts as a version too, so a commit that brings the live bundle into git passes. A server that cannot be reached is a warning,
+  and a lopecode-dev checkout whose `atproto-publish.ts` has no `--check-live` skips the hook; CI asks again in both cases. 1.5 s for
+  `ledger` and `lopefeed` (2026-12-14). A refusal has been seen only on the fake server of `tests/tools/atproto-publish.test.ts`.
+- **The bundle's write is conditional** in at-write's `publishBundleVersion`: it reads the repo's commit, checks the bundle is
+  still the one read before, and sends `applyWrites` with `swapCommit`. `swapCommit` covers the whole repo, so `InvalidSwap` is
+  any other write to it, and it looks again, up to 5 times; a moved bundle is `BundleMoved`. Tested on fake servers and read in
+  the PDS source (`applyWrites.ts`); a refusal by a real PDS has not been seen. The standard.site records (and, from the
+  widget, the poster and a shared post) are written before the bundle, so a `BundleMoved` at that last moment leaves them.
 - **Blobs** are CID v1 raw + sha-256 and dedupe per repo, across bundles: a republish uploaded 0 of 84
   blocks because another notebook's run had uploaded the 2 changed ones (lopebooks run 32820057761).
+
+## Publishing the shared modules
+
+`tools/atproto-publish-modules.ts` publishes lopecode's `modules/` as `com.lopecode.module` records in the owner's repo. lopecode's publish
+job runs it on a push that changes `modules/`, and by hand with `notebooks: modules/@tomlarkworthy/view.js`, or `modules` for all of them.
+With no credentials: `--dry-run --all --did <did> --modules lopecode/modules --publisher lopecode/notebooks/atproto.html` (15 s for 76
+modules, 2026-12-14).
+
+- The newest record of the module in the owner's repo is read first. The same text and files: nothing is written. An earlier version of
+  `modules/<id>.json`: the new record names it as `prev`. Any other: refused, because it was published from somewhere else.
+- `prev` of a module's first record is the cluster's newest one, when `modules/` knows its text. Compared on 2026-12-14, the cluster had 60
+  of the 76: 47 the latest, 11 earlier, 2 unknown. The unknown `dataflow-templating` has the same bridge fix plus an example cell and a
+  paragraph; the unknown `reversible-attachment` lacks one anonymous cell. Those two have no `prev`.
+- Only the latest version of each was published, not the 1567 earlier ones that `modules/` has hashes of. A record is never rewritten, so
+  they cannot be put in front of these later.
+- An import that nobody has published is named with no `ref`, as at-module does: `d/57d79353bac56631` in 5 modules, `d/1f41fef8b019cf4e`
+  in one. The lexicon asks for a `ref`, so those records do not validate against it.
+- All 76 were published on 2026-12-14 by runs 49411919877 (17) and 49412249746 (59), and read back with no sign-in: every text and file equal
+  to `modules/`. A second dry run answers `0 to publish, 76 unchanged`.
+- Modules that import each other cannot all pin the newest: the one that goes first pins the copy before. So 7 modules pin the
+  cluster's record of `lopepage-urls`, `tests`, `module-map`, `at-login`, `atproto` or `observablejs-toolchain`, which the owner's repo has too.
+- The read and the write are two calls. Another writer between them leaves two records with the same `prev`; nothing is lost.
+
+## Private records (spaces)
+
+A record in a public repo can be read by anyone. A **space** holds records that need a grant. The protocol is
+[proposal 0016](https://github.com/bluesky-social/proposals/tree/main/0016-permissioned-data); the reference PDS got it in
+bluesky-social/atproto commit "Atproto spaces (#6031)", 2026-11-30. It is access control, not encryption: the proposal says
+the PDS and the apps you authorize can read the data.
+
+Tested 2026-12-13 with `tools/session/private-draft.mjs <handle>` against `larkworthy.bsky.social`
+(`earthstar.us-east.host.bsky.network`), signed in with OAuth. The script makes a space, writes to it and deletes it.
+The calls and their answers, from the script's first run (it has had calls added since, and prints more rows):
+
+```
+create the space                   200 537 ms    com.atproto.space.createSpace, policy com.atproto.personalspace.policy
+upload a 2.6 MB blob               200 1343 ms   com.atproto.repo.uploadBlob, the same call as for a public record
+save                               200 580 ms    com.atproto.space.putRecord
+save again                         200 143 ms
+reopen                             200 122 ms    com.atproto.space.getRecord
+read the blob                      200 222 ms    com.atproto.space.getBlob, same bytes
+list spaces, no spaceDid           403           com.atproto.space.listSpaces: Missing required scope "space:com.lopecode.session?authority=*&action=read_self"
+STRANGER reads the record          401
+STRANGER reads the blob (space)    401
+STRANGER reads the blob (public)   400           com.atproto.sync.getBlob: BlobNotFound
+draft token touches a bundle       403           Missing required scope "repo:com.lopecode.bundle?action=delete"
+delete the space                   200 127 ms
+```
+
+- The scope that did this: `atproto blob:*/* space:<type>?collection=<nsid>&action=read&action=create&action=update&action=delete&manage=create&manage=delete`.
+- A space is `at:space/<did>/<type>/<key>`, with no `//`.
+- `listSpaces` checks the grant against its filters (`authority: spaceDid ?? '*'` in the PDS's `listSpaces.ts`), so without
+  `spaceDid` it needs `authority=*`. With `spaceDid=<own did>` the scope above covers it: 200 in the second
+  run, 2026-12-13. `listRecords` and `deleteRecord` in a space answered 200 in that run too. A listed row is
+  `{collection, rkey, cid, value}`, with no `uri`.
+- **A scope is compared word for word with the client's metadata.** `repo:com.lopecode.module?action=create`, asked by a client
+  that declares `repo:com.lopecode.module`, is `invalid_scope` ("is not declared in the client metadata"), though it asks for less.
+  `node tools/session/scope-probe.mjs` shows it on `bsky.social` with no sign-in (2026-12-13).
+- **The granted space scope comes back in another spelling**: the actions dropped, `authority=<did>` added. Asked for again in
+  that spelling it is refused as above, so a union of the held and the new scopes (at-login's `ensureScopes`) failed. at-login
+  keeps the spelling that was asked since lopecode `1be3556` (2026-12-13), on ObservableHQ since version 128.
+- A second sign-in of the same client with `atproto repo:com.lopecode.module?action=create` left the first token working, before
+  and after the second was revoked (second run of `private-draft.mjs`, 2026-12-13). The cid `putRecord` answers is the one `getRecord` gives.
+- An app password cannot use spaces. The proposal says a PDS should not accept such a session on these methods, and the PDS's
+  `putRecord.ts` asks for `ACCESS_FULL`, which leaves it out (source, not tried). So CI and at-login's app-password route
+  cannot write a private record. OAuth can. The source also admits a session made with the full account password; the
+  proposal says only that a PDS may accept one (not tried).
+- No type declaration is published for `com.lopecode.session`. The server granted it all the same.
+- The test used atproto's localhost development client. `https://lopecode.com/oauth/client.json` declares the session's
+  `space:` scope and `repo:com.lopecode.module?action=create` since 2026-12-13 17:31 CET (`brain-x-lopecode`
+  `d958230ce726`). Before that bsky.social refused the request with
+  `invalid_scope`. A scope the client does not declare is still refused.
+- The first draft from a notebook, 2026-12-13 17:40 CET: `session.html` opened from `file://` in Safari, signed in with
+  OAuth, page of 3,260,889 characters. The owner's session read it back whole. With no sign-in:
+  ```
+  repo.listRecords collection=com.lopecode.session   200 {"records":[]}
+  space.getRecord                                    401 AuthMissing
+  sync.getBlob, the page's blob                      400 BlobNotFound
+  ```
+- `cloudbrain.social` answers `MethodNotImplemented` to `com.atproto.space.*`. Other hosts were not tried.
 
 ## Cloud Brain's atproto services
 
@@ -148,9 +246,10 @@ From each service's guide as cb4 ran it on 2026-11-07
   `limit=100` gave 287 rows for 283 records, each record at a page's end three times. Use `limit=100` and
   keep one row a URI. With `limit` 1 or 2 the cursor never moves and a paging loop does not end, and
   `reverse=true` does not give the newest records. Tracker task `pds-list-records-paging`, open that day.
-- **OAuth from `file://` cannot bridge the popup** (COOP severs the opener; storage partitioning breaks
-  BroadcastChannel). App passwords for anything headless; the memory `feedback_oauth_popup_bridging`
-  has the attempts.
+- **OAuth from `file://` works through the callback's server, not through the browser.** COOP severs the opener and
+  storage partitioning breaks BroadcastChannel, so `postMessage` from the popup never arrives; at-login reads the answer
+  from lopecode.com by the OAuth `state` (the memory `feedback_oauth_popup_bridging` has the attempts). A sign-in from a
+  `file://` page in Safari finished that way on 2026-12-13. App passwords for anything headless.
 - **No DNS in this sandbox.** `dig` times out; use DNS-over-HTTPS:
   `curl -s -H 'accept: application/dns-json' 'https://cloudflare-dns.com/dns-query?name=_lexicon.lopecode.com&type=TXT'`.
 

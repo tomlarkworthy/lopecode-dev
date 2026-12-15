@@ -33,6 +33,22 @@
   "@tomlarkworthy/at-login": {
     "lopecode": "lopecode/notebooks/atproto.html"
   },
+  "@tomlarkworthy/at-module": {
+    "lopecode": "lopecode/notebooks/atproto.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/at-session": {
+    "lopecode": "lopecode/notebooks/atproto.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/session": {
+    "lopecode": "lopecode/notebooks/session.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/session-state": {
+    "lopecode": "lopecode/notebooks/session.html",
+    "upstream": null
+  },
   "@tomlarkworthy/at-read": {
     "lopecode": "lopecode/notebooks/atproto.html"
   },
