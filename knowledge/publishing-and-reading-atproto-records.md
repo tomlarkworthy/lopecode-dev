@@ -134,6 +134,10 @@ modules, 2026-12-14).
   they cannot be put in front of these later.
 - An import that nobody has published is named with no `ref`, as at-module does: `d/57d79353bac56631` in 5 modules, `d/1f41fef8b019cf4e`
   in one. The lexicon asks for a `ref`, so those records do not validate against it.
+- All 76 were published on 2026-12-14 by runs 49411919877 (17) and 49412249746 (59), and read back with no sign-in: every text and file equal
+  to `modules/`. A second dry run answers `0 to publish, 76 unchanged`.
+- Modules that import each other cannot all pin the newest: the one that goes first pins the copy before. So 7 modules pin the
+  cluster's record of `lopepage-urls`, `tests`, `module-map`, `at-login`, `atproto` or `observablejs-toolchain`, which the owner's repo has too.
 - The read and the write are two calls. Another writer between them leaves two records with the same `prev`; nothing is lost.
 
 ## Private records (spaces)
