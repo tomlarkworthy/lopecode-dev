@@ -44,6 +44,12 @@ export const fakePds = async (context) => {
     if (method.endsWith("createSpace")) { st.space = true; return reply(route, {}); }
     if (priv && !st.space) return no("SpaceNotFound");
     const all = priv ? st.drafts : st.repo, did = (u) => `at://${ME}/${u}`;
+    if (method.endsWith("getLatestCommit")) return reply(route, {cid: "commit" + (st.commits || 0), rev: String(st.commits || 0)});
+    if (method.endsWith("applyWrites") && body.writes.some((w) => !may("repo:" + w.collection))) return reply(route, {error: "ScopeMissingError", message: "not allowed: " + body.writes.find((w) => !may("repo:" + w.collection)).collection}, 403);
+    if (!priv && /(put|create|delete)Record$|applyWrites$/.test(method)) { // the repo's commit moves with every public write that is let through
+      if (body?.swapCommit && body.swapCommit !== "commit" + (st.commits || 0)) return reply(route, {error: "InvalidSwap", message: "commit moved"}, 400);
+      st.commits = (st.commits || 0) + 1;
+    }
     if (/(put|create)Record$/.test(method)) {
       const key = `${body.collection}/${body.rkey || "3mzzzzzzzzz" + String.fromCharCode(97 + tid / 26, 97 + tid++ % 26)}`, rec = {uri: did(key), cid: cidOf(JSON.stringify(body.record), 0x71), value: body.record};
       all.set(key, rec);

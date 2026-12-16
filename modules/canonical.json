@@ -34,20 +34,16 @@
     "lopecode": "lopecode/notebooks/atproto.html"
   },
   "@tomlarkworthy/at-module": {
-    "lopecode": "lopecode/notebooks/atproto.html",
-    "upstream": null
+    "lopecode": "lopecode/notebooks/atproto.html"
   },
   "@tomlarkworthy/at-session": {
-    "lopecode": "lopecode/notebooks/atproto.html",
-    "upstream": null
+    "lopecode": "lopecode/notebooks/atproto.html"
   },
   "@tomlarkworthy/session": {
-    "lopecode": "lopecode/notebooks/session.html",
-    "upstream": null
+    "lopecode": "lopecode/notebooks/atproto.html"
   },
   "@tomlarkworthy/session-state": {
-    "lopecode": "lopecode/notebooks/session.html",
-    "upstream": null
+    "lopecode": "lopecode/notebooks/atproto.html"
   },
   "@tomlarkworthy/at-read": {
     "lopecode": "lopecode/notebooks/atproto.html"
@@ -486,6 +482,10 @@
   "@tomlarkworthy/lopepage": {
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_lopepage.html",
     "lopecode": "lopecode/notebooks/@tomlarkworthy_lopepage.html"
+  },
+  "@tomlarkworthy/lopecode-host": {
+    "lopecode": "lopecode/notebooks/lopefeed.html",
+    "upstream": null
   },
   "@tomlarkworthy/lopepage-2": {
     "lopecode": "lopecode/notebooks/@tomlarkworthy_lopepage-2.html"

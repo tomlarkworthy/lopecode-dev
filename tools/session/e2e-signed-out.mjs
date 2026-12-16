@@ -6,13 +6,14 @@ import {readFileSync, writeFileSync} from "node:fs";
 import {resolve} from "node:path";
 import assert from "node:assert/strict";
 import {fakePds, ME, cidOf} from "./fake-pds.mjs";
-const S = process.argv[2] || "tools/session", file = resolve(process.env.NOTEBOOKS || "lopecode/notebooks", "session.html"), A = "@tomlarkworthy/lopepage-urls";
+const S = process.argv[2] || "tools/session", file = resolve(process.env.NOTEBOOKS || "lopecode/notebooks", process.env.PAGE || "lopefeed.html"), A = "@tomlarkworthy/lopepage-urls";
 const browser = await chromium.launch(), context = await browser.newContext({viewport: {width: 1000, height: 900}}), pds = await fakePds(context), errors = [];
 const step = (n) => console.log("ok", n);
+const PANEL = "#view=R100(S70(@tomlarkworthy/session),S30(@tomlarkworthy/session-state))";
 const open = async (f) => {
   const p = await context.newPage();
   p.on("pageerror", (e) => errors.push(e.message));
-  await p.goto("file://" + f);
+  await p.goto("file://" + f + "" + PANEL); // the panel must be on screen; PAGE may lay out other modules
   await p.waitForFunction(() => window.__ojs_runtime?.mains?.get("@tomlarkworthy/session")?._scope.get("viewof sessionRows")?._value?.value?.length > 20, null, {timeout: 60000});
   return p;
 };
@@ -93,7 +94,7 @@ await q.close();
 
 // a file made before anybody signed in, opened after
 const alone = await chromium.launch(), other = await alone.newContext({viewport: {width: 1000, height: 900}}), pds2 = await fakePds(other);
-const start = async (f, where = other) => { const t = await where.newPage(); await t.goto("file://" + f); await t.waitForFunction(() => window.__ojs_runtime?.mains?.get("@tomlarkworthy/session")?._scope.get("viewof sessionRows")?._value?.value?.length > 20, null, {timeout: 60000}); return t; };
+const start = async (f, where = other) => { const t = await where.newPage(); await t.goto("file://" + f + PANEL); await t.waitForFunction(() => window.__ojs_runtime?.mains?.get("@tomlarkworthy/session")?._scope.get("viewof sessionRows")?._value?.value?.length > 20, null, {timeout: 60000}); return t; };
 const says = (t, text) => t.waitForFunction((x) => document.querySelector(".ses-chip").textContent.includes(x), text, {timeout: 60000}).catch(async () => assert.fail(`wanted "${text}", is "${await t.locator(".ses-chip").textContent()}"`));
 const t = await start(file);
 const undo = () => t.evaluate((id) => { const rt = __ojs_runtime, m = [...rt._variables].find((l) => l._name === "module " + id && l._value?._scope)._value, v = [...rt._variables].find((v) => v._module === m && v._inputs.length === 1 && v._inputs[0]._name === "md" && !v._name); if (window.before) v.define(v._name, ["md"], window.before); else window.before = v._definition; }, A);

@@ -5,12 +5,12 @@ import {writeFileSync} from "node:fs";
 import {resolve} from "node:path";
 import assert from "node:assert/strict";
 import {fakePds, ME, cidOf} from "./fake-pds.mjs";
-const S = process.argv[2] || "tools/session", file = resolve(process.env.NOTEBOOKS || "lopecode/notebooks", "session.html"), T = "@tomlarkworthy/";
+const S = process.argv[2] || "tools/session", file = resolve(process.env.NOTEBOOKS || "lopecode/notebooks", process.env.PAGE || "lopefeed.html"), T = "@tomlarkworthy/";
 const browser = await chromium.launch(), context = await browser.newContext({viewport: {width: 1000, height: 900}, acceptDownloads: true}), pds = await fakePds(context);
 const open = async (f) => {
   const p = await context.newPage();
   p.on("pageerror", (e) => console.log("pageerror", e.message.slice(0, 200)));
-  await p.goto("file://" + f);
+  await p.goto("file://" + f + "#view=R100(S70(@tomlarkworthy/session),S30(@tomlarkworthy/session-state))"); // the panel must be on screen; PAGE may lay out other modules
   await p.waitForFunction(() => window.__ojs_runtime?.mains?.get("@tomlarkworthy/session")?._scope.get("viewof sessionRows")?._value?.value?.length > 20, null, {timeout: 60000});
   return p;
 };
@@ -29,6 +29,7 @@ const kept = async (p, test, what) => { // the sessions in this browser; waitFor
   assert.fail(what);
 };
 const p = await open(file);
+const TITLE = await p.evaluate(() => document.title);
 assert.equal(await p.locator(".ses-chip").isVisible(), false); step("a page that is only read shows no status");
 await edit(p, A, "edited one");
 await chip(p, "only in this browser");
@@ -48,7 +49,7 @@ assert.ok(pds.asked[0].includes("space:com.lopecode.session") && !/repo:/.test(p
 const copy = S + "/e2e-session.html";
 writeFileSync(copy, htmlOf(drafts()[0]));
 const q = await open(copy);
-assert.equal(await q.evaluate(() => document.title), "Session");
+assert.equal(await q.evaluate(() => document.title), TITLE);
 const rowsOf = (pg) => pg.evaluate(() => __ojs_runtime.mains.get("@tomlarkworthy/session")._scope.get("viewof sessionRows")._value.value.filter((r) => r.edited).map((r) => r.id));
 assert.deepEqual(await rowsOf(q), [A]); step("the saved page opens with the same module marked as changed");
 
@@ -75,8 +76,8 @@ await edit(r, B, "precious");
 await r.waitForFunction(() => !document.querySelector(".ses-pop").hidden || document.querySelector(".ses-chip").click(), null, {timeout: 5000});
 await r.waitForTimeout(800); // the edit is seen; no save has had time to run
 await r.locator(".ses-pop button", {hasText: "Open newer"}).click();
-await kept(p, (l) => l.some((s) => s.title === "Session (older copy)"), "no copy was kept");
-assert.ok(await p.evaluate(async () => { const s = await __ojs_runtime.mains.get("@tomlarkworthy/session").value("localSessions"), c = (await s.list()).find((x) => x.title === "Session (older copy)"); return (await s.get(c.id)).html.includes("precious"); })); step("opening the newer copy keeps this one, with its last edit");
+await kept(p, (l) => l.some((s) => s.title === TITLE + " (older copy)"), "no copy was kept");
+assert.ok(await p.evaluate(async (title) => { const s = await __ojs_runtime.mains.get("@tomlarkworthy/session").value("localSessions"), c = (await s.list()).find((x) => x.title === title + " (older copy)"); return (await s.get(c.id)).html.includes("precious"); }, TITLE)); step("opening the newer copy keeps this one, with its last edit");
 await r.close();
 
 await edit(p, B, "sdk edited");
@@ -134,9 +135,9 @@ await p.screenshot({path: S + "/e2e-7-page.png"});
 await p.locator(".ses-bar button", {hasText: "Publish v1"}).click();
 await p.locator(".ses-bar", {hasText: "v1 is public"}).waitFor({timeout: 60000});
 await p.screenshot({path: S + "/e2e-8-public.png"});
-const bundle = pds.repo.get("com.lopecode.bundle/session");
+const bundle = [...pds.repo].find(([k]) => k.startsWith("com.lopecode.bundle/"))?.[1]; // its rkey comes from the page title
 assert.ok(bundle, [...pds.repo.keys()].join());
-const all = bundle.value.files.map((f) => pds.blobs.get(f.blob.ref.$link).toString()).join("\n"), id = drafts().find((d) => d.value.title === "Session").uri.split("/").pop();
+const all = bundle.value.files.map((f) => pds.blobs.get(f.blob.ref.$link).toString()).join("\n"), id = drafts().find((d) => d.value.title === TITLE).uri.split("/").pop();
 assert.ok(all.includes("edited four"));
 assert.ok(![...pds.drafts.keys()].some((k) => all.includes(k.split("/")[1])), "a private session is named in the published page"); step("the page is published and does not name the session");
 const publicFile = S + "/e2e-public.html";
@@ -154,13 +155,13 @@ await p.locator(".ses-bar", {hasText: "Replaces v1 for readers"}).waitFor({timeo
 assert.match(await p.locator(".ses-bar .ses-disc", {hasText: "FILES"}).textContent({timeout: 30000}), /FILES ?\d new/); // the rest is in the PDS already
 await p.locator(".ses-bar button:enabled", {hasText: "Publish v2"}).click({timeout: 30000});
 await p.locator(".ses-bar", {hasText: "v2 is public"}).waitFor({timeout: 60000}).catch(async () => { await p.screenshot({path: S + "/e2e-fail.png"}); assert.fail(await p.locator(".ses-bar").textContent()); });
-const v2 = pds.repo.get("com.lopecode.bundle/session"), old = [...pds.repo.keys()].filter((k) => k.startsWith("com.lopecode.bundle.version/session--"));
+const rkey = [...pds.repo.keys()].find((k) => k.startsWith("com.lopecode.bundle/")).split("/")[1], v2 = pds.repo.get("com.lopecode.bundle/" + rkey), old = [...pds.repo.keys()].filter((k) => k.startsWith(`com.lopecode.bundle.version/${rkey}--`));
 assert.notEqual(v2.cid, v1);
 assert.equal(old.length, 1);
 assert.ok(v2.value.files.map((f) => pds.blobs.get(f.blob.ref.$link).toString()).join("\n").includes("edited for v2")); step("publishing again replaces the page and keeps v1");
 await p.locator(".ses-bar button", {hasText: "dismiss"}).click();
 const [down] = await Promise.all([p.waitForEvent("download"), p.locator("header button", {hasText: "Download .html"}).click()]);
-assert.equal(down.suggestedFilename(), "session.html"); step("download");
+assert.equal(down.suggestedFilename(), rkey + ".html"); step("download"); // both come from the page title
 pds.fail["com.atproto.repo.uploadBlob"] = {status: 503, body: {error: "Upstream", message: "upstream failure"}};
 await edit(p, A, "edited five");
 await chip(p, "not saved since", 60000);

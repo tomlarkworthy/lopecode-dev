@@ -7,7 +7,7 @@ import {fakePds, ME, BOB, BOB_HANDLE} from "./fake-pds.mjs";
 const S = process.argv[2] || "tools/session", read = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
 const NB = process.env.NOTEBOOKS || "lopecode/notebooks";
 const browser = await chromium.launch(), context = await browser.newContext({viewport: {width: 1000, height: 900}}), pds = await fakePds(context);
-const session = readFileSync(NB + "/session.html", "utf8"), ledger = readFileSync(NB + "/ledger.html", "utf8"), shell = read("./session-page.html");
+const session = readFileSync(NB + "/" + (process.env.PAGE || "lopefeed.html"), "utf8"), ledger = readFileSync(NB + "/ledger.html", "utf8"), shell = read("./session-page.html");
 const published = (did, host) => session.replace("</head>", () => `<link rel="canonical" href="https://${host}/r/note"><meta property="at:canonical" content="at://${did}/com.lopecode.bundle/note"></head>`);
 const site = (did) => (route) => {
   const url = new URL(route.request().url()), send = (body, status = 200) => route.fulfill({status, contentType: "text/html; charset=utf-8", body});
@@ -200,7 +200,7 @@ await copy.locator("input").check();
 await ada.locator(".lg-barwrap", {hasText: "your PDS was not read"}).waitFor();
 assert.equal(await ada.locator(".lg-barwrap button", {hasText: "Delete"}).count(), 0);
 const [file] = await Promise.all([ada.waitForEvent("download"), ada.locator(".lg-barwrap button", {hasText: "Download .html"}).click()]);
-assert.equal(file.suggestedFilename(), "session.html"); step("a session that was not read from the PDS is not called local, and is not deleted");
+assert.match(file.suggestedFilename(), /^[\w-]+\.html$/); step("a session that was not read from the PDS is not called local, and is not deleted");
 await context.unroute("https://contrail.lopecode.com/**", down);
 delete pds.fail["com.atproto.space.listRecords"];
 
