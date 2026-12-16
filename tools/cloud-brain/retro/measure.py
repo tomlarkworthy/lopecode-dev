@@ -320,6 +320,23 @@ for b in buckets:
     if chained and not doable: starved.append(b)
 P("buckets idle with work:",len(idle),"of 48 (",len(idle)/2,"h )")
 P("buckets with nothing doable while issues wait on an after link:",len(starved),"of 48 (",len(starved)/2,"h )")
+# What each chained issue waits on: its after links followed, through a project's open parts, to the first issue at needs-owner
+# or one with no link of its own. On 12-16, 46 of 48 half-hours read "chained 4" for days and no line named the two owner acts
+# (mvc-panel-shell-db, blob-store-cutover) all four waited on (retro 2026-12-16).
+PARTS=collections.defaultdict(set)
+for e in E:
+    if e["type"]=="linked" and e.get("rel")=="part-of": (PARTS[e.get("to")].discard if e.get("remove") else PARTS[e.get("to")].add)(e.get("id"))
+def waits(t,seen):
+    if t in seen or st.get(t,"open") in ENDED: return set()
+    seen.add(t); nxt=aft[t]|PARTS[t]
+    if lab[t]&OWNER_LABELS or not nxt: return {t}
+    return set().union(set(),*[waits(u,seen) for u in nxt])
+ROOT=collections.defaultdict(list)
+for i,v in st.items():
+    if v not in ENDED and "waiting-issue" in lab[i]:
+        for r in set().union(set(),*[waits(t,{i}) for t in aft[i]]): ROOT[r].append(i)
+P("chained issues by what they wait on (after links, then a project's open parts):")
+for r,l in sorted(ROOT.items(),key=lambda x:-len(x[1])): P(f"  {r:40} {'needs-owner' if lab[r]&OWNER_LABELS else st.get(r,'?'):12} {sorted(lab[r]-OWNER_LABELS)} <- {sorted(l)}")
 
 # ---- unrouted: an open issue no route reads (retro 2026-10-30: services-own-sqlite-objects, an owner's project opened with
 # `owner` alone, waited 4.7 days and was never doable above). Routing labels as route.js `routed`; standing and superseded left.
