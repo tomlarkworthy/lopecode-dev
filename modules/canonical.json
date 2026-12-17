@@ -30,6 +30,10 @@
   "@tomlarkworthy/async-lambda-sqs-eventbridge-benchmark": {
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_async-lambda-sqs-eventbridge-benchmark.html"
   },
+  "@tomlarkworthy/at-broker": {
+    "lopecode": "lopecode/notebooks/atproto.html",
+    "upstream": null
+  },
   "@tomlarkworthy/at-login": {
     "lopecode": "lopecode/notebooks/atproto.html"
   },
@@ -86,6 +90,10 @@
   },
   "@tomlarkworthy/bootloader": {
     "lopecode": "lopecode/notebooks/@tomlarkworthy_bootloader.html"
+  },
+  "@tomlarkworthy/broker-page": {
+    "lopecode": "lopecode/notebooks/broker.html",
+    "upstream": null
   },
   "@tomlarkworthy/building-a-team-chore-app": {
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_building-a-team-chore-app.html"
