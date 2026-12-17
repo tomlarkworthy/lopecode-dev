@@ -35,7 +35,7 @@ export const fakePds = async (context) => {
       tokens.set("app", ["blob:*/*", "repo:com.lopecode.module", "repo:com.lopecode.bundle", "repo:com.lopecode.bundle.version"]);
       return reply(route, {did: ME, handle: HANDLE, accessJwt: "app", refreshJwt: "rapp"});
     }
-    if (st.fail[method]) return reply(route, st.fail[method].body, st.fail[method].status);
+    if (st.fail[method] && (!st.fail[method].when || st.fail[method].when(q))) return reply(route, st.fail[method].body, st.fail[method].status); // when(q): only the calls it names
     const raw = req.postDataBuffer(), body = /json/.test(req.headers()["content-type"] || "") && raw ? JSON.parse(raw) : null, priv = method.includes(".space.");
     const scopes = tokens.get((req.headers().authorization || "").split(" ")[1]) || [], may = (p) => scopes.some((s) => s.split("?")[0] === p);
     if (priv ? !may("space:com.lopecode.session") : /uploadBlob$/.test(method) ? !may("blob:*/*") : /(put|create|delete)Record$/.test(method) && !may("repo:" + body.collection)) return reply(route, {error: "ScopeMissingError", message: "not allowed: " + (body?.collection || method)}, 403);

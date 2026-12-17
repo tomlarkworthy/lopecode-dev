@@ -116,6 +116,57 @@ await step("a write the PDS refuses is shown in the broker and on the page, and 
   await chip("saved");
 });
 
+await step("after a reload, the edits come back and the next save replaces the same record with no conflict (R4)", async () => {
+  const edit = (name, text) => s.evaluate(([id, name, text]) => { // the cell keeps its inputs, as the editor would
+    const v = [...__ojs_runtime._variables].find((v) => v._module === __ojs_runtime.mains.get(id) && v._name === name);
+    const inputs = v._inputs.map((i) => i._name);
+    v.define(name, inputs, new Function(...inputs, `return ${JSON.stringify(text)}`));
+  }, [main, name, text]);
+  const save = async () => {
+    await s.locator(".ses-chip").click();
+    const w = await broker(() => s.locator("button", { hasText: "Save to my repository" }).first().click());
+    await w.waitForSelector("button:has-text('Write 1 record')", { timeout: 60000 });
+    await Promise.all([w.waitForEvent("close", { timeout: 15000 }), w.locator("button", { hasText: "Write 1 record" }).click()]);
+    await chip("saved");
+  };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await wait(2500);
+  const first = "intro", second = "openModule";
+  await edit(first, "EDITED_BEFORE_RELOAD");
+  await chip("not saved since"); // a page saved before
+  await wait(2500); // local-change-history writes after a quiet moment
+  await save();
+  await s.reload();
+  await s.waitForFunction(() => window.__ojs_runtime?.mains?.get("@tomlarkworthy/session")?._scope.get("openOnLoad")?._value, null, { timeout: 120000 });
+  await s.waitForFunction(([id, n]) => [...__ojs_runtime._variables].some((v) => v._module === __ojs_runtime.mains.get(id) && v._name === n && /EDITED_BEFORE_RELOAD/.test(v._definition.toString())), [main, first], { timeout: 30000 })
+    .catch(() => assert.fail(`the reload did not bring back the edit of ${first} (R4)`));
+  await chip("saved");
+  await wait(2500);
+  await edit(second, "EDITED_AFTER_RELOAD");
+  await chip("not saved since"); // a page saved before
+  await save();
+  const html = gunzipSync(pds.blobs.get(pds.drafts.get("com.lopecode.session/" + label).value.page.ref.$link)).toString();
+  assert.ok(html.includes("EDITED_BEFORE_RELOAD") && html.includes("EDITED_AFTER_RELOAD"), "the saved page lacks one of the two edits");
+  return `${first}, then ${second}`;
+});
+
+await step("a publish while the repository does not answer writes nothing and says so", async () => {
+  pds.fail["com.atproto.repo.getRecord"] = { status: 502, body: { error: "UpstreamFailure", message: "down" }, when: (q) => q.rkey === "down-test" }; // the page still reads Bob's bundle
+  try {
+  await s.locator("header button", { hasText: "Publish page" }).click();
+  await s.locator(".ses-bar input").nth(1).fill("down-test");
+  const w = await broker(() => s.locator(".ses-bar button", { hasText: "Publish…" }).click()).catch(async (e) => assert.fail(e.message.split("\n")[0] + " / bar: " + await s.locator(".ses-bar").innerText()));
+  await w.waitForSelector(".atb .rec", { timeout: 60000 });
+  assert.match((await w.locator(".atb .rec").allTextContents()).join(" | "), /com\.lopecode\.bundle\/down-test · your repository did not answer/);
+  await w.locator("button", { hasText: /^Write/ }).click();
+  await w.waitForSelector(".atb h1:has-text('Nothing was written')", { timeout: 60000 });
+  await s.waitForSelector(".ses-bar :text('did not answer')", { timeout: 30000 });
+  assert.ok(!pds.repo.has("com.lopecode.bundle/down-test"));
+  await w.close();
+  } finally { delete pds.fail["com.atproto.repo.getRecord"]; }
+  await s.locator(".ses-bar button", { hasText: "cancel" }).click();
+});
+
 await step("Publish page: the broker writes the fork to the signer's repository at the address asked (R9, R6)", async () => {
   await s.locator("header button", { hasText: "Publish page" }).click();
   await s.screenshot({ path: S + "/broker-4-publish-bar.png" });
