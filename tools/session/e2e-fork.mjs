@@ -2,14 +2,15 @@
  *  lopefeed.html is served at a fake sandbox origin. For each bundle, Download .html is pressed twice:
  *  with no edit, the file holds exactly the bundle's files (ids, order and blob CIDs);
  *  after one edit to the bundle's main module, only that module's block differs, and the bundle's title and mains are kept.
- *  usage: node tools/session/e2e-fork.mjs [lopefeed.html] [rkey ...] */
+ *  usage: node tools/session/e2e-fork.mjs [lopefeed.html | live] [rkey ...]
+ *  live: no fake host; lopecode.com/?open= redirects to a real <id>.sandbox-lopecode.com, which serves the published lopefeed. */
 import { chromium } from "playwright";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 
 const [file = "lopecode/notebooks/lopefeed.html", ...rkeys] = process.argv.slice(2);
-const HOST = "https://k3x7q2m4abcde.sandbox-lopecode.com", DID = "did:plc:j7nm3lrd5h7fm3sfhcv3lhfv", OUT = "tools/scratch/host/fork";
+const LIVE = file === "live", HOST = "https://k3x7q2m4abcde.sandbox-lopecode.com", DID = "did:plc:j7nm3lrd5h7fm3sfhcv3lhfv", OUT = "tools/scratch/host/fork";
 mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch();
 let failed = 0;
@@ -37,9 +38,10 @@ const edit = (p, id, mark) => p.evaluate(([id, mark]) => { // a plain cell with 
 
 for (const rkey of rkeys.length ? rkeys : ["inputs-reference", "suminagashi", "sheet"]) {
   const uri = `at://${DID}/com.lopecode.bundle/${rkey}`, ctx = await browser.newContext({ acceptDownloads: true }), p = await ctx.newPage(), errors = [];
-  await ctx.route(HOST + "/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: readFileSync(file) }));
+  if (!LIVE) await ctx.route(HOST + "/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: readFileSync(file) }));
   p.on("pageerror", (e) => errors.push(e.message.slice(0, 160)));
-  await p.goto(HOST + "/?open=" + encodeURIComponent(uri));
+  await p.goto((LIVE ? "https://lopecode.com" : HOST) + "/?open=" + encodeURIComponent(uri));
+  if (LIVE) assert.match(new URL(p.url()).hostname, /^[a-z2-7]{13}\.sandbox-lopecode\.com$/);
   await p.waitForFunction(() => window.__ojs_runtime?.mains?.get("@tomlarkworthy/session")?._scope.get("openOnLoad")?._value, null, { timeout: 120000 });
   const main = await p.evaluate(() => __ojs_runtime.mains.get("@tomlarkworthy/session")._scope.get("openOnLoad")._value.booted[0]);
   await p.waitForTimeout(8000); // past the scans of the boot, and sheet's cells made at render time
@@ -70,8 +72,9 @@ for (const rkey of rkeys.length ? rkeys : ["inputs-reference", "suminagashi", "s
 }
 await step("lopecode-tour: the session head lists the shared modules that run in another version (R13)", async () => {
   const uri = `at://${DID}/com.lopecode.bundle/tomlarkworthy-lopecode-tour`, ctx = await browser.newContext(), p = await ctx.newPage();
-  await ctx.route(HOST + "/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: readFileSync(file) }));
-  await p.goto(HOST + "/?open=" + encodeURIComponent(uri));
+  if (!LIVE) await ctx.route(HOST + "/**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: readFileSync(file) }));
+  await p.goto((LIVE ? "https://lopecode.com" : HOST) + "/?open=" + encodeURIComponent(uri));
+  if (LIVE) assert.match(new URL(p.url()).hostname, /^[a-z2-7]{13}\.sandbox-lopecode\.com$/);
   await p.waitForFunction(() => window.__ojs_runtime?.mains?.get("@tomlarkworthy/session")?._scope.get("openOnLoad")?._value, null, { timeout: 120000 });
   const r = await p.evaluate(() => { const s = __ojs_runtime.mains.get("@tomlarkworthy/session")._scope;
     const head = s.get("sessionHead")._value({ publishPage() {} });
