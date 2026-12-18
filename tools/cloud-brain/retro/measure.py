@@ -502,9 +502,18 @@ for x in ("24h","7d"):
 P("\n## daily routines opened, by UTC day: the 7 whole days before now (a letter suffix, as delve-scout-DATEb, counts)")
 today=datetime.datetime.fromtimestamp(NOW/1000,datetime.timezone.utc).date()
 days=[(today-datetime.timedelta(days=n)).isoformat() for n in range(7,0,-1)]
+# opened is not ran: retro-2026-12-17 was opened and its run stopped at boot.sh's fetch, and this line read 7 of 7 (retro 2026-12-18).
+# not ended: the day's issue is not done or closed; for the retro, a close whose reason is not "ended (reported)" counts too.
 for pre in ("canary-","delve-scout-","digest-","retro-"):
     miss=[d for d in days if not any(i==pre+d or re.fullmatch(re.escape(pre+d)+r"(-?[a-z]|-\d)",i) for i in ISSUE)]
-    P(f"  {pre}DATE: {7-len(miss)} of 7 | missing: {miss} | today: {any(i.startswith(pre+today.isoformat()) for i in ISSUE)}")
+    def ran(d):
+        for i in ISSUE:
+            if not (i==pre+d or re.fullmatch(re.escape(pre+d)+r"(-?[a-z]|-\d)",i)): continue
+            mv=[e for e in BYID[i] if e["type"]=="moved" and e.get("to") in ("done","closed")]
+            if mv and (pre!="retro-" or "ended (reported)" in str(mv[-1].get("reason") or "")): return True
+        return False
+    notran=[d for d in days if d not in miss and not ran(d)]
+    P(f"  {pre}DATE: {7-len(miss)} of 7 | missing: {miss} | not ended: {notran} | today: {any(i.startswith(pre+today.isoformat()) for i in ISSUE)}")
 # ---- the deployer's asks that reach no one (retro 2026-12-04: the first deploy.self.hold, 32 Workers after a cloudflare-iac
 # patch, opened no deployer-redistil issue: issue.open refused its 553-character title, and the only trace was deploy.issue.none)
 # drain2.ts DMs an ask from the needs-owner label event; until ask-dm-opened-at-needs-owner an issue opened with the label got none
