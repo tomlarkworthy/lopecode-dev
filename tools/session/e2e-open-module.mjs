@@ -24,7 +24,7 @@ const open = async (uri, shot) => {
   const o = await p.evaluate(() => {
     const sc = __ojs_runtime.mains.get("@tomlarkworthy/session")._scope, v = sc.get("openOnLoad");
     const st = sc.get("viewof sessionState")._value.value;
-    return { opened: v._value, error: v._error?.message, failed: sc.get("viewof saving")._value.value.failed, from: st.page?.from, title: document.title, hash: location.hash,
+    return { opened: v._value && { ...v._value, kept: v._value.kept }, error: v._error?.message, failed: sc.get("viewof saving")._value.value.failed, from: st.page?.from, title: document.title, hash: location.hash,
       mains: [...__ojs_runtime.mains.keys()], frames: document.querySelectorAll(".lm_goldenlayout").length };
   });
   if (shot) await p.screenshot({ path: S + "/" + shot });
@@ -40,6 +40,7 @@ await step("a module the page lacks opens, with the modules it imports, and is s
   assert.match(o.hash, /S100\(@tomlarkworthy\/svg-lens,@tomlarkworthy\/module-selection\)/);
   assert.equal(o.from.module, "@tomlarkworthy/svg-lens");
   assert.ok(o.opened.added.includes("@tomlarkworthy/grid-container"), o.opened.added.join());
+  assert.equal(o.frames, 0, "a GoldenLayout frame on a lopepage-2 page"); // the baseline for the lopepage case
   await p.waitForFunction(() => document.body.innerText.includes("svg-lens"), null, { timeout: 30000 });
   await p.close();
   return `${o.opened.added.length} imported (${o.opened.added.map((id) => id.split("/")[1]).join(", ")}), absent ${o.opened.absent.length}; ${errors.length} page errors`;
@@ -49,6 +50,7 @@ await step("a module the page runs in the same text is left as it is", async () 
   const { p, o } = await open(OWNER + "3n4vazkqoym23");
   assert.equal(o.error, undefined, o.error);
   assert.equal(o.opened.title, "@tomlarkworthy/at-login");
+  assert.deepEqual([o.opened.kept, o.mains.includes("@tomlarkworthy/at-login")], [["@tomlarkworthy/at-login"], true]); // left as it is, and shown
   const same = await p.evaluate(() => { const rows = __ojs_runtime.mains.get("@tomlarkworthy/session")._scope.get("viewof sessionRows")._value.value; return rows.find((r) => r.id === "@tomlarkworthy/at-login"); });
   await p.close();
   return JSON.stringify({ edited: same?.edited ?? null, via: same?.origin?.via ?? null });
@@ -56,13 +58,19 @@ await step("a module the page runs in the same text is left as it is", async () 
 
 await step("an older version of a module the page runs replaces it in place", async () => {
   const { p, o } = await open(OWNER + "3n4nze7pvn42x");
+  const origin = await p.evaluate(() => __ojs_runtime.mains.get("@tomlarkworthy/session")._scope.get("viewof sessionState")._value.value.modules["@tomlarkworthy/at-login"]);
   await p.close();
-  return o.error ? "refused: " + o.error : `opened, ${o.opened.added.length} imported`;
+  assert.equal(o.error, undefined, o.error);
+  assert.deepEqual([o.opened.kept, o.mains.includes("@tomlarkworthy/at-login")], [[], true]);
+  assert.ok(origin?.uri?.endsWith("/3n4nze7pvn42x") && origin.via === "import", "at-login's origin is not the older record: " + JSON.stringify(origin)); // changed in place to that version
+  return "origin " + origin.uri.split("/").pop();
 });
 
 await step("the frame module lopepage (the page runs lopepage-2)", async () => {
   const { p, o, errors } = await open(OWNER + "3n4nzfnwwqe2x", "open-module-4-lopepage.png");
   await p.close();
+  assert.equal(o.error, undefined, o.error);
+  assert.equal(o.frames, 1, "lopepage drew no frame of its own"); // what the open question is about: its GoldenLayout frame inside the pane
   return JSON.stringify({ error: o.error, frames: o.frames, mains: o.mains.filter((m) => /lopepage/.test(m)), errors: errors.length });
 });
 
