@@ -547,3 +547,11 @@ if DEP:
         # a Worker's put-back that no issue's comment carries (a redistil's, which names no issue): retro 2026-12-05, brain-x-polls 12-04 18:20
         elif a=="deploy.put-back" and not any(e["type"]=="commented" and str(e.get("body") or "").startswith(f"deploy.put-back · {l.get('target')}@{(l.get('hash') or '')[:12]}") for e in E):
             P(f"  {iso(l['t'])} {a} {l.get('target')} {h} | on no issue: {(l.get('reason') or '')[:120]}")
+# ---- work an agent left to the retro: the 12-10 run's cause was closed on 12-12 with "the next retro reads the cause", and
+# no retro of 12-13 to 12-16 read it (the retro reads its last reports, not other issues' closes); 12-17 failed the same way
+P("\n## left to the retro, 7d: comments, reviews and closes not by a retro that name the next retro (read each; say what was done)")
+LEFT=re.compile(r"(the next retro|next day's retro|tomorrow's retro|left (?:it )?to the retro|for the retro to|the retro (?:reads|takes|checks))",re.I)
+for e in E:
+    if e["at"]<D7 or str((e.get("by") or {}).get("holder") or "").startswith("secret:retro-retro-"): continue
+    b=str(e.get("body") or e.get("reason") or ""); m=LEFT.search(b)
+    if m: P(f"  {iso(e['at'])} #{e['seq']} {e['type']} {e.get('id')} | …{b[max(0,m.start()-100):m.end()+80]}…".replace("\n"," "))
