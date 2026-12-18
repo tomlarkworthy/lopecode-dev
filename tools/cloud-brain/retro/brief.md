@@ -28,8 +28,9 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
     `loop.status`, `knowledge.list`, `static.list` and `static.get`; `loop.work` did not answer in 8 s (use `loop.status`).
     Refused: `quota.get` and `delegation.list` (403; a request that named them was refused with 400); `browser.all`,
     `container.all` and `config.get` (401, the owner's own session only, whatever the token names); `getSource` (not named);
-    `logs.query` (403 with no `worker=brain-x-NAME`, and with one every filter is 400 and a grouped count answered
-    `aggregates: []`, run 2026-11-30 20:29). So `idle-tokens.py` does not run, and `quota.get`'s spend of the day and the
+    `logs.query` with no `worker=brain-x-NAME` (403). With one, it answers a POST of a query body (`-H 'content-type:
+    application/json' --data @FILE`) whose filters match whole values (`eq`; `includes` is 400 outside the owner's tab):
+    200 with events on 2026-12-18. So `idle-tokens.py` does not run, and `quota.get`'s spend of the day and the
     browsers and containers left running are not read: write "not read" beside each in the report, and ask for no
     broader token. **`metric.query?metric=core.calls` is yours since 2026-12-05** (the owner's word): a `rule.put` on
     `com.lopecode.brain.metric.query` adds `caller.token == "retro-3e8c" && request.params.metric == "core.calls"`, so the
