@@ -618,6 +618,18 @@ const targets = explicit.length
       if (files.length) scannedDirs.push(relative(ROOT, dir));
       return files.map((f) => relative(ROOT, join(dir, f)));
     });
+// A notebook in a git worktree of lopecode or lopebooks outside this checkout is keyed in the baseline as the
+// same notebook here (<repo>/notebooks/<file>), found from git's common dir; until 2026-12-18 its key was
+// "../../<worktree>/…", so every accepted finding of that notebook read as NEW.
+const baseKey = (rel: string) => {
+  if (!rel.startsWith("..")) return rel;
+  const abs = resolve(ROOT, rel);
+  const git = (...a: string[]) =>
+    Bun.spawnSync(["git", "-C", dirname(abs), ...a]).stdout.toString().trim();
+  const m = git("rev-parse", "--path-format=absolute", "--git-common-dir").match(/\/\.git\/modules\/([^/]+)$/);
+  if (!m || !REPOS.includes(m[1])) return rel;
+  return m[1] + "/" + relative(git("rev-parse", "--show-toplevel"), abs);
+};
 const gone = targets.filter((rel) => !existsSync(join(ROOT, rel)));
 if (gone.length && !baselineUpdate) {
   for (const rel of gone) console.error(`no such notebook: ${rel}`);
@@ -684,7 +696,8 @@ if (baselineUpdate) {
     : {};
   const sweep = explicit.length ? [] : Object.keys(base).filter((rel) =>
     scannedDirs.includes(dirname(rel)) && !existsSync(resolve(ROOT, rel)));
-  const { out, added, changed, removed } = mergeBaseline(base, report, targets, gone, sweep);
+  const keyed = Object.fromEntries(Object.entries(report).map(([r, ps]) => [baseKey(r), ps]));
+  const { out, added, changed, removed } = mergeBaseline(base, keyed, targets.map(baseKey), gone.map(baseKey), sweep);
   writeFileSync(baselineUpdate, JSON.stringify(out, null, 1) + "\n");
   console.log(`updated ${baselineUpdate}: ${added} added, ${changed} changed, ${removed} removed, ${Object.keys(out).length} total`);
   process.exit(0);
@@ -706,12 +719,12 @@ if (baselineIn) {
   const had = new Set<string>();
   for (const [rel, ps] of Object.entries(base)) for (const p of ps) had.add(key(rel, p));
   const now = new Set<string>();
-  for (const [rel, ps] of Object.entries(report)) for (const p of ps) now.add(key(rel, p));
+  for (const [rel, ps] of Object.entries(report)) for (const p of ps) now.add(key(baseKey(rel), p));
 
   const added = [...now].filter((k) => !had.has(k)).filter((k) => !k.split("\u0000")[1].endsWith("-lazy"));
   // only over the files this run looked at -- a scoped run (the pre-commit hook passes a few
   // paths) has no opinion about findings in notebooks it never opened
-  const checked = new Set(targets);
+  const checked = new Set(targets.map(baseKey));
   const fixed = [...had].filter((k) => !now.has(k) && checked.has(k.split("\u0000")[0]));
   console.log(`\nvs baseline ${baselineIn}:  ${added.length} NEW, ${fixed.length} resolved`);
   for (const k of added.slice(0, 30)) {
