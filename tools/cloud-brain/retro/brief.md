@@ -91,7 +91,7 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
    - **Security** (line 1): `S=<dir> python3 tools/cloud-brain/retro/idle-tokens.py` lists each delegation alive with
      no end, its calls in the 7 days the logs keep, and the files that name it. In the mode `owner`, revoke one that is
      `idle` and that no file names (`brain.ts token revoke`); list the rest for the owner. In the mode `token` neither this list nor
-     `delegation.list` is read; do the secret check. Who can call what that is new this week (`delegation.list`); any secret where it should not be (a commit, a log, a page).
+     `delegation.list` is read; do the secret check. Who can call what that is new this week (`delegation.list`); any secret where it should not be (a commit, a log, a page). What a session in a box can reach in the kernel: `python3 -I tools/cloud-brain/retro/ktls.py` (kTLS and io_uring; both refused once `bwrap-seccomp-ktls` is live).
    - **Cost** (line 5): model runs (`cost` events), Cloudflare (`usage.account`, `quota.get`), Fly machines and their
      hours (`fly.*`), browsers and containers left running (`browser.all`, `container.all`; in the mode `token` these two and `quota.get` are not read). Cost against what it
      bought.
@@ -108,7 +108,7 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
      answers with current docs (`knowledge-docs.ts`).
    - **The factory** (lines 2, 5, 6): share of `done` a user would see against work on the factory itself; deploys
      that reached the live system and hours from a pass to live; retries, rework, stuck issues; who opens issues;
-     whether the drain and the Fly machine ran when work waited. While you run, the drain starts no session: those hours are yours, not idle ones. `tools/cloud-brain/retro/measure.py` prints these.
+     whether the drain and the Fly machine ran when work waited. A day whose run `measure.py` names as not ended: its `/data/retro/retro-logs/boot-DATE.log` says why. While you run, the drain starts no session: those hours are yours, not idle ones. `tools/cloud-brain/retro/measure.py` prints these.
    - **Outside expertise** (line 7): a problem that has resisted more than one fix this week, and whether anyone read
      how others solved it.
    Give each area one line: what you measured, the number, and a verdict (ok, watch, bad).
