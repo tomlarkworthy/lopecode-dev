@@ -6,8 +6,8 @@
 # The machine is x86_64: a build on an arm64 laptop's own docker is another image.
 FROM ubuntu:24.04
 
-ARG BUN_VERSION=1.4.3
-ARG CLAUDE_VERSION=2.1.296
+ARG BUN_VERSION=1.4.5
+ARG CLAUDE_VERSION=2.1.352
 ARG PLAYWRIGHT_VERSION=1.57.0
 
 # HOME is set because `fly machine exec` gives a command HOME=/ (the record of fly-1-by-hand).
@@ -17,7 +17,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
+# upgrade: the fixed Ubuntu packages (upd-apt-2026-12-18, keep-current); a rebuild takes the newest of the day.
 RUN apt-get update -qq \
+ && apt-get upgrade -y -qq \
  && apt-get install -y -qq --no-install-recommends git curl unzip jq python3 poppler-utils ca-certificates openssh-client procps xz-utils gnupg \
  && rm -rf /var/lib/apt/lists/*
 
