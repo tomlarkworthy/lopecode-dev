@@ -16,6 +16,10 @@ if [ -z "$RETRO_NOW" ]; then
   { [ "$H" -ge 3 ] && [ "$H" -le 8 ] && [ "$(cat "$D/retro-last-day" 2>/dev/null)" != "$DAY" ]; } || { echo "boot.sh: $DAY ${H}h Paris, not the retro's hour"; exit 0; }
 fi
 echo "$DAY" > "$D/retro-last-day"
+# this script's and run.sh's lines also go to a file of the retro's: the drain's log of the run is root's (0700), so the cause of the
+# failed runs of 12-10 and 12-17 (exit 1 at the fetch, 0 s and 781 s) was not readable by the next retro (retro 2026-12-18)
+mkdir -p "$D/retro-logs" && exec > >(tee -a "$D/retro-logs/boot-$(date -u +%F).log") 2>&1
+echo "boot.sh $(date -u +%FT%TZ): up $(cut -d' ' -f1 /proc/uptime) s"
 mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
 for k in "$HOME"/.ssh/*.key; do [ -f "$k" ] && chmod 600 "$k"; done
 : > "$HOME/.ssh/config"
@@ -23,14 +27,18 @@ for r in lopecode-dev lopebooks lopecode-plugin lopecode; do
   printf 'Host github-%s\n  HostName github.com\n  User git\n  IdentityFile %s/.ssh/%s.key\n  IdentitiesOnly yes\n\n' "$r" "$HOME" "$r" >> "$HOME/.ssh/config"
 done
 chmod 600 "$HOME/.ssh/config"
-export GIT_SSH_COMMAND="ssh -F $HOME/.ssh/config"
+# a bound on connect and on a silent connection: ssh has none of its own (the 12-17 fetch failed after 781 s)
+export GIT_SSH_COMMAND="ssh -F $HOME/.ssh/config -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+# retry CMD…: 6 tries, 30 to 150 s apart. The machine boots about 02:01 and the run starts a minute later; on 12-10 the fetch
+# found "Network is unreachable" at once (#69264).
+retry() { local n=1; until timeout 900 "$@"; do [ $n -ge 6 ] && return 1; echo "boot.sh $(date -u +%TZ): try $n of: $* failed; again in $((n * 30)) s"; sleep $((n * 30)); n=$((n + 1)); done; }
 C="$D/lopecode-dev"
 # A partial clone: blobs are fetched when a checkout or a read needs them (R12 of retro-on-loop-machine). Sparse: scratch/ and
 # data/ are 1.26 GB of the 1.5 GB checkout (2026-11-30) and no tool of the retro's reads them.
-[ -d "$C/.git" ] || { git clone -q --no-checkout --filter=blob:none git@github-lopecode-dev:tomlarkworthy/lopecode-dev.git "$C"; } || { echo "boot.sh: clone failed"; rm -rf "$C"; exit 1; }
+[ -d "$C/.git" ] || { retry git clone -q --no-checkout --filter=blob:none git@github-lopecode-dev:tomlarkworthy/lopecode-dev.git "$C"; } || { echo "boot.sh: clone failed"; rm -rf "$C"; exit 1; }
 [ -z "$RETRO_DATA" ] || git -C "$C" sparse-checkout set --no-cone '/*' '!/scratch/' '!/data/' || { echo "boot.sh: sparse-checkout failed"; exit 1; }
 git -C "$C" rebase --abort 2>/dev/null
-git -C "$C" fetch -q origin main || { echo "boot.sh: fetch failed"; exit 1; }
+retry git -C "$C" fetch -q origin main || { echo "boot.sh: fetch failed 6 times"; exit 1; }
 # commits a past run did not push are kept on a branch before main is reset
 [ -n "$(git -C "$C" log --oneline origin/main..HEAD 2>/dev/null)" ] && git -C "$C" push -q origin "HEAD:refs/heads/retro/unpushed-$(date -u +%Y%m%dT%H%M)"
 git -C "$C" checkout -q -f main && git -C "$C" reset -q --hard origin/main || { echo "boot.sh: reset failed"; exit 1; }
