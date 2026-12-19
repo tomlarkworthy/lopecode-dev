@@ -618,13 +618,13 @@ const targets = explicit.length
       if (files.length) scannedDirs.push(relative(ROOT, dir));
       return files.map((f) => relative(ROOT, join(dir, f)));
     });
-// A notebook in a git worktree of lopecode or lopebooks outside this checkout is keyed in the baseline as the
+// A notebook in a git worktree of lopecode or lopebooks, in this checkout or outside it, is keyed in the baseline as the
 // same notebook here (<repo>/notebooks/<file>), found from git's common dir; until 2026-12-18 its key was
 // "../../<worktree>/…", so every accepted finding of that notebook read as NEW.
 // A pre-commit hook runs with GIT_DIR set, and then --show-toplevel answers the current directory.
 const gitFree = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
 const baseKey = (rel: string) => {
-  if (!rel.startsWith("..")) return rel;
+  if (REPOS.some((repo) => rel.startsWith(repo + "/"))) return rel;
   const abs = resolve(ROOT, rel);
   const git = (...a: string[]) =>
     Bun.spawnSync(["git", "-C", dirname(abs), ...a], { env: gitFree }).stdout.toString().trim();
