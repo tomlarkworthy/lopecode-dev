@@ -3,11 +3,11 @@
 //
 //   bun test tests/tools/atproto-pull.test.ts
 import { expect, beforeAll, afterAll } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadPublisher, publishNotebook, readDeclaration } from "../../tools/atproto-publish.ts";
-import { pullNotebook, writeBlocks, toPull, keep, uriOf, listBundles } from "../../tools/atproto-pull.ts";
+import { pullNotebook, writeBlocks, declared, toPull, keep, uriOf, listBundles } from "../../tools/atproto-pull.ts";
 import { testNeeding } from "./needs.ts";
 
 const ATPROTO = process.env.ATPROTO_HTML || resolve(import.meta.dir, "../../lopecode/notebooks/atproto.html");
@@ -30,7 +30,7 @@ beforeAll(async () => { if (existsSync(ATPROTO)) pub = await loadPublisher(ATPRO
 afterAll(() => { globalThis.fetch = realFetch; pub?.dispose(); });
 
 /** A repository whose live bundle is `live`, and was each of `before`, newest first. */
-async function rig(file: string, live: string, before: string[], over: { live?: any; atproto?: any; sidecar?: any } = {}) {
+async function rig(file: string, live: string, before: (string | [string, any])[], over: { live?: any; atproto?: any; sidecar?: any } = {}) {
   const blobs = new Map<string, Uint8Array>(), got: string[] = [];
   const record = async (html: string, more: any = {}) => {
     const files = await pub.extractFiles(html);
@@ -40,7 +40,7 @@ async function rig(file: string, live: string, before: string[], over: { live?: 
       files: files.map((f: any) => ({ id: f.id, encoding: f.encoding, blob: { $type: "blob", ref: { $link: f.cid }, mimeType: f.mime, size: f.size } })), ...more };
   };
   const value = await record(live, over.live);
-  const versions = await Promise.all(before.map(async (h, i) => ({ uri: `at://${DID}/com.lopecode.bundle.version/${RKEY}--${9 - i}`, value: { record: await record(h) } })));
+  const versions = await Promise.all(before.map(async (h, i) => ({ uri: `at://${DID}/com.lopecode.bundle.version/${RKEY}--${9 - i}`, value: { record: typeof h === "string" ? await record(h) : await record(...h) } })));
   const uri = `at://${DID}/com.lopecode.bundle/${RKEY}`, json = (b: any, status = 200) => new Response(JSON.stringify(b), { status });
   globalThis.fetch = (async (u: any) => {
     const url = new URL(String(u)), q = url.searchParams;
@@ -107,6 +107,49 @@ test("the file may be any version that was live, not only the last", async () =>
   const r = await rig(V1, WEB, [V2, V1]);
   expect((await r.pull()).status).toBe("pulled");
   expect(r.text()).toBe(WEB);
+});
+
+test("git went back to an older live version before the draft was accepted: held, not undone", async () => {
+  const r = await rig(V1, WEB, [V2, V1]);
+  expect((await r.pull([V1, V2, V1])).status).toBe("held");
+  expect(r.text()).toBe(V1);
+});
+
+test("a mime changed in git alone is held", async () => {
+  const mine = V1.replace(B, block("@t/b", "\nconst b=1;\n", "text/plain"));
+  const r = await rig(mine, WEB, [V1]);
+  expect((await r.pull()).status).toBe("held");
+  expect(r.text()).toBe(mine);
+});
+
+test("a cover changed alone, then a block: the pull of the block brings the cover", async () => {
+  const c = (id: string) => ({ coverImage: { $type: "blob", ref: { $link: id }, mimeType: "image/jpeg", size: 3 } });
+  const r = await rig(V1, WEB, [[V1, c("new")], [V1, c("old")]], { live: c("new") });
+  expect((await r.pull()).head).toEqual(["cover"]);
+  expect(r.text()).toContain("cid=new");
+});
+
+test("a description the file never had comes with the next change", async () => {
+  const bare = page(A("const a=1;") + B, { description: null }), web = page(A("const a=3;") + B, { description: null });
+  const r = await rig(bare, web, [[bare, { description: "d" }]], { live: { description: "d" } });
+  expect((await r.pull()).head).toEqual(["description"]);
+  expect(await r.publishes()).toBe("unchanged");
+});
+
+test("a live file that would swallow the blocks after it is refused", async () => {
+  const r = await rig(V1, page(A("const a='<!--<script>';") + B), [V1]);
+  await expect(r.pull()).rejects.toThrow("comment it does not close");
+  expect(r.text()).toBe(V1);
+});
+
+test("a sidecar that cannot be read is named and stops no other", () => {
+  const root = mkdtempSync(join(tmpdir(), "atpull-root-")), nb = join(root, "notebooks");
+  mkdirSync(nb);
+  for (const [name, json] of [["a", "{"], ["b", JSON.stringify({ publish: { atproto: { auto: true } } })], ["c", JSON.stringify({ publish: { atproto: { auto: true, did: DID, rkey: "c" } } })], ["d", "{}"]]) {
+    writeFileSync(join(nb, `${name}.html`), V1); writeFileSync(join(nb, `${name}.json`), json);
+  }
+  const { targets, bad } = declared(root);
+  expect([targets.map((t) => t.decl.rkey), bad.map((b) => b.notebook)]).toEqual([["c"], ["a.html", "b.html"]]);
 });
 
 test("what git changed outside the blocks is kept", async () => {

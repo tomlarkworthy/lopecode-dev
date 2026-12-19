@@ -13,8 +13,8 @@
  *            publish.atproto.base names the live bundle (it was brought in by hand)
  *   absent   no live bundle: never published
  *   pulled   the file is a version that was live before: the live one is written over it
- *   held     the live version is in no commit, and the file holds something that was never live. Nothing is written,
- *            and the exit code is 1. Merge the two by hand, then set publish.atproto.base.
+ *   held     the live version is in no commit, and the file holds something that was never live, or git went back from
+ *            a later version to the one it holds. Nothing is written, and the exit code is 1. Merge the two by hand, then set publish.atproto.base.
  *
  * A pull writes the blocks, the title, the description and the cover that the live record changed, and the sidecar's
  * module hashes. Every other byte stays, so a change made in git outside the blocks (the page's <head>, the bootloader)
@@ -22,13 +22,19 @@
  *   title        to publish.atproto.title when the sidecar declares one, else to <title>
  *   description  to <meta name="description"> and og:description
  *   cover        og:image (or publish.atproto.cover) becomes the address of the blob on the author's PDS. The image
- *                file beside the notebook is left as it is. A cover changed alone is not noticed, as in the publish
- *                job: it is copied with the next change of a block, the title or the description.
+ *                file beside the notebook is left as it is. An og:image changed in git is replaced when the live
+ *                cover changed too: the two cannot be compared.
+ * A cover changed alone, or a description where the file has none, is not noticed, as in the publish job: it is copied
+ * with the next change of a block or the title.
+ *
+ * Not done: a notebook's prerendered body and the sidecar's dependsOn stay as they were. A live version that git holds in
+ * an older commit is "level", so a page put back on the web to a version git has does not reach git.
  * The order of the blocks is not a difference, as in the publish job: kept blocks stay where they are.
  *
  * --kept names a JSON object of record URI to cid, what the last finished run saw. A notebook whose live cid is the one
  * kept there is not looked at. It is written again at the end: a notebook held, or one that failed, is left out, so the
  * next run looks at it again; a bundle no notebook here declares has the value "undeclared".
+ * Written before anything is committed: save it only once the commit is pushed.
  * --message names a file for the commit message, with the live cid of each notebook pulled. Not written when there is none.
  *
  * Exit codes: 0 done · 1 a notebook is held, or failed
@@ -37,9 +43,9 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
-import { loadPublisher, readDeclaration, readCard, gitVersions, holds, commitOfLive, movedMessage, type Decl, type Version } from "./atproto-publish.ts";
+import { loadPublisher, assertNoDuplicateTargets, readCard, gitVersions, holds, commitOfLive, movedMessage, type Decl, type Version } from "./atproto-publish.ts";
 import { blocks as blocksOf } from "./lib/notebook-blocks.ts";
-import { cmdSpecSync } from "./lope-sync.ts";
+import { blocksIn, cmdSpecSync } from "./lope-sync.ts";
 
 const BUNDLE = "com.lopecode.bundle";
 
@@ -178,18 +184,32 @@ export async function pullNotebook(
 
   const publicXrpc = (_s: any, p: string) => fetch(`${pds}/xrpc/${p}`);
   const snapshots = await pub.listBundleVersions({ did: decl.did, xrpc: publicXrpc, rkey: decl.rkey });
-  let was: any = null;
-  for (const s of snapshots) if (await holds(pub, mine, s.value.record)) { was = s.value.record; break; }
-  if (!was) return { notebook, status: "held", cid, why: `the file holds changes that were never live, and ${movedMessage(path, decl.rkey, cid)}` };
-
   const now = live.value;
   const local = new Map<string, any>((await pub.extractFiles(text)).map((f: any) => [f.id, f]));
+  // holds() compares neither, and a change of one in git must not be written over.
+  const sameKinds = (record: any) => record.files.every((f: any) => {
+    const l = local.get(f.id);
+    return l.mime === f.blob.mimeType && l.encoding === (f.encoding || "text");
+  });
+  // The oldest match is the base: a later one may differ by a cover the file never had.
+  const matches: any[] = [];
+  let why = "the file holds changes that were never live";
+  for (const s of snapshots) {
+    const record = s.value.record;
+    if ((await holds(pub, mine, record)) && sameKinds(record)) matches.push(record);
+    else if (!matches.length && (await commitOfLive(pub, record, versions(path)))) { why = "git holds a version that was live later than any the file matches"; break; }
+  }
+  if (!matches.length) return { notebook, status: "held", cid, why: `${why}, and ${movedMessage(path, decl.rkey, cid)}` };
+  const was = matches.at(-1);
+
   const want: Want[] = await Promise.all(now.files.map(async (f: any): Promise<Want> => {
     const encoding = f.encoding || "text", mime = f.blob.mimeType, blob = cidOfBlob(f.blob)!, l = local.get(f.id);
     if (l && l.cid === blob && l.mime === mime && l.encoding === encoding) return { id: f.id, mime, encoding, text: null };
     const bytes = await blobBytes(pub, pds, decl.did, blob);
     const body = encoding === "base64" ? Buffer.from(bytes).toString("base64") : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     if (/<\/script/i.test(body)) throw new Error(`the live file ${f.id} holds a closing script tag and cannot be a block`);
+    // An HTML parser ends such a script only at a second closing tag, and takes the blocks after it.
+    if (/<!--[\s\S]*<script/i.test(body.slice(body.lastIndexOf("-->") + 1))) throw new Error(`the live file ${f.id} opens a script inside a comment it does not close, and cannot be a block`);
     return { id: f.id, mime, encoding, text: body };
   }));
   const { html: swapped, ...counts } = writeBlocks(text, want);
@@ -201,7 +221,7 @@ export async function pullNotebook(
     if (at.title) at.title = now.title; else head.title = now.title;
     if ("title" in sidecar) sidecar.title = now.title;
   }
-  if ((now.description ?? null) !== (was.description ?? null)) { moved.push("description"); head.description = now.description || null; }
+  if ((now.description || null) !== readCard(pub, text).description) { moved.push("description"); head.description = now.description || null; }
   const cover = cidOfBlob(now.coverImage);
   if (cover !== cidOfBlob(was.coverImage)) {
     moved.push("cover");
@@ -230,7 +250,7 @@ export async function pullNotebook(
 }
 
 // The sidecar's hashes, with the lope CLI of `lopecode` for a module the sidecar does not list yet. spec-sync answers 1
-// both when it changed a file and when it could not, so the second call is the check.
+// both when it changed a file and when it could not, and its check does not count a module the sidecar lacks.
 let lopecode = "";
 function syncSpec(path: string) {
   const ls = (html: string) => {
@@ -242,19 +262,28 @@ function syncSpec(path: string) {
   console.log = () => {};
   try {
     cmdSpecSync([path], false, false, ls);
-    if (cmdSpecSync([path], true) !== 0) throw new Error("its sidecar cannot be brought in step (lope-sync.ts spec-sync); nothing was written");
+    const listed = JSON.parse(readFileSync(path.replace(/\.html$/, ".json"), "utf8")).modules ?? {};
+    const lacks = [...blocksIn(readFileSync(path, "utf8")).keys()].filter((m) => m.startsWith("@tomlarkworthy/") && !(m in listed));
+    if (lacks.length || cmdSpecSync([path], true) !== 0) throw new Error("its sidecar cannot be brought in step (lope-sync.ts spec-sync); nothing was written");
   } finally { console.log = quiet; }
 }
 
 // ------------------------------------------------------------------ main
 
-export function declared(root: string): Target[] {
-  const dir = join(root, "notebooks");
-  return readdirSync(dir).filter((f) => f.endsWith(".json")).sort().flatMap((f) => {
+/** The armed notebooks, and the sidecars that cannot be read, which stop no other notebook. */
+export function declared(root: string): { targets: Target[]; bad: Pulled[] } {
+  const dir = join(root, "notebooks"), targets: Target[] = [], bad: Pulled[] = [];
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".json")).sort()) {
     const html = join(dir, f.replace(/\.json$/, ".html"));
-    const { decl, armed } = readDeclaration(join(dir, f));
-    return armed && existsSync(html) ? [{ html, decl: decl! }] : [];
-  });
+    if (!existsSync(html)) continue;
+    try {
+      const decl = JSON.parse(readFileSync(join(dir, f), "utf8")).publish?.atproto;
+      if (decl?.auto !== true) continue;
+      if (!decl.did || !decl.rkey) throw new Error("publish.atproto has no did or no rkey");
+      targets.push({ html, decl });
+    } catch (e: any) { bad.push({ notebook: basename(html), status: "failed", why: `${f}: ${e.message}` }); }
+  }
+  return { targets, bad };
 }
 
 /** The notebooks whose live cid is not the one the last finished run kept. */
@@ -286,7 +315,9 @@ if (import.meta.main) {
   if (!o["repo-root"] || !o.publisher || (o.file && o.kept)) { console.error(USAGE); process.exit(1); }
   lopecode = resolve(dirname(o.publisher), "..");
 
-  const all = declared(resolve(o["repo-root"]));
+  assertNoDuplicateTargets(resolve(o["repo-root"]));
+  const { targets: all, bad } = declared(resolve(o["repo-root"]));
+  for (const r of bad) console.error(`${r.status.padEnd(7)} ${r.why}`);
   const targets = o.file ? all.filter((t) => t.html === resolve(o.file)) : all;
   if (o.file && !targets.length) { console.error(`atproto-pull: ${o.file} has no sidecar in ${o["repo-root"]}/notebooks with publish.atproto.auto`); process.exit(1); }
   const kept: Record<string, string> = o.kept && existsSync(o.kept) ? JSON.parse(readFileSync(o.kept, "utf8")) : {};
@@ -320,5 +351,5 @@ if (import.meta.main) {
     if (o.kept) writeFileSync(o.kept, JSON.stringify(keep(targets, live, kept, results), null, 2) + "\n");
   }
   pub.dispose();
-  process.exit([...results.values()].some((r) => r.status === "held" || r.status === "failed") ? 1 : 0);
+  process.exit([...bad, ...results.values()].some((r) => r.status === "held" || r.status === "failed") ? 1 : 0);
 }

@@ -623,7 +623,7 @@ function stemsFromChangedFile(path: string): string[] {
   return stems;
 }
 
-export { loadPublisher, publishNotebook, readDeclaration, readCard, stemsFromChangedFile, gitVersions, holds, commitOfLive, checkLive, movedMessage };
+export { loadPublisher, publishNotebook, readDeclaration, assertNoDuplicateTargets, readCard, stemsFromChangedFile, gitVersions, holds, commitOfLive, checkLive, movedMessage };
 export type { Decl, Opts, Version };
 
 // --------------------------------------------------------------------- main
