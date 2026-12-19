@@ -1,0 +1,324 @@
+#!/usr/bin/env bun
+/**
+ * atproto-pull.ts — copy the live version of each published notebook into a content repository. atproto is the master
+ * copy (Tom, 2026-12-19) and git the backup: a draft accepted on id.lopecode.com, or a page published from the browser,
+ * is live before git has it. The other direction is atproto-publish.ts. Spec: plan/specs/accept-draft-on-atproto.html, R8 to R11.
+ *
+ *   bun tools/atproto-pull.ts --repo-root <dir> --publisher <atproto.html> [--file <notebook.html>] [--kept <cids.json>] [--message <file>] [--dry-run]
+ *
+ * It reads public records and needs no credential. It writes the notebooks and their sidecars, and commits nothing.
+ *
+ * Each notebook whose sidecar has publish.atproto.auto (or the one of --file) is one of:
+ *   level    the file is the live bundle, or a commit of it is (git is ahead and the publish job has work to do), or
+ *            publish.atproto.base names the live bundle (it was brought in by hand)
+ *   absent   no live bundle: never published
+ *   pulled   the file is a version that was live before: the live one is written over it
+ *   held     the live version is in no commit, and the file holds something that was never live. Nothing is written,
+ *            and the exit code is 1. Merge the two by hand, then set publish.atproto.base.
+ *
+ * A pull writes the blocks, the title, the description and the cover that the live record changed, and the sidecar's
+ * module hashes. Every other byte stays, so a change made in git outside the blocks (the page's <head>, the bootloader)
+ * is kept. The new text is read back as the publish job reads it, and is written only when that job would find no change.
+ *   title        to publish.atproto.title when the sidecar declares one, else to <title>
+ *   description  to <meta name="description"> and og:description
+ *   cover        og:image (or publish.atproto.cover) becomes the address of the blob on the author's PDS. The image
+ *                file beside the notebook is left as it is. A cover changed alone is not noticed, as in the publish
+ *                job: it is copied with the next change of a block, the title or the description.
+ * The order of the blocks is not a difference, as in the publish job: kept blocks stay where they are.
+ *
+ * --kept names a JSON object of record URI to cid, what the last finished run saw. A notebook whose live cid is the one
+ * kept there is not looked at. It is written again at the end: a notebook held, or one that failed, is left out, so the
+ * next run looks at it again; a bundle no notebook here declares has the value "undeclared".
+ * --message names a file for the commit message, with the live cid of each notebook pulled. Not written when there is none.
+ *
+ * Exit codes: 0 done · 1 a notebook is held, or failed
+ */
+
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { basename, dirname, join, resolve } from "node:path";
+import { loadPublisher, readDeclaration, readCard, gitVersions, holds, commitOfLive, movedMessage, type Decl, type Version } from "./atproto-publish.ts";
+import { blocks as blocksOf } from "./lib/notebook-blocks.ts";
+import { cmdSpecSync } from "./lope-sync.ts";
+
+const BUNDLE = "com.lopecode.bundle";
+
+type Live = { uri: string; cid: string; value: any };
+type Target = { html: string; decl: Decl };
+type Want = { id: string; mime: string; encoding: string; text: string | null }; // text null: the notebook's block is the live one
+export type Pulled = { notebook: string; status: "level" | "absent" | "pulled" | "held" | "failed"; cid?: string; why?: string; changed?: string[]; added?: string[]; removed?: string[]; head?: string[] };
+
+export const uriOf = (d: Decl) => `at://${d.did}/${BUNDLE}/${d.rkey}`;
+const cidOfBlob = (b: any): string | null => b?.ref?.$link ?? null;
+
+// ------------------------------------------------------------------ text
+
+const attr = (s: string) => s.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
+const opener = (id: string, mime: string, encoding: string) =>
+  `<script id="${attr(id)}" \n  type="text/plain"\n  data-mime="${attr(mime)}"${encoding === "text" ? "" : `\n  data-encoding="${attr(encoding)}"`}\n>`;
+
+/** The notebook with each wanted block in it. A changed block keeps its opening tag unless its mime or encoding moved;
+ *  a new one goes after the block before it in `want`; one that is not wanted is cut. */
+export function writeBlocks(html: string, want: Want[]) {
+  const have = blocksOf(html).filter((b) => /\sdata-mime=/.test(b.attrs));
+  const byId = new Map(want.map((w) => [w.id, w])), had = new Set(have.map((b) => b.id));
+  for (const [name, list] of [["notebook", have], ["live bundle", want]] as const)
+    if (new Set(list.map((b) => b.id)).size !== list.length) throw new Error(`the ${name} has two blocks of one id`);
+  if (!want.some((w) => had.has(w.id))) throw new Error("the live bundle and the notebook have no block in common");
+
+  const fresh = (w: Want) => opener(w.id, w.mime, w.encoding) + w.text + "</script>\n";
+  const before: Want[] = [], after = new Map<string, Want[]>();
+  let last: string | null = null;
+  for (const w of want) {
+    if (had.has(w.id)) last = w.id;
+    else if (last === null) before.push(w);
+    else after.set(last, [...(after.get(last) ?? []), w]);
+  }
+
+  let out = "", at = 0, first = true;
+  const done = { changed: [] as string[], added: want.filter((w) => !had.has(w.id)).map((w) => w.id), removed: [] as string[] };
+  for (const b of have) {
+    out += html.slice(at, b.start);
+    at = b.end;
+    const w = byId.get(b.id);
+    if (!w) {
+      done.removed.push(b.id);
+      if (html[at] === "\n") at++;
+      continue;
+    }
+    if (first) { out += before.map(fresh).join(""); first = false; }
+    const old = html.slice(b.start, b.end);
+    if (w.text === null) out += old;
+    else {
+      const tag = old.slice(0, old.indexOf(">") + 1);
+      const mime = /data-mime="([^"]*)"/.exec(b.attrs)?.[1], encoding = /data-encoding="([^"]*)"/.exec(b.attrs)?.[1] ?? "text";
+      out += (mime === attr(w.mime) && encoding === w.encoding ? tag : opener(w.id, w.mime, w.encoding)) + w.text + "</script>";
+      done.changed.push(b.id);
+    }
+    const next = after.get(b.id);
+    if (next) {
+      if (html[at] === "\n") at++;
+      out += "\n" + next.map(fresh).join("");
+    }
+  }
+  return { html: out + html.slice(at), ...done };
+}
+
+type Head = { title?: string; description?: string | null; cover?: string | null };
+
+/** The notebook with the given values in its <head>; a value left out is not touched, and null removes its tags. */
+export async function writeHead(html: string, { title, description, cover }: Head): Promise<string> {
+  const metas: [string, string, string | null | undefined][] = [
+    ["name", "description", description], ["property", "og:description", description],
+    ["property", "og:title", title], ["property", "og:image", cover],
+  ];
+  const found = new Set<string>();
+  let rewriter = new HTMLRewriter();
+  if (title !== undefined) rewriter = rewriter.on("head > title", { element: (el) => void el.setInnerContent(title) });
+  for (const [key, name, value] of metas) {
+    if (value === undefined) continue;
+    rewriter = rewriter.on(`head > meta[${key}="${name}"]`, {
+      element(el) {
+        if (value === null || found.has(name)) return void el.remove();
+        found.add(name);
+        el.setAttribute("content", value.replaceAll("&", "&amp;").replaceAll("<", "&lt;"));
+      },
+    });
+  }
+  // The sizes are of the cover before.
+  if (cover !== undefined) for (const side of ["width", "height"])
+    rewriter = rewriter.on(`head > meta[property="og:image:${side}"]`, { element: (el) => void el.remove() });
+  return rewriter.on("head", {
+    element(el) {
+      el.onEndTag((end) => {
+        for (const [key, name, value] of metas)
+          if (typeof value === "string" && name !== "og:title" && !found.has(name)) end.before(`  <meta ${key}="${name}" content="${attr(value)}">\n`, { html: true });
+      });
+    },
+  }).transform(new Response(html)).text();
+}
+
+// --------------------------------------------------------------- records
+
+/** Every bundle record of a repository, by URI. */
+export async function listBundles(pds: string, did: string): Promise<Map<string, Live>> {
+  const all = new Map<string, Live>();
+  let cursor = "";
+  do {
+    const q = new URLSearchParams({ repo: did, collection: BUNDLE, limit: "100", ...(cursor ? { cursor } : {}) });
+    const r = await fetch(`${pds}/xrpc/com.atproto.repo.listRecords?${q}`);
+    if (!r.ok) throw new Error(`listRecords ${BUNDLE} of ${did} → ${r.status}`);
+    const page: any = await r.json();
+    for (const rec of page.records) all.set(rec.uri, rec);
+    cursor = page.cursor ?? "";
+  } while (cursor);
+  return all;
+}
+
+async function blobBytes(pub: any, pds: string, did: string, cid: string): Promise<Uint8Array> {
+  const r = await fetch(`${pds}/xrpc/com.atproto.sync.getBlob?${new URLSearchParams({ did, cid })}`);
+  if (!r.ok) throw new Error(`getBlob ${cid} → ${r.status}`);
+  const bytes = new Uint8Array(await r.arrayBuffer());
+  if ((await pub.utils.computeCid(bytes)) !== cid) throw new Error(`the blob ${cid} has other bytes`);
+  return bytes;
+}
+
+// ------------------------------------------------------------------ pull
+
+export async function pullNotebook(
+  pub: any, pds: string, { html: path, decl }: Target, live: Live | undefined, dryRun = false,
+  versions: (htmlPath: string) => Iterable<Version> = gitVersions,
+  specSync: (htmlPath: string) => void = syncSpec,
+): Promise<Pulled> {
+  const notebook = basename(path);
+  if (!live) return { notebook, status: "absent" };
+  const cid = live.cid, text = readFileSync(path, "utf8"), mine = { html: text, title: decl.title ?? null };
+  if (cid === decl.base || (await holds(pub, mine, live.value)) || (await commitOfLive(pub, live.value, versions(path))))
+    return { notebook, status: "level", cid };
+
+  const publicXrpc = (_s: any, p: string) => fetch(`${pds}/xrpc/${p}`);
+  const snapshots = await pub.listBundleVersions({ did: decl.did, xrpc: publicXrpc, rkey: decl.rkey });
+  let was: any = null;
+  for (const s of snapshots) if (await holds(pub, mine, s.value.record)) { was = s.value.record; break; }
+  if (!was) return { notebook, status: "held", cid, why: `the file holds changes that were never live, and ${movedMessage(path, decl.rkey, cid)}` };
+
+  const now = live.value;
+  const local = new Map<string, any>((await pub.extractFiles(text)).map((f: any) => [f.id, f]));
+  const want: Want[] = await Promise.all(now.files.map(async (f: any): Promise<Want> => {
+    const encoding = f.encoding || "text", mime = f.blob.mimeType, blob = cidOfBlob(f.blob)!, l = local.get(f.id);
+    if (l && l.cid === blob && l.mime === mime && l.encoding === encoding) return { id: f.id, mime, encoding, text: null };
+    const bytes = await blobBytes(pub, pds, decl.did, blob);
+    const body = encoding === "base64" ? Buffer.from(bytes).toString("base64") : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (/<\/script/i.test(body)) throw new Error(`the live file ${f.id} holds a closing script tag and cannot be a block`);
+    return { id: f.id, mime, encoding, text: body };
+  }));
+  const { html: swapped, ...counts } = writeBlocks(text, want);
+
+  const sidecarPath = path.replace(/\.html$/, ".json"), sidecar = JSON.parse(readFileSync(sidecarPath, "utf8")), at = sidecar.publish.atproto;
+  const head: Head = {}, moved: string[] = [];
+  if (now.title !== was.title) {
+    moved.push("title");
+    if (at.title) at.title = now.title; else head.title = now.title;
+    if ("title" in sidecar) sidecar.title = now.title;
+  }
+  if ((now.description ?? null) !== (was.description ?? null)) { moved.push("description"); head.description = now.description || null; }
+  const cover = cidOfBlob(now.coverImage);
+  if (cover !== cidOfBlob(was.coverImage)) {
+    moved.push("cover");
+    const url = cover && `${pds}/xrpc/com.atproto.sync.getBlob?did=${decl.did}&cid=${cover}`;
+    if (at.cover && url) at.cover = url; else { delete at.cover; head.cover = url; }
+  }
+  const next = Object.keys(head).length ? await writeHead(swapped, head) : swapped;
+
+  // As the publish job reads it: the same blocks, title and description, or nothing is written.
+  const card = readCard(pub, next);
+  if (!(await holds(pub, { html: next, title: at.title ?? null }, now)) || (head.description && card.description !== now.description) || (head.title && card.title !== now.title))
+    throw new Error("the text written is not the live bundle when it is read back; nothing was written");
+  if (!dryRun) {
+    const sidecarWas = readFileSync(sidecarPath, "utf8");
+    try {
+      writeFileSync(path, next);
+      if (moved.length) writeFileSync(sidecarPath, JSON.stringify(sidecar, null, 2) + "\n");
+      specSync(path);
+    } catch (e) {
+      writeFileSync(path, text);
+      writeFileSync(sidecarPath, sidecarWas);
+      throw e;
+    }
+  }
+  return { notebook, status: "pulled", cid, ...counts, head: moved };
+}
+
+// The sidecar's hashes, with the lope CLI of `lopecode` for a module the sidecar does not list yet. spec-sync answers 1
+// both when it changed a file and when it could not, so the second call is the check.
+let lopecode = "";
+function syncSpec(path: string) {
+  const ls = (html: string) => {
+    execFileSync("bun", [join(lopecode, "cli/build.mjs")], { stdio: ["ignore", "ignore", "pipe"] });
+    const spec = JSON.parse(execFileSync("bun", [join(lopecode, "cli/bin/lope.mjs"), "ls", html, "--spec"], { encoding: "utf8", maxBuffer: 1 << 29, stdio: ["ignore", "pipe", "pipe"] }));
+    return spec?.modules ? spec : null;
+  };
+  const quiet = console.log;
+  console.log = () => {};
+  try {
+    cmdSpecSync([path], false, false, ls);
+    if (cmdSpecSync([path], true) !== 0) throw new Error("its sidecar cannot be brought in step (lope-sync.ts spec-sync); nothing was written");
+  } finally { console.log = quiet; }
+}
+
+// ------------------------------------------------------------------ main
+
+export function declared(root: string): Target[] {
+  const dir = join(root, "notebooks");
+  return readdirSync(dir).filter((f) => f.endsWith(".json")).sort().flatMap((f) => {
+    const html = join(dir, f.replace(/\.json$/, ".html"));
+    const { decl, armed } = readDeclaration(join(dir, f));
+    return armed && existsSync(html) ? [{ html, decl: decl! }] : [];
+  });
+}
+
+/** The notebooks whose live cid is not the one the last finished run kept. */
+export const toPull = (targets: Target[], live: Map<string, Live>, kept: Record<string, string>) =>
+  targets.filter((t) => !live.has(uriOf(t.decl)) || live.get(uriOf(t.decl))!.cid !== kept[uriOf(t.decl)]);
+
+/** What the next run compares with. */
+export function keep(targets: Target[], live: Map<string, Live>, kept: Record<string, string>, results: Map<string, Pulled>) {
+  const names = new Set(targets.map((t) => uriOf(t.decl))), out: Record<string, string> = {};
+  for (const [uri, { cid }] of live) {
+    const r = results.get(uri);
+    if (!names.has(uri)) out[uri] = "undeclared";
+    else if (!r) { if (kept[uri]) out[uri] = kept[uri]; }
+    else if (r.status === "level" || r.status === "pulled") out[uri] = cid;
+  }
+  return out;
+}
+
+const USAGE = "usage: bun tools/atproto-pull.ts --repo-root <dir> --publisher <atproto.html> [--file <notebook.html>] [--kept <cids.json>] [--message <file>] [--dry-run]";
+
+if (import.meta.main) {
+  const o: Record<string, string> = {};
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--dry-run") o.dryRun = "1";
+    else if (["--repo-root", "--publisher", "--file", "--kept", "--message"].includes(argv[i]) && argv[i + 1]) o[argv[i].slice(2)] = argv[++i];
+    else { console.error(`atproto-pull: ${argv[i]}\n${USAGE}`); process.exit(1); }
+  }
+  if (!o["repo-root"] || !o.publisher || (o.file && o.kept)) { console.error(USAGE); process.exit(1); }
+  lopecode = resolve(dirname(o.publisher), "..");
+
+  const all = declared(resolve(o["repo-root"]));
+  const targets = o.file ? all.filter((t) => t.html === resolve(o.file)) : all;
+  if (o.file && !targets.length) { console.error(`atproto-pull: ${o.file} has no sidecar in ${o["repo-root"]}/notebooks with publish.atproto.auto`); process.exit(1); }
+  const kept: Record<string, string> = o.kept && existsSync(o.kept) ? JSON.parse(readFileSync(o.kept, "utf8")) : {};
+
+  const pub = await loadPublisher(resolve(o.publisher));
+  const live = new Map<string, Live>(), pdsOf = new Map<string, string>();
+  for (const did of new Set(targets.map((t) => t.decl.did))) {
+    const { pds } = await pub.resolvePds(did);
+    pdsOf.set(did, pds);
+    for (const [uri, rec] of await listBundles(pds, did)) live.set(uri, rec);
+  }
+
+  const results = new Map<string, Pulled>();
+  for (const t of toPull(targets, live, kept)) {
+    const uri = uriOf(t.decl);
+    let r: Pulled;
+    try { r = await pullNotebook(pub, pdsOf.get(t.decl.did)!, t, live.get(uri), !!o.dryRun); }
+    catch (e: any) { r = { notebook: basename(t.html), status: "failed", why: e.message }; }
+    results.set(uri, r);
+    const what = r.status === "pulled"
+      ? [["changed", r.changed!], ["added", r.added!], ["removed", r.removed!], ["head", r.head!]].filter(([, l]) => l.length).map(([n, l]) => `${n} ${(l as string[]).join(", ")}`).join(" · ")
+      : r.why ?? "";
+    (r.why ? console.error : console.log)(`${r.status.padEnd(7)} ${r.notebook}${r.cid ? ` ${r.cid}` : ""}${what ? `\n        ${what}` : ""}`);
+  }
+  console.log(`${targets.length} declared, ${results.size} looked at${o.dryRun ? ", nothing written (--dry-run)" : ""}`);
+
+  if (!o.dryRun) {
+    const pulled = [...results.entries()].filter(([, r]) => r.status === "pulled");
+    if (o.message && pulled.length)
+      writeFileSync(o.message, `atproto-pull: ${pulled.map(([, r]) => r.notebook.replace(/\.html$/, "")).join(", ")}\n\n${pulled.map(([uri, r]) => `${uri} ${r.cid}`).join("\n")}\n`);
+    if (o.kept) writeFileSync(o.kept, JSON.stringify(keep(targets, live, kept, results), null, 2) + "\n");
+  }
+  pub.dispose();
+  process.exit([...results.values()].some((r) => r.status === "held" || r.status === "failed") ? 1 : 0);
+}

@@ -324,18 +324,20 @@ function* gitVersions(htmlPath: string): Generator<Version> {
   }
 }
 
+// Whether a notebook's text is the bundle of a record: the same blocks, and the title and description it names.
+async function holds(pub: any, v: { html: string; title: string | null }, record: any): Promise<boolean> {
+  const cids = new Map<string, string>((record.files || []).map((f: any) => [f.id, f.blob?.ref?.$link]));
+  const files = await pub.extractFiles(v.html);
+  if (files.length !== cids.size || !files.every((f: any) => cids.get(f.id) === f.cid)) return false;
+  const card = readCard(pub, v.html), title = v.title ?? card.title;
+  if (title && title !== record.title) return false;
+  return !card.description || card.description === record.description;
+}
+
 // The commit whose notebook is the live bundle, or null. CI's own publishes are found here too, also when
 // the next push was made before they were live.
 async function commitOfLive(pub: any, live: any, versions: Iterable<Version>): Promise<string | null> {
-  const cids = new Map<string, string>((live.files || []).map((f: any) => [f.id, f.blob?.ref?.$link]));
-  for (const v of versions) {
-    const files = await pub.extractFiles(v.html);
-    if (files.length !== cids.size || !files.every((f: any) => cids.get(f.id) === f.cid)) continue;
-    const card = readCard(pub, v.html), title = v.title ?? card.title;
-    if (title && title !== live.title) continue;
-    if (card.description && card.description !== live.description) continue;
-    return v.commit;
-  }
+  for (const v of versions) if (await holds(pub, v, live)) return v.commit;
   return null;
 }
 
@@ -621,7 +623,7 @@ function stemsFromChangedFile(path: string): string[] {
   return stems;
 }
 
-export { loadPublisher, publishNotebook, readDeclaration, stemsFromChangedFile, gitVersions, commitOfLive, checkLive };
+export { loadPublisher, publishNotebook, readDeclaration, readCard, stemsFromChangedFile, gitVersions, holds, commitOfLive, checkLive, movedMessage };
 export type { Decl, Opts, Version };
 
 // --------------------------------------------------------------------- main

@@ -88,6 +88,7 @@ the rest:
 | File | Does |
 |---|---|
 | `atproto-publish.ts` | Publish a notebook as a new revision of an atproto bundle; content-repo CI runs it |
+| `atproto-pull.ts` | The other direction: write the live bundle of each published notebook into its content repository, where git does not have it yet. Writes the files, commits nothing |
 | `atproto-publish-lexicons.ts` | Publish lexicon JSON as `com.atproto.lexicon.schema` records |
 | `atproto-publish-modules.ts` | Publish the modules of lopecode's `modules/` as `com.lopecode.module` records; lopecode's CI runs it |
 | `build-sitemaps.ts` | Sitemaps for tomlarkworthy.github.io; `--check` is a prek hook in both content repos |
