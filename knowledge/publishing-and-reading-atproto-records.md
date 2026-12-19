@@ -118,6 +118,33 @@ at-write is the publisher; its prose, "What one publish writes", is the referenc
 - **Blobs** are CID v1 raw + sha-256 and dedupe per repo, across bundles: a republish uploaded 0 of 84
   blocks because another notebook's run had uploaded the 2 changed ones (lopebooks run 32820057761).
 
+## A live version copied back into git
+
+atproto is the master copy and git the backup (the owner, 2026-12-19). A draft accepted at
+`https://id.lopecode.com/?accept=<draft at-uri>&cid=<draft cid>`, or a page published from a browser, is live before git has it.
+`.github/workflows/atproto-pull.yml` in lopebooks and lopecode copies it in, at 23 minutes past each hour, with `tools/atproto-pull.ts`.
+The tool's header is the reference for what it writes and what it holds back. The design is `plan/specs/accept-draft-on-atproto.html`.
+
+```
+gh workflow run atproto-pull.yml -R tomlarkworthy/lopebooks                 # now; add -f all=true to look at every notebook again
+bun tools/atproto-pull.ts --repo-root lopebooks --publisher lopecode/notebooks/atproto.html --dry-run     # 1.5 s, no credential
+```
+
+Run on 2026-12-19:
+
+- On a branch cut from before round 3 of `Feeling_of_Computing` (lopebooks run 50507450016) the job pulled and pushed it in 1m40s. Both files
+  had the git blobs of the copy made by hand, `171eef04`.
+- On `main` of each repository the first run looked at all notebooks (14 and 6) and changed none. The second took 6 s and 5 s and stopped at its
+  first step, one `listRecords` call.
+- **A red run means a notebook is live in a version git does not have.** The step "Pull" names it. The others are committed all the same. It is
+  red every hour until the two are merged by hand and `publish.atproto.base` is set to the cid it names.
+- **A page put back on the web to a version git already has does not reach git.** The tool reads it as a push not published yet. The next
+  push of that notebook puts the newer version back on the web.
+- `listRecords` on the owner's PDS sends a `cursor` with the last page too (23 records of a limit of 100), so the job counts records. From
+  100 bundles on, every run is a full one.
+- A push made with the job's own token starts no publish run: none followed the push to the branch, but publishing listens to `main` only,
+  so that is GitHub's documented rule and not yet seen here. The job asks for the Pages build itself; GitHub took the request (`queued`).
+
 ## Publishing the shared modules
 
 `tools/atproto-publish-modules.ts` publishes lopecode's `modules/` as `com.lopecode.module` records in the owner's repo. lopecode's publish
