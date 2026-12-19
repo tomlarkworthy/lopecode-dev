@@ -143,6 +143,8 @@ beat & BEAT=$!
 # The drain kills the run at DRAIN_RETRO_SECONDS (15300): the agent ends early enough for what follows it (summaries 1200 s,
 # docs 600 s, pushes) and its own kill (300 s), so the run still closes its issue. SECONDS counts from this script's start.
 LIMIT=$(awk -v h="${HOURS:-4}" 'BEGIN{printf "%d", h*3600}'); [ -n "$RETRO_ISSUE" ] && { MAX=$(( 12600 - SECONDS )); [ "$LIMIT" -gt "$MAX" ] && LIMIT=$MAX; }
+# all of the volume, not the retro's share: below DISK_STOP_MB the drain starts no session (12-18 22:10 to 12-19 06:43, disk-low-tells-owner R4)
+say "volume at start: $(df -m --output=avail "$D" | tail -1 | tr -d ' ') MB free"
 say "starting the agent (${MODEL:-claude-opus-5-5}, effort ${EFFORT:-high}, budget \$${BUDGET_USD:-60})"
 # -k: on 2026-11-21 the agent outlived timeout's SIGTERM at 4 h by 7 h 21 min
 IS_SANDBOX=1 METADEV=1 BRAIN_BASE=cb4 CLAUDE_CONFIG_DIR="$D/claude" timeout -k 5m "$LIMIT" \

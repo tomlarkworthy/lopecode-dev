@@ -555,3 +555,25 @@ for e in E:
     if e["at"]<D7 or str((e.get("by") or {}).get("holder") or "").startswith("secret:retro-retro-"): continue
     b=str(e.get("body") or e.get("reason") or ""); m=LEFT.search(b)
     if m: P(f"  {iso(e['at'])} #{e['seq']} {e['type']} {e.get('id')} | …{b[max(0,m.start()-100):m.end()+80]}…".replace("\n"," "))
+# ---- the volume the drain's seats and the retro share (retro 2026-12-19: /data had 640 MB free from 12-18 22:10, under upkeep.ts's
+# DISK_STOP_MB, so each of 379 starts to 12-19 06:41 ended disk-low with no session; the report's disk row was du of /data/retro alone)
+P("\n## the volume /data (all of it; read live, and run.sh's lines in retro-logs/boot-DATE.log)")
+RD=os.environ.get("RETRO_DATA","/data/retro")
+try:
+    up=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","..","..","cloud-brain-dev","upkeep.ts")).read()
+    CLEAN,STOP=(int(x) for x in re.search(r"DISK_CLEAN_MB = (\d+), DISK_STOP_MB = (\d+)",up).groups())
+except Exception: CLEAN,STOP=None,None
+try: st=os.statvfs(RD); free=st.f_bavail*st.f_frsize//2**20; size=st.f_blocks*st.f_frsize//2**20
+except Exception: free=size=None
+hist=[]
+for f in sorted(os.listdir(os.path.join(RD,"retro-logs")) if os.path.isdir(os.path.join(RD,"retro-logs")) else []):
+    m=re.fullmatch(r"boot-(\d{4}-\d{2}-\d{2})\.log",f)
+    if not m: continue
+    for line in open(os.path.join(RD,"retro-logs",f),errors="replace"):
+        v=re.search(r"retro (\d\d:\d\d):\d\dZ volume(?: at start)?: (\d+) MB free",line)
+        if v: hist.append((m.group(1)+"T"+v.group(1)+"Z",int(v.group(2)),"start" if "at start" in line else "end"))
+for h in hist[-6:]: P(f"  {h[0]} {h[2]:5} {h[1]} MB free")
+start=[h for h in hist if h[2]=="start"]; before=[h for h in hist if h[2]=="end" and (not start or h[0]<start[-1][0])]
+fall=(before[-1][1]-start[-1][1]) if start and before else None
+verdict="not read" if free is None or CLEAN is None else ("bad" if (start[-1][1] if start else free)<CLEAN else "watch" if (start[-1][1] if start else free)<2*CLEAN or (fall or 0)>1000 else "ok")
+P(f"now {free} of {size} MB free | at this run's start {start[-1][1] if start else 'not read'} | the last run's end {before[-1][1] if before else 'not read'} ({before[-1][0] if before else '-'}), fall {fall} | DISK_CLEAN_MB {CLEAN}, DISK_STOP_MB {STOP} | verdict {verdict} (bad under CLEAN; watch under 2x CLEAN or a fall over 1000 MB since the last run)")

@@ -99,7 +99,8 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
      product, the loop's own machinery and tracker, and the owner's four. The owner, 2026-11-22: the loop's work on
      itself is not capped, but it is tracked as its own line.
    - **Data**: the daily snapshot ran and is whole; stores that grow without bound; anything written that cannot be
-     read back.
+     read back. The volume `/data`, all of it (`measure.py`'s last section; the retro's own `du` is not it): below
+     upkeep.ts's `DISK_STOP_MB` the drain starts no session, as from 12-18 22:10 to 12-19 06:43 (379 starts, none ran).
    - **People** (line 4): feedback issues and member reports, answered or not; what the owner asked for this week and
      whether it happened; how long he waits, and on what. An ask of his that is only a read with his session
      (`logs.query`, or a method whose rule is `caller.session`; `measure.py` lists them) is yours when your token makes it
@@ -123,9 +124,11 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
    - Read the newest `digest-*` issue that is `done` (`bun /w/issue.ts get digest-<DAY>`) and take each CVE id its
      record names. Add each CVE id you met in today's reading that touches the Linux kernel, Bun, Claude Code, Ubuntu
      24.04 packages, bubblewrap or QuickJS. Where a post names a public exploit, keep its URL.
-   - Run `bun /w/updates.ts check --file --cve ID … --exploit ID=URL …` from any directory: one `--cve` for each id, one
-     `--exploit` for each exploit URL, no flag that has nothing to name. It takes about two minutes and uses
-     `ISSUE_TOKEN` and `BRAIN` from your environment; its header (`head -60 /w/updates.ts`) is the reference. Exit 0:
+   - From the repository root, run `ISSUE_TOKEN="$(jq -r '."retro-run"' tools/cloud-brain/.emitted/cb4-issues-tokens.json)"
+     bun cloud-brain-dev/updates.ts check --file --cve ID … --exploit ID=URL …`: one `--cve` for each id, one
+     `--exploit` for each exploit URL, no flag that has nothing to name. Not `/w/updates.ts`: `/w` has no `deploy/pins.json`
+     or Worker sources, so `modules`, `cf-compat-date` and `quickjs` read `unread` (12-19). `ISSUE_TOKEN` is not in the
+     environment; `BRAIN` is. It takes about two minutes; its header (`head -60 cloud-brain-dev/updates.ts`) is the reference. Exit 0:
      every item is current. 3: a finding. 1: a source failed or the tracker refused a write (stderr names it). 2: no
      token or no Brain. Report its verdicts as it prints them; do not change one by your own judgement. The tool files
      each issue itself (`upd-<item>-<target>`) and comments on one already open: open none yourself.
