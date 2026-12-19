@@ -822,3 +822,6 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
   fails at each run), not re-reviewed. What the author had not seen: a sidecar lacking a module was reported as pulled, and a git revert was undone.
 - 2026-12-19 `lopebooks/notebooks/Feeling_of_Computing.html`, round 3 as accepted on atproto (foc-chat, foc-data): FIX, 5 findings, none taken here:
   the version is live already, so git takes it as it is and the findings go to the Brain as round 4.
+- 2026-12-19 `tools/atproto-pull.ts` since `485a05d5`, `.github/workflows/atproto-pull.yml` and its section of `knowledge/publishing-and-reading-atproto-records.md`:
+  FIX, 6 findings (5 confirmed), 5 taken, 1 documented (the gate reads one DID), not re-reviewed. 143k subagent tokens, 6m07s. What the author had not seen:
+  with an unreadable sidecar the new live version was kept as seen, so the next hourly run was green and skipped it.

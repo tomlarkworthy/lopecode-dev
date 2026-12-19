@@ -100,6 +100,7 @@ test("edited in git and on atproto: untouched, named, with the live cid", async 
   const out = await r.pull([V2, V1]);
   expect([out.status, out.notebook]).toEqual(["held", "nb.html"]);
   expect(out.why).toContain("livecid");
+  expect(out.why).toStartWith("the file holds changes that were never live");
   expect(r.text()).toBe(V2);
 });
 
@@ -111,14 +112,18 @@ test("the file may be any version that was live, not only the last", async () =>
 
 test("git went back to an older live version before the draft was accepted: held, not undone", async () => {
   const r = await rig(V1, WEB, [V2, V1]);
-  expect((await r.pull([V1, V2, V1])).status).toBe("held");
+  const out = await r.pull([V1, V2, V1]);
+  expect(out.status).toBe("held");
+  expect(out.why).toStartWith("git went back");
   expect(r.text()).toBe(V1);
 });
 
 test("a mime changed in git alone is held", async () => {
   const mine = V1.replace(B, block("@t/b", "\nconst b=1;\n", "text/plain"));
   const r = await rig(mine, WEB, [V1]);
-  expect((await r.pull()).status).toBe("held");
+  const out = await r.pull();
+  expect(out.status).toBe("held");
+  expect(out.why).toStartWith("the file holds changes that were never live");
   expect(r.text()).toBe(mine);
 });
 
@@ -150,6 +155,13 @@ test("a sidecar that cannot be read is named and stops no other", () => {
   }
   const { targets, bad } = declared(root);
   expect([targets.map((t) => t.decl.rkey), bad.map((b) => b.notebook)]).toEqual([["c"], ["a.html", "b.html"]]);
+});
+
+test("with a sidecar unread, a bundle that looks undeclared is not settled", () => {
+  const of = (cid: string) => new Map([["at://x/a", { uri: "at://x/a", cid, value: {} }]]);
+  expect(keep([], of("new"), { "at://x/a": "old" }, new Map(), true)).toEqual({ "at://x/a": "old" });
+  expect(keep([], of("new"), {}, new Map(), true)).toEqual({});
+  expect(keep([], of("new"), { "at://x/a": "old" }, new Map())).toEqual({ "at://x/a": "undeclared new" });
 });
 
 test("what git changed outside the blocks is kept", async () => {

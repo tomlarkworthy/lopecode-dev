@@ -132,12 +132,14 @@ bun tools/atproto-pull.ts --repo-root lopebooks --publisher lopecode/notebooks/a
 
 Run on 2026-12-19:
 
-- On a branch cut from before round 3 of `Feeling_of_Computing` (lopebooks run 50507450016) the job pulled and pushed it in 1m40s. Both files
-  had the git blobs of the copy made by hand, `171eef04`.
-- On `main` of each repository the first run looked at all notebooks (14 and 6) and changed none. The second took 6 s and 5 s and stopped at its
-  first step, one `listRecords` call.
-- **A red run means a notebook is live in a version git does not have.** The step "Pull" names it. The others are committed all the same. It is
-  red every hour until the two are merged by hand and `publish.atproto.base` is set to the cid it names.
+- On a branch cut from before round 3 of `Feeling_of_Computing` (lopebooks run 50507450016, attempt 1) the job pulled and pushed it in 1m43s. Both
+  files of its commit `01ad3ed` had the git blobs of the copy made by hand, `171eef04`.
+- On `main` of each repository the first run looked at all notebooks (14 and 6; runs 50507749759 and 50507938595) and changed none. The second
+  (50507903853, 50508002314) took 6 s and 5 s and stopped after one `listRecords` call.
+- Not seen yet: a scheduled run, a held notebook, a refused push, a pull on `main`.
+- **A red run whose last step failed:** read the step "Pull". `held` is a notebook live in a version git does not have: merge the two by
+  hand and set `publish.atproto.base` to the cid it names. `failed` says why, an unreadable sidecar for one. The other notebooks are
+  committed all the same, and the job is red every hour until it is settled. Any other red step is the job itself; after a refused push the next run does it again.
 - **A page put back on the web to a version git already has does not reach git.** The tool reads it as a push not published yet. The next
   push of that notebook puts the newer version back on the web.
 - `listRecords` on the owner's PDS sends a `cursor` with the last page too (23 records of a limit of 100), so the job counts records. From

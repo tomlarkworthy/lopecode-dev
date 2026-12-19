@@ -196,11 +196,13 @@ export async function pullNotebook(
   });
   // The oldest match is the base: a later one may differ by a cover the file never had.
   const matches: any[] = [];
-  let why = "the file holds changes that were never live";
+  let why = "the file holds changes that were never live", later = false;
   for (const s of snapshots) {
     const record = s.value.record;
-    if ((await holds(pub, mine, record)) && sameKinds(record)) matches.push(record);
-    else if (!matches.length && (await commitOfLive(pub, record, versions(path)))) { why = "git holds a version that was live later than any the file matches"; break; }
+    if ((await holds(pub, mine, record)) && sameKinds(record)) {
+      if (later) { why = "git went back from a version that was live later than the one the file holds"; break; }
+      matches.push(record);
+    } else if (!later && !matches.length) later = !!(await commitOfLive(pub, record, versions(path)));
   }
   if (!matches.length) return { notebook, status: "held", cid, why: `${why}, and ${movedMessage(path, decl.rkey, cid)}` };
   const was = matches.at(-1);
@@ -293,12 +295,12 @@ export function declared(root: string): { targets: Target[]; bad: Pulled[] } {
 export const toPull = (targets: Target[], live: Map<string, Live>, kept: Record<string, string>) =>
   targets.filter((t) => !live.has(uriOf(t.decl)) || live.get(uriOf(t.decl))!.cid !== kept[uriOf(t.decl)]);
 
-/** What the next run compares with. */
-export function keep(targets: Target[], live: Map<string, Live>, kept: Record<string, string>, results: Map<string, Pulled>) {
+/** What the next run compares with. With a sidecar unread, a bundle that looks undeclared may be its own: it stays as it was kept. */
+export function keep(targets: Target[], live: Map<string, Live>, kept: Record<string, string>, results: Map<string, Pulled>, unread = false) {
   const names = new Set(targets.map((t) => uriOf(t.decl))), out: Record<string, string> = {};
   for (const [uri, { cid }] of live) {
     const r = results.get(uri);
-    if (!names.has(uri)) out[uri] = `undeclared ${cid}`;
+    if (!names.has(uri)) { if (!unread) out[uri] = `undeclared ${cid}`; else if (kept[uri]) out[uri] = kept[uri]; }
     else if (!r) { if (kept[uri]) out[uri] = kept[uri]; }
     else if (r.status === "level" || r.status === "pulled") out[uri] = cid;
   }
@@ -351,7 +353,7 @@ if (import.meta.main) {
     const pulled = [...results.entries()].filter(([, r]) => r.status === "pulled");
     if (o.message && pulled.length)
       writeFileSync(o.message, `atproto-pull: ${pulled.map(([, r]) => r.notebook.replace(/\.html$/, "")).join(", ")}\n\n${pulled.map(([uri, r]) => `${uri} ${r.cid}`).join("\n")}\n`);
-    if (o.kept) writeFileSync(o.kept, JSON.stringify(keep(targets, live, kept, results), null, 2) + "\n");
+    if (o.kept) writeFileSync(o.kept, JSON.stringify(keep(targets, live, kept, results, bad.length > 0), null, 2) + "\n");
   }
   pub.dispose();
   process.exit([...bad, ...results.values()].some((r) => r.status === "held" || r.status === "failed") ? 1 : 0);
