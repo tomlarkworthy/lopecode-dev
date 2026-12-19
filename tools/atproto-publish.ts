@@ -289,7 +289,7 @@ async function resolveCoverUrl(pub: any, cover: string): Promise<string> {
 // images.lopecode.com serves a cover only when a com.lopecode.media record at its CID names it, and /r/<rkey> gives that
 // address as og:image. The browser widget writes the record; without this a bundle published here had a 404 for a thumbnail.
 // A record that is there is left alone: it may hold a video.
-async function ensureMediaRecord(pub: any, session: any, pds: string, did: string, cover: any, alt: string) {
+async function ensureMediaRecord(pub: any, session: any, pds: string, did: string, cover: any, alt: string, json: boolean) {
   const cid = cover?.ref?.$link;
   if (!cid) return;
   try {
@@ -298,7 +298,7 @@ async function ensureMediaRecord(pub: any, session: any, pds: string, did: strin
     if (status === 200) return;
     if (status !== 404 && body?.error !== "RecordNotFound") throw new Error(`getRecord ${status} ${body?.error ?? ""}`);
     const m = await pub.publishMedia({ session, xrpc: pub.xrpc, poster: { blob: cover }, alt, knownCids: new Set([cid]) });
-    log(`media     created ${m.uri}`);
+    if (!json) console.log(`media     created ${m.uri}`);
   } catch (e: any) {
     console.warn(`warning: no media record for the cover ${cid}: ${e.message || e}; its thumbnail will not load`);
   }
@@ -448,7 +448,7 @@ async function publishNotebook(
   // the backfill path for bundles published before sidecars were written here.
   const backfill = unchanged && !prior!.value.stdDocUri;
   if (unchanged && !backfill) {
-    if (!opts.dryRun) await ensureMediaRecord(pub, session, pds, did, prior!.value.coverImage, title);
+    if (!opts.dryRun) await ensureMediaRecord(pub, session, pds, did, prior!.value.coverImage, title, opts.json);
     log(`${basename(htmlPath)}: no change (${files.length} blocks identical, title and description unchanged) — not publishing`);
     return { notebook: htmlPath, rkey, did, status: "unchanged", blocks: files.length };
   }
@@ -566,7 +566,7 @@ async function publishNotebook(
     }
   }
 
-  await ensureMediaRecord(pub, session, pds, did, coverImage, title);
+  await ensureMediaRecord(pub, session, pds, did, coverImage, title, opts.json);
 
   // standard.site sidecars, written BEFORE the bundle exactly as the widget does
   // (at-write onPublish): the publication is upserted at its TID, the document is

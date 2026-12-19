@@ -280,7 +280,12 @@ test("a cover with no media record gets one, also when nothing else changed; one
 
   await publishNotebook(pub as any, file, decl, opts({ dryRun: true }), session);
   expect(pds.writes).toEqual([]);
-  const res = await publishNotebook(pub as any, file, decl, opts(), session);
+  const warnings: string[] = [], realWarn = console.warn;
+  console.warn = (...a: any[]) => void warnings.push(a.join(" "));
+  let res: any;
+  try { res = await publishNotebook(pub as any, file, decl, opts({ json: false }), session); }
+  finally { console.warn = realWarn; }
+  expect(warnings).toEqual([]);
   expect(res.status).toBe("unchanged");
   expect(pds.writes).toEqual([{ op: "put", collection: "com.lopecode.media", rkey: "bafcover" }]);
   expect(pds.get("com.lopecode.media", "bafcover")!.value.poster).toEqual(COVER);
