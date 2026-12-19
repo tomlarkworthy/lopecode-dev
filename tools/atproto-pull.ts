@@ -29,6 +29,8 @@
  *
  * Not done: a notebook's prerendered body and the sidecar's dependsOn stay as they were. A live version that git holds in
  * an older commit is "level", so a page put back on the web to a version git has does not reach git.
+ * A live title or description with spaces at its ends, or a description over 2000 characters, fails at each run until it
+ * is corrected: the publish job trims and cuts what it reads, so the two can never agree.
  * The order of the blocks is not a difference, as in the publish job: kept blocks stay where they are.
  *
  * --kept names a JSON object of record URI to cid, what the last finished run saw. A notebook whose live cid is the one
