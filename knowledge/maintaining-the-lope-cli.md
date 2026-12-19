@@ -51,7 +51,7 @@ test now guards that case. npm's 0.1.0 still truncates under `bunx --bun`. Add t
 `update`, `publish` and `dependsOn` in a module's `.json` read imports only after the last `export default function define`: robocoop-5's prompts hold
 example imports in strings, which the reader of `ls --spec` counts.
 
-In 0.3.0 (2026-12-14, not published to npm yet). The check of `lopecode/modules/` calls `outdated --json`
+In 0.3.0 (written 2026-12-14, published 2026-12-15). The check of `lopecode/modules/` calls `outdated --json`
 (`lopecode/scripts/check-modules.mjs`, with its own tests, which `npm test` runs). A module's hash is the one `ls --spec` prints: md5
 of the trimmed text. `lope-sync.ts` strips one newline at each end instead; 227 blocks in the two repos hash differently under the two rules
 (2026-12-14), so do not mix them.
@@ -122,8 +122,16 @@ Follow `lopecode/cli/RELEASING.md`. In short: set the same version in `package.j
 cell of `lope-cli.js` (a test fails when they differ), push, wait for the `cli` workflow, then
 `git -C lopecode tag cli-vX.Y.Z && git -C lopecode push origin cli-vX.Y.Z`.
 
-- The `NPM_TOKEN` secret on the lopecode repo is a granular token with "bypass 2FA" and an expiry.
-  Without bypass 2FA the publish is a 403 (2026-12-11, first attempt).
+- Since 0.4.1 (2026-12-19) the job publishes with npm trusted publishing and no token. The trusted publisher on
+  npmjs.com (package Settings) is user `tomlarkworthy`, repository `lopecode`, workflow `cli.yml`, `npm publish` allowed.
+  Renaming `cli.yml` stops releases until a publisher with the new name is added there. Only the owner can
+  add one (2FA), and it expires if no release goes through it within 2 days.
+- A publish that ends in `E404 … or you do not have permission` is a refused exchange, not a missing package. The line
+  `oidc Failed token exchange request` in the job's log has the reason. `package not found` there was a publisher that
+  did not match (2026-12-19). Correct it on npmjs.com, then
+  `gh run rerun <run> --failed -R tomlarkworthy/lopecode` (from this checkout, gh looks in lopecode-dev without `-R`).
+- `@lopecode/channel` publishes the same way since 0.6.1: repository `lopecode-plugin`, workflow `publish.yml`.
+- No workflow uses the `NPM_TOKEN` secrets that are still on the repos (2026-12-19). They are to be deleted, not renewed.
 - **On this Mac a fresh release looks missing.** Aikido Device Protection hides versions it has
   not vetted yet: `npm view` lists none, `npx` fails `ETARGET`, the tarball is a 403. Check the
   registry from outside this machine (the web-fetch agent on `https://registry.npmjs.org/@lopecode/cli`).
