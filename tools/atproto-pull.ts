@@ -35,7 +35,8 @@
  *
  * --kept names a JSON object of record URI to cid, what the last finished run saw. A notebook whose live cid is the one
  * kept there is not looked at. It is written again at the end: a notebook held, or one that failed, is left out, so the
- * next run looks at it again; a bundle no notebook here declares has the value "undeclared".
+ * next run looks at it again; a bundle no notebook here declares has the value
+ * "undeclared <cid>", so that a notebook that declares it later is looked at at its next change.
  * Written before anything is committed: save it only once the commit is pushed.
  * --message names a file for the commit message, with the live cid of each notebook pulled. Not written when there is none.
  *
@@ -297,7 +298,7 @@ export function keep(targets: Target[], live: Map<string, Live>, kept: Record<st
   const names = new Set(targets.map((t) => uriOf(t.decl))), out: Record<string, string> = {};
   for (const [uri, { cid }] of live) {
     const r = results.get(uri);
-    if (!names.has(uri)) out[uri] = "undeclared";
+    if (!names.has(uri)) out[uri] = `undeclared ${cid}`;
     else if (!r) { if (kept[uri]) out[uri] = kept[uri]; }
     else if (r.status === "level" || r.status === "pulled") out[uri] = cid;
   }

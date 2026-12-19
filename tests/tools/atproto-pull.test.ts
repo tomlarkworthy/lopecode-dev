@@ -239,7 +239,7 @@ test("one changed cid of 14 gives one notebook to pull, and only what is settled
   const first = toPull(targets, live, {});
   expect(first.length).toBe(14);
   const kept = keep(targets, live, {}, ran(first));
-  expect(kept[`at://${DID}/com.lopecode.bundle/other`]).toBe("undeclared");
+  expect(kept[`at://${DID}/com.lopecode.bundle/other`]).toBe("undeclared c1");
   expect(toPull(targets, live, kept)).toEqual([]);
 
   live.get(uriOf(targets[3].decl))!.cid = "c2";
