@@ -183,6 +183,7 @@ async function loadPublisher(publisherPath: string) {
     extractCard: await aw.value("extractCard"),
     utils: await aw.value("utils"),
     publishBundle: await aw.value("publishBundle"),
+    publishMedia: await aw.value("publishMedia"),
     listBundleVersions: await aw.value("listBundleVersions"),
     knownCidsFromPds: await aw.value("knownCidsFromPds"),
     notifyOfUpdate: await aw.value("notifyOfUpdate"),
@@ -283,6 +284,24 @@ async function resolveCoverUrl(pub: any, cover: string): Promise<string> {
   const cid = body?.value?.embed?.images?.[0]?.image?.ref?.$link ?? body?.value?.embed?.media?.images?.[0]?.image?.ref?.$link;
   if (status !== 200 || !cid) throw new Error(`cover ${cover}: post has no image (${status})`);
   return `https://cdn.bsky.app/img/feed_fullsize/plain/${did}/${cid}@jpeg`;
+}
+
+// images.lopecode.com serves a cover only when a com.lopecode.media record at its CID names it, and /r/<rkey> gives that
+// address as og:image. The browser widget writes the record; without this a bundle published here had a 404 for a thumbnail.
+// A record that is there is left alone: it may hold a video.
+async function ensureMediaRecord(pub: any, session: any, pds: string, did: string, cover: any, alt: string) {
+  const cid = cover?.ref?.$link;
+  if (!cid) return;
+  try {
+    const { status, body } = await getJson(
+      `${pds}/xrpc/com.atproto.repo.getRecord?repo=${encodeURIComponent(did)}&collection=com.lopecode.media&rkey=${encodeURIComponent(cid)}`);
+    if (status === 200) return;
+    if (status !== 404 && body?.error !== "RecordNotFound") throw new Error(`getRecord ${status} ${body?.error ?? ""}`);
+    const m = await pub.publishMedia({ session, xrpc: pub.xrpc, poster: { blob: cover }, alt, knownCids: new Set([cid]) });
+    log(`media     created ${m.uri}`);
+  } catch (e: any) {
+    console.warn(`warning: no media record for the cover ${cid}: ${e.message || e}; its thumbnail will not load`);
+  }
 }
 
 function readCard(pub: any, html: string) {
@@ -429,6 +448,7 @@ async function publishNotebook(
   // the backfill path for bundles published before sidecars were written here.
   const backfill = unchanged && !prior!.value.stdDocUri;
   if (unchanged && !backfill) {
+    if (!opts.dryRun) await ensureMediaRecord(pub, session, pds, did, prior!.value.coverImage, title);
     log(`${basename(htmlPath)}: no change (${files.length} blocks identical, title and description unchanged) — not publishing`);
     return { notebook: htmlPath, rkey, did, status: "unchanged", blocks: files.length };
   }
@@ -545,6 +565,8 @@ async function publishNotebook(
       console.warn(`warning: ${f.id} reuses ${f.cid} but prior record had ${was.mimeType}/${was.size}B, local is ${f.mime}/${f.size}B`);
     }
   }
+
+  await ensureMediaRecord(pub, session, pds, did, coverImage, title);
 
   // standard.site sidecars, written BEFORE the bundle exactly as the widget does
   // (at-write onPublish): the publication is upserted at its TID, the document is

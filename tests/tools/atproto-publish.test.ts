@@ -266,6 +266,37 @@ test("identical files WITH a stdDocUri still short-circuits", async () => {
   expect(pds.writes).toEqual([]);
 });
 
+const COVER = { $type: "blob", ref: { $link: "bafcover" }, mimeType: "image/png", size: 3 };
+
+test("a cover with no media record gets one, also when nothing else changed; one that is there is kept", async () => {
+  const html = notebookHtml("const a=1;");
+  const { pds, pub, file } = rig(html);
+  pds.put("com.lopecode.bundle", RKEY, {
+    $type: "com.lopecode.bundle", title: "Test Bundle", description: "a test bundle",
+    files: await priorFiles(html), createdAt: "2026-01-01T00:00:00.000Z",
+    stdDocUri: `at://${DID}/site.standard.document/3mdocexisting`, coverImage: COVER,
+  });
+  pds.writes = [];
+
+  await publishNotebook(pub as any, file, decl, opts({ dryRun: true }), session);
+  expect(pds.writes).toEqual([]);
+  const res = await publishNotebook(pub as any, file, decl, opts(), session);
+  expect(res.status).toBe("unchanged");
+  expect(pds.writes).toEqual([{ op: "put", collection: "com.lopecode.media", rkey: "bafcover" }]);
+  expect(pds.get("com.lopecode.media", "bafcover")!.value.poster).toEqual(COVER);
+  await publishNotebook(pub as any, file, decl, opts(), session);
+  expect(pds.writes.length).toBe(1);
+});
+
+test("a first publish with an og:image writes the media record before the bundle", async () => {
+  const { pds, pub, file } = rig(notebookHtml("const a=1;").replace("<title>", '<meta property="og:image" content="data:image/png;base64,AAAA"><title>'));
+  const res = await publishNotebook(pub as any, file, decl, opts(), session);
+  expect(res.status).toBe("published");
+  const cover = pds.get("com.lopecode.bundle", RKEY)!.value.coverImage;
+  expect(pds.get("com.lopecode.media", cover.ref.$link)!.value.poster).toEqual(cover);
+  expect(pds.collectionsWritten()[0]).toBe("com.lopecode.media");
+});
+
 test("a sidecar failure warns and still publishes the bundle", async () => {
   const { pds, pub, file } = rig(notebookHtml("const a=1;"));
   pds.refuse = "site.standard.publication";
