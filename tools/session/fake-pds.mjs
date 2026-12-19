@@ -12,7 +12,7 @@ const declared = new Set((await (await fetch("https://lopecode.com/oauth/client.
 // a real server spells a granted space scope in its own way, and gives a listed private record no uri (earthstar, 2026-12-13)
 const granted = (s) => s.startsWith("space:") ? `space:com.lopecode.session?authority=${ME}&collection=com.lopecode.session&manage=create&manage=delete` : s;
 export const fakePds = async (context) => {
-  const st = {repo: new Map(), drafts: new Map(), blobs: new Map(), space: false, fail: {}, calls: [], asked: []}, tokens = new Map(), pending = new Map();
+  const st = {repo: new Map(), drafts: new Map(), blobs: new Map(), space: false, fail: {}, calls: [], asked: [], others: new Map()}, tokens = new Map(), pending = new Map();
   let tid = 0;
   const cors = {"access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*"};
   const reply = (route, body, status = 200) => route.fulfill({status, headers: cors, contentType: Buffer.isBuffer(body) ? "application/octet-stream" : "application/json", body: Buffer.isBuffer(body) ? body : JSON.stringify(body)});
@@ -65,6 +65,9 @@ export const fakePds = async (context) => {
       return reply(route, {results: body.writes.map((w) => { const {uri, cid} = st.repo.get(`${w.collection}/${w.rkey}`); return {uri, cid}; })});
     }
     if (method.endsWith("sync.listBlobs")) return reply(route, {cids: [...st.blobs.keys()]});
+    const other = st.others.get(q.repo || q.did); // a repository that is only read: {repo, blobs}
+    if (other && method.endsWith("getRecord")) { const rec = other.repo.get(`${q.collection}/${q.rkey}`); return rec ? reply(route, rec) : no("RecordNotFound"); }
+    if (other && method.endsWith("getBlob")) return other.blobs.has(q.cid) ? reply(route, other.blobs.get(q.cid)) : no("BlobNotFound");
     if (method.endsWith("getRecord")) { const rec = all.get(`${q.collection}/${q.rkey}`); return rec ? reply(route, rec) : no("RecordNotFound"); }
     if (method.endsWith("listRecords")) return reply(route, page([...all].filter(([k]) => k.startsWith(q.collection + "/")).map(([k, r]) => (priv ? {collection: q.collection, rkey: k.split("/")[1], cid: r.cid, value: r.value} : r)).reverse(), q));
     if (method.endsWith("deleteRecord")) { all.delete(`${body.collection}/${body.rkey}`); return reply(route, {}); }
