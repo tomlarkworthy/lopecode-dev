@@ -480,23 +480,49 @@ P("finish asks, 7d:",len(fa),"| hours waited:",round(fh,1),"| of them by asks wi
 # task only, so a bug and a promoted feedback, both on the task workflow, went to the owner: 29 holds of 15 issues in 7 d;
 # cloud-brain-dev 553d19c reads the workflow). "owner, other" is a hold that is neither a path nor the owner's four.
 P("\n## deploy.ts's holds for the owner and the review key's approvals, 7d, by reason and the issue's kind")
-def hold_reason(b):
+# The review key's daily cap (cloud-brain-dev accept.ts REVIEW_DAILY_CAP, the owner's 17A of 2026-11-07): past it the drain gives
+# deploy.ts no key, and each held deploy is the owner's with no review and no reason in the hold (retro 2026-12-20: reached
+# 12-19 14:15, then 9 holds of 6 issues; 4 waited past 00:00 UTC, when the cap no longer held). The ledger counts an
+# (issue, Worker@hash12) once and leaves out brain-x-page and brain-deployer (drain2.ts SELF_DMS).
+try: CAP=int(re.search(r"REVIEW_DAILY_CAP = (\d+)",open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","..","..","cloud-brain-dev","accept.ts")).read()).group(1))
+except Exception: CAP=None
+day_of=lambda ms: iso(ms)[:10]
+keyed=collections.defaultdict(list); cap_at={}
+for e in E:
+    b=e.get("body") or ""
+    if e["type"]!="commented" or not b.startswith("deploy.ts approved with the review key"): continue
+    svc=next((l[9:].split() for l in b.split("\n") if l.startswith("service: ")),[])
+    for w in svc:
+        if w.rsplit("@",1)[0] in ("brain-x-page","brain-deployer"): continue
+        k=(e.get("id"),w[:w.rfind("@")+13]); d=day_of(e["at"])
+        if k in [x[1] for x in keyed[d]]: continue
+        keyed[d].append((e["at"],k))
+        if CAP and len(keyed[d])==CAP: cap_at[d]=e["at"]
+def hold_reason(b,at=None):
     if "owner's four" in b: return "owner's four"
-    if "serves a path" in b: return "path"
+    if "serves a path" in b or "adds a path" in b: return "path"
     if "a reviewer's pass of the patch approves it" in b: return "review-first"
-    if "waits for the owner's approval" in b: return "owner, other"
+    if "waits for the owner's approval" in b:
+        d=day_of(at) if at else None
+        return "cap" if d in cap_at and at>=cap_at[d] and "refused the review key" not in b else "owner, other"
     return None
-hc={"24h":collections.Counter(),"7d":collections.Counter()}; kc={"24h":collections.Counter(),"7d":collections.Counter()}
+hc={"24h":collections.Counter(),"7d":collections.Counter()}; kc={"24h":collections.Counter(),"7d":collections.Counter()}; capheld=collections.defaultdict(list)
 for e in E:
     b=e.get("body") or ""
     if e["type"]!="commented" or not (w:=win(e["at"])): continue
     k=ISSUE.get(e.get("id"),{}).get("kind","?")
-    r=hold_reason(b) if b.startswith("deploy.ts did not deploy") else None
+    r=hold_reason(b,e["at"]) if b.startswith("deploy.ts did not deploy") else None
+    if r=="cap": capheld[day_of(e["at"])].append(e.get("id"))
     for x in (["24h","7d"] if w=="24h" else ["7d"]):
         if r: hc[x][(r,k)]+=1
         if b.startswith("deploy.ts approved with the review key"): kc[x][k]+=1
 for x in ("24h","7d"):
     P(x,"holds:",dict(sorted(hc[x].items())),"| 'owner, other' on a bug or feedback:",sum(v for (r,k),v in hc[x].items() if r=="owner, other" and k in("bug","feedback")),"| review-key approvals by kind:",dict(kc[x]))
+P(f"the review key's cap ({CAP} a UTC day), 7d: approvals the ledger counts, by day:",{d[5:]:len(v) for d,v in sorted(keyed.items()) if d>=day_of(D7)})
+for d in sorted(cap_at):
+    if d<day_of(D7): continue
+    ids=list(dict.fromkeys(capheld[d])); still=[i for i in ids if "needs-owner" in ISSUE.get(i,{}).get("labels",set()) and STATE.get(i) not in ("done","closed","rejected","reverted")]
+    P(f"  {d} cap reached {iso(cap_at[d])[11:]}; holds after it: {len(capheld[d])}, of {len(ids)} issues; at needs-owner now: {len(still)} {still}")
 # ---- the daily routines, by UTC day: a day with no issue writes no row and no red, so the canary skipped 4 of 33 days
 # unseen (canary.ts opens 24 h after its last opening, which drifts later each day; retro 2026-12-02, canary-by-utc-date)
 P("\n## daily routines opened, by UTC day: the 7 whole days before now (a letter suffix, as delve-scout-DATEb, counts)")

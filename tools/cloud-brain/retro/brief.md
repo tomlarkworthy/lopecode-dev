@@ -115,9 +115,10 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
    Give each area one line: what you measured, the number, and a verdict (ok, watch, bad).
    The owner acts mostly from his laptop's session under an `out-*` token, not his tab: `measure.py`'s "outside
    sessions" counts those acts and the `needs-owner` waits.
-   For the docs, `knowledge-docs.ts status --check` reads the texts and `status --check-summaries` the summary a long
-   doc's entry starts with: on 2026-11-28 the first said 103 of 103 fresh and the second 9 due, 5 to 45 days. `run.sh`
-   runs `summarize --due` after you end; `tools/cloud-brain/.emitted/docs/journal.jsonl` keeps what each run put.
+   For the docs, `DOCS_TOKEN=retro BRAIN_BASE=cb4 bun tools/cloud-brain/knowledge-docs.ts status --check`, from the
+   repository root, reads the texts and `status --check-summaries` the summary a long doc's entry starts with (with no
+   `DOCS_TOKEN` it asks for `loop-docs`, and `cloud-brain-dev/knowledge-docs.ts` finds no `origin/main`: 12-20). `run.sh`
+   runs `put --stale` and `summarize --due` after you end; `tools/cloud-brain/.emitted/docs/journal.jsonl` keeps what each run put.
 2a. **Updates and known faults** (keep-current R4; the owner's A on `kc-retro-step`, 2026-12-18). Check what the
    Brain's machine runs against what is newest and against known faults, and file one issue for each item that is
    behind or has a fixed fault.
