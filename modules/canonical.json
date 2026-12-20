@@ -953,7 +953,23 @@
     "upstream": null
   },
   "@tomlarkworthy/soundscript-meta": {
-    "lopebooks": "lopebooks/notebooks/soundscript-meta.html",
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/ss-editor": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/ss-graph": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/ss-lopepage": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/ss-visualizer": {
+    "lopebooks": "lopebooks/notebooks/soundscript.html",
     "upstream": null
   },
   "@tomlarkworthy/soundscript-area": {
