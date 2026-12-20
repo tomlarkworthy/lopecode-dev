@@ -825,3 +825,4 @@ Append one line per run: date, target, verdict, findings confirmed / declined. K
 - 2026-12-19 `tools/atproto-pull.ts` since `485a05d5`, `.github/workflows/atproto-pull.yml` and its section of `knowledge/publishing-and-reading-atproto-records.md`:
   FIX, 6 findings (5 confirmed), 5 taken, 1 documented (the gate reads one DID), not re-reviewed. 143k subagent tokens, 6m07s. What the author had not seen:
   with an unreadable sidecar the new live version was kept as seen, so the next hourly run was green and skipped it.
+- 2026-12-20 `plan/retros/2026-12-20.md`, whole: FIX, 7 findings (5 confirmed, 2 plausible), all taken. 73k subagent tokens, 1m43s. What the author had not seen: the owner's label command lacked `--key`, so it would stop before sending; the drain's start pass was cited at the wrong file and does route stale holds; the 2b table's "UTC days" were windows from 02:16.
