@@ -137,3 +137,6 @@ tools/scratch/rc5-train/
 # corepox art data written by tools/corepox/corepox-art-import.py
 tools/corepox/parts.json
 tools/corepox/refs.json
+
+# The private half of the Tab Bridge extension key
+tools/**/*.pem

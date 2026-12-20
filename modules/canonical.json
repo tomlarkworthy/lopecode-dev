@@ -1023,5 +1023,17 @@
   "@tomlarkworthy/npm-stage": {
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_npm-stage.html",
     "upstream": null
+  },
+  "@tomlarkworthy/lopecode-chrome-extension": {
+    "lopebooks": "lopebooks/notebooks/lopecode-chrome-extension.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/chrome-driver": {
+    "lopebooks": "lopebooks/notebooks/lopecode-chrome-extension.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/mcp-bridge": {
+    "lopebooks": "lopebooks/notebooks/lopecode-chrome-extension.html",
+    "upstream": null
   }
 }
