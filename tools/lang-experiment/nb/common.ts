@@ -10,7 +10,10 @@ export const SPEC = join(ROOT, "lopebooks/notebooks/soundscript.json");
 export const CACHE = join(import.meta.dir, ".cache");
 export const OURS = ["raw-cells", "soundscript", "soundscript-area", "soundscript-breakout", "soundscript-checker", "soundscript-lint-page",
   "soundscript-mandelbrot", "soundscript-mandelbrot-band", "soundscript-model", "soundscript-polyglot", "soundscript-reducer",
-  "soundscript-runtime", "soundscript-spec", "soundscript-tutorial"].map((n) => "@tomlarkworthy/" + n);
+  "soundscript-runtime", "soundscript-spec", "soundscript-tutorial",
+  "soundscript-meta", "ss-editor", "ss-graph", "ss-lopepage", "ss-visualizer"].map((n) => "@tomlarkworthy/" + n);
+// the hash lope test opens: the meta, core and spec modules observed, and the test switches of ss-editor, ss-lopepage and ss-visualizer on
+export const TEST_HASH = "#view=S100(@tomlarkworthy/soundscript-meta,@tomlarkworthy/soundscript,@tomlarkworthy/soundscript-spec)&sse_tests&lp_tests&ssviz_tests";
 export const TOOLCHAIN_MODULES = ["@tomlarkworthy/soundscript-checker", "@tomlarkworthy/soundscript-runtime"];
 export const workingCopy = (m: string) => join(ROOT, "modules", m + ".js");
 

@@ -12,7 +12,7 @@ import { createHash } from "crypto";
 import { findSpan, blocks, blockContent, guardedWrite } from "../../lib/notebook-blocks.ts";
 import { buildScriptBlock } from "../../channel/sync-module.ts";
 import { loadIndex, shaOfBlock } from "../../lope-sync.ts";
-import { ROOT, NOTEBOOK, SPEC, CACHE, OURS, TOOLCHAIN_MODULES, workingCopy, spliceBlocks } from "./common.ts";
+import { ROOT, NOTEBOOK, SPEC, CACHE, OURS, TOOLCHAIN_MODULES, TEST_HASH, workingCopy, spliceBlocks } from "./common.ts";
 
 const argv = process.argv.slice(2);
 const mod = argv[0]?.startsWith("@") ? argv[0] : "@tomlarkworthy/" + argv[0];
@@ -74,7 +74,7 @@ if (memo) {
 if (!argv.includes("--no-verify")) {
   const report = copy.replace(/\.html$/, ".ctrf.json");
   const t = spawnSync(join(ROOT, "tools/lope"), ["test", copy, "--setup", "tools/soundscript/lope-test-setup.ts", "--timeout",
-    argv.includes("--timeout") ? argv[argv.indexOf("--timeout") + 1]! : "180000", "--report", report], { cwd: ROOT, encoding: "utf8", maxBuffer: 256 << 20 });
+    argv.includes("--timeout") ? argv[argv.indexOf("--timeout") + 1]! : "180000", "--report", report, "--hash", TEST_HASH], { cwd: ROOT, encoding: "utf8", maxBuffer: 256 << 20 });
   const text = (t.stdout ?? "") + (t.stderr ?? "");
   if (t.status !== 0 && t.status !== 3) fail("lope test", last(text) || `exit ${t.status}`);
   const ours = (JSON.parse(readFileSync(report, "utf8")).results.tests as { name: string; suite: string; status: string; message?: string }[]).filter((x) => OURS.includes(x.suite));
