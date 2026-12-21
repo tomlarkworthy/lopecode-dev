@@ -1,6 +1,6 @@
 # Chrome Web Store listing: Lopecode Chrome Driver
 
-What to paste into each field of the developer dashboard. Made 2026-12-21 for version 0.3.0.
+What to paste into each field of the developer dashboard. Made 2026-12-21 for version 0.4.0.
 
 Run from `tools/tab-bridge`:
 
@@ -18,7 +18,6 @@ and the frames from `lopecode-videos/content/chrome-driver/clips/amazon/amazon.m
    `extensions`. Add the store ID there (owner, `connection.open`), keeping the old one.
 3. Make a test atproto account for the reviewer (a Bluesky account and an app password) and put it in the
    Test instructions below.
-4. Decide on the sandbox CSP `script-src … https:` (see "Expect in review").
 
 ## Store listing tab
 
@@ -77,10 +76,8 @@ Lets an AI agent that the user connects read, click and type in the Chrome tabs 
 
 ```
 1. The tool run_script runs JavaScript that the user's AI sends, in an allowed tab, through the Debugger API (Runtime.evaluate). This is the documented exception for the Debugger API. It is limited to the tabs and sites the user allowed.
-2. The panel shows the extension's code as a notebook in a sandboxed page (manifest "sandbox"), where the user can read and edit it. That page has no extension APIs and no sign-in token. It reaches a tab only by messages to the panel, which checks each one against the allowed sites and the list of allowed commands.
+2. The panel shows the extension's code as a notebook in a sandboxed page (manifest "sandbox"), where the user can read and edit it. That page has no extension APIs and no sign-in token. Its CSP lets it load scripts only from the package, blob: and data:, and connect only to the package and to 127.0.0.1 or localhost (pairing with an agent on the user's computer). It reaches a tab only by messages to the panel, which checks each one against the allowed sites and the list of allowed commands.
 ```
-
-If `https:` stays in the sandbox CSP, add a third point that says what the sandbox loads from the web.
 
 **Data usage**, tick:
 - Authentication information (the sign-in tokens)
@@ -106,6 +103,7 @@ Free, public, all regions.
 ## Expect in review
 
 The `debugger` permission and remote code send the item to an in-depth review, which can take longer than the usual few days.
-The sandbox CSP in the manifest is `script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data: https:` with no `connect-src`, so the
-notebook could load scripts from any https host. A reviewer will likely ask. Taking out `https:` needs a check that the notebook
-works offline.
+Since 0.4.0 the sandbox CSP has no `https:` in `script-src` and a `connect-src` of the package and loopback only. Measured
+2026-12-21 in the panel: an import and a fetch of a jsdelivr address are refused, `ws://127.0.0.1`, `ws://localhost` and
+`http://127.0.0.1` are not, and `e2e.mjs` passes (67 checks). highlight.js can no longer load extra
+languages from jsdelivr; the panel's code blocks were coloured the same with the old and the new CSP (two JavaScript blocks, two plain).
