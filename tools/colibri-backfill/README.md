@@ -102,8 +102,49 @@ changed after the snapshot fails as `Stale` instead of going in as it was.
   channels, `requestedAt` 2026-12-21T09:25:10Z. Open channels unchanged.
 - 2026-12-21 09:25Z: tester channel `3n4z5vg5u262p` imported: 28 of 28 messages, 18 of 18 replies
   threaded, in `createdAt` order. 14 reactions written, 1 skipped (above).
-- 2026-12-21 09:28Z: `run-all.sh` started on the other 12 channels. Its results go below when it
-  ends.
+- 2026-12-21 09:28Z: `run-all.sh` started on the other 12 channels.
+- 11:24Z and 12:30Z: one call each answered 502 and timed out. `import.ts` waited 60 s and sent
+  the same 50 again. The first 25 had gone in, so each channel's totals show 25 `skipped`.
+- 12:28Z: `3n4z5vj7i2w2p` ended with 5 failures. 2 were links the Space refused: `InvalidRequest:
+  Invalid uri (got "https://www.youtube.com/watch?v=ViP31ILeRuo&t=1915s\n")`. A scan of the 18083
+  links in the snapshot found 5 that fail the Space's uri format: a newline at the end, or
+  `https:/www…` with one slash. The other 3 failures were `ParentMissing`, replies to those two.
+- 14:06 CET: `brain-x-colibri-sync` deployed with the link fix (hash `6ad74a64e7dd`, 62 tests, the new one
+  `test_colibrisync_a_link_the_space_refuses_is_mended_or_left_out`). A link that fails the format
+  is trimmed and read with `new URL`. A link that is still bad is dropped. The scan's 5 all pass after
+  the fix. With the fix taken out, the new test fails. Then `--retry-failures` on
+  `3n4z5vj7i2w2p`: 5 of 5 written.
+- 15:12Z–16:43Z: most `importMessages` calls timed out (`answered 0 The operation was aborted due to
+  timeout`). A call of 25 messages took about 8 s, and the service gives up after `fetchMs`, 10 s.
+  `import.ts` backed off 60, 120, 240, 480 and 900 s. No message was lost. The live sync's
+  `listMessages` reads timed out in bursts at 13:55, 14:01, 14:38, 15:00, 15:43, 15:57 and 16:59Z. A
+  live message with an image timed out at 14:31 and 14:32Z and then went in once (`3n56qxcgqrs25`).
+- 16:07Z: paused by hand (Colibri had done maintenance, and a user reported missed messages).
+  Checked at 16:10Z: all 17 Slack-bot messages since 2026-12-19 09:42Z are in the Space, and both
+  messages posted in the Space are in the legacy repo of foc-space. Other legacy authors were not
+  checked. Reads answered in 1.3–2.0 s while paused.
+- 16:10Z: resumed on Tom's word. The timeouts came back within 3 minutes.
+- 16:43Z: the last channel went on with `--per 10`. Over 98 calls of 10: median 3.7 s, p90 10.6 s,
+  max 12.9 s, and still a timeout about every 2 minutes. Colibri's time per call varies, and the
+  batch size has little effect on it.
+- 17:55Z: messages done. `3n4z5vnl5s62p` had 3 failures: 1 link (`3m54z7rlj4r22`, written before
+  the fix) and 2 `ParentMissing`. `--retry-failures` at 18:15Z: 3 of 3 written.
+
+Messages, per channel (`data/wm-<rkey>-m.json`; `skipped` are resends of calls that had gone in):
+
+```
+3n4z5vg5u262p     28    3n4z5vkilio2p    217    3n4z5vhqj562p   1681    3n4z5vmjbso2p  9283 (25 skipped)
+3n4z5vec5v62p     43    3n4z5vlqsm62p    193    3n4z5vl32cw2p   2711    3n4z5vj7i2w2p  9626 (25 skipped, 5 failed, retried)
+3n4z5vf2rxw2p     59    3n4z5vjqtq62p    827    3n4z5vilr7g2p   2884    3n4z5vnl5s62p 27633 (190 skipped, 3 failed, retried)
+                                                3n4z5vgwut62p   1546
+total 56731 = 56754 in the snapshot − 23 after the cutoff
+```
+
+The 23 messages after the cutoff are 13 of the Slack bot, 5 of foc-space and 3 of
+`did:plc:j7nm3lrd5h7fm3sfhcv3lhfv`. Each was found in the Space by its `createdAt` at 16:10Z on
+2026-12-21, except foc-space's own 5, which are copies of Space messages.
+
+- 17:55Z: the reactions started (`run-all.sh`, 30 a call). Calls took 17–33 s at 18:14Z.
 
 ## Not done
 

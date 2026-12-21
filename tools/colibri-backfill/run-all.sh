@@ -1,5 +1,5 @@
 #!/bin/sh
-# Every channel's messages (smallest first), then every channel's reactions, then a retry of each channel's failures.
+# Every channel's messages (smallest first), then every channel's reactions. Failures are retried by hand (README).
 # Resumable: each step keeps its watermark in data/. Log: data/run-all.log
 cd "$(dirname "$0")/../.." || exit 1
 T=colibri-import
