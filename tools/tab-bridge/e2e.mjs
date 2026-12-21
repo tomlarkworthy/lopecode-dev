@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { sleep, startPanel, until } from "./browser.mjs";
+import { sleep, startPanel, step, until } from "./browser.mjs";
 
 const change = process.env.CONTROL && ((ext) => {
   const p = join(ext, "panel.js"), before = readFileSync(p, "utf8"), after = before.replace(/^.*setFocusEmulationEnabled.*\n/m, "");
@@ -32,9 +32,10 @@ const { port } = server.address(), shop = `http://shop.localhost:${port}`, other
 let failed = 0;
 const check = (name, ok, seen) => { if (!ok) failed++; console.log(ok ? "PASS" : "FAIL", name, ok ? "" : JSON.stringify(seen)); };
 let b;
-const brainPort = 8600 + Math.floor(Math.random() * 90), brain = `http://127.0.0.1:${brainPort}`;
+const free = createServer(); await new Promise((ok) => free.listen(0, "127.0.0.1", ok)); const brainPort = free.address().port; await new Promise((ok) => free.close(ok));
+const brain = `http://127.0.0.1:${brainPort}`;
 const server2 = spawn("bun", [new URL("dev-brain.ts", import.meta.url).pathname, String(brainPort)], { stdio: ["ignore", "ignore", "inherit"] });
-const deadline = setTimeout(() => { console.log("FAIL took over 150 s"); server2.kill(); Promise.resolve(b?.close()).finally(() => process.exit(1)); }, 150000);
+const deadline = setTimeout(() => { console.log("FAIL took over 150 s", step()); server2.kill(); Promise.resolve(b?.close()).finally(() => process.exit(1)); }, 150000);
 try {
   b = await startPanel(`${shop}/`, { brain, change, keep: !!process.env.KEEP });
   const { devtools, targets, target, sw, tabId: shopTab, openPanel, toolbarClick, panel, panelTarget, nb, use } = b;
@@ -114,8 +115,8 @@ try {
   a = await nb(async () => { const find = (n) => [...__ojs_runtime._variables].find((x) => x._name === n && x._inputs.length); const m = find("buildZip")._module;
     m.variable().define("markerCell", [], () => "made in the panel");
     const blob = await (await m.value("buildZip"))(), zip = await (await m.value("JSZip")).loadAsync(blob);
-    return [Object.keys(zip.files).length, (await zip.file("lopecode-chrome-driver/notebook.html").async("text")).includes("made in the panel"), (await zip.file("lopecode-chrome-driver/icon16.png").async("uint8array")).length > 100].join(); });
-  check("a zip made in the panel has a cell added there", a === "10,true,true", a);
+    return [Object.keys(zip.files).length, (await zip.file("notebook.html").async("text")).includes("made in the panel"), (await zip.file("icon16.png").async("uint8array")).length > 100].join(); });
+  check("a zip made in the panel has a cell added there", a === "9,true,true", a);
 
   // limits
   a = await use(async (t, url) => (await t.current()).goto(url), other + "/"); check("goto another site is refused", /site not allowed/.test(a.error), a);

@@ -8,24 +8,25 @@ import { join } from "node:path";
 
 const here = new URL(".", import.meta.url).pathname;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export const until = async (f, what) => { for (let i = 0; i < 150; i++) { const v = await f().catch(() => null); if (v) return v; await sleep(100); } throw new Error(`gave up: ${what ?? f}`); };
+let at = ""; export const step = () => at; // what is waited for now
+export const until = async (f, what) => { at = String(what ?? f); for (let i = 0; i < 150; i++) { const v = await f().catch(() => null); if (v) return v; await sleep(100); } throw new Error(`gave up: ${what ?? f}`); };
 
 // Opens the notebook as a page, presses its download button and unzips what comes. `brain` first replaces that cell.
 export async function makeExtension(dir, { brain } = {}) {
-  const page = await chromium.launch();
+  at = "the browser that downloads"; const page = await chromium.launch();
   try {
     const tab = await page.newPage({ acceptDownloads: true });
-    await tab.goto(`file://${join(here, "../../lopebooks/notebooks/lopecode-chrome-extension.html")}`);
+    await tab.goto(`file://${process.env.NOTEBOOK ?? join(here, "../../lopebooks/notebooks/lopecode-chrome-extension.html")}`);
     const button = tab.getByRole("button", { name: "Download Lopecode Chrome Driver" });
     await button.waitFor();
     if (brain) {
       await tab.evaluate((brain) => { for (const v of __ojs_runtime._variables) if (v._name === "brain" && v._inputs.length === 0 && typeof v._value === "string") v.define("brain", [], new Function(`return ${JSON.stringify(brain)}`)); }, brain); // as source text, so the export has it
       await tab.getByText(`${brain}/my/mcp`).first().waitFor(); // the steps show the new address, so the files have it too
     }
-    const [zip] = await Promise.all([tab.waitForEvent("download", { timeout: 60000 }), button.click()]);
+    at = "the download"; const [zip] = await Promise.all([tab.waitForEvent("download", { timeout: 60000 }), button.click()]);
     await zip.saveAs(join(dir, "lopecode-chrome-driver.zip"));
   } finally { await page.close(); }
-  execFileSync("unzip", ["-q", "-o", join(dir, "lopecode-chrome-driver.zip"), "-d", dir]);
+  at = "unzip"; execFileSync("unzip", ["-q", "-o", join(dir, "lopecode-chrome-driver.zip"), "-d", join(dir, "lopecode-chrome-driver")]);
   return join(dir, "lopecode-chrome-driver");
 }
 
@@ -44,9 +45,11 @@ export async function startPanel(url, { brain, change, keep = false } = {}) {
     const devtools = await until(async () => readFileSync(`${dir}/profile/DevToolsActivePort`, "utf8").split("\n")[0], "the browser");
     const targets = async () => (await fetch(`http://127.0.0.1:${devtools}/json/list`)).json();
     const connect = async (t) => {
-      const ws = new WebSocket(t.webSocketDebuggerUrl); await new Promise((ok) => (ws.onopen = ok));
-      let n = 0; const open = new Map(); ws.onmessage = (e) => { const d = JSON.parse(e.data); open.get(d.id)?.(d); };
-      const send = (method, params) => new Promise((ok, no) => { open.set(++n, ({ result, error }) => error ? no(new Error(error.message)) : ok(result)); ws.send(JSON.stringify({ id: n, method, params })); });
+      const ws = new WebSocket(t.webSocketDebuggerUrl), open = new Map(); let n = 0;
+      const gone = () => new Error(`the connection to ${t.url} closed`);
+      await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = ws.onclose = () => no(gone()); });
+      ws.onclose = () => { for (const f of open.values()) f({ error: gone() }); open.clear(); }; ws.onmessage = (e) => { const d = JSON.parse(e.data); open.get(d.id)?.(d); open.delete(d.id); };
+      const send = (method, params) => new Promise((ok, no) => { if (ws.readyState !== 1) return no(gone()); open.set(++n, ({ result, error }) => error ? no(new Error(error.message)) : ok(result)); ws.send(JSON.stringify({ id: n, method, params })); });
       const run = async (fn, ...args) => {
         const { result, exceptionDetails: e } = await send("Runtime.evaluate", { expression: `(${fn})(...${JSON.stringify(args)})`, awaitPromise: true, returnByValue: true, userGesture: true });
         if (e) throw new Error(e.exception?.description ?? e.text);
@@ -60,10 +63,10 @@ export async function startPanel(url, { brain, change, keep = false } = {}) {
     // The toolbar click itself cannot be made from here. This runs its handler, but the worker has no user gesture,
     // so a page of the extension opens the panel.
     await sw(() => chrome.tabs.create({ url: chrome.runtime.getURL("manifest.json"), active: false }).then(() => {}));
-    const opener = await connect(await target((t) => t.url.endsWith("/manifest.json"), "a page of the extension"));
+    at = "the opener"; const opener = await connect(await target((t) => t.url.endsWith("/manifest.json"), "a page of the extension"));
     const openPanel = () => opener(async (id) => chrome.sidePanel.open({ windowId: (await chrome.tabs.get(id)).windowId }), tabId);
     const toolbarClick = (id) => sw(async (id) => { chrome.action.onClicked.dispatch(await chrome.tabs.get(id)); }, id);
-    await toolbarClick(tabId); await openPanel();
+    at = "the toolbar click"; await toolbarClick(tabId); at = "opening the side panel"; await openPanel();
     const panelTarget = await target((t) => t.url.endsWith("/panel.html"), "the side panel");
     const panel = await connect(panelTarget);
     const nb = await connect(await target((t) => t.url.includes("/notebook.html"), "the notebook"));
