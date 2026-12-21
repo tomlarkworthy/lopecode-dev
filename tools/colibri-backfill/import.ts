@@ -53,7 +53,9 @@ let items: any[] = [...(flag("--only-reactions") ? [] : [...roots, ...replies]),
   .map((it) => (it.kind === "message" && orphan(it) ? { ...it, noParent: true } : it));
 
 const retry = flag("--retry-failures");
-const wmPath = join(here, "data", `wm-${channelKey}${flag("--only-reactions") ? "-r" : flag("--only-messages") ? "-m" : ""}.json`);
+const mainWm = join(here, "data", `wm-${channelKey}${flag("--only-reactions") ? "-r" : flag("--only-messages") ? "-m" : ""}.json`);
+// A retry keeps its own watermark, so the main one keeps every failure until a retry has sent it.
+const wmPath = retry ? mainWm.replace(/\.json$/, "-retry.json") : mainWm;
 type Wm = { channel: string; items: number; done: number; totals: Record<string, number>; failures: any[]; startedAt: string; updatedAt: string };
 const wm: Wm = existsSync(wmPath) ? JSON.parse(readFileSync(wmPath, "utf8"))
   : { channel: pair.space, items: items.length, done: 0, totals: {}, failures: [], startedAt: new Date().toISOString(), updatedAt: "" };
@@ -62,7 +64,8 @@ const save = () => { wm.updatedAt = new Date().toISOString(); writeFileSync(wmPa
 console.error(`${pair.space}: ${roots.length} roots, ${replies.length} replies (${replies.filter(orphan).length + roots.filter(orphan).length} with no parent here), ${reactions.length} reactions; ${items.length} items, done ${wm.done}`);
 if (retry) {
   // The failed items, read again from their PDS: a record gone is left out. Reactions of those messages follow them.
-  const failedUris = new Set(wm.failures.flatMap((f: any) => f.uri ? [f.uri] : f.uris ?? []));
+  const main: Wm = JSON.parse(readFileSync(mainWm, "utf8"));
+  const failedUris = new Set(main.failures.flatMap((f: any) => f.uri ? [f.uri] : f.uris ?? []));
   const fresh: any[] = [];
   for (const it of items.filter((x) => failedUris.has(x.uri))) {
     const [did, coll, rkey] = it.uri.slice(5).split("/");
@@ -74,8 +77,8 @@ if (retry) {
     fresh.push({ ...it, cid: g.cid, record: g.value });
   }
   const back = new Set(fresh.map((x) => x.uri));
-  items = [...fresh, ...reactions.filter((x) => back.has(parentUri(x)!))];
-  wm.failures = []; wm.done = 0; wm.items = items.length;
+  items = [...fresh, ...(flag("--only-messages") ? [] : reactions.filter((x) => back.has(parentUri(x)!)))];
+  if (wm.items !== items.length) Object.assign(wm, { items: items.length, done: 0, failures: [], totals: {} });
   console.error(`retrying ${fresh.length} of ${failedUris.size} failed, with ${items.length - fresh.length} reactions`);
 }
 if (dry) process.exit(0);
