@@ -404,6 +404,20 @@ for i,v in sorted(st.items(),key=lambda x:x[0]):
     last=max([e["at"] for e in quiet] or [min([e["at"] for e in since] or [NOW])])
     P(f"  {'retro-read ' if rr else '           '}{(NOW-last)/H:6.1f} h since its last event  {i} | {ISSUE.get(i,{}).get('title','')[:70]}")
 
+# ---- an ask the owner answered that stays his (retro 2026-12-21: three draft accepts, on id.lopecode.com, sat at needs-owner 18 to 52 h;
+# his comment restarts askReread's 72 h). His tab or an out-* session (not the retro's) commented after the label, and an hour later it is still on.
+P("\n## open issues at needs-owner that the owner answered over 1 h ago (his tab or session commented after the label; nothing routed it)")
+# labels and states to NOW from every event (st and lab above stop at the last half-hour bucket)
+nst={e.get("id"):e["to"] for e in E if e["type"]=="moved"}
+ans=[]
+for i,v in sorted(ISSUE.items()):
+    if nst.get(i,"open") in ENDED or "needs-owner" not in v["labels"]: continue
+    ev=BYID.get(i,[]); put=max([e["seq"] for e in ev if (e["type"]=="labelled" and "needs-owner" in (e.get("add") or [])) or (e["type"]=="opened" and "needs-owner" in (e.get("labels") or []))] or [0])
+    his=[e for e in ev if e["seq"]>put and e["type"]=="commented" and (e["by"].get("tab") or ((e["by"].get("holder") or "").startswith("secret:out-") and e["by"].get("holder") not in RETRO_OUT))]
+    if his and NOW-his[0]["at"]>H: ans.append(((NOW-his[0]["at"])/H,i,his[0]))
+P("answered, still at needs-owner:",len(ans))
+for h,i,e in sorted(ans,reverse=True): P(f"  {h:6.1f} h  {i}  #{e['seq']} {iso(e['at'])} | {(e.get('body') or '')[:90].replace(chr(10),' ')}")
+
 # ---- a wait on a deploy line that no line answers (retro 2026-11-03: rls-7-specs-ws-line waited 2.3 days at waiting-deploy for
 # a deploy.confirmed of a page hash that a shared-only apply never uploads). The newest deploy wait of an open waiting-deploy issue,
 # over an hour old, with no deployer line for its hash since that ends or answers it: the retro reads what runs and hands it on.
