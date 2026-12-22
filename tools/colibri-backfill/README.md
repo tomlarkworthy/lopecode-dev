@@ -148,9 +148,57 @@ The 23 messages after the cutoff are 15 of the Slack bot, 5 of foc-space and 3 o
 2026-12-21, except foc-space's own 5, which are copies of Space messages.
 
 - 17:55Z: the reactions started (`run-all.sh`, 30 a call). Calls took 17–33 s at 18:14Z.
+- 19:35:18Z: one call of 30 in `3n4z5vmjbso2p` answered `30 failed`, each `ReactionFailed` (the
+  AppView refused `addReaction`; its answer had left the service's `failures` row, which keeps 20, by
+  the time it was read). The calls before and after it went in. `--only-reactions --retry-failures`
+  at 20:15Z: 30 of 30 written (`data/wm-3n4z5vmjbso2p-r-retry.json`).
+- `addReaction` timeouts at 18:10, 18:15, 19:11, 19:36, 19:40 and 21:40Z, and on 2026-12-22 at
+  10:00Z; 502s from Colibri at 20:31, 21:01, 22:00 and 22:01Z. Each call was sent again after 60 s.
+  Its reactions that had gone in counted as `skipped`.
+- 2026-12-21 22:54:52Z to 2026-12-22 07:55Z: 48 calls had no answer at all (`0 {"text":""}`: `brain.ts
+  curl` reached nothing). Cause: the internet connection of the machine that ran the import was down
+  (Tom, 2026-12-22). `import.ts` backed off to 900 s. From 07:12Z calls went in again between
+  failures; the first, at 07:12:25Z, was 30 `skipped`, so the call before the outage had gone in.
+  No progress for 8 h 18 min.
+- 2026-12-22 10:05:18Z: reactions done, `ALL-DONE` in `data/run-all.log`. No channel has a failure
+  left.
+
+Reactions, per channel (`data/wm-<rkey>-r.json`, written / skipped):
+
+```
+3n4z5vg5u262p     14 / 1     3n4z5vkilio2p     60 / 1     3n4z5vhqj562p    866 / 10    3n4z5vmjbso2p  3854 / 75 (30 failed, retried 30/30)
+3n4z5vec5v62p     11 / 0     3n4z5vlqsm62p     89 / 1     3n4z5vl32cw2p   1134 / 23    3n4z5vj7i2w2p  4541 / 85
+3n4z5vf2rxw2p     25 / 0     3n4z5vjqtq62p    290 / 3     3n4z5vilr7g2p   1200 / 82    3n4z5vnl5s62p  9513 / 115
+                                                          3n4z5vgwut62p    844 / 37
+sent 22904 = written 22441 + skipped 433 + failed 30 (retried, written)
+```
+
+`skipped` is a reaction already in the Space: a resend after a timeout, or a second record of the
+same emoji by the same reactor on one message (the bridge bot holds one per emoji).
+
+The snapshot's 22912 reactions on the 56754 messages are the 22904 sent plus 8 on messages after
+the cutoff. All 8 are Slack-bot reactions, and each was found on its message in the Space with
+`channel.listMessages` on 2026-12-22 (channels `3n4z5vmjbso2p` and `3n4z5vec5v62p`).
+
+**4 reactions on FoC messages were not imported.** 152 reaction records in the snapshot name their
+`parent` by a bare rkey. `import.ts` and the service both read a bare rkey as a message of the
+reaction's own repo (the module's reference: "A `parent` is an at-uri, or a bare rkey of the
+record's own repo"). None of the 152 resolves that way. 4 of them match exactly one message of
+another author in the snapshot:
+
+```
+💯  on 3mn6idrwfup2m (did:plc:j7nm3…, 2026-05-31T21:15Z)
+💡  on 3mn6i2ccirx2g (did:plc:j7nm3…, 2026-05-31T21:10Z)
+🏳️‍⚧️ on 3mndyg4t35v22 (Slack bot, 2026-06-03T01:46Z), by two reactors
+```
+
+The other 148 match no message in the snapshot. Unverified: that legacy Colibri meant a bare rkey as
+"any repo". It is the only reading that finds a parent for any of the 152.
 
 ## Not done
 
+- The 4 reactions above. Sending them means rewriting each `parent` to the full at-uri, which
+  changes the record the import sends; not done without Tom's word.
 - Whether a reaction written by `addReaction` notifies anyone has not been checked. The author of
   every imported message is the Space, under a bridged name.
 - The throwaway test Space still exists. Delete it with `av.sh community.delete '{}'
