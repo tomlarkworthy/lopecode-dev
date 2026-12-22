@@ -196,13 +196,21 @@ another author in the snapshot:
 The other 148 match no message in the snapshot. Unverified: that legacy Colibri meant a bare rkey as
 "any repo". It is the only reading that finds a parent for any of the 152.
 
+- 2026-12-22, on Tom's word: the 4 sent with `parent` rewritten to the one matching message's at-uri
+  (`data/bare-rkey-4.json`, one `colibrisync.import` call with `colibri-import`): `{"seen":4,"written":4,
+  "skipped":0,"failed":0}`. Each was found on its message with `channel.listMessages`: 💯 and 💡 in
+  `3n4z5vec5v62p`, 🏳️‍⚧️ ×2 in `3n4z5vg5u262p`. The other 148 stay out: no message in the snapshot
+  has their rkey.
+- 2026-12-22: the test Space `did:plc:5nwazmbbc7yfk57gztd732hq` ("FoC import test (delete me)") was
+  deleted on Tom's word (`community.delete` answered 200; `actor.listCommunities` then listed only the Flock and
+  Feeling of Computing).
+
 ## Not done
 
-- The 4 bare-rkey reactions with a likely target, above. Sending them means rewriting each `parent` to the full at-uri, which
-  changes the record the import sends; not done without Tom's word.
 - Whether a reaction written by `addReaction` notifies anyone has not been checked. The author of
   every imported message is the Space, under a bridged name.
-- The throwaway test Space still exists. Delete it with `av.sh community.delete '{}'
-  '{"community":"did:plc:5nwazmbbc7yfk57gztd732hq"}'`.
+- The service reads a bare-rkey `parent` as the reaction's own repo. A live legacy reaction in that
+  form would be skipped, as the 152 were. Not changed.
+- The `colibri-import` token is kept, for a later repair.
 - The links stay on the registrations after the import. Taking them away keeps the messages (seen on
   the test Space).
