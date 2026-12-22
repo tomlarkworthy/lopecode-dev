@@ -84,7 +84,9 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
      `knowledge/calling-a-cloud-brain-from-this-checkout.md`; `brain.ts redistil`); errors and failures in the logs
      (`logs.*`); deploys put back, on probation, or held and never shipped (`logs.deploys`); tests red on `main` of
      `cloud-brain-dev`, by `tools/cloud-brain/retro/suite.sh` (as the user `retro`, in a clone of its own: as root in the
-     submodule 7 tests failed every day from 11-10 to 11-28 that pass in the loop's sandbox). Calls (`core.calls`, Analytics
+     submodule 7 tests failed every day from 11-10 to 11-28 that pass in the loop's sandbox); a red run ends with
+     `suite-triage.sh`'s line for each failing file (`time-bound`, `at its time limit`, or `first bad <commit>`). The loop
+     machine's CPU: `measure.py`'s CPU section (steal as a share of the CPU asked; 88 % on 12-22). Calls (`core.calls`, Analytics
      Engine, not sampled): `S=<dir> python3 tools/cloud-brain/retro/calls.py` prints the count, the share that is not 2xx,
      the 5xx by worker and method, the methods with the most total time, and p50/p95 by method week on week over 4 weeks
      (`<` marks a rise); name each method it marks. Its header has `metric.query`'s parameters.
@@ -99,7 +101,7 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
      product, the loop's own machinery and tracker, and the owner's four. The owner, 2026-11-22: the loop's work on
      itself is not capped, but it is tracked as its own line.
    - **Data**: the daily snapshot ran and is whole; stores that grow without bound; anything written that cannot be
-     read back. The volume `/data`, all of it (`measure.py`'s last section; the retro's own `du` is not it): below
+     read back. The volume `/data`, all of it (`measure.py`'s volume section; the retro's own `du` is not it): below
      upkeep.ts's `DISK_STOP_MB` the drain starts no session, as from 12-18 22:10 to 12-19 06:43 (379 starts, none ran).
    - **People** (line 4): feedback issues and member reports, answered or not; what the owner asked for this week and
      whether it happened; how long he waits, and on what. An ask of his that is only a read with his session
