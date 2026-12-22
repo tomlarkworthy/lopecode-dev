@@ -153,15 +153,16 @@ The 23 messages after the cutoff are 15 of the Slack bot, 5 of foc-space and 3 o
   the time it was read). The calls before and after it went in. `--only-reactions --retry-failures`
   at 20:15Z: 30 of 30 written (`data/wm-3n4z5vmjbso2p-r-retry.json`).
 - `addReaction` timeouts at 18:10, 18:15, 19:11, 19:36, 19:40 and 21:40Z, and on 2026-12-22 at
-  10:00Z; 502s from Colibri at 20:31, 21:01, 22:00 and 22:01Z. Each call was sent again after 60 s.
-  Its reactions that had gone in counted as `skipped`.
-- 2026-12-21 22:54:52Z to 2026-12-22 07:55Z: 48 calls had no answer at all (`0 {"text":""}`: `brain.ts
-  curl` reached nothing). Cause: the internet connection of the machine that ran the import was down
-  (Tom, 2026-12-22). `import.ts` backed off to 900 s. From 07:12Z calls went in again between
-  failures; the first, at 07:12:25Z, was 30 `skipped`, so the call before the outage had gone in.
-  No progress for 8 h 18 min.
+  10:00Z; 502s from Colibri at 20:31, 21:01, 22:00 and 22:01Z. Each call was sent again after 60 s
+  (120 s at 22:01Z, the second failure in a row). Its reactions that had gone in counted as `skipped`.
+- 2026-12-21 22:54:52Z to 2026-12-22 07:12:25Z: 35 calls had no answer at all (`0 {"text":""}`:
+  `brain.ts curl` reached nothing). Cause: the internet connection of the machine that ran the import
+  was down (Tom, 2026-12-22). `import.ts` backed off to 900 s. No progress for 8 h 18 min. The first
+  call that went in, at 07:12:25Z, was 30 `skipped`, so the call before the outage had gone in.
+- 07:12:52Z to 07:55:29Z: 13 more calls with no answer, between calls that went in, in clusters about
+  10 minutes apart. Cause not known.
 - 2026-12-22 10:05:18Z: reactions done, `ALL-DONE` in `data/run-all.log`. No channel has a failure
-  left.
+  left (the 30 in `wm-3n4z5vmjbso2p-r.json` are written, per its `-r-retry.json`).
 
 Reactions, per channel (`data/wm-<rkey>-r.json`, written / skipped):
 
@@ -180,8 +181,8 @@ The snapshot's 22912 reactions on the 56754 messages are the 22904 sent plus 8 o
 the cutoff. All 8 are Slack-bot reactions, and each was found on its message in the Space with
 `channel.listMessages` on 2026-12-22 (channels `3n4z5vmjbso2p` and `3n4z5vec5v62p`).
 
-**4 reactions on FoC messages were not imported.** 152 reaction records in the snapshot name their
-`parent` by a bare rkey. `import.ts` and the service both read a bare rkey as a message of the
+**152 reactions with a bare-rkey `parent` were not imported; 4 of them have a likely target.**
+152 reaction records in the snapshot name their `parent` by a bare rkey. `import.ts` and the service both read a bare rkey as a message of the
 reaction's own repo (the module's reference: "A `parent` is an at-uri, or a bare rkey of the
 record's own repo"). None of the 152 resolves that way. 4 of them match exactly one message of
 another author in the snapshot:
@@ -197,7 +198,7 @@ The other 148 match no message in the snapshot. Unverified: that legacy Colibri 
 
 ## Not done
 
-- The 4 reactions above. Sending them means rewriting each `parent` to the full at-uri, which
+- The 4 bare-rkey reactions with a likely target, above. Sending them means rewriting each `parent` to the full at-uri, which
   changes the record the import sends; not done without Tom's word.
 - Whether a reaction written by `addReaction` notifies anyone has not been checked. The author of
   every imported message is the Space, under a bridged name.
