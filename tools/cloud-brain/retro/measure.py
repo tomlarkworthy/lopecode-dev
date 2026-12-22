@@ -617,3 +617,19 @@ start=[h for h in hist if h[2]=="start"]; before=[h for h in hist if h[2]=="end"
 fall=(before[-1][1]-start[-1][1]) if start and before else None
 verdict="not read" if free is None or CLEAN is None else ("bad" if (start[-1][1] if start else free)<CLEAN else "watch" if (start[-1][1] if start else free)<2*CLEAN or (fall or 0)>1000 else "ok")
 P(f"now {free} of {size} MB free | at this run's start {start[-1][1] if start else 'not read'} | the last run's end {before[-1][1] if before else 'not read'} ({before[-1][0] if before else '-'}), fall {fall} | DISK_CLEAN_MB {CLEAN}, DISK_STOP_MB {STOP} | verdict {verdict} (bad under CLEAN; watch under 2x CLEAN or a fall over 1000 MB since the last run)")
+# ---- the machine's CPU (retro 2026-12-22: shared-cpu-4x gets 5 ms of each 80 ms a vCPU, pooled, with a burst balance of at
+# most 500 s, docs.fly.io/machines/cpu-performance; since boot, steal was 88 % of the CPU time the processes asked for, the
+# whole suite took 1305 s against 446 s the day before, and a CPU-bound loop got 15 to 21 % of a core)
+P("\n## the machine's CPU since its boot (/proc/stat: steal is time a vCPU could run and the host did not run it; read live, and run.sh's lines)")
+def cpu_line(t):
+    v=list(map(int,t.split()[1:9])); user,system,steal=v[0]+v[1],v[2]+v[5]+v[6],v[7]
+    asked=user+system+steal
+    return user,system,steal,(round(100*steal/asked) if asked else None)
+for f in sorted(os.listdir(os.path.join(RD,"retro-logs")) if os.path.isdir(os.path.join(RD,"retro-logs")) else [])[-7:]:
+    for line in open(os.path.join(RD,"retro-logs",f),errors="replace"):
+        c=re.search(r"retro (\d\d:\d\d):\d\dZ cpu at start: up (\d+) s, (cpu .*)$",line)
+        if c: P(f"  {f[5:15]}T{c.group(1)}Z start: up {int(c.group(2))/3600:.1f} h, steal {cpu_line(c.group(3))[3]} % of the CPU asked")
+try:
+    u,s_,st_,pct=cpu_line(open("/proc/stat").readline()); upt=float(open("/proc/uptime").read().split()[0])
+    P(f"now: up {upt/3600:.1f} h, user {u} system {s_} steal {st_} jiffies: steal {pct} % of the CPU asked | verdict {'bad' if pct>50 else 'watch' if pct>20 else 'ok'} (bad over 50 %, watch over 20 %; this run's own load is in it)")
+except Exception as e: P(f"now: not read ({e})")
