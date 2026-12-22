@@ -6,8 +6,8 @@
 # The machine is x86_64: a build on an arm64 laptop's own docker is another image.
 FROM ubuntu:24.04
 
-ARG BUN_VERSION=1.4.5
-ARG CLAUDE_VERSION=2.1.352
+ARG BUN_VERSION=1.5.0
+ARG CLAUDE_VERSION=2.1.354
 ARG PLAYWRIGHT_VERSION=1.57.0
 
 # HOME is set because `fly machine exec` gives a command HOME=/ (the record of fly-1-by-hand).
