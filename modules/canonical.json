@@ -1035,5 +1035,13 @@
   "@tomlarkworthy/mcp-bridge": {
     "lopebooks": "lopebooks/notebooks/lopecode-chrome-extension.html",
     "upstream": null
+  },
+  "@tomlarkworthy/webtile-frame": {
+    "lopebooks": "lopebooks/notebooks/@tomlarkworthy_webtile-publisher.html",
+    "upstream": null
+  },
+  "@tomlarkworthy/webtile-publisher": {
+    "lopebooks": "lopebooks/notebooks/@tomlarkworthy_webtile-publisher.html",
+    "upstream": null
   }
 }
