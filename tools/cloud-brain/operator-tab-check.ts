@@ -10,7 +10,7 @@
 // FILE --proof      in the page of FILE: a chat made by a function that is a cell of one module, drawn by a cell
 //                   of another, with a fake agent in the model's place. Exit 0 when the fake's reply is in the
 //                   node the second module's cell holds.
-// --base            opens the Brain's own address (cb4, or a whole address), reads once a second for 45 s at most.
+// --base            opens the Brain's own page (/static/shell/index.html of cb4, or of a whole address), reads once a second for 45 s at most.
 //                   Exit 0 when cloud-brain joined, the pane of brain-operator holds the chat with the page's one
 //                   message field, and the section "Operator" of cloud-brain is a link.
 // --shell FILE      with --base: the document is answered from FILE (.emitted/shell.html), every other request
@@ -25,7 +25,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromeFor } from "../lib/playwright-chrome.js";
 import { findSpan } from "../lib/notebook-blocks.ts";
-import { routes } from "./verify-run.ts";
+import { routes, SHELL_PATH } from "./verify-run.ts";
 
 export const VIEW = { width: 1400, height: 900 };
 export const PAGE = "@tomlarkworthy/cloud-brain", TAB = "@tomlarkworthy/brain-operator", PAIRING = "@tomlarkworthy/claude-code-pairing";
@@ -181,7 +181,7 @@ async function main() {
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(String(e).slice(0, 160)));
     if (base) await routes(page, base, body, false);
-    const address = base ? base + "/" : pathToFileURL(resolve(file!)).href, t0 = Date.now();
+    const address = base ? base + SHELL_PATH : pathToFileURL(resolve(file!)).href, t0 = Date.now();
     await page.goto(address, { waitUntil: "load" });
     if (args.proof) {
       await page.waitForFunction(() => (window as any).__ojs_runtime?.mains?.get("@tomlarkworthy/robocoop-5"), null, { timeout: 60000 });

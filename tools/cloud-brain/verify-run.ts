@@ -93,8 +93,11 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   return { ...out, base: /^https?:\/\//.test(out.base) ? out.base.replace(/\/+$/, "") : `https://${out.base}.endpointservices.workers.dev` };
 }
 
+// The path of the Brain's own page, whatever / answers: / may be the front page (brain-x-page, the setting root).
+export const SHELL_PATH = "/static/shell/index.html";
+
 // The address of a run, as verifyDeploy writes it.
-export const runAddress = (base: string, module: string, worker: string) => `${base}/#view=C100(S100(${module},${SHELL}))&verify=${worker}`;
+export const runAddress = (base: string, module: string, worker: string) => `${base}${SHELL_PATH}#view=C100(S100(${module},${SHELL}))&verify=${worker}`;
 
 // The document --shell answers with. A file that holds the module boots brain-shell and that module alone.
 export function shellDocument(html: string, module: string): { body: string; mains: string[] | null } {
@@ -109,7 +112,7 @@ export function shellDocument(html: string, module: string): { body: string; mai
 export const isGetSource = (url: URL) => url.pathname === "/xrpc/com.lopecode.brain.getSource";
 export async function routes(page: any, base: string, body: string | null, cut: boolean) {
   const seen = { refused: 0 };
-  if (body != null) await page.route((url: URL) => url.origin + url.pathname === base + "/", (route: any) => (route.request().resourceType() === "document" ? route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body }) : route.continue()));
+  if (body != null) await page.route((url: URL) => url.origin + url.pathname === base + SHELL_PATH, (route: any) => (route.request().resourceType() === "document" ? route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body }) : route.continue()));
   if (cut) await page.route(isGetSource, (route: any) => (seen.refused++, route.abort()));
   return seen;
 }

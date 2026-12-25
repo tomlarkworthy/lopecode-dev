@@ -93,15 +93,15 @@ test("the arguments: one Worker, --times, --shell, --base as a name or an addres
 });
 
 // When this fails the deployer opens another address than the tool does: change runAddress with it.
-// Since dv-3-deployer-opens-verify-html the deployer's page is "/" or "/static/shell/verify.html" (verifyPage); the
-// tool opens "/" and --shell answers that document with the built verify file, so the part after the page is what is held.
+// Since dv-3-deployer-opens-verify-html the deployer's page is "/static/shell/index.html" or "/static/shell/verify.html" (verifyPage); the
+// tool opens the first and --shell answers that document with the built verify file, so the part after the page is what is held.
 // What cb4's deployer runs, as sync.ts writes it: its seed was deleted 2026-10-18 (sr-brain-deployer).
 const deployer = testNeedingRunning("verify-run.test.ts", "brain-deployer");
 deployer.test("the address is the one the deployer writes", () => {
-  expect(runAddress("https://cb.sub.workers.dev", "@t/a", "brain-x-a")).toBe("https://cb.sub.workers.dev/#view=C100(S100(@t/a,@tomlarkworthy/brain-shell))&verify=brain-x-a");
+  expect(runAddress("https://cb.sub.workers.dev", "@t/a", "brain-x-a")).toBe("https://cb.sub.workers.dev/static/shell/index.html#view=C100(S100(@t/a,@tomlarkworthy/brain-shell))&verify=brain-x-a");
   const seed = readFileSync(deployer.module, "utf8");
-  expect(seed).toContain("const url = `${urlOf(\"brain\")}${await verifyPage()}#view=C100(S100(${module},@tomlarkworthy/brain-shell))&verify=${logical}`;");
-  expect(seed).toContain('if (r && r.status === 200) return "/static/" + VERIFY_PAGE;\n    } catch {}\n    return "/";');
+  expect(seed).toContain("const url = `${urlOf(\"brain\")}${pagePath || (await verifyPage())}#view=C100(S100(${module},@tomlarkworthy/brain-shell))&verify=${logical}`;");
+  expect(seed).toContain('if (r && r.status === 200) return "/static/" + VERIFY_PAGE;\n    } catch {}\n    return "/static/" + PAGE_FILE;');
 });
 
 test("the Chrome: CHROME, then the build Playwright names, then the newest complete one", () => {
@@ -161,7 +161,7 @@ test("a run whose module was not the file's, when the file holds it: exit 3 what
   expect([joined.from, "notTheFiles" in joined, joined.exit]).toEqual([["brain"], false, 0]);
 });
 
-// A stand-in for the Brain: the kernel's DID document, the deployer's module list, a page at / that leaves a
+// A stand-in for the Brain: the kernel's DID document, the deployer's module list, a page at /static/shell/index.html that leaves a
 // verdict and a runtime of the shape brain-shell's page has, and /next, which says how each run in turn ends.
 const page = (ran: Record<string, number>) => `<!doctype html><script>
   const ran = ${JSON.stringify(ran)}, mods = new Map(Object.keys(ran).map((k) => [k, {}])), vars = new Set();
@@ -171,7 +171,7 @@ const page = (ran: Record<string, number>) => `<!doctype html><script>
   add("test_a", "@t/w", true); add("test_b", "@t/w", true); add("not_a_test", "@t/w", true);
   add("test_never_computed", "@t/imported-only", false);
   window.__ojs_runtime = { mains: mods, _variables: vars };
-  fetch("/"); // not a document: it goes to the Brain also when a file stands in for the document
+  fetch("/static/shell/index.html"); // not a document: it goes to the Brain also when a file stands in for the document
   fetch("/next").then((r) => r.json()).then((v) => setTimeout(() => (window.__brainVerdict = v), 20));
 </script>`;
 const SERVED = page({ [SHELL]: 8, "@tomlarkworthy/svg-lens": 60 });
@@ -192,7 +192,8 @@ const rig = (ends: boolean[], { message = "Expected one line", more = "" } = {})
       const ok = ends[call++ % ends.length];
       return Response.json({ worker: "brain-x-w", module: M, hash: H1, ok, tests: 2, failed: ok ? [] : [{ name: "test_b", message }], otherTestsRan: 9, ms: 5 });
     }
-    if (url.pathname === "/") return new Response(SERVED, { headers: { "content-type": "text/html" } });
+    if (url.pathname === "/static/shell/index.html") return new Response(SERVED, { headers: { "content-type": "text/html" } });
+    if (url.pathname === "/") return new Response("<!doctype html><h1>the front page</h1>", { headers: { "content-type": "text/html" } });
     return new Response("not found", { status: 404 });
   } });
   const run = async (...args: string[]) => {
@@ -209,14 +210,14 @@ test("in a browser: the second of three runs fails, so the test is named as fail
   try {
     const { code, err, start, runs, summary } = await r.run("brain-x-w", "--times", "3", "--shell", r.shell);
     expect(err).toBe("");
-    expect(start).toMatchObject({ worker: "brain-x-w", module: M, deployed: "aaaaaaaaaaaa", address: `${r.base}/#view=C100(S100(@t/w,@tomlarkworthy/brain-shell))&verify=brain-x-w`, shell: r.shell, times: 3 });
+    expect(start).toMatchObject({ worker: "brain-x-w", module: M, deployed: "aaaaaaaaaaaa", address: `${r.base}/static/shell/index.html#view=C100(S100(@t/w,@tomlarkworthy/brain-shell))&verify=brain-x-w`, shell: r.shell, times: 3 });
     expect(runs.map((x: any) => [x.run, x.ok, x.tests, x.failed])).toEqual([[1, true, 2, []], [2, false, 2, ["test_b: Expected one line"]], [3, true, 2, []]]);
     expect(runs[0].ran).toEqual({ [SHELL]: 8, "@test/verify-abc123": 1, [M]: 2 });
     expect(runs[0].variables).toBe(13);
     expect(summary).toMatchObject({ worker: "brain-x-w", runs: 3, passed: 2, failed: 1, none: 0, hashes: ["aaaaaaaaaaaa"], byChance: [{ hash: "aaaaaaaaaaaa", name: "test_b", passed: 2, failed: 1, message: "Expected one line" }], everyTime: [], otherModules: {}, exit: 1 });
     expect(code).toBe(1);
     // The file stood in for the document alone: the page's own request still reached the Brain.
-    expect(r.asked.filter((p) => p === "/").length).toBe(3);
+    expect(r.asked.filter((p) => p === "/static/shell/index.html").length).toBe(3);
     expect(r.asked.filter((p) => p === "/next").length).toBe(3);
   } finally { r.stop(); }
 }, 60000);
@@ -227,7 +228,7 @@ test("in a browser: the document as served has another module's tests, exit 1 wi
     const { code, summary } = await r.run("brain-x-w", "--times", "2");
     expect(summary).toMatchObject({ runs: 2, passed: 2, failed: 0, byChance: [], otherModules: { "@tomlarkworthy/svg-lens": 60 }, exit: 1 });
     expect(code).toBe(1);
-    expect(r.asked.filter((p) => p === "/").length).toBe(4);
+    expect(r.asked.filter((p) => p === "/static/shell/index.html").length).toBe(4);
   } finally { r.stop(); }
 }, 60000);
 
@@ -319,7 +320,7 @@ test("a Worker the deployer does not name, and no Worker: an error, no run", asy
     const unknown = await r.run("brain-x-nope");
     expect(unknown.err).toContain(`the deployer of ${r.base} has no module of brain-x-nope`);
     expect(unknown.code).toBe(70);
-    expect(r.asked.includes("/")).toBe(false);
+    expect(r.asked.includes("/static/shell/index.html")).toBe(false);
     const p = Bun.spawnSync(["bun", script, "--times", "2"]);
     expect(p.stderr.toString()).toContain("no Worker named\nverify-run.ts WORKER [--times N] [--shell FILE]");
     expect(p.exitCode).toBe(64);

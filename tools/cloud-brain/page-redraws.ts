@@ -2,7 +2,7 @@
 // page-redraws.ts [--base NAME|URL] [--owner] [--seconds N] [--entries N] [--differ] [--shell FILE] [--view LAYOUT] [--at table|end]
 //
 // Counts what the Brain's page computes and draws again while nothing is changed. It opens the Brain's own
-// address in a local headless Chrome, waits for the page's module to join, and from then reads once a second:
+// page (/static/shell/index.html) in a local headless Chrome, waits for the page's module to join, and from then reads once a second:
 // the version of every cell of @tomlarkworthy/cloud-brain (the runtime's count of its computes) and the number
 // of times the Services table was put in place again. It reads only. Record: records/page-services-refreshes-in-a-loop.md.
 //
@@ -40,7 +40,7 @@
 // Exit 1: `failed` says what did. Exit 64: the arguments. Exit 70: the tool could not run.
 import { readFileSync } from "node:fs";
 import { chromeFor } from "../lib/playwright-chrome.js";
-import { routes, shellDocument, SHELL } from "./verify-run.ts";
+import { routes, shellDocument, SHELL, SHELL_PATH } from "./verify-run.ts";
 
 export const PAGE = "@tomlarkworthy/cloud-brain";
 export const usage = "page-redraws.ts [--base NAME|URL] [--owner] [--seconds N] [--entries N] [--differ] [--shell FILE] [--view LAYOUT] [--at table|end]";
@@ -177,7 +177,7 @@ async function main() {
       return route.fallback();
     });
     const t0 = Date.now();
-    await page.goto(base + "/" + (layout ? "#view=" + layout : ""), { waitUntil: "load" });
+    await page.goto(base + SHELL_PATH + (layout ? "#view=" + layout : ""), { waitUntil: "load" });
     await page.waitForFunction((m) => (window as any).__ojs_runtime?.mains?.get(m), PAGE, { timeout: 120000 });
     // At rest: no cell of the module computed for 20 s. The owner's page runs every joined module's tests first.
     let last = (await page.evaluate(read, PAGE))!, still = Date.now(), settledMs: number | null = null;
