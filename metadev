@@ -56,6 +56,10 @@ SAFEHOUSE_ARGS=(
     --append-profile="$ADB_PROFILE"
 )
 
+# host-docker.sh checks this file before it starts the orbmachine container. This one file, read-only.
+ORB_SECRETS=~/.config/cloudbrain/orbmachine.env
+[[ ! -f "$ORB_SECRETS" ]] || SAFEHOUSE_ARGS+=(--add-dirs-ro="$ORB_SECRETS")
+
 if [[ "${METADEV_REEXEC:-}" == "1" ]]; then
     # Re-exec after restart: args already set by restart handler
     CLAUDE_ARGS=("$@")
