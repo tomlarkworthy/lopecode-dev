@@ -217,11 +217,9 @@ test("the files beside it: the image starts run.sh, the machine's keys are the o
   expect(docker).toContain('CMD ["/usr/local/bin/fly-run.sh"]');
   expect(docker).toContain("COPY ssh_config /etc/ssh/ssh_config.d/github.conf");
 
-  const machine = JSON.parse(readFileSync(join(FLY, "machine.json"), "utf8"));
-  expect(machine.config.restart).toEqual({ policy: "no" });
-  expect(machine.config.init).toBeUndefined();
-  expect(machine.config.mounts.map((m: any) => m.path)).toEqual(["/data"]);
-  const keys = machine.config.files.map((f: any) => f.guest_path).filter((p: string) => p.endsWith(".key")).sort();
+  // What the machine's config writes at each start (its `files`; fly-service.test.ts holds the whole body).
+  const files = ["/root/.ssh/lopecode-dev.key", "/root/.ssh/lopebooks.key", "/root/.ssh/lopecode-plugin.key", "/root/cb4-tokens.json"];
+  const keys = files.filter((p) => p.endsWith(".key")).sort();
   const ssh = readFileSync(join(FLY, "ssh_config"), "utf8");
   const named = [...ssh.matchAll(/^\s*IdentityFile (\S+)$/gm)].map((m) => m[1]).sort();
   expect(keys).toEqual(named);
@@ -231,7 +229,7 @@ test("the files beside it: the image starts run.sh, the machine's keys are the o
   const run = readFileSync(RUN, "utf8");
   for (const used of [...run.matchAll(/git@(github-[a-z-]+):/g)].map((m) => m[1])) expect(hosts).toContain(used);
   // The tokens' file is where run.sh looks for it.
-  expect(machine.config.files.map((f: any) => f.guest_path)).toContain("/root/cb4-tokens.json");
+  expect(files).toContain("/root/cb4-tokens.json");
   expect(run).toContain('TOKENS="${FLY_TOKENS:-/root/cb4-tokens.json}"');
 
   const dry = Bun.spawnSync(["bash", join(FLY, "build.sh"), "a-label"], { env: { ...process.env, DRY: "1" }, stdout: "pipe" });

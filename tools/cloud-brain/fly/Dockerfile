@@ -40,7 +40,7 @@ RUN bun x --bun "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium 
  && rm -rf /var/lib/apt/lists/* /root/.bun/install/cache && ls /opt/ms-playwright
 
 # One host alias for each repository that has a deploy key: GitHub takes the first key SSH offers.
-# The keys are no part of the image: the machine's `files` write them at each start (machine.json).
+# The keys are no part of the image: the machine's `files` write them at each start (its config at Fly.io).
 COPY ssh_config /etc/ssh/ssh_config.d/github.conf
 RUN ssh-keyscan -t ed25519,rsa,ecdsa github.com > /etc/ssh/ssh_known_hosts && test -s /etc/ssh/ssh_known_hosts
 

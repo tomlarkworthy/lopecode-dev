@@ -1,5 +1,5 @@
 # Read by build.sh alone, for `fly deploy --build-only --push`: the app whose registry keeps the image.
-# No machine is made from this file. The machine's config is machine.json, sent through the Machines API.
+# No machine is made from this file. The machine's config is at Fly.io: brain-x-fly's `fly.machine.get?id=` reads it, `fly.machine.set` changes it.
 app = "cloudbrain"
 primary_region = "ams"
 

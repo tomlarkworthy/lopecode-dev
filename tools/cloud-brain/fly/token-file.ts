@@ -12,7 +12,7 @@
 // It reads <state>/cb4-tokens.json, where <state> is BRAIN_STATE_DIR or the main checkout's tools/cloud-brain/.emitted,
 // and writes FILE with mode 600: <state>/fly-machine-tokens.json with no --out. With --base64 the file is the base64
 // of that JSON on one line, which is what the app's secret BRAIN_TOKENS holds: the machine's `files` writes the
-// decoding to /root/cb4-tokens.json (tools/cloud-brain/fly/machine.json; the record of fly-1-by-hand).
+// decoding to /root/cb4-tokens.json (`fly.machine.get?id=` of brain-x-fly answers its size, image and env names; the record of fly-1-by-hand).
 // It prints the path and the four names, and never a value. Exit 0: written. 1: a token of the four is not kept, or
 // the file was not read; nothing is written. 2: the arguments.
 import { existsSync, readFileSync, writeFileSync, chmodSync, renameSync } from "node:fs";

@@ -1,6 +1,6 @@
 # /etc/ssh/ssh_config.d/github.conf of the worker machine. A deploy key is of one repository, and GitHub takes
 # the first key SSH offers, so each repository is reached by an alias with its own key (run.sh sets the remotes).
-# The key files are written by the machine's `files` (machine.json), not by the image.
+# The key files are written by the machine's `files` (its config at Fly.io), not by the image.
 Host github-lopecode-dev
   HostName github.com
   User git
