@@ -13,6 +13,51 @@ export METADEV_CORRELATION_ID=${METADEV_CORRELATION_ID:-$(python3 -c "import uui
 RESTART_FILE="/tmp/metadev-restart-${METADEV_CORRELATION_ID}.json"
 rm -f "$RESTART_FILE"
 
+# --opencode runs Claude Code against the OpenCode subscription
+# https://opencode.ai/docs/console/harnesses/claude-code/
+OPENCODE_MODE=${METADEV_OPENCODE:-}
+CLAUDE_USER_ARGS=()
+for arg in "$@"; do
+    if [[ "$arg" == "--opencode" ]]; then
+        OPENCODE_MODE=1
+    else
+        CLAUDE_USER_ARGS+=("$arg")
+    fi
+done
+if [[ -n "$OPENCODE_MODE" ]]; then
+    export METADEV_OPENCODE=1
+    unset ANTHROPIC_API_KEY
+    export ANTHROPIC_BASE_URL=https://opencode.ai/inference/go/anthropic
+    export ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-deepseek-v4.1-flash}
+    export ANTHROPIC_DEFAULT_OPUS_MODEL=${ANTHROPIC_DEFAULT_OPUS_MODEL:-glm-5.3}
+    export ANTHROPIC_DEFAULT_SONNET_MODEL=${ANTHROPIC_DEFAULT_SONNET_MODEL:-kimi-k3.1-pro}
+    export ANTHROPIC_DEFAULT_HAIKU_MODEL=${ANTHROPIC_DEFAULT_HAIKU_MODEL:-hy4-flash}
+    if [[ -n "${OPENCODE_API_KEY:-}" ]]; then
+        export ANTHROPIC_AUTH_TOKEN="$OPENCODE_API_KEY"
+    else
+        ANTHROPIC_AUTH_TOKEN=$(opencode auth export 2>/dev/null | python3 -c '
+import json, sys, time
+try:
+    creds = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
+for c in creds:
+    v = c.get("value") or {}
+    if c.get("integrationID") == "opencode" and v.get("type") == "oauth" and v.get("access"):
+        if (v.get("expires") or 0) > (time.time() + 60) * 1000:
+            sys.stdout.write(v["access"])
+            sys.exit(0)
+sys.exit(1)
+' || true)
+        if [[ -z "$ANTHROPIC_AUTH_TOKEN" ]]; then
+            echo "metadev: no valid OpenCode login (run opencode to refresh, or set OPENCODE_API_KEY to an oc_sk_ key)" >&2
+            exit 1
+        fi
+        export ANTHROPIC_AUTH_TOKEN
+    fi
+    echo "metadev: opencode via $ANTHROPIC_BASE_URL (model $ANTHROPIC_MODEL)"
+fi
+
 if ! command -v safehouse &>/dev/null; then
     echo "metadev: error: 'safehouse' not found. Install it with:"
     echo "  brew install eugene1g/safehouse/agent-safehouse"
@@ -20,6 +65,9 @@ if ! command -v safehouse &>/dev/null; then
 fi
 
 ENV_PASS="METADEV,METADEV_CORRELATION_ID,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,AWS_SESSION_TOKEN,AWS_REGION,AWS_DEFAULT_REGION,AWS_SESSION_EXPIRATION,AWS_CREDENTIAL_EXPIRATION,AWS_VAULT,ANTHROPIC_API_KEY,ANTHROPIC_BASE_URL,DISABLE_AUTOUPDATER,CLAUDE_CONFIG_DIR,MEMPALACE_EMBEDDING_DEVICE,LOPECODE_LLM_RUNNER"
+if [[ -n "$OPENCODE_MODE" ]]; then
+    ENV_PASS+=",ANTHROPIC_AUTH_TOKEN,ANTHROPIC_MODEL,ANTHROPIC_DEFAULT_OPUS_MODEL,ANTHROPIC_DEFAULT_SONNET_MODEL,ANTHROPIC_DEFAULT_HAIKU_MODEL"
+fi
 
 # Pre-create dirs the sandbox will mount; safehouse refuses to mount nonexistent paths.
 # ~/.android holds adbkey, so the sandboxed adb inherits the phone's authorisation.
@@ -62,11 +110,11 @@ ORB_SECRETS=~/.config/cloudbrain/orbmachine.env
 
 if [[ "${METADEV_REEXEC:-}" == "1" ]]; then
     # Re-exec after restart: args already set by restart handler
-    CLAUDE_ARGS=("$@")
+    CLAUDE_ARGS=("${CLAUDE_USER_ARGS[@]}")
     unset METADEV_REEXEC
 else
     echo "metadev: CORRELATION=$METADEV_CORRELATION_ID"
-    CLAUDE_ARGS=(--dangerously-skip-permissions --dangerously-load-development-channels server:lopecode "$@")
+    CLAUDE_ARGS=(--dangerously-skip-permissions --dangerously-load-development-channels server:lopecode "${CLAUDE_USER_ARGS[@]}")
 fi
 
 # Prevent macOS sleep and keep network alive while metadev is running
