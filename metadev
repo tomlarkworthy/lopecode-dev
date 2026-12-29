@@ -29,9 +29,9 @@ if [[ -n "$OPENCODE_MODE" ]]; then
     unset ANTHROPIC_API_KEY
     export ANTHROPIC_BASE_URL=https://opencode.ai/inference/go/anthropic
     export ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-deepseek-v4.1-flash}
-    export ANTHROPIC_DEFAULT_OPUS_MODEL=${ANTHROPIC_DEFAULT_OPUS_MODEL:-glm-5.3}
-    export ANTHROPIC_DEFAULT_SONNET_MODEL=${ANTHROPIC_DEFAULT_SONNET_MODEL:-kimi-k3.1-pro}
-    export ANTHROPIC_DEFAULT_HAIKU_MODEL=${ANTHROPIC_DEFAULT_HAIKU_MODEL:-hy4-flash}
+    export ANTHROPIC_DEFAULT_OPUS_MODEL=${ANTHROPIC_DEFAULT_OPUS_MODEL:-kimi-k3.1-pro}
+    export ANTHROPIC_DEFAULT_SONNET_MODEL=${ANTHROPIC_DEFAULT_SONNET_MODEL:-deepseek-v4.1-flash}
+    export ANTHROPIC_DEFAULT_HAIKU_MODEL=${ANTHROPIC_DEFAULT_HAIKU_MODEL:-glm-5.3}
     if [[ -n "${OPENCODE_API_KEY:-}" ]]; then
         export ANTHROPIC_AUTH_TOKEN="$OPENCODE_API_KEY"
     else
@@ -71,7 +71,7 @@ fi
 
 # Pre-create dirs the sandbox will mount; safehouse refuses to mount nonexistent paths.
 # ~/.android holds adbkey, so the sandboxed adb inherits the phone's authorisation.
-mkdir -p ~/.mempalace ~/.cache/chroma ~/.cache/prek ~/.android ~/Library/Preferences/.wrangler ~/Library/Application\ Support/obs-studio
+mkdir -p ~/.fly ~/.mempalace ~/.cache/chroma ~/.cache/prek ~/.android ~/Library/Preferences/.wrangler ~/Library/Application\ Support/obs-studio
 
 # USB (iokit-open) grants for adb; the profile's header records what was blocked.
 ADB_PROFILE="${0:A:h}/tools/safehouse-adb.sb"
@@ -96,6 +96,8 @@ SAFEHOUSE_ARGS=(
     --add-dirs=~/.mempalace
     --add-dirs=~/.cache
     --add-dirs=~/.android
+    --add-dirs=~/.fly
+    --add-dirs=~/.config/gcloud
     --add-dirs=~/Library/Preferences/.wrangler
     --add-dirs=~/Library/Application\ Support/obs-studio
     --add-dirs-ro=/Applications/OBS.app
