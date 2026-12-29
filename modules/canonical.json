@@ -1043,5 +1043,9 @@
   "@tomlarkworthy/webtile-publisher": {
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_webtile-publisher.html",
     "upstream": null
+  },
+  "@tomlarkworthy/lazer-cut-box": {
+    "lopebooks": "lopebooks/notebooks/@tomlarkworthy_lazer-cut-box.html",
+    "upstream": null
   }
 }
