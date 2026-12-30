@@ -424,6 +424,10 @@
   "@tomlarkworthy/kirigami-turret": {
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_kirigami-turret.html"
   },
+  "@tomlarkworthy/lazer-cut-box": {
+    "lopebooks": "lopebooks/notebooks/@tomlarkworthy_lazer-cut-box.html",
+    "upstream": null
+  },
   "@tomlarkworthy/lazer-cut-plant-pot": {
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_lazer-cut-plant-pot.html"
   },
@@ -842,6 +846,9 @@
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_themes.html",
     "lopecode": "lopecode/notebooks/@tomlarkworthy_themes.html"
   },
+  "@tomlarkworthy/three-0-160-0": {
+    "lopecode": "lopecode/notebooks/@tomlarkworthy_three-0-160-0.html"
+  },
   "@tomlarkworthy/tiktok": {
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_tiktok.html"
   },
@@ -1042,10 +1049,6 @@
   },
   "@tomlarkworthy/webtile-publisher": {
     "lopebooks": "lopebooks/notebooks/@tomlarkworthy_webtile-publisher.html",
-    "upstream": null
-  },
-  "@tomlarkworthy/lazer-cut-box": {
-    "lopebooks": "lopebooks/notebooks/@tomlarkworthy_lazer-cut-box.html",
     "upstream": null
   }
 }
