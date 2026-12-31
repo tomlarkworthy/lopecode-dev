@@ -27,7 +27,8 @@
  * A cover changed alone, or a description where the file has none, is not noticed, as in the publish job: it is copied
  * with the next change of a block or the title.
  *
- * Not done: a notebook's prerendered body and the sidecar's dependsOn stay as they were. A live version that git holds in
+ * A live `prerender.html` replaces the page's wrapper, or is inserted after `<body>`. Not done: the sidecar's dependsOn
+ * stays as it was. A live version that git holds in
  * an older commit is "level", so a page put back on the web to a version git has does not reach git.
  * A live title or description with spaces at its ends, or a description over 2000 characters, fails at each run until it
  * is corrected: the publish job trims and cuts what it reads, so the two can never agree.
@@ -47,7 +48,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import { loadPublisher, assertNoDuplicateTargets, readCard, gitVersions, holds, commitOfLive, movedMessage, type Decl, type Version } from "./atproto-publish.ts";
-import { blocks as blocksOf } from "./lib/notebook-blocks.ts";
+import { blocks as blocksOf, blockSpans, insideABlock } from "./lib/notebook-blocks.ts";
 import { blocksIn, cmdSpecSync } from "./lope-sync.ts";
 
 const BUNDLE = "com.lopecode.bundle";
@@ -111,6 +112,29 @@ export function writeBlocks(html: string, want: Want[]) {
     }
   }
   return { html: out + html.slice(at), ...done };
+}
+
+/** The notebook with its exporter-3 prerender wrapper replaced, or inserted after <body> when it has none. */
+export function writePrerender(html: string, wrapper: string) {
+  const startTag = '<style id="lope-prerender-style">';
+  let at = -1;
+  for (let i = html.indexOf(startTag); i >= 0; i = html.indexOf(startTag, i + 1)) {
+    if (!insideABlock(html, i)) { at = i; break; }
+  }
+  if (at < 0) {
+    let body: RegExpExecArray | null = null;
+    for (const re = /<body[^>]*>/g; ;) {
+      const m = re.exec(html);
+      if (!m) break;
+      if (!insideABlock(html, m.index)) { body = m; break; }
+    }
+    if (!body) throw new Error("the notebook has no <body> for the prerender");
+    const insert = body.index + body[0].length, tail = html.slice(insert);
+    return html.slice(0, insert) + "\n" + wrapper + (tail.startsWith("\n") ? "" : "\n") + tail;
+  }
+  const cleanup = blockSpans(html).find((s) => s.id === "lope-prerender-cleanup" && s.start > at);
+  if (!cleanup) throw new Error("the notebook's prerender has no cleanup script");
+  return html.slice(0, at) + wrapper + html.slice(cleanup.end);
 }
 
 type Head = { title?: string; description?: string | null; cover?: string | null };
@@ -192,7 +216,7 @@ export async function pullNotebook(
   // holds() compares neither, and a change of one in git must not be written over.
   const sameKinds = (record: any) => record.files.every((f: any) => {
     const l = local.get(f.id);
-    return l.mime === f.blob.mimeType && l.encoding === (f.encoding || "text");
+    return l && l.mime === f.blob.mimeType && l.encoding === (f.encoding || "text");
   });
   // The oldest match is the base: a later one may differ by a cover the file never had.
   const matches: any[] = [];
@@ -212,12 +236,20 @@ export async function pullNotebook(
     if (l && l.cid === blob && l.mime === mime && l.encoding === encoding) return { id: f.id, mime, encoding, text: null };
     const bytes = await blobBytes(pub, pds, decl.did, blob);
     const body = encoding === "base64" ? Buffer.from(bytes).toString("base64") : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    if (f.id === "prerender.html") return { id: f.id, mime, encoding, text: body };
     if (/<\/script/i.test(body)) throw new Error(`the live file ${f.id} holds a closing script tag and cannot be a block`);
     // An HTML parser ends such a script only at a second closing tag, and takes the blocks after it.
     if (/<!--[\s\S]*<script/i.test(body.slice(body.lastIndexOf("-->") + 1))) throw new Error(`the live file ${f.id} opens a script inside a comment it does not close, and cannot be a block`);
     return { id: f.id, mime, encoding, text: body };
   }));
-  const { html: swapped, ...counts } = writeBlocks(text, want);
+  const blocksWant = want.filter((w) => w.id !== "prerender.html");
+  const { html: blocksHtml, ...counts } = writeBlocks(text, blocksWant);
+  let swapped = blocksHtml;
+  const pre = want.find((w) => w.id === "prerender.html");
+  if (pre && pre.text !== null) {
+    swapped = writePrerender(swapped, pre.text);
+    (local.has("prerender.html") ? counts.changed : counts.added).push("prerender.html");
+  }
 
   const sidecarPath = path.replace(/\.html$/, ".json"), sidecar = JSON.parse(readFileSync(sidecarPath, "utf8")), at = sidecar.publish.atproto;
   const head: Head = {}, moved: string[] = [];

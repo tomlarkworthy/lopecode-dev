@@ -36,6 +36,14 @@ export function blockSpans(html: string): Span[] {
   for (;;) {
     const at = html.indexOf("<script", i);
     if (at === -1) return spans;
+    // A script opener inside an HTML comment is prose, not a block.
+    const comment = html.indexOf("<!--", i);
+    if (comment !== -1 && comment < at) {
+      const closes = html.indexOf("-->", comment + 4);
+      if (closes === -1) return spans;
+      i = closes + 3;
+      continue;
+    }
     const gt = html.indexOf(">", at);
     if (gt === -1) return spans;
     const close = html.indexOf(CLOSE, gt);

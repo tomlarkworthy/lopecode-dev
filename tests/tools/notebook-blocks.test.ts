@@ -47,6 +47,11 @@ test("blockSpans skips phantom openers inside a block", () => {
   expect((fixture.match(/<script\s+id="/g) ?? []).length).toBe(5);
 });
 
+test("blockSpans skips a script opener in an HTML comment, as the old orientation preamble has", () => {
+  const html = `<!DOCTYPE html>\n<!--\nevery asset is a <script type="text/plain" id="..."> block\n-->\n` + fixture;
+  expect(blockSpans(html).map((s) => s.id)).toEqual(["bootconf.json", "@a/writer", "@a/tail"]);
+});
+
 test("findSpan returns the real block, not the phantom that precedes it", () => {
   const span = findSpan(fixture, "bootconf.json")!;
   expect(span.start).toBe(fixture.indexOf('<script id="bootconf.json"'));

@@ -346,7 +346,9 @@ function* gitVersions(htmlPath: string): Generator<Version> {
 // Whether a notebook's text is the bundle of a record: the same blocks, and the title and description it names.
 async function holds(pub: any, v: { html: string; title: string | null }, record: any): Promise<boolean> {
   const cids = new Map<string, string>((record.files || []).map((f: any) => [f.id, f.blob?.ref?.$link]));
-  const files = await pub.extractFiles(v.html);
+  const all = await pub.extractFiles(v.html);
+  // Records published before prerender.html was carried have no such file: a version that has a snapshot still holds.
+  const files = cids.has("prerender.html") ? all : all.filter((f: any) => f.id !== "prerender.html");
   if (files.length !== cids.size || !files.every((f: any) => cids.get(f.id) === f.cid)) return false;
   const card = readCard(pub, v.html), title = v.title ?? card.title;
   if (title && title !== record.title) return false;

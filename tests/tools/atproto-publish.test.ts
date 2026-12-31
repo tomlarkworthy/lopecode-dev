@@ -13,7 +13,7 @@ import { existsSync, writeFileSync, mkdtempSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { loadPublisher, publishNotebook, checkLive, gitVersions, type Opts, type Decl } from "../../tools/atproto-publish.ts";
+import { loadPublisher, publishNotebook, checkLive, gitVersions, holds, type Opts, type Decl } from "../../tools/atproto-publish.ts";
 import { testNeeding } from "./needs.ts";
 
 // ATPROTO_HTML names another atproto.html. In a checkout whose lopecode is empty the tests are skipped, with one line.
@@ -164,6 +164,9 @@ async function priorFiles(html: string) {
   const files = await pubReal.extractFiles(html);
   return files.map((f: any) => ({ id: f.id, encoding: f.encoding, blob: { $type: "blob", ref: { $link: f.cid }, mimeType: f.mime, size: f.size } }));
 }
+
+const PRERENDER = `<style id="lope-prerender-style">.x{}</style>\n<div id="lope-prerender"><p>snapshot</p></div>\n<script id="lope-prerender-cleanup">void 0;<` + `/script>\n`;
+const withPrerender = (body: string) => notebookHtml(body).replace("<body>\n", "<body>\n" + PRERENDER);
 
 // ---------------------------------------------------------------- tests
 
@@ -419,4 +422,22 @@ test("check-live stops when the live bundle was published from somewhere else, a
   expect(why).toContain("published from somewhere else");
   expect(why).toContain(foreign.cid);
   expect(pds.writes).toEqual([]);
+});
+
+test("publish carries the exporter-3 prerender wrapper as prerender.html; an older record without it still holds", async () => {
+  const html = withPrerender("const a=1;");
+  const files = await pubReal.extractFiles(html);
+  const pre = files.find((f: any) => f.id === "prerender.html");
+  expect([pre.mime, pre.encoding, new TextDecoder().decode(pre.bytes)]).toEqual(["text/html", "text", PRERENDER.trimEnd()]);
+  const { pds, pub, file } = rig(html);
+  const res = await publishNotebook(pub as any, file, decl, opts(), session);
+  expect(res.status).toBe("published");
+  const rec = pds.get("com.lopecode.bundle", RKEY)!;
+  const entry = rec.value.files.find((f: any) => f.id === "prerender.html");
+  expect([entry.encoding, !!entry.blob.ref.$link]).toEqual(["text", true]);
+  const files2 = await priorFiles(html);
+  const legacy = { title: "Test Bundle", description: "a test bundle", files: files2.filter((f: any) => f.id !== "prerender.html") };
+  expect(await holds(pubReal, { html, title: null }, legacy)).toBe(true);
+  expect(await holds(pubReal, { html, title: null }, { ...legacy, files: files2 })).toBe(true);
+  expect(await holds(pubReal, { html: withPrerender("const a=2;"), title: null }, { ...legacy, files: files2 })).toBe(false);
 });

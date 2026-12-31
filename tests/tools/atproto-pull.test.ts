@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadPublisher, publishNotebook, readDeclaration } from "../../tools/atproto-publish.ts";
-import { pullNotebook, writeBlocks, declared, toPull, keep, uriOf, listBundles } from "../../tools/atproto-pull.ts";
+import { pullNotebook, writeBlocks, writePrerender, declared, toPull, keep, uriOf, listBundles } from "../../tools/atproto-pull.ts";
 import { testNeeding } from "./needs.ts";
 
 const ATPROTO = process.env.ATPROTO_HTML || resolve(import.meta.dir, "../../lopecode/notebooks/atproto.html");
@@ -236,6 +236,19 @@ test("a blob with other bytes than its cid is refused", async () => {
   globalThis.fetch = (async (u: any) => (String(u).includes("getBlob") ? new Response("other") : fake(u))) as any;
   await expect(r.pull()).rejects.toThrow("other bytes");
   expect(r.text()).toBe(V1);
+});
+
+test("writePrerender inserts after body, then replaces the wrapper even under the old orientation comment", () => {
+  const wrapper = (n: string) =>
+    `<style id="lope-prerender-style">${n}</style>\n<div id="lope-prerender">${n}</div>\n<script id="lope-prerender-cleanup">cleanup()${CLOSE}`;
+  const inserted = writePrerender(V1, wrapper("new"));
+  expect(inserted).toBe(V1.replace("<body>\n", `<body>\n${wrapper("new")}\n`));
+  const old = wrapper("old");
+  const html = `<!DOCTYPE html>\n<!--\nevery asset is a <script type="text/plain" id="..."> block\n-->\n` +
+    V1.replace("<body>\n", `<body>\n${old}\n`);
+  expect(writePrerender(html, wrapper("new"))).toBe(html.replace(old, wrapper("new")));
+  const phantom = page(A("const s = '<style id=\"lope-prerender-style\">';"));
+  expect(writePrerender(phantom, wrapper("new"))).toBe(phantom.replace("<body>\n", `<body>\n${wrapper("new")}\n`));
 });
 
 test("two blocks of one id are refused", () => {
