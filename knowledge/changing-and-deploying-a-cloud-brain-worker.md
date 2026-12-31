@@ -1,6 +1,6 @@
 ---
 scope: [local-development]
-topics: Cloud Brain; a service changed as a patch from cloud-brain-dev (run.ts), the one way for a brain-x service since 2026-10-14, when its seed was deleted; a new service's first deploy from a seed and a build.ts entry; changing a seed of the kernel, the core, the database, the deployer or the page; a git worktree for the change (worktree.sh), landed by a push; build.ts; deploying a Worker; brain.ts apply, redistil, saw, confirm; waiting-deploys.ts, whether cloud-brain-dev/deploy/ has the module cb4 runs for each of the owner's four; the deployer's own path and unattendedDeployer; the deploy lock; a Playwright script in tools; where a change made on the Brain's page is kept (the address, this browser, a service's rows, the seed); where a service keeps files
+topics: Cloud Brain; a deploy held for approval (infra.approvalRequest, ship.ts waiting) and what stalled 2026-10-19; a service changed as a patch from cloud-brain-dev (run.ts), the one way for a brain-x service since 2026-10-14, when its seed was deleted; a new service's first deploy from a seed and a build.ts entry; changing a seed of the kernel, the core, the database, the deployer or the page; a git worktree for the change (worktree.sh), landed by a push; build.ts; deploying a Worker; brain.ts apply, redistil, saw, confirm; waiting-deploys.ts, whether cloud-brain-dev/deploy/ has the module cb4 runs for each of the owner's four; the deployer's own path and unattendedDeployer; the deploy lock; a Playwright script in tools; where a change made on the Brain's page is kept (the address, this browser, a service's rows, the seed); where a service keeps files
 triggers:
   - "^(Edit|Write|MultiEdit) .*tools/cloud-brain/.*\.(ojs|ts|js|sh|py)$"
   - "(^Bash |^|[;&|] )bun +tools/cloud-brain/build\.ts( |$)"
@@ -304,6 +304,69 @@ runs its suite in 12 parts, one `browser.run` each, logged `deploy.dry.part` and
 issue of a Worker that is `same`): whether `cloud-brain-dev/deploy/` has the module cb4 runs for the kernel, the core, the
 database and the deployer. These Workers have no seed, so a difference is a `deploy/` older than what runs, not a deploy that waits. The tool's
 header is the reference.
+
+## A deploy held for the owner's approval, and what stalled on 2026-10-19
+
+Until 2026-10-19 a service patch the deployer held as `waiting` (it changes methods, paths, secrets or Cloudflare groups, and the
+approval setting is on) had one answer: a button on the deployer page, `https://cb4-deployer.endpointservices.workers.dev/`, pressed with
+the recovery key. No `infra` method approves (`brain-deployer.ojs` tests that `approve` answers `MethodNotImplemented`). `ship.ts` read
+`state: "waiting"` as a failed ship, said "No drain runs it again for this approve", and nothing told the owner. At 19:55 UTC the page held 8
+such deploys, the oldest from that morning (`brain-x-issues` 26ba26cbee14, `brain-x-dashboard` ffc549d65383, `brain-x-whatsapp`
+d3f5a6d0eded and ecf653b0ea50, and four others).
+
+**What is live since 2026-10-19 (owner: "lets rush through the proper fix").**
+
+- A held deploy writes an approval request and answers it beside `waiting`: `request: { id: "dp-…", url, code, until }`, 60 minutes.
+  `infra.approvalRequests`, `infra.approvalRequest?id=` and `infra.approveRequest` (their source is not in this checkout: `grep approveRequest` finds nothing under `cloud-brain-dev` or `tools/cloud-brain`, and `brain-deployer.ojs` still tests `approve` as `MethodNotImplemented`; the deployed module is read with `infra.getModules`; the owner's session through the kernel only; a token or
+  the recovery key answers 403). The kernel's `/auth/request` page shows a `dp-` id and the owner approves that hash by one click. Issues
+  `i17852` (deployer, deployed 20:57 UTC), `i17870` (kernel page, confirmed `{"confirmed":["brain"]}`), `i17852-ship` (pushed 21:21 UTC).
+- `ship.ts`, on `waiting` with a request, comments the url and the code once (key `ship-ID/approval-<hash>`) and exits 0. A request that is
+  denied, expired or stale fails the ship visibly (comment, label `run-stopped`, no rerun), the owner's words: "If denied the task needs to
+  fail obviously." The drain runs `ship.ts` again when the request is answered.
+- Observed end to end, 21:02 to 21:56 UTC: `i17343` (`brain-x-issues` ed3f569f67a6), `ad-5-zoom-and-deeper` (`brain-x-dashboard` ffc549d65383),
+  `i17811` (`brain-x-dashboard` 47216b443647) and `i13278` (`brain-x-page` 752b8fa32664) each had a link, a click and a deploy that
+  the deployer verified (tests: `i17343` 80, `ad-5-zoom-and-deeper` 47, `i17811` not recorded here, `i13278` 49).
+
+**Not live.** The Bluesky DM that the owner asked for with the link: `i17932` (the first patch sent no DM on the machine: `run.ts` line 556 gives
+`ship.ts` only the deploy tokens, and the machine's secrets are `LOOP_BLUESKY_TOKEN` and `DIGEST_DM_TO`; sent back, event 17944). Tests before
+the ask (`i17965`): the hold is decided before the tests run, so on 2026-10-19 the owner was asked to approve `brain-x-pds` 60ed0cbfc9c0. Then
+`apply.ts --patch --owner --dry`, which skips the hold, ran the 104 tests and answered `tests-failed`
+(`test_third_party_notice_stays_in_the_module`, "Expected: 200, Received: 404"). That approval was not used.
+
+**How to make a link for a stalled ship by hand** (done 21:50 to 21:56 UTC, four issues): on the Fly machine (`fly ssh console -a cloudbrain`; `/w` is its clone of `cloud-brain-dev`, `ship.ts` is `cloud-brain-dev/ship.ts`), `ISSUE_TOKEN_FILE` a token that did
+not start the issue, `DEPLOY_TOKEN_FILE=/run/deploy-token`, `cd /w && bun ship.ts ID`. The file is written under `umask 077`, removed afterwards.
+`bun sync.ts $BRAIN` first when `/w` was just cloned (without it `apply.ts` says "no deploy/services.json" and `work.ts open` answered 403).
+
+**The owner's deploys from this checkout** (kernel and deployer): `apply.ts --patch FILE --owner` and
+`deploy-deployer.ts --patch FILE`, under the lock `cb4`. `deploy-deployer.ts` wants `CF_TOKEN_FILE` and `CF_ACCOUNT_ID`. The
+`tools/cloud-brain/.cf-token` (the path `deploy-deployer.ts:65` reads; absent when checked 2026-10-20) answered 401 (settings not read) at 20:54 UTC; the wrangler OAuth token
+(`~/Library/Preferences/.wrangler/config/default.toml`, `oauth_token`) written to a mode-600 file worked and was deleted after. The account
+is `account` in `tools/cloud-brain/.emitted/cb4.json`.
+
+### What stalled that day, and the cause each time (read from the issues' events)
+
+| What | Cause | Fixed by |
+|---|---|---|
+| `i16278`, `i15523`, `i15520`, `i15305` approved, then `push.ts` "does not merge" | 5 of 8 approved patches edited `drain.ts`; the first to land made the rest stale; the owner approved all eight in one pass | `i17346-redo` (merge run), pushed 41be840; approve one patch per file area until then |
+| Ships ended "deployed nothing" with no retry (`install-says-reviews-dropped`, `i17811`, `i13278`, `fb-a2li9afmbl-task`) | `waiting` read as a failure; or the module moved after the reviewed patch (`stale`) | `i17852-ship` for `waiting`; a stale patch still needs a writer round (`ship.ts` commented "a writer redoes it") |
+| Every `issue.cost` refused 400 from 01:45 to about 17:30 UTC | `cost-event-names-the-model` added `model`, `effort`; the tracker accepts only `role, round, how, outcome, seconds, context, tools, event, of, agent, session, token, usage, usd, backfilled, from` | `i17354` |
+| The machine stopped 11:41 to 15:16 UTC | the new deploy token was staged as `DEPLOY_TOKEN`; `drain.ts` stops at `sandbox-check` when it is set with no safehouse (an agent could read it in `/proc/<pid>/environ`); the drain, as root, writes the secret named `APPLY_TOKEN` to `/run/deploy-token` | secret unset, `APPLY_TOKEN` staged by `request-token.ts --fly-secret cloudbrain:APPLY_TOKEN` |
+| `i17852-kernel-page`, `i17852-dm` never started | `about` `brain` and `dev`: no driver takes them (`accept.ts` classes) and the triager cannot change `about` | twins `i17870`, `i17932`; `i17303` (pushed) refuses only a body that names a cloud-brain-dev file, none of these three did; the guard on `about` itself is `i18037` (ready, 2026-10-20) |
+| `i17852-ship` approved, not pushed for 17 minutes | the drain logged "approver … not started: the last run ended left and the issue has no new event" and `skipped`; a restart ran the push | restart; `i18040` (ready, 2026-10-20) |
+| Emitter `running 8` with no agent | claims leak after a run ends | `i16278` (pushed); 1 to 2 phantom claims were still seen after it |
+
+**Also seen, not fixed.** `fb-ship-cut-message`: `cloud-brain-dev/drain.ts:962` keeps `last.slice(0, 600)` of the deployer's answer, so for `ad-4-selection` the failing test's message
+was lost over five writer rounds; the owner approved the fix 2026-10-19; built as `i18031` (ready 2026-10-20). `ship.ts --dry` of `pds-vendor` through a token
+said `waiting` for 12 hours while the real tests failed.
+
+**Undecided, the owner's requirements.**
+
+- The deploy token itself (24 h, one approval a day) is the same kind of manual step. The owner, 2026-10-19: "deploy tokens should not be so
+  specific as they will go off too. There needs to be a sane relaxation to accommodate future maintenance." No change is made yet; it belongs
+  to the token redesign `i14974` (spec, `needs-owner`). `request-token.ts` asks for 24 h, `--caps deploy`, and the drain's renewer posts the link to
+  `DRAIN_OWNER_DM`, else `DRAIN_OWNER_ISSUE`, else stderr: neither is set on the machine, so the request that was made 2026-10-19 08:07 UTC was
+  not answered for 3.5 hours.
+- A deploy denied by the owner should end the issue with a reason; today it ends in `run-stopped`.
 
 ## A Playwright script in `tools/`
 

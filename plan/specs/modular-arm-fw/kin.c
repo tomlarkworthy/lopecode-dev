@@ -78,9 +78,10 @@ int link_ok(const geo_t *g, const pose_t *p) {
   float n[3] = { top.R[0][2], top.R[1][2], top.R[2][2] }, cc = m_cos(g->cone);
   for (int i = 0; i < 6; i++) {
     float d[3] = { b[i][0] - a[i][0], b[i][1] - a[i][1], b[i][2] - a[i][2] }, L = m_sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-    if (L < g->Lmin - 0.01f || L > g->Lmax + 0.01f) return 0;   // float rounding at the stops
-    if (d[2] / L < cc) return 0;                                   // base joint cone
-    if ((d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) / L < cc) return 0; // top joint cone
+    // each test is written so that a pose that is not a number fails it
+    if (!(L >= g->Lmin - 0.01f && L <= g->Lmax + 0.01f)) return 0;   // float rounding at the stops
+    if (!(d[2] / L >= cc)) return 0;                                   // base joint cone
+    if (!((d[0] * n[0] + d[1] * n[1] + d[2] * n[2]) / L >= cc)) return 0; // top joint cone
   }
   return 1;
 }
