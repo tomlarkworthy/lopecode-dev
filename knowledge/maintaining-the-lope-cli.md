@@ -27,7 +27,7 @@ The source is in the **lopecode** repo, not this one: commit changes with `git -
 | `lopecode/cli/build.mjs` | writes `lope-cli.html`: the exporter-3 notebook with `lope-cli.js` as its only main (git-ignored) |
 | `lopecode/cli/core.js`, `blocks.js`, `fs.js` | boots that notebook in-process and gives `main` file access |
 | `lopecode/cli/adapters/node.mjs`, `bun.ts`; `bin/lope.mjs` | one adapter per runtime; `bin` picks Bun when `globalThis.Bun` is set |
-| `lopecode/cli/headless/` | `lope test`: `host.js` starts `run-tests.js` in its own process, which boots the notebook with `load-notebook.js` and `capabilities.js` |
+| `lopecode/cli/headless/` | `lope test` and `lope bundle --prerender`: `host.js` starts `run-tests.js` or `render-prerender.js` in its own process, which boots the notebook with `load-notebook.js` and `capabilities.js` (happy-dom, no browser) |
 | `lopecode/cli/commands.test.mjs`, `test-command.test.mjs`, `roundtrip.mjs` | the tests |
 | `lopecode/cli/RELEASING.md` | release steps and the release log |
 | `lopecode/.github/workflows/cli.yml` | CI: tests on Node 22.15.0 and 24, the command tests again under Bun, a packed install that runs `ls` and `test`; publishes on a `cli-v*` tag |

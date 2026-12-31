@@ -235,7 +235,7 @@ git's or cargo's, reads better.
 | `update <nb> [@mod…]` | Take the newer version from the origin |
 | `diff <addr> <addr>` | Compare two modules cell by cell |
 | `unbundle <nb> [dir]` | Write the directory above |
-| `bundle <dir> [-o nb \| --into page --at sel]` | Write a notebook, or insert into a page |
+| `bundle <dir> [-o nb \| --into page --at sel] [--prerender]` | Write a notebook, or insert into a page. `--prerender` bakes a fresh snapshot headlessly (built 2026-12-31) |
 | `meta <nb> [key [value]]` | Get or set title, description, image, any other `<meta>`, and `layout` |
 | `meta <nb> boot [add\|rm <@mod> [--before @m]]` | List or change which modules boot |
 | `run <addr> [--on node\|browser\|<session>]` | Compute cells and print their values |
@@ -510,10 +510,11 @@ Sources: [clig.dev](https://clig.dev),
    `open` records the set it injected (in `bootconf.json` or on the page), the browser's save can
    drop those specs before calling `bundle()`. The alternative is that `open` strips the set from
    the file after each save.
-4. **The prerender after a directory edit.** `prerender.html` holds the prerendered snapshot. Once a module
-   changes in the directory, that body is stale, and `bundle` cannot render without a browser.
-   Options: drop it, re-render with `--on browser`, or keep it stale until the next save from the
-   browser.
+4. **Resolved 2026-12-31: the prerender after a directory edit.** `bundle --prerender` rebuilds a
+   fresh snapshot with the `test` host's happy-dom loader, no browser, and writes it into `-o`;
+   `prerender.html` in the directory is left as it was. Measured in Bun 3.5 s and Node 3.8 s on
+   `lopefeed.html`. Happy-dom is not a browser (cells needing layout or a hash can error, and
+   `#lopepage-2` may need `lp2_page` appended), and the compiled binary cannot spawn the script.
 5. **Inserting into a page.** Do the bootloader and lopepage work inside a page they do not own,
    with a layout that does not come from `location.hash`?
 6. **`open <dir>` with two-way sync.**
