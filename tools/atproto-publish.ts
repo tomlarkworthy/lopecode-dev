@@ -343,13 +343,31 @@ function* gitVersions(htmlPath: string): Generator<Version> {
   }
 }
 
+// The cid the old linkedom serialisation gives prerender.html for a page, when it differs from the page's current
+// extraction. Live records written before at-write sliced the wrapper's raw source carry this cid until republished.
+async function legacyPrerenderCid(pub: any, html: string, all?: any[]): Promise<string | null> {
+  all ??= await pub.extractFiles(html);
+  const current = all.find((f: any) => f.id === "prerender.html");
+  if (!current) return null;
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  const parts = ["#lope-prerender-style", "#lope-prerender", "#lope-prerender-cleanup"].map((s) => doc.querySelector(s)?.outerHTML);
+  if (!parts.every((p) => typeof p === "string")) return null;
+  const cid = await pub.utils.computeCid(new TextEncoder().encode(parts.join("\n")));
+  return cid === current.cid ? null : cid;
+}
+
 // Whether a notebook's text is the bundle of a record: the same blocks, and the title and description it names.
 async function holds(pub: any, v: { html: string; title: string | null }, record: any): Promise<boolean> {
   const cids = new Map<string, string>((record.files || []).map((f: any) => [f.id, f.blob?.ref?.$link]));
   const all = await pub.extractFiles(v.html);
   // Records published before prerender.html was carried have no such file: a version that has a snapshot still holds.
   const files = cids.has("prerender.html") ? all : all.filter((f: any) => f.id !== "prerender.html");
-  if (files.length !== cids.size || !files.every((f: any) => cids.get(f.id) === f.cid)) return false;
+  if (files.length !== cids.size) return false;
+  const wrong = files.filter((f: any) => cids.get(f.id) !== f.cid);
+  if (wrong.length) {
+    if (wrong.length > 1 || wrong[0].id !== "prerender.html") return false;
+    if ((await legacyPrerenderCid(pub, v.html, all)) !== cids.get("prerender.html")) return false;
+  }
   const card = readCard(pub, v.html), title = v.title ?? card.title;
   if (title && title !== record.title) return false;
   return !card.description || card.description === record.description;
@@ -650,7 +668,7 @@ function stemsFromChangedFile(path: string): string[] {
   return stems;
 }
 
-export { loadPublisher, publishNotebook, readDeclaration, assertNoDuplicateTargets, readCard, stemsFromChangedFile, gitVersions, holds, commitOfLive, checkLive, movedMessage };
+export { loadPublisher, publishNotebook, readDeclaration, assertNoDuplicateTargets, readCard, stemsFromChangedFile, gitVersions, holds, legacyPrerenderCid, commitOfLive, checkLive, movedMessage };
 export type { Decl, Opts, Version };
 
 // --------------------------------------------------------------------- main

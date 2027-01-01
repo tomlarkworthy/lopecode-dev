@@ -6,6 +6,7 @@ import { expect, beforeAll, afterAll } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DOMParser as LinkedomDOMParser } from "linkedom";
 import { loadPublisher, publishNotebook, readDeclaration } from "../../tools/atproto-publish.ts";
 import { pullNotebook, writeBlocks, writePrerender, declared, toPull, keep, uriOf, listBundles } from "../../tools/atproto-pull.ts";
 import { testNeeding } from "./needs.ts";
@@ -30,16 +31,24 @@ beforeAll(async () => { if (existsSync(ATPROTO)) pub = await loadPublisher(ATPRO
 afterAll(() => { globalThis.fetch = realFetch; pub?.dispose(); });
 
 /** A repository whose live bundle is `live`, and was each of `before`, newest first. */
-async function rig(file: string, live: string, before: (string | [string, any])[], over: { live?: any; atproto?: any; sidecar?: any } = {}) {
+async function rig(file: string, live: string, before: (string | [string, any])[], over: { live?: any; atproto?: any; sidecar?: any; legacy?: boolean } = {}) {
   const blobs = new Map<string, Uint8Array>(), got: string[] = [];
-  const record = async (html: string, more: any = {}) => {
+  const record = async (html: string, more: any = {}, legacy = false) => {
     const files = await pub.extractFiles(html);
     for (const f of files) blobs.set(f.cid, f.bytes);
+    if (legacy) {
+      const doc = new LinkedomDOMParser().parseFromString(html, "text/html");
+      const text = ["#lope-prerender-style", "#lope-prerender", "#lope-prerender-cleanup"].map((s) => doc.querySelector(s)?.outerHTML).join("\n");
+      const bytes = new TextEncoder().encode(text), cid = await pub.utils.computeCid(bytes);
+      blobs.set(cid, bytes);
+      const i = files.findIndex((f: any) => f.id === "prerender.html");
+      if (i >= 0) files[i] = { ...files[i], cid, bytes };
+    }
     const card = /<title>(.*?)<\/title>/.exec(html)![1], about = /name="description" content="(.*?)"/.exec(html)?.[1];
     return { title: card, ...(about ? { description: about } : {}), createdAt: "2026-01-01T00:00:00Z", stdDocUri: `at://${DID}/site.standard.document/3mdoc`,
       files: files.map((f: any) => ({ id: f.id, encoding: f.encoding, blob: { $type: "blob", ref: { $link: f.cid }, mimeType: f.mime, size: f.size } })), ...more };
   };
-  const value = await record(live, over.live);
+  const value = await record(live, over.live, !!over.legacy);
   const versions = await Promise.all(before.map(async (h, i) => ({ uri: `at://${DID}/com.lopecode.bundle.version/${RKEY}--${9 - i}`, value: { record: typeof h === "string" ? await record(h) : await record(...h) } })));
   const uri = `at://${DID}/com.lopecode.bundle/${RKEY}`, json = (b: any, status = 200) => new Response(JSON.stringify(b), { status });
   globalThis.fetch = (async (u: any) => {
@@ -305,4 +314,16 @@ test("a live version whose prerender wrapper alone differs from git is level and
   const out = await r.pull([file]);
   expect(out.status).toBe("level");
   expect([r.text(), r.synced, r.got]).toEqual([file, [], []]);
+});
+
+test("a live prerender.html in the legacy linkedom serialisation keeps the page's own wrapper bytes", async () => {
+  const PRE_SVG = `<style id="lope-prerender-style">.x{}</style>\n<div id="lope-prerender"><svg><path d="M0 0"></path></svg></div>\n<script id="lope-prerender-cleanup">cleanup()${CLOSE}\n`;
+  const withSvgPre = (html: string) => html.replace("<body>\n", `<body>\n${PRE_SVG}`);
+  const file = withSvgPre(V2), live = withSvgPre(WEB);
+  const r = await rig(file, live, [file], { legacy: true });
+  const out = await r.pull([file]);
+  expect([out.status, out.changed, out.added]).toEqual(["pulled", ["@t/a"], []]);
+  expect(r.text()).toContain("const a='web';");
+  expect(r.text()).toContain(`<svg><path d="M0 0"></path></svg>`);
+  expect(r.text()).not.toContain(`<path d="M0 0" />`);
 });

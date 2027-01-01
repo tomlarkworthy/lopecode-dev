@@ -13,6 +13,8 @@ import { existsSync, writeFileSync, mkdtempSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
+import { Window } from "happy-dom";
+import { DOMParser as LinkedomDOMParser } from "linkedom";
 import { loadPublisher, publishNotebook, checkLive, gitVersions, holds, type Opts, type Decl } from "../../tools/atproto-publish.ts";
 import { testNeeding } from "./needs.ts";
 
@@ -166,7 +168,9 @@ async function priorFiles(html: string) {
 }
 
 const PRERENDER = `<style id="lope-prerender-style">.x{}</style>\n<div id="lope-prerender"><p>snapshot</p></div>\n<script id="lope-prerender-cleanup">void 0;<` + `/script>\n`;
-const withPrerender = (body: string) => notebookHtml(body).replace("<body>\n", "<body>\n" + PRERENDER);
+const PRERENDER_SVG = `<style id="lope-prerender-style">.x{}</style>\n<div id="lope-prerender"><svg viewBox="0 0 10 10"><path d="M0 0L10 10"></path></svg></div>\n<script id="lope-prerender-cleanup">void 0;<` + `/script>\n`;
+const PRERENDER_SVG_STYLE = `<style id="lope-prerender-style">.x{}</style>\n<div id="lope-prerender"><svg><style>.p{}</style><path d="M0 0" /></svg></div>\n<script id="lope-prerender-cleanup">void 0;<` + `/script>\n`;
+const withPrerender = (body: string, prerender = PRERENDER) => notebookHtml(body).replace("<body>\n", "<body>\n" + prerender);
 
 // ---------------------------------------------------------------- tests
 
@@ -453,4 +457,36 @@ test("publish carries the exporter-3 prerender wrapper as prerender.html; an old
   expect(await holds(pubReal, { html, title: null }, legacy)).toBe(true);
   expect(await holds(pubReal, { html, title: null }, { ...legacy, files: files2 })).toBe(true);
   expect(await holds(pubReal, { html: withPrerender("const a=2;"), title: null }, { ...legacy, files: files2 })).toBe(false);
+});
+
+test("CI extracts an SVG prerender snapshot as the browser serialises it, and keeps its legacy linkedom cid matching", async () => {
+  const html = withPrerender("const a=1;", PRERENDER_SVG);
+  const files = await pubReal.extractFiles(html);
+  const pre = files.find((f: any) => f.id === "prerender.html");
+  const browserDoc = new (new Window().DOMParser)().parseFromString(html, "text/html");
+  const browser = ["#lope-prerender-style", "#lope-prerender", "#lope-prerender-cleanup"].map((s) => browserDoc.querySelector(s)!.outerHTML).join("\n");
+  const legacyDoc = new LinkedomDOMParser().parseFromString(html, "text/html");
+  const legacyBody = ["#lope-prerender-style", "#lope-prerender", "#lope-prerender-cleanup"].map((s) => legacyDoc.querySelector(s)!.outerHTML).join("\n");
+  expect(new TextDecoder().decode(pre.bytes)).toBe(browser);
+  expect(browser).toContain('<path d="M0 0L10 10"></path>');
+  expect(legacyBody).toContain('<path d="M0 0L10 10" />');
+  const browserCid = await pubReal.utils.computeCid(new TextEncoder().encode(browser));
+  const legacyCid = await pubReal.utils.computeCid(new TextEncoder().encode(legacyBody));
+  expect(pre.cid).toBe(browserCid);
+  expect(legacyCid).not.toBe(browserCid);
+
+  const good = { title: "Test Bundle", description: "a test bundle", files: await priorFiles(html) };
+  const swap = (cid: string) => ({
+    ...good,
+    files: good.files.map((f: any) => f.id === "prerender.html" ? { ...f, blob: { ...f.blob, ref: { $link: cid } } } : f),
+  });
+  expect(await holds(pubReal, { html, title: null }, good)).toBe(true);
+  expect(await holds(pubReal, { html, title: null }, swap(legacyCid))).toBe(true);
+  expect(await holds(pubReal, { html, title: null }, swap("bafkreinotsaprerender"))).toBe(false);
+
+  // A snapshot whose SVG holds a <style> still yields every block: the wrapper is sliced from the source, not parsed.
+  const styled = withPrerender("const a=1;", PRERENDER_SVG_STYLE);
+  const styledFiles = await pubReal.extractFiles(styled);
+  expect(styledFiles.map((f: any) => f.id)).toEqual(["@t/a", "bootconf.json", "prerender.html"]);
+  expect(new TextDecoder().decode(styledFiles.find((f: any) => f.id === "prerender.html").bytes)).toBe(PRERENDER_SVG_STYLE.trimEnd());
 });
