@@ -27,7 +27,8 @@
  * A cover changed alone, or a description where the file has none, is not noticed, as in the publish job: it is copied
  * with the next change of a block or the title.
  *
- * A live `prerender.html` replaces the page's wrapper, or is inserted after `<body>`. Not done: the sidecar's dependsOn
+ * A live `prerender.html` replaces the page's wrapper, or is inserted after `<body>`, unless it is the legacy linkedom
+ * serialisation of the page's own snapshot: then the page's bytes stay. Not done: the sidecar's dependsOn
  * stays as it was. A live version that git holds in
  * an older commit is "level", so a page put back on the web to a version git has does not reach git.
  * A live title or description with spaces at its ends, or a description over 2000 characters, fails at each run until it
@@ -47,7 +48,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
-import { loadPublisher, assertNoDuplicateTargets, readCard, gitVersions, holds, commitOfLive, movedMessage, type Decl, type Version } from "./atproto-publish.ts";
+import { loadPublisher, assertNoDuplicateTargets, readCard, gitVersions, holds, legacyPrerenderCid, commitOfLive, movedMessage, type Decl, type Version } from "./atproto-publish.ts";
 import { blocks as blocksOf, blockSpans, insideABlock } from "./lib/notebook-blocks.ts";
 import { blocksIn, cmdSpecSync } from "./lope-sync.ts";
 
@@ -219,6 +220,8 @@ export async function pullNotebook(
   const snapshots = await pub.listBundleVersions({ did: decl.did, xrpc: publicXrpc, rkey: decl.rkey });
   const now = live.value;
   const local = new Map<string, any>((await pub.extractFiles(text)).map((f: any) => [f.id, f]));
+  let legacyPre: Promise<string | null> | null = null;
+  const legacyPreCid = () => (legacyPre ??= legacyPrerenderCid(pub, text, [...local.values()]));
   // holds() compares neither, and a change of one in git must not be written over.
   const sameKinds = (record: any) => record.files.every((f: any) => {
     const l = local.get(f.id);
@@ -240,6 +243,9 @@ export async function pullNotebook(
   const want: Want[] = await Promise.all(now.files.map(async (f: any): Promise<Want> => {
     const encoding = f.encoding || "text", mime = f.blob.mimeType, blob = cidOfBlob(f.blob)!, l = local.get(f.id);
     if (l && l.cid === blob && l.mime === mime && l.encoding === encoding) return { id: f.id, mime, encoding, text: null };
+    // A live prerender.html serialised by CI's old linkedom parser is the same snapshot as the page's: keep the page's bytes.
+    if (f.id === "prerender.html" && l && l.mime === mime && l.encoding === encoding && (await legacyPreCid()) === blob)
+      return { id: f.id, mime, encoding, text: null };
     const bytes = await blobBytes(pub, pds, decl.did, blob);
     const body = encoding === "base64" ? Buffer.from(bytes).toString("base64") : new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     if (f.id === "prerender.html") return { id: f.id, mime, encoding, text: body };
