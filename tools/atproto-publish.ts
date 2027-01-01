@@ -65,17 +65,12 @@ import { join, resolve, basename, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { gunzipSync } from "node:zlib";
 import { execFileSync } from "node:child_process";
-import { Window } from "happy-dom";
-import { DOMParser as LinkedomDOMParser } from "linkedom";
+import { DOMParser } from "linkedom";
 import { importNotebookModule } from "./notebook-import.ts";
 import { extractModuleContent } from "./channel/sync-module.ts";
 
 const MAX_BLOCK_BYTES = 1_000_000;
 const MAX_COVER_BYTES = 1_000_000;
-
-// Chrome-equivalent DOM: the browser publisher serialises prerender.html with Chrome's parser, which writes SVG elements
-// as `<path></path>` where linkedom writes `<path />`. CI must extract the same bytes as the browser.
-const DOMParser = new Window().DOMParser;
 
 type Decl = { did: string; rkey: string; auto?: boolean; title?: string; cover?: string; base?: string };
 
@@ -161,10 +156,9 @@ async function loadPublisher(publisherPath: string) {
   const resolvePds = await at.value("resolvePds");
 
   const inertStorage = { getItem: () => null, setItem() {}, removeItem() {} };
-  const awOverrides = (parser: any) => ({ DOMParser: parser, decodeBase64, textBytes, safeStorage: inertStorage, fetch, atob, Blob, Uint8Array, URLSearchParams });
-  const aw = await importNotebookModule(awPath, { overrides: awOverrides(DOMParser) });
-  // The same extraction on linkedom: live records and blobs written before CI changed parser keep matching.
-  const awLegacy = await importNotebookModule(awPath, { overrides: awOverrides(LinkedomDOMParser) });
+  const aw = await importNotebookModule(awPath, {
+    overrides: { DOMParser, decodeBase64, textBytes, safeStorage: inertStorage, fetch, atob, Blob, Uint8Array, URLSearchParams },
+  });
 
   // at-login's xrpc refresh path calls storage.save/clear; back it with memory so a
   // token refresh mid-run does not throw (there is no browser localStorage here).
@@ -186,7 +180,6 @@ async function loadPublisher(publisherPath: string) {
   return {
     resolvePds,
     extractFiles: (await aw.value("extractFiles")) as (h: string) => Promise<any[]>,
-    extractFilesLegacy: (await awLegacy.value("extractFiles")) as (h: string) => Promise<any[]>,
     extractCard: await aw.value("extractCard"),
     utils: await aw.value("utils"),
     publishBundle: await aw.value("publishBundle"),
@@ -201,7 +194,7 @@ async function loadPublisher(publisherPath: string) {
     getStdDoc: await aw.value("getStdDoc"),
     xrpc: await al.value("xrpc"),
     createAppPasswordSession: await al.value("createAppPasswordSession"),
-    dispose: () => { at.dispose(); aw.dispose(); awLegacy.dispose(); al.dispose(); },
+    dispose: () => { at.dispose(); aw.dispose(); al.dispose(); },
   };
 }
 
@@ -350,28 +343,13 @@ function* gitVersions(htmlPath: string): Generator<Version> {
   }
 }
 
-// The cid linkedom gives prerender.html for a page, when it differs from the cid `all` (the page's current extraction)
-// holds. Records and blobs written before CI used a browser-equivalent parser carry this cid until they are republished.
-async function legacyPrerenderCid(pub: any, html: string, all?: any[]): Promise<string | null> {
-  all ??= await pub.extractFiles(html);
-  const current = all.find((f: any) => f.id === "prerender.html");
-  if (!current || typeof pub.extractFilesLegacy !== "function") return null;
-  const old = (await pub.extractFilesLegacy(html)).find((f: any) => f.id === "prerender.html");
-  return old && old.cid !== current.cid ? old.cid : null;
-}
-
 // Whether a notebook's text is the bundle of a record: the same blocks, and the title and description it names.
 async function holds(pub: any, v: { html: string; title: string | null }, record: any): Promise<boolean> {
   const cids = new Map<string, string>((record.files || []).map((f: any) => [f.id, f.blob?.ref?.$link]));
   const all = await pub.extractFiles(v.html);
   // Records published before prerender.html was carried have no such file: a version that has a snapshot still holds.
   const files = cids.has("prerender.html") ? all : all.filter((f: any) => f.id !== "prerender.html");
-  if (files.length !== cids.size) return false;
-  const wrong = files.filter((f: any) => cids.get(f.id) !== f.cid);
-  if (wrong.length) {
-    if (wrong.length > 1 || wrong[0].id !== "prerender.html") return false;
-    if ((await legacyPrerenderCid(pub, v.html, all)) !== cids.get("prerender.html")) return false;
-  }
+  if (files.length !== cids.size || !files.every((f: any) => cids.get(f.id) === f.cid)) return false;
   const card = readCard(pub, v.html), title = v.title ?? card.title;
   if (title && title !== record.title) return false;
   return !card.description || card.description === record.description;
@@ -672,7 +650,7 @@ function stemsFromChangedFile(path: string): string[] {
   return stems;
 }
 
-export { loadPublisher, publishNotebook, readDeclaration, assertNoDuplicateTargets, readCard, stemsFromChangedFile, gitVersions, holds, legacyPrerenderCid, commitOfLive, checkLive, movedMessage };
+export { loadPublisher, publishNotebook, readDeclaration, assertNoDuplicateTargets, readCard, stemsFromChangedFile, gitVersions, holds, commitOfLive, checkLive, movedMessage };
 export type { Decl, Opts, Version };
 
 // --------------------------------------------------------------------- main
