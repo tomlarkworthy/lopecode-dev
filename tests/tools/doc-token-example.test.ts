@@ -22,7 +22,7 @@ test("the pattern reads the line the issue was filed about, and not the lines be
   expect(mints("brain.ts token my-task 'issue.*' knowledge.search   # once")).toBe(true);
   expect(mints("brain.ts token my-task issue.list")).toBe(true);
   expect(mints("brain.ts token my-task quota.get knowledge.search   # not issue.*")).toBe(false);
-  expect(mints("brain.ts curl /xrpc/com.lopecode.brain.issue.list --as my-task")).toBe(false);
+  expect(mints("brain.ts curl /xrpc/social.cloudbrain.issue.list --as my-task")).toBe(false);
   expect(mints("brain.ts token revoke my-task")).toBe(false);
 });
 

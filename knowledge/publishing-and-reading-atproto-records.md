@@ -230,7 +230,7 @@ delete the space                   200 127 ms
 ## Cloud Brain's atproto services
 
 From each service's guide as cb4 ran it on 2026-11-07
-(`<brain>/xrpc/com.lopecode.brain.getSource?worker=brain-x-NAME&part=docs`, or
+(`<brain>/xrpc/social.cloudbrain.getSource?worker=brain-x-NAME&part=docs`, or
 `cloud-brain-dev/deploy/@tomlarkworthy/brain-NAME/docs/usage.md` after `bun sync.ts`):
 
 | Worker | What |

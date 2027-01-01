@@ -607,7 +607,7 @@ test("sd-1: when a file's put is refused the tool stops with no entry put; a tok
   expect(r.err).toContain("static.list: 403");
   expect(t.puts()).toEqual([]);
   expect(t.filePuts()).toEqual([]);
-  writeFileSync(join(t.fake, "static-refused"), "this token does not name com.lopecode.brain.static.list");
+  writeFileSync(join(t.fake, "static-refused"), "this token does not name social.cloudbrain.static.list");
   for (const args of [["status"], ["put", "--stale"]]) {
     const w = t.kdocs(args);
     expect(w.code).toBe(2);

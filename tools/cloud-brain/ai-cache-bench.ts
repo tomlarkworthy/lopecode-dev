@@ -42,7 +42,7 @@ const call = async (n: number, idle: number) => {
     messages: [{ role: "system", content: prefix }, { role: "user", content: `Question ${n} of run ${run}: answer with the one word OK.` }],
     stream: true, max_tokens: 16, temperature: 0
   };
-  let url = `${host}/xrpc/com.lopecode.brain.ai.v1/chat/completions?usd=${process.env.USD || "0.02"}`, bearer = st.session;
+  let url = `${host}/xrpc/social.cloudbrain.ai.v1/chat/completions?usd=${process.env.USD || "0.02"}`, bearer = st.session;
   if (kind === "cf") body.stream_options = { include_usage: true };
   else {
     Object.assign(body, { usage: { include: true }, reasoning: { enabled: false }, ...(provider ? { provider: { only: [provider], allow_fallbacks: false } } : {}) });

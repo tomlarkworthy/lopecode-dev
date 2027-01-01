@@ -94,7 +94,7 @@ export async function liveModules(): Promise<Record<string, { hash: string; text
     for (const m of JSON.parse(readFileSync(process.env.WAITING_DEPLOYS_MODULES, "utf8")).modules) out[short(m.module)] = { hash: String(m.hash), text: m.text };
   } else {
     const kernel = (process.env.WAITING_DEPLOYS_BASE || `https://${process.env.BRAIN_BASE || "cb4"}.endpointservices.workers.dev`).replace(/\/$/, "");
-    const X = "/xrpc/com.lopecode.brain.", read = async (url: string) => {
+    const X = "/xrpc/social.cloudbrain.", read = async (url: string) => {
       const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
       if (!r.ok) throw new Error(`${url.replace(/^https:\/\/[^/]+/, "")} answered ${r.status}`);
       return r.json();

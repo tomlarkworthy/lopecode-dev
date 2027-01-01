@@ -125,7 +125,7 @@ each command; no shell state lasts between calls.
    no service's module in `deploy/services.json` (2026-10-18). `spec-as-built.md` and `tools/cloud-brain/records/` have the history.
    **Then search the Brain for prior art, before you design the fix** (Tom, 2026-10-11: "update
    the loop instructions to use knowledge.search to do prior art research before implementing or
-   designing"): `BRAIN_STATE_DIR=<root>/tools/cloud-brain/.emitted BRAIN_BASE=cb4 bun $W/tools/cloud-brain/brain.ts curl "/xrpc/com.lopecode.brain.knowledge.search?semantic=true&q=<words, url-encoded>" --as loop-knowledge 2>/dev/null`.
+   designing"): `BRAIN_STATE_DIR=<root>/tools/cloud-brain/.emitted BRAIN_BASE=cb4 bun $W/tools/cloud-brain/brain.ts curl "/xrpc/social.cloudbrain.knowledge.search?semantic=true&q=<words, url-encoded>" --as loop-knowledge 2>/dev/null`.
    It answers `entries`, each with `id`, `kind`, `title`, `source` and `score`: `doc` is a guide
    in `knowledge/`, `module` a notebook module in the library, `paper` a paper from the daily
    feeds. Two or three searches, in the words of the problem and in the words of the fix you have

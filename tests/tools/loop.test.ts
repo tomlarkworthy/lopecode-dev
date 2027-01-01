@@ -70,7 +70,7 @@ const ev = (id: string, holder: string, e: Ev) => { const x = { seq: ++T.seq, id
 const open = (id: string, more: Ev = {}) => { T.issues.set(id, { issue: { id, labels: [], state: "ready", kind: "task", ...more }, events: [] }); ev(id, ME, { type: "opened", key: "open/" + id }); };
 const MOVES: Record<string, string> = { "in-progress>ready": "back", "spec>open": "back", "in-progress>in-review": "submit", "in-review>in-progress": "rework", "ready>in-progress": "start" };
 const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
-  const url = new URL(req.url), method = url.pathname.replace("/xrpc/com.lopecode.brain.issue.", ""), who = names()[(req.headers.get("authorization") || "").replace("Bearer ", "")];
+  const url = new URL(req.url), method = url.pathname.replace("/xrpc/social.cloudbrain.issue.", ""), who = names()[(req.headers.get("authorization") || "").replace("Bearer ", "")];
   const body = req.method === "POST" ? await req.json() : null;
   T.calls.push({ method, who, body });
   if (!who) return Response.json({ error: "AuthRequired" }, { status: 401 });

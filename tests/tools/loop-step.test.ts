@@ -43,7 +43,7 @@ echo "$*" >> "$RIG/brain.log"
 case "$1 $2" in
   "redistil "*) if [ -f "$RIG/redistil" ]; then cat "$RIG/redistil"; else printf 'distiller abc\\n  brain-x-issues      same  aaaaaaaaaaaa\\n  brain-x-page        same  bbbbbbbbbbbb\\n'; fi;;
   "state "*) cat "$RIG/brain-state" 2>/dev/null || echo '{"workers":["brain-x-issues aaaaaaaaaaaa deployed","brain-x-page bbbbbbbbbbbb deployed","brain-x-new 999999999999 deployed","brain-core cccccccccccc deployed"]}';;
-  "curl /xrpc/com.lopecode.brain.fly.status") if [ -f "$RIG/fly-status" ]; then read code text < "$RIG/fly-status"; echo "$text"; echo " [$code]" >&2; else echo '{"machine":{"state":"started"},"loop":"orchestrator-testhost","yield":null,"work":1}'; echo " [200]" >&2; fi;;
+  "curl /xrpc/social.cloudbrain.fly.status") if [ -f "$RIG/fly-status" ]; then read code text < "$RIG/fly-status"; echo "$text"; echo " [$code]" >&2; else echo '{"machine":{"state":"started"},"loop":"orchestrator-testhost","yield":null,"work":1}'; echo " [200]" >&2; fi;;
   "agent-token list") cat "$RIG/tokens-list" 2>/dev/null;;
   "agent-token revoke") echo "401: revoked";;
   "agent-token "*) echo "$2-0a0a0a";;
@@ -91,7 +91,7 @@ const label = (id: string, add: string[], holder = ME, via?: string) => { at(id)
 const Q = (id: string, what: string, more: Ev = {}) => { const i = at(id).issue; T.queue.push({ id, do: what, kind: i.kind, state: i.state, title: id, labels: i.labels, for: "loop", since: 1000, late: false, ...more }); };
 const Wt = (id: string, why: string, more: Ev = {}) => { const i = at(id).issue; T.waiting.push({ id, kind: i.kind, state: i.state, why, since: 1000, ...more }); };
 const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
-  const url = new URL(req.url), method = url.pathname.replace("/xrpc/com.lopecode.brain.issue.", ""), who = names()[(req.headers.get("authorization") || "").replace("Bearer ", "")];
+  const url = new URL(req.url), method = url.pathname.replace("/xrpc/social.cloudbrain.issue.", ""), who = names()[(req.headers.get("authorization") || "").replace("Bearer ", "")];
   const body = req.method === "POST" ? await req.json() : null;
   T.calls.push({ method, who, body });
   if (!who) return Response.json({ error: "AuthRequired" }, { status: 401 });
@@ -1083,7 +1083,7 @@ test("no state file: a whole step asks fly.status as fly-status in the place of 
   open("a", { state: "in-review" }); Q("a", "review");
   let r = await step();
   expect([r.code, r.line.health, r.line.machine, acts(r.line)]).toEqual([0, { ok: true }, true, ["start a reviewer"]]);
-  expect(log("brain")).toEqual(["curl /xrpc/com.lopecode.brain.fly.status --as fly-status"]);
+  expect(log("brain")).toEqual(["curl /xrpc/social.cloudbrain.fly.status --as fly-status"]);
   expect(log("lock")).toEqual([`${ME} show land`, `${ME} show cb4`]);
   expect(status()).toContain("this loop has no state file (the machine's): `fly.status` answering 200 is its health in the place of `redistil` and `state`");
   // With the file the same step is the laptop's: the two commands, no call of fly.status, and no `machine` in the line.
@@ -1092,7 +1092,7 @@ test("no state file: a whole step asks fly.status as fly-status in the place of 
   r = await step();
   expect([r.line.health, "machine" in r.line, log("brain")]).toEqual([{ ok: true }, false, ["redistil", "state"]]);
   // 403 (a token that does not name it), and no status at all.
-  for (const [answer, said] of [['403 {"error":"Forbidden","message":"this token does not name com.lopecode.brain.fly.status"}', 'fly.status as fly-status: 403 {"error":"Forbidden","message":"this token does not name com.lopecode.brain.fly.status"}'], ["000 ", "fly.status as fly-status: no status [000]"]]) {
+  for (const [answer, said] of [['403 {"error":"Forbidden","message":"this token does not name social.cloudbrain.fly.status"}', 'fly.status as fly-status: 403 {"error":"Forbidden","message":"this token does not name social.cloudbrain.fly.status"}'], ["000 ", "fly.status as fly-status: no status [000]"]]) {
     fresh(); noState(); flag("fly-status", answer);
     open("a", { state: "in-review" }); Q("a", "review");
     r = await step();

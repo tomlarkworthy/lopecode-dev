@@ -7,7 +7,7 @@
  *   bun tools/cloud-brain/brain.ts saw [name…]   # seen.json: the hash each seed here is built on, sent as `was` by apply and remove; with names, record what runs now (after comparing its source with the emitted record, or merging it). A Worker with no entry: its first apply is refused and says what to compare
  *   bun tools/cloud-brain/brain.ts state | confirm <worker> | approval on|off | approve | rollback | remove <name>
  *   bun tools/cloud-brain/brain.ts redistil | distil | bindings | shell [SHELL.html [VERIFY.html]]   # shell: posts .emitted/verify.html (infra.shell?name=verify, the page of a deploy's test run) and then .emitted/shell.html, with the recovery key; neither when one is not there. redistil: each Worker against its source, "same" when healthy; --apply deploys the ones that differ and moves the seen.json entry of each one whose entry was the hash before; a call deploys config.redistilApplyMax of them (2), prints "left: N", the ones it left, and the deployer's tick deploys those, one bounded call a minute (deploy.redistil.tick in logs.deploys)
- *   bun tools/cloud-brain/brain.ts curl <path> [--owner] [--allow-fail] [-X POST -d '{}']   # the kernel; <path> is /…, https://…, or a bare method (lease.get?…) for /xrpc/com.lopecode.brain.<method>, and comes first (exit 2 otherwise); --owner or --other sends a minted session as Authorization: Bearer. stdout is the body alone; the status, ` [200]`, is on stderr. Exit: curl's when curl fails, 22 for an HTTP status not 2xx (0 with --allow-fail), 2 when curl made more than one transfer. With --retry the body of the last try alone reaches stdout
+ *   bun tools/cloud-brain/brain.ts curl <path> [--owner] [--allow-fail] [-X POST -d '{}']   # the kernel; <path> is /…, https://…, or a bare method (lease.get?…) for /xrpc/social.cloudbrain.<method>, and comes first (exit 2 otherwise); --owner or --other sends a minted session as Authorization: Bearer. stdout is the body alone; the status, ` [200]`, is on stderr. Exit: curl's when curl fails, 22 for an HTTP status not 2xx (0 with --allow-fail), 2 when curl made more than one transfer. With --retry the body of the last try alone reaches stdout
  *   bun tools/cloud-brain/brain.ts curl <path> --as NAME [-X POST -d '{}']       # the same call with the token NAME of .emitted/<base>-tokens.json, -issues-tokens.json or -agent-tokens.json. A token is not the owner present; an agent's writes go this way
  *   bun tools/cloud-brain/brain.ts token NAME <method…> [--daily=USD] [--delegate] | token list | token revoke NAME   # token.create as the owner; the value goes to .emitted/<base>-tokens.json (mode 600) and is not printed. --delegate: a token that makes tokens inside its own methods (delegation.create with the cap delegate)
  *   bun tools/cloud-brain/brain.ts agent-token <role> [what for] | agent-token list | agent-token revoke NAME   # a token for one agent or session, for issue.*, 48 hours: a child of the token loop-agents, which the owner makes once (token loop-agents 'issue.*' --delegate). --parent NAME before the rest: a child of the kept token NAME in the place of loop-agents (`agent-token --parent fly-agents list`: the tokens the machine on Fly.io made, which this checkout ends by name and whose values it does not keep). role: orch impl rev spec over dig appr out (appr: one run of an approver, plan/cloud-brain-approver-persona.md). stdout is the name, <role>-<6 hex>; the value goes to .emitted/<base>-agent-tokens.json (mode 600), where issue-as.sh reads it. plan/cloud-brain-record-names-token-not-agent.md
@@ -112,7 +112,7 @@ const G = () => (/^http:\/\/127\.0\.0\.1:\d+$/.test(st.deployerUrl ?? "") ? st.d
 const deployerKey = () => { st.deployerKey ??= st.guardKey ?? hex(); st.guardKey ??= st.deployerKey; return st.deployerKey; };
 const deployerEmit = () => emitted(existsSync(E("deployer.json")) ? "deployer.json" : "guard.json");
 const at = async (base: string, method: string, body?: any, raw?: string) => {
-  const r = await fetch(`${base}/xrpc/com.lopecode.brain.infra.${method}`, { method: body === undefined && raw === undefined ? "GET" : "POST", headers: { authorization: "Bearer " + st.recoveryKey, "content-type": "application/json" }, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) });
+  const r = await fetch(`${base}/xrpc/social.cloudbrain.infra.${method}`, { method: body === undefined && raw === undefined ? "GET" : "POST", headers: { authorization: "Bearer " + st.recoveryKey, "content-type": "application/json" }, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)) });
   return { status: r.status, text: await r.text() };
 };
 // Uploads the deployer's code under one script name. `replacedBy` makes it a deployer that changes nothing.
@@ -168,13 +168,14 @@ const B = () => {
 };
 // One call of a method with a session or a token's value as the bearer. The bearer is never printed.
 const callAs = async (bearer: string, m: string, body?: any) => {
-  const r = await fetch(B() + "/xrpc/com.lopecode.brain." + m, { method: body ? "POST" : "GET", headers: { authorization: "Bearer " + bearer, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(B() + "/xrpc/social.cloudbrain." + m, { method: body ? "POST" : "GET", headers: { authorization: "Bearer " + bearer, ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
   return { status: r.status, body: (await r.json().catch(() => ({}))) as any };
 };
-// A method as a scope names it: the whole name, as the kernel's token.create writes it.
-const full = (m: string) => (m.startsWith("com.") ? m : "com.lopecode.brain." + m);
+// A method as a scope names it: the whole name, as the kernel's token.create writes it. A name in the old spelling gets the new one.
+const NS = "social.cloudbrain.", OLD_NS = "com.lopecode.brain.";
+const full = (m: string) => (m.startsWith(OLD_NS) ? NS + m.slice(OLD_NS.length) : m.startsWith("com.") || m.startsWith("social.") ? m : NS + m);
 const deployer = async (method: string, body?: any) => {
-  const r = await fetch(`${G()}/xrpc/com.lopecode.brain.infra.${method}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: "Bearer " + st.recoveryKey, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetch(`${G()}/xrpc/social.cloudbrain.infra.${method}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: "Bearer " + st.recoveryKey, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text();
   try { return JSON.parse(text); } catch { return { status: r.status, text: text.slice(0, 600) }; }
 };
@@ -187,7 +188,7 @@ const seenAll = (): any => existsSync(seenPath) ? JSON.parse(readFileSync(seenPa
 const sawGet = (worker: string) => (seenAll()[BASE] ?? {})[worker];
 const sawPut = (worker: string, hash: string | null, at = Date.now()) => { const all = seenAll(); (all[BASE] ??= {})[worker] = { hash, at }; writeFileSync(seenPath, JSON.stringify(all, null, 1) + "\n"); };
 // getSource is public: no session is sent to read what runs.
-const SOURCE = (worker: string) => `curl "/xrpc/com.lopecode.brain.getSource?worker=${worker}", field text`;
+const SOURCE = (worker: string) => `curl "/xrpc/social.cloudbrain.getSource?worker=${worker}", field text`;
 const HOW = (worker: string) => `Read its source (${SOURCE(worker)}), merge it into the seed, build and emit again, then: saw ${worker}`;
 // No entry: nothing was applied to this Worker from a checkout with this seen.json. That does not say it moved,
 // and the seed may be ahead of what runs (brain-x-browser, 2026-10-10) or behind it. hash: the emitted record's.
@@ -356,7 +357,7 @@ export class Rows {
   let old = false;
   for (const s of sends) {
     const t = performance.now();
-    const r = await fetch(`${G()}/xrpc/com.lopecode.brain.infra.shell${s.query}`, { method: "POST", headers: { authorization: "Bearer " + st.recoveryKey, "content-type": "text/html; charset=utf-8" }, body: Bun.file(s.file) });
+    const r = await fetch(`${G()}/xrpc/social.cloudbrain.infra.shell${s.query}`, { method: "POST", headers: { authorization: "Bearer " + st.recoveryKey, "content-type": "text/html; charset=utf-8" }, body: Bun.file(s.file) });
     const body = await r.text();
     console.log(r.status, Math.round(performance.now() - t) + " ms", body.slice(0, 300));
     let put: any = {};
@@ -431,7 +432,7 @@ else if (cmd === "approval" || cmd === "approve" || cmd === "rollback") {
   // --url: any hosted notebook. A page of another origin gets no session and, by default, a browser of its own.
   if (args.includes("--url") && !/^https:\/\//.test(flag("url") || "")) { console.log("--url takes an https address"); process.exit(1); }
   const other = flag("url") && new URL(flag("url")).origin !== B();
-  const NS = "com.lopecode.brain.", NAME = flag("browser", other ? "test" : "brain"), PAGE = flag("name", "page");
+  const NAME = flag("browser", other ? "test" : "brain"), PAGE = flag("name", "page");
   const call = async (m: string, body?: any, q = "") => {
     const r = await fetch(`${B()}/xrpc/${NS}${m}${q}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: "Bearer " + st.session, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     return { status: r.status, body: (await r.json().catch(() => null)) as any };
@@ -666,7 +667,7 @@ else if (cmd === "approval" || cmd === "approve" || cmd === "rollback") {
   // The bearer goes to curl on stdin (-H @-), not in its arguments, which ps and pgrep -af print (retro 2026-11-20).
   // A bare method (`lease.get?x=1`) is the kernel's xrpc path; until 2026-12-01 it was appended to the host as given, and curl's
   // failure (" [000]", exit 3) came out as exit 0 with an empty body (retro 2026-12-01).
-  const url = path.startsWith("http") ? path : B() + (path.startsWith("/") ? path : "/xrpc/com.lopecode.brain." + path);
+  const url = path.startsWith("http") ? path : B() + (path.startsWith("/") ? path : "/xrpc/social.cloudbrain." + path);
   // With --retry curl writes each try's body to stdout, a 503's before the 200's; a file of its own it empties before a retry.
   const own = sent.includes("--retry") && !sent.some((x) => x === "-o" || x.startsWith("--output"));
   const dir = own ? mkdtempSync(join(tmpdir(), "brain-curl-")) : "", body = dir && join(dir, "body");
@@ -711,7 +712,7 @@ else if (cmd === "approval" || cmd === "approve" || cmd === "rollback") {
   if (ti >= 0) args.splice(ti, 2);
   if (args.length !== 1 || !Number.isInteger(timeout) || timeout < 1 || timeout > 60) { console.error("brain.ts exec '<sh command>' [--timeout 1-60, 55 when not given]"); process.exit(2); }
   if (!st.session) { console.error(`no owner session in ${statePath}: brain.ts session`); process.exit(255); }
-  const r = await fetch(B() + "/xrpc/com.lopecode.brain.fly.exec", { method: "POST", headers: { authorization: "Bearer " + st.session, "content-type": "application/json" }, body: JSON.stringify({ command: ["sh", "-c", args[0]], timeout }), signal: AbortSignal.timeout((timeout + 20) * 1000) }).catch((e) => { console.error(`fly.exec: ${e.message}`); process.exit(255); });
+  const r = await fetch(B() + "/xrpc/social.cloudbrain.fly.exec", { method: "POST", headers: { authorization: "Bearer " + st.session, "content-type": "application/json" }, body: JSON.stringify({ command: ["sh", "-c", args[0]], timeout }), signal: AbortSignal.timeout((timeout + 20) * 1000) }).catch((e) => { console.error(`fly.exec: ${e.message}`); process.exit(255); });
   const text = await r.text();
   let d: any = null;
   try { d = JSON.parse(text); } catch {}

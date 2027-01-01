@@ -14,7 +14,7 @@ import { resolve, join } from "node:path";
 const brainTs = process.env.BRAIN_TS || resolve(import.meta.dir, "../../tools/cloud-brain/brain.ts");
 const issueAs = process.env.ISSUE_AS_SH || resolve(import.meta.dir, "../../tools/cloud-brain/issue-as.sh");
 const realCurl = Bun.which("curl")!;
-const NS = "/xrpc/com.lopecode.brain.";
+const NS = "/xrpc/social.cloudbrain.";
 const SESSION = "owner-session-of-the-test";
 
 // The stand-in. A delegation is { id, name, from, scope, caps, until, parent, note, created, secret }.
@@ -43,7 +43,7 @@ beforeAll(() => {
         const { name, holder, scope, caps = [], until = parent ? parent.until : null, note = "" } = body || {};
         if (typeof name !== "string" || !/^[a-z0-9-]{1,40}$/.test(name)) return fail(400, "InvalidRequest", "name is a-z, 0-9 and -, 1 to 40 characters");
         if (!(holder && holder.secret === true)) return fail(400, "InvalidRequest", "holder is { secret: true } in this stand-in");
-        if (!Array.isArray(scope) || !scope.length || scope.some((s: any) => typeof s !== "string" || !s.startsWith("com.lopecode.brain."))) return fail(400, "InvalidRequest", "scope is 1 to 50 method names");
+        if (!Array.isArray(scope) || !scope.length || scope.some((s: any) => typeof s !== "string" || !s.startsWith("social.cloudbrain."))) return fail(400, "InvalidRequest", "scope is 1 to 50 method names");
         if (caps.length && parent) return fail(400, "InvalidRequest", "a delegation made under another has no caps");
         if (until !== null && !(Number.isInteger(until) && until > Date.now())) return fail(400, "InvalidRequest", "until is a time in ms after now, or null");
         if (parent) {
@@ -76,7 +76,7 @@ beforeAll(() => {
     const left = remembered.get(bearer) || 0;
     if (left > 0) return remembered.set(bearer, left - 1), Response.json({ remembered: true });
     if (!held) return fail(401, "AuthRequired", "unknown token");
-    if (!inside("com.lopecode.brain." + m, held.scope)) return fail(403, "Forbidden", `delegation ${held.name} does not reach com.lopecode.brain.${m}`);
+    if (!inside("social.cloudbrain." + m, held.scope)) return fail(403, "Forbidden", `delegation ${held.name} does not reach social.cloudbrain.${m}`);
     return Response.json({ ok: true, as: held.name, method: m });
   } });
 });
@@ -122,7 +122,7 @@ test("token NAME <method…> --delegate: delegation.create with the owner's sess
   expect(made.code).toBe(0);
   const [c] = sent("delegation.create");
   expect(c.bearer).toBe(SESSION);
-  expect(c.body).toEqual({ name: "loop-agents", holder: { secret: true }, scope: ["com.lopecode.brain.issue.*"], caps: ["delegate"] });
+  expect(c.body).toEqual({ name: "loop-agents", holder: { secret: true }, scope: ["social.cloudbrain.issue.*"], caps: ["delegate"] });
   expect(sent("token.create")).toEqual([]);
   expect(made.secret).toBe(rows[0].secret);
   expect(made.all).toContain("loop-agents");
@@ -147,7 +147,7 @@ test("agent-token <role> [what for]: a child of the parent for issue.*, 48 hours
   expect(c.bearer).toBe(parent.secret);
   expect(c.body.name).toBe(name);
   expect(c.body.holder).toEqual({ secret: true });
-  expect(c.body.scope).toEqual(["com.lopecode.brain.issue.*"]);
+  expect(c.body.scope).toEqual(["social.cloudbrain.issue.*"]);
   expect(c.body.note).toBe("impl; ta-1-agent-token-command");
   expect(c.body.caps ?? []).toEqual([]);
   expect(c.body.until).toBeGreaterThanOrEqual(before + 48 * 3600e3);
@@ -244,6 +244,16 @@ test("issue-as.sh: with no agent tokens file a role's name is sent and another i
   expect(calls[0].bearer).toBe("a-role-token");
   expect((await r.as("impl-000000", "policy")).code).toBe(2);
   expect(calls.length).toBe(1);
+});
+
+test("token NAME and token which take a method by its bare name, its full name and its old full name", async () => {
+  const r = rig();
+  for (const [name, method] of [["bare", "quota.get"], ["whole", "social.cloudbrain.quota.get"], ["old", "com.lopecode.brain.quota.get"]]) {
+    await r.brain("token", name, method, "--delegate");
+    expect(sent("delegation.create").at(-1)!.body.scope).toEqual(["social.cloudbrain.quota.get"]);
+    const which = await r.brain("token", "which", method);
+    expect(which.out.split("\n")).toContain(name);
+  }
 });
 
 test("brain.ts curl --as takes a name of the agent tokens file", async () => {

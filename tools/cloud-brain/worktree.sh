@@ -302,7 +302,7 @@ case "$1" in
     fi
     if [ -n "$WORKTREE_GIT_TOKEN" ]; then T="$("$WORKTREE_GIT_TOKEN")" || T=""
     else
-      T="$(BRAIN_BASE="${BRAIN_BASE:-cb4}" BRAIN_STATE_DIR="${BRAIN_STATE_DIR:-$ROOT/tools/cloud-brain/.emitted}" bun "$HERE/brain.ts" curl "/xrpc/com.lopecode.brain.git.token?name=cloud-brain-dev&scope=write&seconds=60" --as loop-git -X POST 2>/dev/null \
+      T="$(BRAIN_BASE="${BRAIN_BASE:-cb4}" BRAIN_STATE_DIR="${BRAIN_STATE_DIR:-$ROOT/tools/cloud-brain/.emitted}" bun "$HERE/brain.ts" curl "/xrpc/social.cloudbrain.git.token?name=cloud-brain-dev&scope=write&seconds=60" --as loop-git -X POST 2>/dev/null \
         | python3 -c 'import json,sys
 t = sys.stdin.read()
 try: print(json.loads(t[:t.rindex("}") + 1])["result"]["plaintext"])

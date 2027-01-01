@@ -52,7 +52,7 @@ printf '%s\\n' "$@" > "${dir}/claude.ran"
   copyFileSync(RUN, join(checkout, "tools/cloud-brain/fly/run.sh"));
   writeFileSync(join(checkout, "tools/cloud-brain/loop.ts"), `import { writeFileSync, existsSync, readFileSync } from "node:fs";
 const e = process.env, dir = ${JSON.stringify(dir)};
-const b = Bun.spawnSync(["bun", "tools/cloud-brain/brain.ts", "curl", "/xrpc/com.lopecode.brain.fly.status", "--as", "fly-status"], { env: { ...e, BRAIN_BASE: "cb4" }, stdout: "pipe", stderr: "pipe" });
+const b = Bun.spawnSync(["bun", "tools/cloud-brain/brain.ts", "curl", "/xrpc/social.cloudbrain.fly.status", "--as", "fly-status"], { env: { ...e, BRAIN_BASE: "cb4" }, stdout: "pipe", stderr: "pipe" });
 writeFileSync(dir + "/loop.ran", [...process.argv.slice(2), "IS_SANDBOX=" + e.IS_SANDBOX, "METADEV=" + e.METADEV, "BRAIN_URL=" + e.BRAIN_URL, "CLAUDE_CONFIG_DIR=" + e.CLAUDE_CONFIG_DIR, "PWD=" + process.cwd(), "brain.ts: " + b.stderr.toString().trim()].join("\\n"));
 process.exit(existsSync(dir + "/loop.exit") ? Number(readFileSync(dir + "/loop.exit", "utf8")) : 0);
 `);
@@ -86,7 +86,7 @@ test("fly.work empty: exit 0, and the driver is not started", async () => {
   expect(got.code).toBe(0);
   expect(r.ran()).toBeNull();
   // The one call was fly.work, with the token of the file the machine was given, kept in the checkout with mode 600.
-  expect(asked).toEqual([{ path: "/xrpc/com.lopecode.brain.fly.work", auth: "Bearer " + VALUE }]);
+  expect(asked).toEqual([{ path: "/xrpc/social.cloudbrain.fly.work", auth: "Bearer " + VALUE }]);
   const kept = join(r.checkout, "tools/cloud-brain/.emitted/cb4-tokens.json");
   expect(JSON.parse(readFileSync(kept, "utf8"))).toEqual({ "fly-status": VALUE });
   expect(statSync(kept).mode & 0o777).toBe(0o600);
@@ -106,7 +106,7 @@ test("fly.work with an issue: the driver is started in the checkout, with the Br
   expect(r.ran()).toEqual(["run", "IS_SANDBOX=1", "METADEV=1", `BRAIN_URL=${base}`, `CLAUDE_CONFIG_DIR=${join(r.dir, "data/claude")}`, `PWD=${r.checkout}`, "brain.ts: [200]"]);
   // The call of the driver's place named a path and no address: brain.ts took the address from BRAIN_URL, there being no state file.
   expect(existsSync(join(r.checkout, "tools/cloud-brain/.emitted/cb4.json"))).toBe(false);
-  expect(asked).toEqual([{ path: "/xrpc/com.lopecode.brain.fly.work", auth: "Bearer " + VALUE }, { path: "/xrpc/com.lopecode.brain.fly.status", auth: "Bearer " + VALUE }]);
+  expect(asked).toEqual([{ path: "/xrpc/social.cloudbrain.fly.work", auth: "Bearer " + VALUE }, { path: "/xrpc/social.cloudbrain.fly.status", auth: "Bearer " + VALUE }]);
   expect(r.claude()).toBeNull();
   expect(existsSync(join(r.dir, "data/claude"))).toBe(true);
   expect(got.out).toContain("the driver ended with 7");
@@ -121,7 +121,7 @@ test("the line that starts the loop is the driver's, and names no claude and no 
 });
 
 for (const [name, a] of [
-  ["a refusal (403)", { status: 403, body: '{"error":"Forbidden","message":"this token does not name com.lopecode.brain.fly.work"}' }],
+  ["a refusal (403)", { status: 403, body: '{"error":"Forbidden","message":"this token does not name social.cloudbrain.fly.work"}' }],
   ["no such method (404)", { status: 404, body: "not found" }],
   ["200 with no list", { status: 200, body: '{"work":3}' }],
   ["200 with no JSON", { status: 200, body: "" }],

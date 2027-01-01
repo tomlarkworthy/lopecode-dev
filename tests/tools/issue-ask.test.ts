@@ -162,7 +162,7 @@ test("through the real issue-as.sh the tool's comment arrives, and the same body
     };
     const r = await run(["bash", script, ...head, "10", "--runs", "a Fly machine", "--since", "21:36", "--stop-in", "10", "a go-ahead"]);
     expect([r.code, r.err]).toEqual([0, ""]);
-    expect(got.map((g) => g.path)).toEqual(["/xrpc/com.lopecode.brain.issue.comment", "/xrpc/com.lopecode.brain.issue.label"]);
+    expect(got.map((g) => g.path)).toEqual(["/xrpc/social.cloudbrain.issue.comment", "/xrpc/social.cloudbrain.issue.label"]);
     expect(JSON.parse(r.out)).toMatchObject({ comment: 101, label: 102, until: "2026-10-12 22:31:06 CEST" });
     expect(got[0].body.body).toContain("Waits until 2026-10-12 22:31:06 CEST");
     const plain = await run(["bash", join(root, "tools/cloud-brain/issue-as.sh"), "impl-bbbbbb", "comment", JSON.stringify(got[0].body)]);

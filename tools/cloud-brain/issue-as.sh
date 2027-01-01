@@ -100,7 +100,7 @@ print("issue-as.sh: no token named %s is kept; nothing was sent" % sys.argv[1], 
 sys.exit(1)
 PY
 ) || exit 2
-U="${ISSUE_AS_BASE:-https://cb4.endpointservices.workers.dev}/xrpc/com.lopecode.brain.issue.$2"
+U="${ISSUE_AS_BASE:-https://cb4.endpointservices.workers.dev}/xrpc/social.cloudbrain.issue.$2"
 if [ -n "$SHORT" ]; then
   read -r -d '' PY <<'PY'
 import json, sys

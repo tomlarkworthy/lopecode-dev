@@ -70,7 +70,7 @@ const BRAIN = `https://${process.env.BRAIN_BASE || "cb4"}.endpointservices.worke
 const running = new Map<string, string>();
 for (const m of MODULES) {
   if (!("running" in m) || !m.running) continue;
-  const r = await fetch(`${BRAIN}/xrpc/com.lopecode.brain.getSource?worker=${m.running}`, { signal: AbortSignal.timeout(30000) }).catch((e) => { throw new Error(`${m.running}: the Brain at ${BRAIN} did not answer: ${e.message}`); });
+  const r = await fetch(`${BRAIN}/xrpc/social.cloudbrain.getSource?worker=${m.running}`, { signal: AbortSignal.timeout(30000) }).catch((e) => { throw new Error(`${m.running}: the Brain at ${BRAIN} did not answer: ${e.message}`); });
   const got: any = r.ok ? await r.json() : null;
   if (!got || got.module !== m.name || typeof got.text !== "string") throw new Error(`${m.running}: getSource answered ${r.status}, not the source of ${m.name}`);
   running.set(m.name, got.text);

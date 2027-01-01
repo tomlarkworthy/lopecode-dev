@@ -87,13 +87,13 @@ test("brain.ts with no state file: BRAIN_URL is the address of a call that names
   const env = { BRAIN_BASE: "cb4", BRAIN_STATE_DIR: d };
   const call = (more: Record<string, string>, ...a: string[]) => { const p = Bun.spawn(["bun", brainTs, ...a], { env: { ...process.env, ...env, BRAIN_URL: "", ...more }, stdout: "pipe", stderr: "pipe" }); return Promise.all([p.exited, new Response(p.stdout).text(), new Response(p.stderr).text()]); };
   try {
-    let [code, out, err] = await call({ BRAIN_URL: url }, "curl", "/xrpc/com.lopecode.brain.fly.status", "--as", "fly-status");
+    let [code, out, err] = await call({ BRAIN_URL: url }, "curl", "/xrpc/social.cloudbrain.fly.status", "--as", "fly-status");
     expect([code, JSON.parse(out).yield, err.trim()]).toEqual([0, null, "[200]"]);
     [code, out] = await call({ BRAIN_URL: url }, "agent-token", "list");
     expect([code, out]).toEqual([0, ""]);
-    expect(asked).toEqual([{ path: "/xrpc/com.lopecode.brain.fly.status", auth: "Bearer v-fly-status" }, { path: "/xrpc/com.lopecode.brain.delegation.list", auth: "Bearer v-fly-agents" }]);
+    expect(asked).toEqual([{ path: "/xrpc/social.cloudbrain.fly.status", auth: "Bearer v-fly-status" }, { path: "/xrpc/social.cloudbrain.delegation.list", auth: "Bearer v-fly-agents" }]);
     for (const [bad, said] of [["", "BRAIN_URL is not set"], ["http://example.com", "BRAIN_URL is not https://HOST"], [url + "/path", "BRAIN_URL is not https://HOST"], ["https://user:pw@example.com", "BRAIN_URL is not https://HOST"]]) {
-      [code, out, err] = await call({ BRAIN_URL: bad }, "curl", "/xrpc/com.lopecode.brain.fly.status", "--as", "fly-status");
+      [code, out, err] = await call({ BRAIN_URL: bad }, "curl", "/xrpc/social.cloudbrain.fly.status", "--as", "fly-status");
       expect([bad, code, out.trim(), err]).toEqual([bad, 1, `no address for cb4: ${join(d, "cb4.json")} has no subdomain, and ${said}`, ""]);
     }
     expect(asked.length).toBe(2);
@@ -113,7 +113,7 @@ test("SKILL.md step 1 has the second form of the health step, and what a loop wi
   const form = flat(one.slice(one.indexOf("**With no state file**")));
   expect(one.indexOf("**With no state file**")).toBeGreaterThan(0);
   for (const said of ["has no `cb4.json`", "`brain.ts redistil` and `brain.ts state` read that file and are not run there",
-    "bun tools/cloud-brain/brain.ts curl /xrpc/com.lopecode.brain.fly.status --as fly-status` answers 200", "both `lock.sh show`", "Anything but 200 is not healthy",
+    "bun tools/cloud-brain/brain.ts curl /xrpc/social.cloudbrain.fly.status --as fly-status` answers 200", "both `lock.sh show`", "Anything but 200 is not healthy",
     "it does not see a Worker put back", "an issue labeled `laptop`: nothing is started on it", "a digest (`digest-<day>`), an overseer, and an approver",
     "a review that needs a tab (step 4, `TAB=1`): no reviewer is started, and the issue is labeled `laptop`", "takes an issue labeled `laptop` as any other", "`fly-4b-first-run`"]) expect(form).toContain(said);
 });

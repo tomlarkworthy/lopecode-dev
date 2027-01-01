@@ -54,12 +54,12 @@ options". In this checkout:
 
 ```
 brain.ts token my-task quota.get knowledge.search   # once, with the owner's session; prints the name only
-brain.ts curl /xrpc/com.lopecode.brain.quota.get --as my-task
+brain.ts curl /xrpc/social.cloudbrain.quota.get --as my-task
 brain.ts token revoke my-task                       # when the work is done
 ```
 
 Run on cb4 2026-10-10 19:21 with a token for `quota.get`: `quota.get` 200, `inbox.list` 403 "this
-token does not name com.lopecode.brain.inbox.list", `revoke` `{"revoked":1}`. A token's call arrives
+token does not name social.cloudbrain.inbox.list", `revoke` `{"revoked":1}`. A token's call arrives
 `via delegation:<id>` with `tab: false`, so it is never the owner present. A token cannot name
 `infra`, `secret`, `token`, `grant`, `people` or `delegation` methods (the kernel's `token.create`
 answers 400); those and `apply` stay with the owner's session or the recovery key, and the reads
@@ -159,11 +159,11 @@ tools/cloud-brain/worktree.sh --remove out-<name>
 A health check that takes ten seconds:
 
 ```
-brain.ts curl /xrpc/com.lopecode.brain.lease.get --owner     # {"held":true}
+brain.ts curl /xrpc/social.cloudbrain.lease.get --owner     # {"held":true}
 brain.ts redistil | grep -c same                             # 20 on 2026-10-10 11:57 (18 on 2026-10-09)
-brain.ts curl /xrpc/com.lopecode.brain.browser.all --owner   # browsers that cost money
-brain.ts curl /xrpc/com.lopecode.brain.container.all --owner # containers that cost money
-brain.ts curl /xrpc/com.lopecode.brain.quota.get --owner     # today's spend
+brain.ts curl /xrpc/social.cloudbrain.browser.all --owner   # browsers that cost money
+brain.ts curl /xrpc/social.cloudbrain.container.all --owner # containers that cost money
+brain.ts curl /xrpc/social.cloudbrain.quota.get --owner     # today's spend
 ```
 
 ## An answer that was cut, and a list that is not whole
@@ -198,7 +198,7 @@ an entry of kind doc over 16,000 characters              [the first N of M chara
 `brain-x-logs` passes Cloudflare's log queries through, scoped to this Brain, owner's session only.
 One read is not the owner's alone (since 2026-10-11): `logs.deploys?from=MS&to=MS` answers what the deployer
 wrote about deploys (`at: "deploy.…"`) over a span, whole, with the test runs counted by Worker, hash and
-failed test, and since 2026-10-12 `restores`, a row for each put-back with the next deploy of that Worker that stood. A token that names it reads it: `brain.ts curl "/xrpc/com.lopecode.brain.logs.deploys" --as loop-deploys`
+failed test, and since 2026-10-12 `restores`, a row for each put-back with the next deploy of that Worker that stood. A token that names it reads it: `brain.ts curl "/xrpc/social.cloudbrain.logs.deploys" --as loop-deploys`
 (the last 24 hours; the token is made once with the owner's session, `brain.ts token loop-deploys logs.deploys`).
 What its counts mean and do not is in the prose of `brain-x-logs`, "The deploys of a span" (`getSource?worker=brain-x-logs`; its seed `brain-logs.ojs` until 2026-10-14): a member's line leaves without the member's DID and text, and `runs` is whole only for a span that starts at or after 2026-10-11 05:52:03 UTC (`from=1791697923049`).
 The core writes one line a call with keys `at ray caller via origin delegation holder method worker status
@@ -212,7 +212,7 @@ error ms price rule by`. Three traps met on the first day:
 
 ## What Cloudflare bills the account
 
-`usage.account` (Worker `brain-x-usage`, since 2026-10-13) answers the account's billable usage from Cloudflare, a row a product and a day with its quantity and cost, to the owner and to a token that names it: `brain.ts curl "/xrpc/com.lopecode.brain.usage.account?from=2026-08-19&to=2026-09-19" --as loop-usage` for a whole period (a 19th to the next; with `to=2026-09-18` the last row ended on the 18th, a day short, and `from=2026-09-01&to=2026-09-10`, which has no 19th, answered no rows and no error), and with no dates the period under way; `bun tools/cloud-brain/cloudflare-usage.ts <the answer, saved>` sums it by product, and what it answered on 2026-10-13 (every cost 0, and the price of a stored write taken from it) is `tools/cloud-brain/cloudflare-usage.md`.
+`usage.account` (Worker `brain-x-usage`, since 2026-10-13) answers the account's billable usage from Cloudflare, a row a product and a day with its quantity and cost, to the owner and to a token that names it: `brain.ts curl "/xrpc/social.cloudbrain.usage.account?from=2026-08-19&to=2026-09-19" --as loop-usage` for a whole period (a 19th to the next; with `to=2026-09-18` the last row ended on the 18th, a day short, and `from=2026-09-01&to=2026-09-10`, which has no 19th, answered no rows and no error), and with no dates the period under way; `bun tools/cloud-brain/cloudflare-usage.ts <the answer, saved>` sums it by product, and what it answered on 2026-10-13 (every cost 0, and the price of a stored write taken from it) is `tools/cloud-brain/cloudflare-usage.md`.
 
 ## The knowledge docs in the Brain's search
 

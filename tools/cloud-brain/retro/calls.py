@@ -9,7 +9,7 @@ until=int(sys.argv[sys.argv.index("--until")+1]) if "--until" in sys.argv else i
 D=86400000
 def q(name,**p):
     qs="&".join(f"{k}={v}" for k,v in {"metric":"core.calls",**p}.items())
-    r=subprocess.run(["bun","tools/cloud-brain/brain.ts","curl",f"/xrpc/com.lopecode.brain.metric.query?{qs}",*WHO],capture_output=True,text=True,timeout=180)
+    r=subprocess.run(["bun","tools/cloud-brain/brain.ts","curl",f"/xrpc/social.cloudbrain.metric.query?{qs}",*WHO],capture_output=True,text=True,timeout=180)
     try: d=json.loads(r.stdout)
     except Exception: sys.exit(f"calls.py: {name}: no JSON: {r.stdout[:200]} {r.stderr[-200:]}")
     if "series" not in d: sys.exit(f"calls.py: {name}: {d.get('error')}: {d.get('message','')}")

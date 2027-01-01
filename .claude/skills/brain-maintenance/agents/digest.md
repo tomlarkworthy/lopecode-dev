@@ -89,7 +89,7 @@ brief (`digest-2026-10-11`) stopped before publishing. Both were lifted that day
    lands a change with no deploy (the five lines by hand, on its page `agents/implementer/landing.md`).
 8. **Publish, count, tell the owner, submit.** From the main checkout:
    ```
-   BRAIN_BASE=cb4 bun <root>/tools/cloud-brain/brain.ts curl "/xrpc/com.lopecode.brain.library.put?name=research-<day>&public=true" \
+   BRAIN_BASE=cb4 bun <root>/tools/cloud-brain/brain.ts curl "/xrpc/social.cloudbrain.library.put?name=research-<day>&public=true" \
      --as loop-library -X POST -H "content-type: text/html" --data-binary @<root>/tools/cloud-brain/digests/research-<day>.html
    ```
    The answer has `"sandboxed":true`. `loop-library` names `library.put` alone; if `brain.ts`

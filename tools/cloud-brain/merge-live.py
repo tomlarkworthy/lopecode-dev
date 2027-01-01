@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Put what a Worker runs into its seed, when the Worker was changed by someone else.
 
-  BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl "/xrpc/com.lopecode.brain.getSource?worker=brain" --owner > live.json
+  BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl "/xrpc/social.cloudbrain.getSource?worker=brain" --owner > live.json
   python3 tools/cloud-brain/merge-live.py live.json tools/cloud-brain/brain-kernel.ojs
   bun tools/cloud-brain/build.ts, then: brain.ts saw brain
 

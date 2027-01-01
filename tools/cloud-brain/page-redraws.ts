@@ -156,12 +156,12 @@ async function main() {
     let hand = 0, handed = 0, others = 0;
     const json = (route: any, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(body) });
     await page.route((url: URL) => url.origin === base && (url.pathname === "/auth/session" || url.pathname.startsWith("/xrpc/")), async (route: any) => {
-      const request = route.request(), url = new URL(request.url()), method = url.pathname.replace("/xrpc/com.lopecode.brain.", "");
+      const request = route.request(), url = new URL(request.url()), method = url.pathname.replace("/xrpc/social.cloudbrain.", "");
       sent[method] = (sent[method] || 0) + 1;
       if (!owner) return route.fallback();
       if (url.pathname === "/auth/session") return json(route, { signedIn: true, owner: true, did: "did:plc:page-redraws", handle: "page-redraws.test", ownerSet: true });
       if (method === "infra.getState") {
-        const list = await fetch(base + "/xrpc/com.lopecode.brain.service.list").then((r) => r.json());
+        const list = await fetch(base + "/xrpc/social.cloudbrain.service.list").then((r) => r.json());
         const other = differ && handed ? `page-redraws-other-${++others}` : null;
         return json(route, { workers: list.services.map((s: any, i: number) => ({ worker: s.worker, hash: other && !i ? other : s.hash, fails: 0 })), kernel: {}, pending: [], approved: [] });
       }

@@ -493,7 +493,7 @@ test("one agent in a worktree: another token is exit 4 with nothing touched, the
     expect(git(w, "rev-parse", "HEAD")).toBe(head);
     expect(occupant(root, "topic.2")).toBe("impl-aaaaaa");
     // Asked of the tracker as the occupant, for the topic: .2 is off the name.
-    expect(svc.seen).toEqual(["secret-a /xrpc/com.lopecode.brain.issue.get?id=topic", "secret-a /xrpc/com.lopecode.brain.issue.get?id=topic"]);
+    expect(svc.seen).toEqual(["secret-a /xrpc/social.cloudbrain.issue.get?id=topic", "secret-a /xrpc/social.cloudbrain.issue.get?id=topic"]);
     // The occupant itself comes back (a resumed round): no question is asked, and it is brought up.
     const again = await wt("--fresh", "topic.2", "--for", "impl-aaaaaa");
     expect(again.code).toBe(0);
@@ -524,7 +524,7 @@ test("an occupant whose token is gone is taken over: no token of that name kept 
       expect(occupant(root, "rev-topic")).toBe("impl-bbbbbb");
       expect(readFileSync(join(w, "other.txt"), "utf8")).toBe("theirs\n");
       expect(svc.seen.length).toBe(asked);
-      if (asked) expect(svc.seen[0]).toBe("secret-lapsed /xrpc/com.lopecode.brain.issue.get?id=topic");
+      if (asked) expect(svc.seen[0]).toBe("secret-lapsed /xrpc/social.cloudbrain.issue.get?id=topic");
     } finally { svc.stop(); }
   }
 }, 60000);
@@ -827,7 +827,7 @@ test("issue-as.sh run from a worktree reads the main checkout's tokens; BRAIN_ST
     expect(existsSync(join(w, "tools/cloud-brain/.emitted/cb4-agent-tokens.json"))).toBe(false);
     const r = await run(w, { ISSUE_AS_BASE: svc.base }, own, "impl-aaaaaa", "get?id=x");
     expect([r.code, r.out, r.err]).toEqual([0, '{"issue":{}}', " [200]\n"]);
-    expect(svc.seen).toEqual(["secret-a /xrpc/com.lopecode.brain.issue.get?id=x"]);
+    expect(svc.seen).toEqual(["secret-a /xrpc/social.cloudbrain.issue.get?id=x"]);
     const missing = await run(w, { ISSUE_AS_BASE: svc.base }, own, "impl-zzzzzz", "get?id=x");
     expect(missing.code).toBe(2);
     expect(missing.err).toContain("no token named impl-zzzzzz is kept; nothing was sent");
@@ -838,7 +838,7 @@ test("issue-as.sh run from a worktree reads the main checkout's tokens; BRAIN_ST
     expect(named.code).toBe(0);
     expect((await run(w, { ISSUE_AS_BASE: svc.base, BRAIN_STATE_DIR: elsewhere }, own, "impl-aaaaaa", "get?id=x")).code).toBe(2);
     expect(svc.seen.length).toBe(2);
-    expect(svc.seen[1]).toBe("secret-z /xrpc/com.lopecode.brain.issue.get?id=x");
+    expect(svc.seen[1]).toBe("secret-z /xrpc/social.cloudbrain.issue.get?id=x");
   } finally { svc.stop(); }
 });
 
@@ -852,7 +852,7 @@ test("issue-as.sh in no git repository reads .emitted beside itself", async () =
     chmodSync(join(dir, "issue-as.sh"), 0o755);
     const r = await run(dir, { ISSUE_AS_BASE: svc.base, GIT_CEILING_DIRECTORIES: dir }, join(dir, "issue-as.sh"), "t", "get?id=x");
     expect(r.code).toBe(0);
-    expect(svc.seen).toEqual(["secret-t /xrpc/com.lopecode.brain.issue.get?id=x"]);
+    expect(svc.seen).toEqual(["secret-t /xrpc/social.cloudbrain.issue.get?id=x"]);
   } finally { svc.stop(); }
 });
 

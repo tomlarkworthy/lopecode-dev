@@ -39,7 +39,7 @@ const choiceB =
   'session pushes them that way. It goes into rules.md with ta-3."';
 const choiceAofThePush =
   '"The orchestrating session gets one write token with your session and pushes these two commits, this once: ' +
-  '`brain.ts curl "/xrpc/com.lopecode.brain.git.token?name=cloud-brain-dev&scope=write" --owner -X POST`, then the ' +
+  '`brain.ts curl "/xrpc/social.cloudbrain.git.token?name=cloud-brain-dev&scope=write" --owner -X POST`, then the ' +
   'push as cloud-brain-dev/README.md has it. The token is not printed or kept."';
 const choiceAofTheShell =
   '"A standing leave: after a change to a module of the shell has passed review, the orchestrating session builds ' +

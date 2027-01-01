@@ -20,7 +20,7 @@ It has no row of Workers AI, Browser Rendering, Containers or Vectorize: in the 
 those are of 2026-10-07 to 2026-10-10 (the next table).
 
 ```
-brain.ts curl "/xrpc/com.lopecode.brain.usage.account?from=2026-08-19&to=2026-09-19" --as loop-usage
+brain.ts curl "/xrpc/social.cloudbrain.usage.account?from=2026-08-19&to=2026-09-19" --as loop-usage
 ```
 
 Answered 200 at 05:10:52 UTC, `"cloudflare":{"status":200,"info":200,"ms":1113,"cached":false}`, 117,747 bytes,

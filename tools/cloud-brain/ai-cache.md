@@ -38,7 +38,7 @@ between the end of one and the start of the next, then one call after 60, 300 an
 two batches of five: the OpenRouter runs from 05:21:41 UTC, the Workers AI runs from 05:25:54. Before them, two
 runs with `--quick` (two calls, `prefixTokens` 2000) tried the script; they are under The rows, prefix of 1 900 tokens.
 
-- Workers AI: `POST /xrpc/com.lopecode.brain.ai.v1/chat/completions` on cb4 with the owner's session, so the Brain's
+- Workers AI: `POST /xrpc/social.cloudbrain.ai.v1/chat/completions` on cb4 with the owner's session, so the Brain's
   three hops are in the times (about 60 ms, `rpc-performance.md`). `USD` is the `usd` of each call, which the Brain
   charges whole: 0.01 for `glm-5.3-flash` at 30000 (both runs), 0.003 at 8000 and 2000; 0.007 for `gemma-4-26b` at
   30000 and 0.002 at 8000 (the `charged` of each row). With no `USD` the script sends 0.02. `x-session-affinity` was the run's name, but for

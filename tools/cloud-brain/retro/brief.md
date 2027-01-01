@@ -33,7 +33,7 @@ work looks like). Read the last three files in `plan/retros/`; with none there, 
     200 with events on 2026-12-18. So `idle-tokens.py` does not run, and `quota.get`'s spend of the day and the
     browsers and containers left running are not read: write "not read" beside each in the report, and ask for no
     broader token. **`metric.query?metric=core.calls` is yours since 2026-12-05** (the owner's word): a `rule.put` on
-    `com.lopecode.brain.metric.query` adds `caller.token == "retro-3e8c" && request.params.metric == "core.calls"`, so the
+    `social.cloudbrain.metric.query` adds `caller.token == "retro-3e8c" && request.params.metric == "core.calls"`, so the
     calls by method and status and their latency (`&percentiles=50,95,99&step=…`) are read with `--as retro`, in this mode
     as in the owner's. The rule names the token `retro-3e8c`: if the token is made again under another name, the read is 401
     again; say so in the report's section for the owner. It answered 200 with the token on 2026-12-06 (`calls.py`). Hidden issues' events come with no `by`; `measure.py` drops them. `pull-sync.py`'s `config.get` fails too:

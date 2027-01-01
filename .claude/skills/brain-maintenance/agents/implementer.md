@@ -78,7 +78,7 @@ that path, `<tree>` what follows `bm-`, its branch `bm/<tree>`, and `<root>` the
    of a `brain-x-*` service is what cb4 runs, else a seed (the page `start`, step 2);
    `tools/cloud-brain/records/` has the history. Two or three searches, in the words of the problem and of
    the fix you have in mind:
-   `BRAIN_STATE_DIR=<root>/tools/cloud-brain/.emitted BRAIN_BASE=cb4 bun $W/tools/cloud-brain/brain.ts curl "/xrpc/com.lopecode.brain.knowledge.search?semantic=true&q=<words, url-encoded>" --as loop-knowledge 2>/dev/null`.
+   `BRAIN_STATE_DIR=<root>/tools/cloud-brain/.emitted BRAIN_BASE=cb4 bun $W/tools/cloud-brain/brain.ts curl "/xrpc/social.cloudbrain.knowledge.search?semantic=true&q=<words, url-encoded>" --as loop-knowledge 2>/dev/null`.
    Of its `entries`, a `doc:<name>` is `knowledge/<name>.md`, and a module is reused by import, never
    copied. Your comment says what you searched for and what you used, or that nothing bore on it.
 3. **Decide whether it is yours.** Do not `start` it, comment as `rules.md`, "What the owner is asked to

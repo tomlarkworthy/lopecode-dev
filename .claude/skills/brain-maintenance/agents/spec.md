@@ -56,7 +56,7 @@ a mean 1.73 calls a run of a spec writer, 21% of what such a run cost.
 4. **Read what is already known, the Brain first and then outside** (line 7 of the philosophy).
    Before any design, search the Brain's knowledge base (Tom, 2026-10-11: "update the loop
    instructions to use knowledge.search to do prior art research before implementing or
-   designing"): `BRAIN_BASE=cb4 bun <root>/tools/cloud-brain/brain.ts curl "/xrpc/com.lopecode.brain.knowledge.search?semantic=true&q=<words, url-encoded>" --as loop-knowledge 2>/dev/null`.
+   designing"): `BRAIN_BASE=cb4 bun <root>/tools/cloud-brain/brain.ts curl "/xrpc/social.cloudbrain.knowledge.search?semantic=true&q=<words, url-encoded>" --as loop-knowledge 2>/dev/null`.
    It answers `entries` with `id`, `kind` (`doc` a guide in `knowledge/`, `module` a notebook
    module in the library, `paper` a paper from the daily feeds), `title`, `source` and `score`.
    Search in the words of the problem and of each design you weigh; read what bears on it. Then,

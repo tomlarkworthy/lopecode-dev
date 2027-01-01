@@ -39,7 +39,7 @@ const brainOnce = (path: string, body?: unknown): [number, any] => {
   try { j = JSON.parse(out); } catch {}
   return [m ? Number(m[1]) : 0, j];
 };
-const X = "/xrpc/com.lopecode.brain.";
+const X = "/xrpc/social.cloudbrain.";
 const cacheFile = join(dir, "cache.json");
 const cache: Record<string, any> = existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, "utf8")) : {};
 const cached = (key: string, make: () => any) => {

@@ -69,7 +69,7 @@ test("a time of the past is sent, with the body as given", () => {
   expect(r.sent).toContain(body);
   expect(r.sent).not.toContain("not-a-token");
   expect(readFileSync(join(r.root, "stdin"), "utf8")).toBe("authorization: Bearer not-a-token\n");
-  expect(r.sent).toContain("https://cb4.endpointservices.workers.dev/xrpc/com.lopecode.brain.issue.move");
+  expect(r.sent).toContain("https://cb4.endpointservices.workers.dev/xrpc/social.cloudbrain.issue.move");
 });
 
 test("a time beside another day's date is sent, the date before it or after it", () => {

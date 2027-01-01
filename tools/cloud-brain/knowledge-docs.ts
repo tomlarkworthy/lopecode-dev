@@ -152,7 +152,7 @@ process.on("exit", () => rmSync(tmpDir, { recursive: true, force: true }));
 const call = (path: string, body?: any, file?: Uint8Array) => {
   if (file) writeFileSync(tmp, file);
   else if (body) writeFileSync(tmp, JSON.stringify(body));
-  const r = spawnSync("bun", [join(root, "tools/cloud-brain/brain.ts"), "curl", "/xrpc/com.lopecode.brain." + path, ...who, "-sS", "-m", limit,
+  const r = spawnSync("bun", [join(root, "tools/cloud-brain/brain.ts"), "curl", "/xrpc/social.cloudbrain." + path, ...who, "-sS", "-m", limit,
     ...(file || body ? ["-X", "POST", "-H", "content-type: " + (file ? "text/markdown" : "application/json"), "--data-binary", "@" + tmp] : [])],
     { encoding: "utf8", env: { ...process.env, ...(state ? { BRAIN_STATE_DIR: state } : {}) }, maxBuffer: 1 << 26 });
   // brain.ts curl: the body on stdout, the status last on stderr. A name with no token kept is answered on stdout, before any call.

@@ -21,7 +21,7 @@ const cmd = process.argv[2] || "plan";
 const out = join(root, "tools/cloud-brain/.emitted");
 const logPath = join(out, base + "-library-homes.jsonl");
 mkdirSync(join(out, "homes-tmp"), { recursive: true });
-const NS = "/xrpc/com.lopecode.brain.";
+const NS = "/xrpc/social.cloudbrain.";
 const sha = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex");
 const brain = async (path: string, ...curl: string[]) => {
   const p = Bun.spawn(["bun", join(root, "tools/cloud-brain/brain.ts"), "curl", NS + path, "--owner", "-S", "--retry", "2", "--retry-all-errors", "-m", "300", ...curl], { stdout: "pipe", stderr: "pipe", env: process.env });

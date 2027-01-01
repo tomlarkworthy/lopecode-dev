@@ -325,7 +325,7 @@ if (import.meta.main) {
 
   // brain.ts curl: the body on stdout, the status last on stderr. A name with no token kept is answered on stdout, before any call.
   const brain = (path: string, token: string, more: string[] = []) => {
-    const r = spawnSync("bun", [join(root, "tools/cloud-brain/brain.ts"), "curl", "/xrpc/com.lopecode.brain." + path, "--as", token, "-sS", "-m", "120", ...more],
+    const r = spawnSync("bun", [join(root, "tools/cloud-brain/brain.ts"), "curl", "/xrpc/social.cloudbrain." + path, "--as", token, "-sS", "-m", "120", ...more],
       { encoding: "utf8", env: { ...process.env, BRAIN_STATE_DIR: state }, maxBuffer: 1 << 26 });
     const text = (r.stdout || "").trim(), st = /\[(\d+)\]\s*$/.exec(r.stderr || "");
     return { text, status: st ? st[1] : "", noToken: text.startsWith(`no token "${token}" is kept`), err: (r.stderr || "").slice(0, 200) };

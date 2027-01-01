@@ -33,7 +33,7 @@ const rig = (files: Record<string, string>, answer: (name: string | null) => Res
 // A deployer with task 3, and one from before it, which reads no name.
 const takesName = (name: string | null) => Response.json({ path: name === "verify" ? "shell/verify.html" : "shell/index.html" });
 const before = () => Response.json({ path: "shell/index.html" });
-const INFRA = "/xrpc/com.lopecode.brain.infra.shell";
+const INFRA = "/xrpc/social.cloudbrain.infra.shell";
 const sent = (posts: any[]) => posts.map((p) => [p.method, p.path, p.query, p.body]);
 
 test("shell posts the verify page and then the shell, each as the body, with the recovery key", async () => {

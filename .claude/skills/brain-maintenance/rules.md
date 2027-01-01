@@ -45,7 +45,7 @@ that list it asks for is left for him as before.
   by title ("An act of Never, on the owner's word", which has what that costs). The move's reason
   quotes his words, names the review's event and says what he was shown; the key is
   `orch/<id>/approve-for-owner-<n>`. The call is
-  `brain.ts curl /xrpc/com.lopecode.brain.issue.move --owner -X POST -H 'content-type: application/json' -d '{"key":…,"id":…,"to":…,"reason":…,"refs":[]}'`,
+  `brain.ts curl /xrpc/social.cloudbrain.issue.move --owner -X POST -H 'content-type: application/json' -d '{"key":…,"id":…,"to":…,"reason":…,"refs":[]}'`,
   with `to` the state the `approve` move of the issue's workflow names (`issue.policy`). A word to approve is for the `approve` move: not `install`, `rebuild`, `revert` or `owner-reject`,
   and not an issue it was not said of. (Tom, 2026-10-11, asked "may a session make the approve
   move for you on your word in chat?": "yes!". Issue `approve-made-for-the-owner-on-his-word`;
@@ -574,7 +574,7 @@ says so in its comment and its report.
 whenever a task of the loop commits your quoted words to philosophy.md, the orchestrating session
 pushes them that way. It goes into rules.md with ta-3." "That way" is choice A of the same comment:
 "The orchestrating session gets one write token with your session and pushes these two commits,
-this once: `brain.ts curl "/xrpc/com.lopecode.brain.git.token?name=cloud-brain-dev&scope=write" --owner -X POST`,
+this once: `brain.ts curl "/xrpc/social.cloudbrain.git.token?name=cloud-brain-dev&scope=write" --owner -X POST`,
 then the push as cloud-brain-dev/README.md has it. The token is not printed or kept." The rest of
 this paragraph is the writer's reading, not his words. The leave is for a commit of
 `cloud-brain-dev` that adds his quoted words to `philosophy.md`, and for no other file and no
@@ -619,7 +619,7 @@ message is about. One message for one thing that happened (a digest built, a ser
 put back); not a conversation, and nothing a tracker comment would do as well.
 
 ```
-BRAIN_BASE=cb4 bun <root>/tools/cloud-brain/brain.ts curl /xrpc/com.lopecode.brain.bluesky.send --as loop-bluesky \
+BRAIN_BASE=cb4 bun <root>/tools/cloud-brain/brain.ts curl /xrpc/social.cloudbrain.bluesky.send --as loop-bluesky \
   -X POST -H 'content-type: application/json' -d '{"to":"<did>","text":"…"}'
 ```
 

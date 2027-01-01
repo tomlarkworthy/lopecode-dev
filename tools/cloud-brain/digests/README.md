@@ -18,7 +18,7 @@ Claude Code wrote it in a local session. No part of it ran on the cluster.
 4. `bun tools/cloud-brain/digests/build.ts 2026-10-09 "Research digest, 9 October 2026"` writes
    `research-<day>.html` here (git-ignored; the library keeps it).
 5. Opened the file headless and checked that every cell resolved.
-6. `BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl "/xrpc/com.lopecode.brain.library.put?name=research-<day>&public=true" --owner -X POST -H "content-type: text/html" --data-binary @tools/cloud-brain/digests/research-<day>.html`
+6. `BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl "/xrpc/social.cloudbrain.library.put?name=research-<day>&public=true" --owner -X POST -H "content-type: text/html" --data-binary @tools/cloud-brain/digests/research-<day>.html`
 7. Opened the library address in a browser with no session: 46 variables, no errors, 843 items in
    the table, 28 of 28 picks found among them.
 

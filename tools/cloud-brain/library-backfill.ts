@@ -62,7 +62,7 @@ for (const p of todo) {
   if (done.has(p.name + ":" + p.sha256)) continue;
   if (left-- <= 0) break;
   const t0 = Date.now();
-  const proc = Bun.spawn(["bun", join(root, "tools/cloud-brain/brain.ts"), "curl", `/xrpc/com.lopecode.brain.library.put?name=${encodeURIComponent(p.name)}&public=${p.open}`, "--owner", "-S", "--retry", "2", "--retry-all-errors", "-m", "300", "-X", "POST", "-H", "content-type: text/html", "--data-binary", "@" + p.path], { stdout: "pipe", stderr: "pipe", env: process.env });
+  const proc = Bun.spawn(["bun", join(root, "tools/cloud-brain/brain.ts"), "curl", `/xrpc/social.cloudbrain.library.put?name=${encodeURIComponent(p.name)}&public=${p.open}`, "--owner", "-S", "--retry", "2", "--retry-all-errors", "-m", "300", "-X", "POST", "-H", "content-type: text/html", "--data-binary", "@" + p.path], { stdout: "pipe", stderr: "pipe", env: process.env });
   const out = (await new Response(proc.stdout).text()).trim(), errAll = (await new Response(proc.stderr).text()).trim();
   await proc.exited;
   // brain.ts curl: the body on stdout, the status last on stderr.

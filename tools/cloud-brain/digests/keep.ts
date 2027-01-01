@@ -20,7 +20,7 @@ const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (
 const tmp = mkdtempSync(join(tmpdir(), "keep-"));
 const safe = (s: string) => s.replace(/[^A-Za-z0-9@._-]/g, "-").slice(0, 80);
 const put = (path: string, file: string, type: string, tags: string) => {
-  const r = spawnSync("bun", [join(root, "tools/cloud-brain/brain.ts"), "curl", `/xrpc/com.lopecode.brain.static.put?path=${path}&type=${encodeURIComponent(type)}&tags=${tags}`,
+  const r = spawnSync("bun", [join(root, "tools/cloud-brain/brain.ts"), "curl", `/xrpc/social.cloudbrain.static.put?path=${path}&type=${encodeURIComponent(type)}&tags=${tags}`,
     "--owner", "-X", "POST", "-H", `content-type: ${type}`, "--data-binary", "@" + file], { encoding: "utf8", env: process.env });
   // brain.ts curl: the body on stdout, the status last on stderr.
   const line = (r.stdout || "").trim().split("\n").pop() || "", st = (/\[(\d+)\]\s*$/.exec(r.stderr || "") || [])[1];
@@ -31,7 +31,7 @@ const call = (path: string) => {
   return JSON.parse((r.stdout || "").trim().split("\n").pop() || "{}");
 };
 // A second run fetches only what is not kept yet.
-const have = new Map<string, any>((call(`/xrpc/com.lopecode.brain.static.list?prefix=corpus/${day}/`).files || []).map((f: any) => [f.path.replace(/\.[a-z]+$/, ""), f]));
+const have = new Map<string, any>((call(`/xrpc/social.cloudbrain.static.list?prefix=corpus/${day}/`).files || []).map((f: any) => [f.path.replace(/\.[a-z]+$/, ""), f]));
 const index: any[] = [];
 for (const p of picks) {
   const arxiv = /^\d{4}\.\d{4,5}$/.test(p.id) ? p.id : (String(p.url).match(/arxiv\.org\/abs\/(\d{4}\.\d{4,5})/) || [])[1];
@@ -78,5 +78,5 @@ for (const r of index) {
 }
 const body = join(tmp, "entries.json");
 writeFileSync(body, JSON.stringify({ entries }));
-const kb = spawnSync("bun", [join(root, "tools/cloud-brain/brain.ts"), "curl", "/xrpc/com.lopecode.brain.knowledge.put", "--owner", "-X", "POST", "-H", "content-type: application/json", "--data-binary", "@" + body], { encoding: "utf8", env: process.env });
+const kb = spawnSync("bun", [join(root, "tools/cloud-brain/brain.ts"), "curl", "/xrpc/social.cloudbrain.knowledge.put", "--owner", "-X", "POST", "-H", "content-type: application/json", "--data-binary", "@" + body], { encoding: "utf8", env: process.env });
 console.log("knowledge.put", entries.length, (kb.stdout || "").trim().split("\n").pop()!.replace(/"ids":\[[^\]]*\]/, '"ids":[…]').slice(0, 200), (kb.stderr || "").trim().split("\n").pop());

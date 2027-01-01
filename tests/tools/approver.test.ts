@@ -595,7 +595,8 @@ test("trial: the verdicts in the open, counted by what followed and by whose wor
 const VALUE = { appr: "value-of-the-run-7f3a", loop: "value-of-loop-approver-9c1d" };
 let served: { record: any[]; policy: any; refuse?: number; idHolder?: string; again?: boolean; heldByOther?: number } = { record: [], policy: {} }, calls: { method: string; bearer: string; body: any }[] = [];
 const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
-  const url = new URL(req.url), method = url.pathname.replace("/xrpc/com.lopecode.brain.issue.", ""), bearer = (req.headers.get("authorization") || "").replace("Bearer ", "");
+  // issue-as.sh sends by the new name. approver.ts sends by the old one: the policy files pin its bytes.
+  const url = new URL(req.url), method = url.pathname.replace(/^\/xrpc\/(com\.lopecode\.brain|social\.cloudbrain)\.issue\./, ""), bearer = (req.headers.get("authorization") || "").replace("Bearer ", "");
   const body = req.method === "POST" ? await req.json() : null;
   calls.push({ method, bearer, body });
   if (served.refuse && req.method === "POST") return Response.json({ error: "AuthRequired", message: "unknown token" }, { status: served.refuse });

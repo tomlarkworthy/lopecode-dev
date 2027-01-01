@@ -411,7 +411,7 @@ The schema is `lopecode/lexicons/com.lopecode.module.json`; it is not repeated h
 
 ## Cloud Brain on atproto
 
-Cloud Brain (`tools/cloud-brain/`, cb4 at `https://cb4.endpointservices.workers.dev`) has its own atproto services, built 2026-10 to 2026-11. Each line is from that service's guide as cb4 ran it on 2026-11-07: Worker `brain-x-NAME`, module `@tomlarkworthy/brain-NAME`, guide `cloud-brain-dev/deploy/@tomlarkworthy/brain-NAME/docs/usage.md` after `bun sync.ts https://cb4.endpointservices.workers.dev` (a checkout not synced that day may predate the module record), or `<brain>/xrpc/com.lopecode.brain.getSource?worker=brain-x-NAME&part=docs`.
+Cloud Brain (`tools/cloud-brain/`, cb4 at `https://cb4.endpointservices.workers.dev`) has its own atproto services, built 2026-10 to 2026-11. Each line is from that service's guide as cb4 ran it on 2026-11-07: Worker `brain-x-NAME`, module `@tomlarkworthy/brain-NAME`, guide `cloud-brain-dev/deploy/@tomlarkworthy/brain-NAME/docs/usage.md` after `bun sync.ts https://cb4.endpointservices.workers.dev` (a checkout not synced that day may predate the module record), or `<brain>/xrpc/social.cloudbrain.getSource?worker=brain-x-NAME&part=docs`.
 
 | Service | What it does on atproto |
 |---|---|

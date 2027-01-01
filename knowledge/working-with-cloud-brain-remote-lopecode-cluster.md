@@ -57,7 +57,7 @@ public), and for the kernel, the core, the database and the deployer it is also 
 ## The shape, in six lines
 
 - **Kernel** (`<base>`): the public address. Identity, CORS, serves the page. Makes no model calls.
-- **Core** (`<base>-core`): every `/xrpc/com.lopecode.brain.*` call passes it. It checks the CEL
+- **Core** (`<base>-core`): every `/xrpc/social.cloudbrain.*` call passes it. It checks the CEL
   rule, charges the price, writes one log line, then forwards to the service.
 - **Services** (`<base>-x-NAME`, notebook module `@tomlarkworthy/brain-NAME`): browser, logs, proxy,
   bluesky, whatsapp, blob, feed, library (a notebook put by a token is served with scripts and no origin since 2026-10-11, so an agent may publish one), static, inbox, snapshot (a daily record of
@@ -68,7 +68,7 @@ public), and for the kernel, the core, the database and the deployer it is also 
   `library.index { name }` writes the cards again, `{ name, modules }` the named ones; a card is public when its notebook is, and is deleted with it), container (leased Linux containers from Cloudflare Containers, for the owner
   and the Brain's Workers: `container.extend?seconds=`, `exec`, `get`/`post` to a port), ai (one call to an open model on Cloudflare Workers AI:
   `ai.run?model=&usd=`, where `usd` is charged whole; `ai.models` is Cloudflare's list; since 2026-10-12 `ai.tomarkdown?usd=` passes a multipart body of files (a PDF, an office file, an image) to Cloudflare's Markdown conversion, $0.01 at least, and `ai.tomarkdown/supported` lists the formats; an OpenAI client's base URL is
-  `/xrpc/com.lopecode.brain.ai.v1`, its key a Brain token, $0.01 a call with no `usd`), issues (a signed record of events
+  `/xrpc/social.cloudbrain.ai.v1`, its key a Brain token, $0.01 a call with no `usd`), issues (a signed record of events
   about the Brain's work, with the workflow as CEL guards installed as data: `issue.open`, `issue.move`, `issue.list`,
   `issue.verify?guards=true`; since 2026-10-12 `issue.flow?metric=&since=&until=&by=` answers the times work took as rows, lead times and open work among them, from the record at each call (`plan/cloud-brain-flow-metrics.md`), and `issue.queue` answers what is next, in the service's order, and what waits and for what (`{ queue, waiting }`; an order between two issues is a link `after`, a wait for a time is `issue.hold`; the issue loop's step 3 and its watch read it; `plan/cloud-brain-bookkeeping-in-the-tracker.md`); design and amendments in `plan/cloud-brain-issues.md`), git (repositories kept by Cloudflare Artifacts:
   `git.create?name=`, `git.token?name=&scope=&seconds=`, then plain `git` against Cloudflare's address with the token; a member's
@@ -89,7 +89,7 @@ public), and for the kernel, the core, the database and the deployer it is also 
 - **Settings**: a value a service reads as `config.NAME ?? default` is changed with `config.set { worker, key, value }` on
   the core, the owner's own session, no deploy. `config.get?worker=` shows what a Worker has read.
 - **`/llms.txt`** on the kernel's address says how a program calls this Brain; it is written from what is deployed.
-  One Worker's method table: `/xrpc/com.lopecode.brain.getSource?worker=NAME&part=reference`.
+  One Worker's method table: `/xrpc/social.cloudbrain.getSource?worker=NAME&part=reference`.
 
 ## The dashboard chat
 

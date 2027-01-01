@@ -43,12 +43,12 @@ test("brain.ts curl: a refusal's status is on stderr too, and its body is JSON",
 
 // A bare method is the kernel's xrpc path, and curl's own failure is brain.ts's exit code (retro 2026-12-01: `curl lease.get`
 // sent "https://HOSTlease.get", printed " [000]" and an empty body, exit 0).
-test("brain.ts curl: a bare method goes to /xrpc/com.lopecode.brain.<method>", async () => {
+test("brain.ts curl: a bare method goes to /xrpc/social.cloudbrain.<method>", async () => {
   const seen: string[] = [];
   const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => { const u = new URL(req.url); seen.push(u.pathname + u.search); return Response.json({ held: false }); } });
   try {
     const r = await run(["bun", brainTs, "curl", "lease.get?x=1"], { BRAIN_BASE: "no-such-brain-for-tests", BRAIN_URL: `http://127.0.0.1:${s.port}` });
-    expect(seen).toEqual(["/xrpc/com.lopecode.brain.lease.get?x=1"]);
+    expect(seen).toEqual(["/xrpc/social.cloudbrain.lease.get?x=1"]);
     expect(JSON.parse(r.out)).toEqual({ held: false });
     expect(r.code).toBe(0);
   } finally { s.stop(true); }

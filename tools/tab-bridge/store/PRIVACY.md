@@ -20,9 +20,9 @@ The panel holds an editable notebook. If you pair that notebook with an AI agent
 
 CloudBrain (cloudbrain.social) passes each call to the extension and passes the answer back. Its published references say:
 
-- it keeps no argument, result or page content of a call ([brain-x-tabs reference](https://cloudbrain.social/xrpc/com.lopecode.brain.getSource?worker=brain-x-tabs&part=reference), [brain-x-my reference](https://cloudbrain.social/xrpc/com.lopecode.brain.getSource?worker=brain-x-my&part=reference));
+- it keeps no argument, result or page content of a call ([brain-x-tabs reference](https://cloudbrain.social/xrpc/social.cloudbrain.getSource?worker=brain-x-tabs&part=reference), [brain-x-my reference](https://cloudbrain.social/xrpc/social.cloudbrain.getSource?worker=brain-x-my&part=reference));
 - it keeps your atproto DID, the services you added, and a count of your calls per day, for the daily limit;
-- for each connection (an AI app or the extension) it keeps your DID, the app's name and address, its times, and hashes of its tokens ([kernel reference](https://cloudbrain.social/xrpc/com.lopecode.brain.getSource?worker=brain&part=reference));
+- for each connection (an AI app or the extension) it keeps your DID, the app's name and address, its times, and hashes of its tokens ([kernel reference](https://cloudbrain.social/xrpc/social.cloudbrain.getSource?worker=brain&part=reference));
 - if your AI uses the tool `report_problem`, the text it sends, your DID, the time and the app's User-Agent become an issue in CloudBrain's tracker, which its maintainers read.
 
 What your AI agent does with what it receives is under that agent's own terms (for example Anthropic's, if you use Claude).

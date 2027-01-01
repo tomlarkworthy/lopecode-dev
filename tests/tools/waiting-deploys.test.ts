@@ -99,7 +99,7 @@ const tracker = (has: Record<string, { title: string; state: string }> = {}) => 
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req) {
-      const url = new URL(req.url), path = url.pathname.replace("/xrpc/com.lopecode.brain.issue.", "");
+      const url = new URL(req.url), path = url.pathname.replace("/xrpc/social.cloudbrain.issue.", "");
       if (req.headers.get("authorization") !== "Bearer secret-agent") return json({ error: "Unauthorized" }, 401);
       if (path === "get") { const i = issues.get(url.searchParams.get("id")!); return i ? json(i) : json({ error: "NotFound", message: "no such issue" }, 404); }
       const b = await req.json();

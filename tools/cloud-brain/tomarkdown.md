@@ -21,7 +21,7 @@ that seed's cell "A conversion to Markdown". The numbers are also in the seed, `
 ## How each call was made
 
 ```
-BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl "/xrpc/com.lopecode.brain.ai.tomarkdown?usd=0.01" --as loop-markdown \
+BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl "/xrpc/social.cloudbrain.ai.tomarkdown?usd=0.01" --as loop-markdown \
   -X POST -F "files=@FILE" -o NAME.json -D NAME.hdr --max-time 900 \
   -w '%{http_code} %{time_total}s up=%{size_upload} down=%{size_download}'
 ```

@@ -30,7 +30,7 @@ const WAS = process.env.BRAIN_DEPLOYER_JS;
 beforeAll(() => { process.env.BRAIN_DEPLOYER_JS = BEFORE; });
 afterAll(() => { if (WAS === undefined) delete process.env.BRAIN_DEPLOYER_JS; else process.env.BRAIN_DEPLOYER_JS = WAS; });
 const under = async <T>(file: string, fn: () => Promise<T> | T) => { const was = process.env.BRAIN_DEPLOYER_JS; process.env.BRAIN_DEPLOYER_JS = file; try { return await fn(); } finally { process.env.BRAIN_DEPLOYER_JS = was; } };
-const NS = "com.lopecode.brain.issue.";
+const NS = "social.cloudbrain.issue.";
 // A record as the tracker declares its methods: one rule for each, written as tr-1 wrote it.
 const record = (methods: number, pad = 0) => {
   const names = Array.from({ length: methods }, (_, i) => NS + "m" + String(i).padStart(2, "0"));

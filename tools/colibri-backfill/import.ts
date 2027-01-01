@@ -89,7 +89,7 @@ const tmp = mkdtempSync(join(tmpdir(), "colibri-import-"));
 async function call(batch: any[]): Promise<{ status: number; data: any }> {
   const f = join(tmp, "body.json");
   writeFileSync(f, JSON.stringify({ items: batch }));
-  const p = Bun.spawn(["bun", "tools/cloud-brain/brain.ts", "curl", "/xrpc/com.lopecode.brain.colibrisync.import", "--as", token!,
+  const p = Bun.spawn(["bun", "tools/cloud-brain/brain.ts", "curl", "/xrpc/social.cloudbrain.colibrisync.import", "--as", token!,
     "-X", "POST", "-H", "content-type: application/json", "--data-binary", "@" + f, "--max-time", "600"],
     { cwd: root, env: { ...process.env, BRAIN_BASE: "cb4" }, stdout: "pipe", stderr: "pipe" });
   const [out, err] = [await new Response(p.stdout).text(), await new Response(p.stderr).text()];

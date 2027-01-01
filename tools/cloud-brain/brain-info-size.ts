@@ -92,7 +92,7 @@ export const line = (worker: string, size: number, methods: number, limit = LIMI
 async function main(args: string[]) {
   if (!args.length) { console.error("brain-info-size.ts FILE… | --live [URL] | --deployer [URL]"); return 64; }
   let over = false;
-  const kernel = (args[1] || "https://cb4.endpointservices.workers.dev").replace(/\/$/, ""), X = "/xrpc/com.lopecode.brain.";
+  const kernel = (args[1] || "https://cb4.endpointservices.workers.dev").replace(/\/$/, ""), X = "/xrpc/social.cloudbrain.";
   if (args[0] === "--deployer") {
     // The deployer answers its own source at its own address (sync.ts reads it there too); the kernel's getSource does not.
     const r = await fetch(kernel.replace(/^(https:\/\/[^/.]+)/, "$1-deployer") + X + "getSource?worker=brain-deployer");

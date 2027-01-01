@@ -343,7 +343,7 @@ const worktree = (...a: string[]) => sh(env.LOOP_WORKTREE || join(HERE, "worktre
 const brain = (...a: string[]) => tool(words(env.LOOP_BRAIN, ["bun", join(HERE, "brain.ts")]), a, { BRAIN_BASE: "cb4", BRAIN_STATE_DIR: STATE() });
 // fly.status with the token `fly-status`, which a machine holds and a laptop does not: its status and its answer.
 const flyStatus = () => {
-  const r = brain("curl", "/xrpc/com.lopecode.brain.fly.status", "--as", "fly-status"), status = Number((/\[(\d{3})\]\s*$/.exec(r.err) || [])[1] || 0);
+  const r = brain("curl", "/xrpc/social.cloudbrain.fly.status", "--as", "fly-status"), status = Number((/\[(\d{3})\]\s*$/.exec(r.err) || [])[1] || 0);
   let data: Ev | null = null;
   try { data = JSON.parse(r.out); } catch {}
   return { status, data: status === 200 ? data : null, said: `${status || "no status"} ${(r.out + (status ? "" : " " + r.err)).trim().replace(/\s+/g, " ").slice(0, 200)}`.trim() };

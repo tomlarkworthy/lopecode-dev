@@ -96,9 +96,9 @@ brief before the cut: the table "The pages" of `agents/implementer.md` has the p
       `origin/main`'s after the rebase (`brain.ts`, lines 24 and 136: read, and its `curl` run that way; an
       `apply` from a worktree was not run when this was written).
       Then `redistil` (the Worker's line reads `same`), `saw <worker>`, each with the same two variables before it, and for the tracker
-      `curl "/xrpc/com.lopecode.brain.issue.verify?guards=true" --owner` (a read).
+      `curl "/xrpc/social.cloudbrain.issue.verify?guards=true" --owner` (a read).
       When the apply answers `probation`, the deployer gave no verdict: read `deploy.verify.none` for
-      why (`brain.ts curl "/xrpc/com.lopecode.brain.logs.deploys" --as loop-deploys`). Its tests did
+      why (`brain.ts curl "/xrpc/social.cloudbrain.logs.deploys" --as loop-deploys`). Its tests did
       not run on this version. Before `brain.ts confirm <worker>` (within 10 minutes, or the version is
       put back) run `verify-run.ts <worker>` on what cb4 serves and read 0 failed; a fail is no
       confirm. Your comment and the reason of the submit say that the deployer ran no test, the

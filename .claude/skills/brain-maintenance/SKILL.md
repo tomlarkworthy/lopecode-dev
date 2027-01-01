@@ -292,7 +292,7 @@ BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts agent-token revoke <name>       # 
    "What the machine's loop does not do"; `fly-4-loop-files`, 2026-10-13). That is a checkout whose
    `tools/cloud-brain/.emitted/` has no `cb4.json`: the worker machine on Fly.io. `brain.ts redistil` and
    `brain.ts state` read that file and are not run there. In their place:
-   `BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl /xrpc/com.lopecode.brain.fly.status --as fly-status`
+   `BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl /xrpc/social.cloudbrain.fly.status --as fly-status`
    answers 200 (`run.sh` there sets `BRAIN_URL`, which is the address `brain.ts` uses with no state file); and both
    `lock.sh show`, as above. Anything but 200 is not healthy. The form is weaker: it does not see a Worker put back.
    A loop with no state file also leaves these to the laptop's loop:

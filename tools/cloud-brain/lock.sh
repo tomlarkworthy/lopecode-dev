@@ -87,8 +87,8 @@ trap 'rm -f "$OUT"' EXIT
 # The token goes to curl on stdin, not in its arguments.
 call() {
   : > "$OUT"
-  if [ -n "$1" ]; then CODE="$(printf 'authorization: Bearer %s\n' "$TOK" | curl -s -m 30 -o "$OUT" -w '%{http_code}' -H @- -H 'content-type: application/json' -X POST -d "$1" "$BASE/xrpc/com.lopecode.brain.issue.lock")"
-  else CODE="$(printf 'authorization: Bearer %s\n' "$TOK" | curl -s -m 30 -o "$OUT" -w '%{http_code}' -H @- "$BASE/xrpc/com.lopecode.brain.issue.locks")"; fi
+  if [ -n "$1" ]; then CODE="$(printf 'authorization: Bearer %s\n' "$TOK" | curl -s -m 30 -o "$OUT" -w '%{http_code}' -H @- -H 'content-type: application/json' -X POST -d "$1" "$BASE/xrpc/social.cloudbrain.issue.lock")"
+  else CODE="$(printf 'authorization: Bearer %s\n' "$TOK" | curl -s -m 30 -o "$OUT" -w '%{http_code}' -H @- "$BASE/xrpc/social.cloudbrain.issue.locks")"; fi
   [ $? -eq 0 ] || CODE=000
 }
 # The answer as shell variables, each quoted. A_ the answer's own row, H_ its `holder`, O_ its `over`, S_ the row of

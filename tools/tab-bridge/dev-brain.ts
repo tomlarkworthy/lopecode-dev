@@ -6,7 +6,9 @@ import { appendFileSync } from "node:fs";
 
 const port = Number(process.argv[2] ?? 8799), logFile = process.argv[3], me = `http://127.0.0.1:${port}`;
 const log = (entry: object) => logFile && appendFileSync(logFile, JSON.stringify({ at: Date.now(), ...entry }) + "\n");
-const CLIENT = "lopecode-tab-bridge", REDIRECT = "https://iaagejpedbffogcggnlodinmbpkgadch.chromiumapp.org/", RESOURCE = `${me}/xrpc/com.lopecode.brain.tabs.connect`;
+const CLIENT = "lopecode-tab-bridge", REDIRECT = "https://iaagejpedbffogcggnlodinmbpkgadch.chromiumapp.org/";
+// The address of the browser's socket in both spellings of its name, as the kernel takes it: the published extension sends the old one.
+const SOCKETS = ["social.cloudbrain", "com.lopecode.brain"].map((ns) => `/xrpc/${ns}.tabs.connect`), isResource = (s: unknown) => SOCKETS.some((path) => s === me + path);
 let browser: any = null, next = 0, deny = false;
 const waiting = new Map<number, (message: any) => void>();
 const codes = new Map<string, string>(), seen = { signIns: 0, refreshes: 0, sockets: 0, pings: 0, refused: 0 }; // code -> challenge
@@ -59,14 +61,14 @@ const sha = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest
 async function signIn(path: string, url: URL, request: Request) {
   if (path === "authorize") {
     const q = Object.fromEntries(url.searchParams);
-    if (q.client_id !== CLIENT || q.redirect_uri !== REDIRECT || q.resource !== RESOURCE || q.response_type !== "code" || q.code_challenge_method !== "S256" || !q.code_challenge || !q.state) return bad("invalid_request");
+    if (q.client_id !== CLIENT || q.redirect_uri !== REDIRECT || !isResource(q.resource) || q.response_type !== "code" || q.code_challenge_method !== "S256" || !q.code_challenge || !q.state) return bad("invalid_request");
     if (deny) { deny = false; return Response.redirect(`${REDIRECT}?error=access_denied&state=${q.state}`); }
     const code = crypto.randomUUID();
     codes.set(code, q.code_challenge);
     return Response.redirect(`${REDIRECT}?code=${code}&state=${q.state}`);
   }
   const f = Object.fromEntries(await request.formData()) as Record<string, string>; // no CORS headers: the extension needs its host permission
-  if (f.client_id !== CLIENT || f.resource !== RESOURCE) return bad("invalid_client");
+  if (f.client_id !== CLIENT || !isResource(f.resource)) return bad("invalid_client");
   if (f.grant_type === "refresh_token") {
     if (!refresh || f.refresh_token !== refresh) { access = refresh = ""; return bad("invalid_grant"); } // used twice: end it all
     seen.refreshes++;
@@ -85,7 +87,7 @@ Bun.serve({
     const url = new URL(request.url), { pathname } = url;
     if (pathname === "/.well-known/oauth-authorization-server/my") return Response.json({ issuer: `${me}/my` });
     if (pathname === "/my/oauth/authorize" || (pathname === "/my/oauth/token" && request.method === "POST")) return signIn(pathname.split("/").pop()!, url, request);
-    if (pathname === new URL(RESOURCE).pathname) {
+    if (SOCKETS.includes(pathname)) {
       const [kind, bearer] = (request.headers.get("sec-websocket-protocol") ?? "").split(/, */);
       if (kind !== "brain" || !access || bearer !== `bearer.${access}`) return bad("invalid_token", 401);
       return server.upgrade(request, { headers: { "sec-websocket-protocol": "brain" } }) ? undefined : bad("not a socket");

@@ -77,7 +77,7 @@ if (import.meta.main) {
   if (!process.env.BRAIN_BASE) throw new Error("BRAIN_BASE");
   const ask = (more: string, q: string): string[] => {
     for (let n = 0; ; n++) {
-      const r = spawnSync("bun", [join(root, "tools/cloud-brain/brain.ts"), "curl", `/xrpc/com.lopecode.brain.knowledge.search?${more}&limit=20&q=${encodeURIComponent(q)}`, "--as", "loop-knowledge", "-sS", "-m", "60"],
+      const r = spawnSync("bun", [join(root, "tools/cloud-brain/brain.ts"), "curl", `/xrpc/social.cloudbrain.knowledge.search?${more}&limit=20&q=${encodeURIComponent(q)}`, "--as", "loop-knowledge", "-sS", "-m", "60"],
         { encoding: "utf8", env: { ...process.env, BRAIN_STATE_DIR: state }, maxBuffer: 1 << 26 });
       const st = /\[(\d+)\]\s*$/.exec(r.stderr || "");
       if (st && st[1] === "200") return (JSON.parse(r.stdout).entries as any[]).map((e) => e.id);

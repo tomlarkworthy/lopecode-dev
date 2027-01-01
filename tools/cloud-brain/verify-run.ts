@@ -109,7 +109,7 @@ export function shellDocument(html: string, module: string): { body: string; mai
 // What the page of a run is answered: the file in the document's place, and, when the file holds the module
 // (cut), no answer to getSource, which is how a page learns what a Worker runs to write it over its own copy
 // (cloud-brain, loadService). The count of those is the returned object's `refused`.
-export const isGetSource = (url: URL) => url.pathname === "/xrpc/com.lopecode.brain.getSource";
+export const isGetSource = (url: URL) => url.pathname === "/xrpc/social.cloudbrain.getSource";
 export async function routes(page: any, base: string, body: string | null, cut: boolean) {
   const seen = { refused: 0 };
   if (body != null) await page.route((url: URL) => url.origin + url.pathname === base + SHELL_PATH, (route: any) => (route.request().resourceType() === "document" ? route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body }) : route.continue()));
@@ -180,7 +180,7 @@ async function moduleOf(base: string, worker: string) {
   const did: any = await fetch(base + "/.well-known/did.json").then((r) => (r.ok ? r.json() : null), () => null);
   const deployer = (did?.service || []).find((s: any) => s.id === "#deployer")?.serviceEndpoint;
   if (!deployer) throw new Error(`${base}/.well-known/did.json names no deployer`);
-  const r = await fetch(deployer + "/xrpc/com.lopecode.brain.infra.getModules");
+  const r = await fetch(deployer + "/xrpc/social.cloudbrain.infra.getModules");
   if (!r.ok) throw new Error(`the deployer answered ${r.status} to infra.getModules`);
   const rows = ((await r.json()).modules || []).filter((m: any) => m.worker === worker);
   // The deployer has two rows: its own module, not the library it is built with.

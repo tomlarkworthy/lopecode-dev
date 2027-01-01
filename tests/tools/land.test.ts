@@ -48,7 +48,7 @@ const standIn = (id: string, starter = "impl-aaaaaa") => {
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req) {
-      const url = new URL(req.url), path = url.pathname.replace("/xrpc/com.lopecode.brain.", "");
+      const url = new URL(req.url), path = url.pathname.replace("/xrpc/social.cloudbrain.", "");
       const token = (req.headers.get("authorization") || "").replace(/^Bearer /, "");
       const body = req.method === "POST" ? await req.json() : null;
       calls.push({ path, body, token });

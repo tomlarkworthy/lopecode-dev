@@ -5,7 +5,7 @@
 //
 // Prints one line of the answer's head, one markdown row a product (the sums over the answer's days), and the
 // price of a stored write by the rule of plan/cloud-brain-cloudflare-usage-read.md, "A price on a stored write".
-// It calls nothing: the answer is read with `brain.ts curl "/xrpc/com.lopecode.brain.usage.account?from=&to=" --as loop-usage`.
+// It calls nothing: the answer is read with `brain.ts curl "/xrpc/social.cloudbrain.usage.account?from=&to=" --as loop-usage`.
 
 export type Row = { service: string; family: string; unit: string; quantity: number; pricingUnit: string; pricingQuantity: number; cost: number; cumulatedCost: number; start: string; end: string };
 export type Answer = { from: string | null; to: string | null; anchor: string | null; currency: string | null; rows: Row[]; total: number };

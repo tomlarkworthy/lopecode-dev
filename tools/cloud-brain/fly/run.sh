@@ -74,7 +74,7 @@ TOKENS="${FLY_TOKENS:-/root/cb4-tokens.json}"
 
 # The question the service's tick asks before a start, asked again: with no work there is no loop to run.
 STATUS=$(mktemp)
-ANSWER=$(BRAIN_STATE_DIR="$CHECKOUT/tools/cloud-brain/.emitted" BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl "$BASE/xrpc/com.lopecode.brain.fly.work" --as fly-status 2>"$STATUS")
+ANSWER=$(BRAIN_STATE_DIR="$CHECKOUT/tools/cloud-brain/.emitted" BRAIN_BASE=cb4 bun tools/cloud-brain/brain.ts curl "$BASE/xrpc/social.cloudbrain.fly.work" --as fly-status 2>"$STATUS")
 CODE=$(sed -n 's/.*\[\([0-9][0-9]*\)\]$/\1/p' "$STATUS" | tail -1); rm -f "$STATUS"
 N=$(printf '%s' "$ANSWER" | jq -e 'if (.work | type) == "array" then .work | length else empty end' 2>/dev/null)
 if [ "$CODE" != 200 ] || [ -z "$N" ]; then

@@ -11,7 +11,7 @@ def curl(path, *extra):
     r = subprocess.run(["bun", "tools/cloud-brain/brain.ts", "curl", path, *WHO, *extra], capture_output=True, text=True, env=env)
     return json.loads(r.stdout)
 now = int(time.time() * 1000)
-dl = curl("/xrpc/com.lopecode.brain.delegation.list")["delegations"]
+dl = curl("/xrpc/social.cloudbrain.delegation.list")["delegations"]
 # A query over 7 days is sampled (abr_level 10 on 2026-11-06): drain-git, the loop machine's GIT_TOKEN, made 8 calls in 7 days and
 # read 0, and the retro of 11-05 revoked it. So each id is counted with a filter on it, 10 a query, a day a query, and the answer's abr_level kept.
 ALIVE = [d for d in dl if not d.get("until")]
@@ -26,7 +26,7 @@ for b in range(0, len(ALIVE), 10):
         open(S + "/idle-tokens-query.json", "w").write(json.dumps(q))
         for wait in (0, 15, 30, 60, 120):  # Cloudflare answers 429 "exceeded its query capacity" to a burst (2026-11-20)
             time.sleep(wait)
-            res = curl("/xrpc/com.lopecode.brain.logs.query", "-X", "POST", "-H", "content-type: application/json", "--data", "@" + S + "/idle-tokens-query.json")
+            res = curl("/xrpc/social.cloudbrain.logs.query", "-X", "POST", "-H", "content-type: application/json", "--data", "@" + S + "/idle-tokens-query.json")
             if "result" in res: break
         abr.append(res["result"]["run"]["statistics"].get("abr_level"))
         for c in res["result"]["calculations"]:
@@ -37,7 +37,7 @@ KERNEL = ("infra.", "token.", "quota.")
 rows = []
 for d in dl:
     if d.get("until"): continue
-    scope = [(s if isinstance(s, str) else s.get("method", "")).replace("com.lopecode.brain.", "") for s in d["scope"]]
+    scope = [(s if isinstance(s, str) else s.get("method", "")).replace("social.cloudbrain.", "") for s in d["scope"]]
     n = sum(v for k, v in calls.items() if d["id"] in k)
     kids = [x["name"] for x in dl if x.get("parent") == d["id"]]
     g = subprocess.run(["git", "grep", "-lw", "--recurse-submodules", d["name"], "--", "*.ts", "*.sh", "*.js", "*.py", "*.json", "*.yaml", "*.yml", "*.toml"], capture_output=True, text=True, cwd=ROOT)
