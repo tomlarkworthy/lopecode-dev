@@ -1,6 +1,6 @@
 # Lopecode Chrome Driver: privacy policy
 
-Last changed 2026-12-21.
+Last changed 2027-01-01.
 
 Lopecode Chrome Driver is a Chrome extension. It lets an AI agent that you connect read, click and type in the Chrome tabs and sites that you allow. It is made by Tom Larkworthy as part of [Lopecode](https://github.com/tomlarkworthy/lopecode). It is free and has no ads.
 
@@ -15,6 +15,10 @@ Lopecode Chrome Driver is a Chrome extension. It lets an AI agent that you conne
 The extension reads only the tabs you allowed, and in each tab only the sites you allowed there. If an allowed tab goes to another site, calls are refused until you allow that site too. While your AI works in a tab, Chrome shows the bar "Lopecode Chrome Driver started debugging this browser". You end all access with **Stop** or **Sign out** in the panel, or by cancelling that bar.
 
 The panel holds an editable notebook. If you pair that notebook with an AI agent on your own computer (Lopecode's pairing), the same data goes directly to that local agent, not through cloudbrain.social.
+
+## Your AI can run code in the panel
+
+This is off unless you tick **Let your AI change this panel**. While it is ticked, the AI agent that you connected can run code in the panel's notebook and change it, and reads what that code returns. The code comes through cloudbrain.social. It runs in a sandboxed page: it reaches a tab only under the limits above and never gets your sign-in tokens. It can open windows and load images from any address, as the notebook always could, so it can send what it has read elsewhere. The log shows each call. Unticking the box reloads the notebook and drops the changes.
 
 ## What CloudBrain keeps
 

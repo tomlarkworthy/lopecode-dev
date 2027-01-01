@@ -43,7 +43,7 @@ How to use it:
 
 Examples: compare prices across a shop's pages and put the cheapest in the basket; fill in a long form from your notes; collect a table of results from a site.
 
-The tools your AI gets: read_page, go_to (on the same site), click, type_text and run_script. Clicks and typing go through the Chrome DevTools Protocol, so they act as yours do. While your AI works in a tab, Chrome shows the bar "Lopecode Chrome Driver started debugging this browser".
+The tools your AI gets: read_page, go_to (on the same site), click, type_text and run_script. If you tick "Let your AI change this panel" (off by default), your AI also gets notebook_ tools: it can run code in the panel and change the panel's notebook, until you untick it or close the panel. Your allowed tabs and sites stay as they are, and it gets no sign-in token. Clicks and typing go through the Chrome DevTools Protocol, so they act as yours do. While your AI works in a tab, Chrome shows the bar "Lopecode Chrome Driver started debugging this browser".
 
 The extension is a Lopecode notebook: the panel shows its code, and you can change it. Source and the full explanation: https://larkworthy-bsky-social.lopecode.com/r/lopecode-chrome-driver
 ```
@@ -77,6 +77,7 @@ Lets an AI agent that the user connects read, click and type in the Chrome tabs 
 ```
 1. The tool run_script runs JavaScript that the user's AI sends, in an allowed tab, through the Debugger API (Runtime.evaluate). This is the documented exception for the Debugger API. It is limited to the tabs and sites the user allowed.
 2. The panel shows the extension's code as a notebook in a sandboxed page (manifest "sandbox"), where the user can read and edit it. That page has no extension APIs and no sign-in token. Its CSP lets it load scripts only from the package, blob: and data:, and connect only to the package and to 127.0.0.1 or localhost (pairing with an agent on the user's computer). It reaches a tab only by messages to the panel, which checks each one against the allowed sites and the list of allowed commands.
+3. The user's AI can run code in that sandboxed page, only after the user ticks "Let your AI change this panel" in the panel (off by default, not kept between openings). The code arrives over the sign-in's WebSocket and runs under the same sandbox CSP. The panel shows each such call in its log, and unticking reloads the page from the package.
 ```
 
 **Data usage**, tick:
