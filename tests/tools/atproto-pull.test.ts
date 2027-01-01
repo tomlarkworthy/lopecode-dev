@@ -282,3 +282,27 @@ test("every page of a long list is read", async () => {
   }) as any;
   expect([...(await listBundles(PDS, DID)).keys()]).toEqual(["a", "b"]);
 });
+
+// The publish job refreshes the wrapper in CI without committing it, so a record CI published differs from git
+// only in prerender.html. The base is found without that file, so the next web edit is pulled; and a live version
+// whose wrapper alone changed is "level", not pulled back over git.
+const pre = (label: string) =>
+  `<style id="lope-prerender-style">.x{}</style>\n<div id="lope-prerender"><p>${label}</p></div>\n<script id="lope-prerender-cleanup">cleanup()${CLOSE}\n`;
+const withPre = (html: string, wrapper: string) => html.replace("<body>\n", `<body>\n${wrapper}`);
+
+test("a web edit after CI published a refreshed wrapper is pulled onto the base without prerender.html", async () => {
+  const committed = pre("committed"), refreshed = pre("refreshed");
+  const file = withPre(V1, committed), live = withPre(WEB, committed);
+  const r = await rig(file, live, [withPre(V1, refreshed)]);
+  const out = await r.pull([file]);
+  expect([out.status, out.changed, out.added, out.removed]).toEqual(["pulled", ["@t/a"], [], []]);
+  expect(r.text()).toBe(live);
+});
+
+test("a live version whose prerender wrapper alone differs from git is level and not pulled", async () => {
+  const file = withPre(V1, pre("committed"));
+  const r = await rig(file, withPre(V1, pre("refreshed")), [file]);
+  const out = await r.pull([file]);
+  expect(out.status).toBe("level");
+  expect([r.text(), r.synced, r.got]).toEqual([file, [], []]);
+});

@@ -198,6 +198,12 @@ async function blobBytes(pub: any, pds: string, did: string, cid: string): Promi
 
 // ------------------------------------------------------------------ pull
 
+// A record or file without prerender.html: the publish job refreshes the wrapper in CI without committing it, so
+// a record it published can differ from git in that file alone while its blocks are git's.
+const withoutPrerender = (r: any) => ({ ...r, files: (r.files || []).filter((f: any) => f.id !== "prerender.html") });
+
+// The base is a version whose blocks, title and description are the file's, compared without prerender.html; a live
+// version whose wrapper alone differs from git is "level" through commitOfLive, so it is not pulled back.
 export async function pullNotebook(
   pub: any, pds: string, { html: path, decl }: Target, live: Live | undefined, dryRun = false,
   versions: (htmlPath: string) => Iterable<Version> = gitVersions,
@@ -222,8 +228,8 @@ export async function pullNotebook(
   const matches: any[] = [];
   let why = "the file holds changes that were never live", later = false;
   for (const s of snapshots) {
-    const record = s.value.record;
-    if ((await holds(pub, mine, record)) && sameKinds(record)) {
+    const record = s.value.record, base = withoutPrerender(record);
+    if ((await holds(pub, mine, base)) && sameKinds(base)) {
       if (later) { why = "git went back from a version that was live later than the one the file holds"; break; }
       matches.push(record);
     } else if (!later && !matches.length) later = !!(await commitOfLive(pub, record, versions(path)));

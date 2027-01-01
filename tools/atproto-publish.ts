@@ -358,7 +358,10 @@ async function holds(pub: any, v: { html: string; title: string | null }, record
 // The commit whose notebook is the live bundle, or null. CI's own publishes are found here too, also when
 // the next push was made before they were live.
 async function commitOfLive(pub: any, live: any, versions: Iterable<Version>): Promise<string | null> {
-  for (const v of versions) if (await holds(pub, v, live)) return v.commit;
+  // The publish job refreshes the prerender wrapper in CI before publishing, so the live record's snapshot can
+  // differ from the committed wrapper while its blocks are that commit's; compare the blocks and card without it.
+  const record = { ...live, files: (live.files || []).filter((f: any) => f.id !== "prerender.html") };
+  for (const v of versions) if (await holds(pub, v, record)) return v.commit;
   return null;
 }
 

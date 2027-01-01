@@ -424,6 +424,19 @@ test("check-live stops when the live bundle was published from somewhere else, a
   expect(pds.writes).toEqual([]);
 });
 
+// The publish job refreshes the wrapper in CI before it publishes, so the live record's wrapper is not the
+// committed one; its blocks still are that commit's, and the next publish must still find where it came from.
+test("commitOfLive ignores a refreshed prerender wrapper but holds the blocks to a commit", async () => {
+  const { commitOfLive } = await import("../../tools/atproto-publish.ts");
+  const liveHtml = withPrerender("const a=1;").replace("<p>snapshot</p>", "<p>refreshed</p>");
+  const liveRecord = { title: "Test Bundle", description: "a test bundle", files: await priorFiles(liveHtml) };
+  const staleCommit = withPrerender("const a=1;");
+  expect(await holds(pubReal, { html: staleCommit, title: null }, liveRecord)).toBe(false);
+  expect(await commitOfLive(pubReal, liveRecord, committed(staleCommit)())).toBe("c0");
+  expect(await commitOfLive(pubReal, liveRecord, committed(withPrerender("const a=2;"))())).toBeNull();
+  expect(await holds(pubReal, { html: liveHtml, title: null }, liveRecord)).toBe(true);
+});
+
 test("publish carries the exporter-3 prerender wrapper as prerender.html; an older record without it still holds", async () => {
   const html = withPrerender("const a=1;");
   const files = await pubReal.extractFiles(html);
