@@ -1,6 +1,6 @@
 # Chrome Web Store listing: Lopecode Chrome Driver
 
-What to paste into each field of the developer dashboard. Made 2026-12-21 for version 0.4.0.
+What to paste into each field of the developer dashboard. Made 2026-12-21, last changed 2027-01-02 for version 0.6.0.
 
 Run from `tools/tab-bridge`:
 
@@ -43,7 +43,9 @@ How to use it:
 
 Examples: compare prices across a shop's pages and put the cheapest in the basket; fill in a long form from your notes; collect a table of results from a site.
 
-The tools your AI gets: read_page, go_to (on the same site), click, type_text and run_script. If you tick "Let your AI change this panel" (off by default), your AI also gets notebook_ tools: it can run code in the panel and change the panel's notebook, until you untick it or close the panel. Your allowed tabs and sites stay as they are, and it gets no sign-in token. Clicks and typing go through the Chrome DevTools Protocol, so they act as yours do. While your AI works in a tab, Chrome shows the bar "Lopecode Chrome Driver started debugging this browser".
+You can allow several tabs at once, so several AIs can share your browser: each lists the allowed tabs, picks one and works there.
+
+The tools your AI gets: list_tabs, read_page, go_to (on the same site), click, type_text and run_script. If you tick "Let your AI change this panel" (off by default), your AI also gets notebook_ tools: it can run code in the panel and change the panel's notebook, until you untick it or close the panel. Your allowed tabs and sites stay as they are, and it gets no sign-in token. Clicks and typing go through the Chrome DevTools Protocol, so they act as yours do. While your AI works in a tab, Chrome shows the bar "Lopecode Chrome Driver started debugging this browser".
 
 The extension is a Lopecode notebook: the panel shows its code, and you can change it. Source and the full explanation: https://larkworthy-bsky-social.lopecode.com/r/lopecode-chrome-driver
 ```
@@ -66,7 +68,7 @@ Lets an AI agent that the user connects read, click and type in the Chrome tabs 
 | permission | justification |
 |---|---|
 | `debugger` | Only in a tab the user allowed, and only while it shows a site the user allowed there. The AI's actions use Page.navigate (go_to, same site only), Input.dispatchMouseEvent (click), Input.insertText and Input.dispatchKeyEvent (type_text), and Runtime.evaluate (read_page, run_script). The notebook in the panel may also send Page.reload, Page.captureScreenshot and Page.handleJavaScriptDialog. The panel holds this fixed list with the parameters each may set and refuses any other command from the notebook. The panel itself sends Page.enable and Emulation.setFocusEmulationEnabled when it attaches. |
-| `tabs` | To read the address of an allowed tab before each call, so a call is refused when the tab has gone to a site the user did not allow, and to know which tab the user means when they click the toolbar button. |
+| `tabs` | To read the address of an allowed tab before each call, so a call is refused when the tab has gone to a site the user did not allow, to give the user's AI the title and address of the allowed tabs (list_tabs), and to know which tab the user means when they click the toolbar button. |
 | `identity` | chrome.identity.launchWebAuthFlow signs the user in to cloudbrain.social with their atproto account (OAuth, authorization code with PKCE). |
 | `sidePanel` | The extension's interface is a side panel: sign-in, the allowed sites, Stop, and a log of every call. |
 | `storage` | chrome.storage.local keeps the sign-in tokens on the user's computer. chrome.storage.session keeps, for the browser session, the last click on the toolbar button and the layout of the notebook in the panel. |

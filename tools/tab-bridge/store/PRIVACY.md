@@ -1,6 +1,6 @@
 # Lopecode Chrome Driver: privacy policy
 
-Last changed 2027-01-01.
+Last changed 2027-01-02.
 
 Lopecode Chrome Driver is a Chrome extension. It lets an AI agent that you connect read, click and type in the Chrome tabs and sites that you allow. It is made by Tom Larkworthy as part of [Lopecode](https://github.com/tomlarkworthy/lopecode). It is free and has no ads.
 
@@ -9,16 +9,16 @@ Lopecode Chrome Driver is a Chrome extension. It lets an AI agent that you conne
 | data | when | where it goes |
 |---|---|---|
 | Sign-in tokens | when you sign in. You type your atproto handle on cloudbrain.social, not in the extension | the tokens stay in the extension's storage on your computer and are sent only to cloudbrain.social |
-| The text, links, form fields and address of a tab you allowed | only when your AI asks for them with a tool call | through cloudbrain.social to the AI agent that you connected to your CloudBrain address |
+| The title, text, links, form fields and address of a tab you allowed | only when your AI asks for them with a tool call | through cloudbrain.social to the AI agent that you connected to your CloudBrain address |
 | The result of a click, typing, or a script your AI ran in that tab | the same | the same |
 
-The extension reads only the tabs you allowed, and in each tab only the sites you allowed there. If an allowed tab goes to another site, calls are refused until you allow that site too. While your AI works in a tab, Chrome shows the bar "Lopecode Chrome Driver started debugging this browser". You end all access with **Stop** or **Sign out** in the panel, or by cancelling that bar.
+The extension reads only the tabs you allowed, and in each tab only the sites you allowed there. If an allowed tab goes to another site, calls are refused until you allow that site too. In an allowed tab, a script your AI runs can use what you have let that site use in Chrome, such as your clipboard or microphone. While your AI works in a tab, Chrome shows the bar "Lopecode Chrome Driver started debugging this browser". You end all access with **Stop** or **Sign out** in the panel, or by cancelling that bar.
 
 The panel holds an editable notebook. If you pair that notebook with an AI agent on your own computer (Lopecode's pairing), the same data goes directly to that local agent, not through cloudbrain.social.
 
 ## Your AI can run code in the panel
 
-This is off unless you tick **Let your AI change this panel**. While it is ticked, the AI agent that you connected can run code in the panel's notebook and change it, and reads what that code returns. The code comes through cloudbrain.social. It runs in a sandboxed page: it reaches a tab only under the limits above and never gets your sign-in tokens. It can open windows and load images from any address, as the notebook always could, so it can send what it has read elsewhere. The log shows each call. Unticking the box reloads the notebook and drops the changes.
+This is off unless you tick **Let your AI change this panel**. While it is ticked, the AI agent that you connected can run code in the panel's notebook and change it, and reads what that code returns. The code comes through cloudbrain.social. It runs in a sandboxed page: it reaches a tab only under the limits above and never gets your sign-in tokens. It can open windows and load images from any address, as the notebook always could, so it can send what it has read elsewhere. Through a tab you allowed, it can also read and replace what your clipboard holds. The sandboxed page itself cannot use your microphone. The log shows each call. Unticking the box reloads the notebook and drops the changes.
 
 ## What CloudBrain keeps
 
