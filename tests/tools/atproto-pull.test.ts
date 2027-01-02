@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DOMParser as LinkedomDOMParser } from "linkedom";
 import { loadPublisher, publishNotebook, readDeclaration } from "../../tools/atproto-publish.ts";
-import { pullNotebook, writeBlocks, writePrerender, declared, toPull, keep, uriOf, listBundles } from "../../tools/atproto-pull.ts";
+import { pullNotebook, writeBlocks, writePrerender, declared, toPull, keep, uriOf, listBundles, readLive } from "../../tools/atproto-pull.ts";
 import { testNeeding } from "./needs.ts";
 
 const ATPROTO = process.env.ATPROTO_HTML || resolve(import.meta.dir, "../../lopecode/notebooks/atproto.html");
@@ -231,9 +231,9 @@ test("a sidecar that cannot be read is named and stops no other", () => {
 
 test("with a sidecar unread, a bundle that looks undeclared is not settled", () => {
   const of = (cid: string) => new Map([["at://x/a", { uri: "at://x/a", cid, value: {} }]]);
-  expect(keep([], of("new"), { "at://x/a": "old" }, new Map(), true)).toEqual({ "at://x/a": "old" });
-  expect(keep([], of("new"), {}, new Map(), true)).toEqual({});
-  expect(keep([], of("new"), { "at://x/a": "old" }, new Map())).toEqual({ "at://x/a": "undeclared new" });
+  expect(keep([], of("new"), new Map(), { "at://x/a": "old" }, new Map(), true)).toEqual({ "at://x/a": "old" });
+  expect(keep([], of("new"), new Map(), {}, new Map(), true)).toEqual({});
+  expect(keep([], of("new"), new Map(), { "at://x/a": "old" }, new Map())).toEqual({ "at://x/a": "undeclared new" });
 });
 
 test("what git changed outside the blocks is kept", async () => {
@@ -331,20 +331,61 @@ test("one changed cid of 14 gives one notebook to pull, and only what is settled
   const targets = Array.from({ length: 14 }, (_, i) => ({ html: `/r/n${i}.html`, decl: { did: DID, rkey: `n${i}`, auto: true } }));
   const live = new Map(targets.map((t) => [uriOf(t.decl), { uri: uriOf(t.decl), cid: "c1", value: {} }]));
   live.set(`at://${DID}/com.lopecode.bundle/other`, { uri: "", cid: "c1", value: {} });
+  const newest = new Map(targets.map((t) => [uriOf(t.decl), `${t.decl.rkey}--3a`]));
   const ran = (ts: typeof targets, held?: string) => new Map(ts.map((t) => [uriOf(t.decl), { notebook: "", status: t.decl.rkey === held ? "held" : "level" } as any]));
 
-  const first = toPull(targets, live, {});
+  const first = toPull(targets, live, newest, {});
   expect(first.length).toBe(14);
-  const kept = keep(targets, live, {}, ran(first));
+  const kept = keep(targets, live, newest, {}, ran(first));
   expect(kept[`at://${DID}/com.lopecode.bundle/other`]).toBe("undeclared c1");
-  expect(toPull(targets, live, kept)).toEqual([]);
+  expect(toPull(targets, live, newest, kept)).toEqual([]);
 
   live.get(uriOf(targets[3].decl))!.cid = "c2";
-  const second = toPull(targets, live, kept);
+  const second = toPull(targets, live, newest, kept);
   expect(second.map((t) => t.decl.rkey)).toEqual(["n3"]);
-  const after = keep(targets, live, kept, ran(second, "n3"));
-  expect(toPull(targets, live, after).map((t) => t.decl.rkey)).toEqual(["n3"]); // held: looked at again
-  expect(Object.keys(after).length).toBe(14); // 13 settled, and the undeclared one
+  const after = keep(targets, live, newest, kept, ran(second, "n3"));
+  expect(toPull(targets, live, newest, after).map((t) => t.decl.rkey)).toEqual(["n3"]); // held: looked at again
+  expect(Object.keys(after).length).toBe(27); // 13 settled, each with its kept version, and the undeclared one
+});
+
+// A, then B, then the same A accepted again: the live cid is the one kept, and the accept kept B under a new key.
+test("the same cid with a newer kept version is looked at, and with the same kept version it is not", () => {
+  const t: any = { html: "", decl: { did: DID, rkey: RKEY } }, uri = uriOf(t.decl), versions = `at://${DID}/com.lopecode.bundle.version/${RKEY}`;
+  const live = new Map<string, any>([[uri, { uri, cid: "a", value: {} }]]), at = (key: string) => new Map([[uri, key]]);
+  const level = new Map([[uri, { notebook: "nb", status: "level" } as any]]);
+  for (const [was, now] of [["nb--3a", "nb--3c"], ["", "nb--3a"]]) {
+    const kept = keep([t], live, at(was), {}, level);
+    expect(kept).toEqual({ [uri]: "a", [versions]: was });
+    expect(toPull([t], live, at(was), kept)).toEqual([]);
+    expect(toPull([t], live, at(now), kept)).toEqual([t]);
+    // Not looked at, or its sidecar unread: both stay as they were. Looked at: the new key. Held: neither.
+    expect(keep([t], live, at(now), kept, new Map())).toEqual(kept);
+    expect(keep([], live, new Map(), kept, new Map(), true)).toEqual(kept);
+    expect(toPull([t], live, at(now), keep([t], live, at(now), kept, level))).toEqual([]);
+    expect(keep([t], live, at(now), kept, new Map([[uri, { notebook: "nb", status: "held" } as any]]))).toEqual({});
+  }
+  expect(toPull([t], live, at(""), { [uri]: "a" })).toEqual([t]); // kept before there was an entry for the versions
+});
+
+test("the newest kept version is this bundle's own, an accept between the two reads is seen by the next run, and a refused read stops the run", async () => {
+  // As a PDS lists: keys below the cursor, from the last.
+  let keys = ["nb--3a", "nb--3b", "nba--3z", "na--3y"], accept = () => {}, status = 200;
+  globalThis.fetch = (async (u: any) => {
+    const q = new URL(String(u)).searchParams, collection = q.get("collection")!;
+    const names = collection === "com.lopecode.bundle" ? ["nb"] : keys.filter((k) => k < q.get("cursor")!).sort().reverse().slice(0, Number(q.get("limit")));
+    accept(); // after this answer is made, and before the next request
+    return new Response(JSON.stringify({ records: names.map((k) => ({ uri: `at://${DID}/${collection}/${k}`, cid: "a" })) }), { status: collection === "com.lopecode.bundle" ? 200 : status });
+  }) as any;
+  const uri = (rkey: string) => `at://${DID}/com.lopecode.bundle/${rkey}`, t: any = { html: "", decl: { did: DID, rkey: "nb" } };
+  expect([...(await readLive(PDS, DID, ["nb", "nc", "a"])).newest]).toEqual([[uri("nb"), "nb--3b"], [uri("nc"), ""], [uri("a"), ""]]);
+
+  accept = () => { keys = [...keys, "nb--3c"]; accept = () => {}; };
+  const first = await readLive(PDS, DID, ["nb"]), kept = keep([t], first.live, first.newest, {}, new Map([[uri("nb"), { notebook: "nb", status: "level" } as any]]));
+  const second = await readLive(PDS, DID, ["nb"]);
+  expect(toPull([t], second.live, second.newest, kept)).toEqual([t]);
+
+  status = 503;
+  await expect(readLive(PDS, DID, ["nb"])).rejects.toThrow("503");
 });
 
 test("every page of a long list is read", async () => {

@@ -143,7 +143,8 @@ Run on 2026-12-19:
 - On a branch cut from before round 3 of `Feeling_of_Computing` (lopebooks run 50507450016, attempt 1) the job pulled and pushed it in 1m43s. Both
   files of its commit `01ad3ed` had the git blobs of the copy made by hand, `171eef04`.
 - On `main` of each repository the first run looked at all notebooks (14 and 6; runs 50507749759 and 50507938595) and changed none. The second
-  (50507903853, 50508002314) took 6 s and 5 s and stopped after one `listRecords` call.
+  (50507903853, 50508002314) took 6 s and 5 s and stopped after one `listRecords` call. Such a run also asks the newest kept version of each notebook
+  of the repository now, with one `curl` over one connection: all 27 bundles took 1.1 s on 2027-01-02.
 - Not seen yet: a scheduled run, a held notebook, a refused push, a pull on `main`.
 - **A red run whose last step failed:** read the step "Pull". `held` is a notebook live in a version git does not have, or one put back (below): merge the two by
   hand and set `publish.atproto.base` to the cid it names. `failed` says why, an unreadable sidecar for one. The other notebooks are
@@ -151,8 +152,8 @@ Run on 2026-12-19:
 - **A page put back on the web to a version git already has is copied too**, when git's file is a version that was live. When the file holds
   a change that was never live, it is `held`. So is a commit that git reverted before the publish job had put it live: that looks like a
   put-back, and the copy does not undo the revert. Set `publish.atproto.base` to the cid it names to publish what git holds.
-  A run without `-f all=true`, a scheduled one too, skips a version whose cid the last run kept. An older version accepted again can have
-  the cid it had before, and then only a run with the flag copies it.
+  An older version accepted again can have the cid it had before. So a run, a scheduled one too, compares the key of the bundle's newest
+  `com.lopecode.bundle.version` as well, which each accept makes new. `-f all=true` looks at every notebook whatever was kept.
 - A copy takes `publish.atproto.base` and `prerenderOf` out of the sidecar: both speak of the file before.
 - `listRecords` on the owner's PDS sends a `cursor` with the last page too (23 records of a limit of 100), so the job counts records. From
   100 bundles on, every run is a full one.

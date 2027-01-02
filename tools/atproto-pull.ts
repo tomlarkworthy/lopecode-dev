@@ -37,9 +37,13 @@
  * is corrected: the publish job trims and cuts what it reads, so the two can never agree.
  * The order of the blocks is not a difference, as in the publish job: kept blocks stay where they are.
  *
- * --kept names a JSON object of record URI to cid, what the last finished run saw. A notebook whose live cid is the one
- * kept there is not looked at. It is written again at the end: a notebook held, or one that failed, is left out, so the
- * next run looks at it again; a bundle no notebook here declares has the value
+ * --kept names a JSON object, what the last finished run saw: a bundle's URI to its cid, and the same URI in
+ * com.lopecode.bundle.version to the key of its newest kept version ("" for none). A notebook is not looked at when both are
+ * as kept. The cid alone does not do: a version accepted again can have the cid it had before, and each accept keeps the
+ * version it replaces under a new key. The step "Is a live version new?" of atproto-pull.yml asks the same, so a change of
+ * these entries is a change there. The keys of a bundle named "nb--x" can hide those of "nb": name none so.
+ * The file is written again at the end: a notebook held, or one that failed, is left out, so the
+ * next run looks at it again; a bundle no notebook here declares has no entry for its kept versions, and the value
  * "undeclared <cid>", so that a notebook that declares it later is looked at at its next change.
  * Written before anything is committed: save it only once the commit is pushed.
  * --message names a file for the commit message, with the live cid of each notebook pulled. Not written when there is none.
@@ -54,7 +58,7 @@ import { loadPublisher, assertNoDuplicateTargets, readCard, gitVersions, holds, 
 import { blocks as blocksOf, blockSpans, insideABlock } from "./lib/notebook-blocks.ts";
 import { blocksIn, cmdSpecSync } from "./lope-sync.ts";
 
-const BUNDLE = "com.lopecode.bundle";
+const BUNDLE = "com.lopecode.bundle", VERSION = "com.lopecode.bundle.version";
 
 type Live = { uri: string; cid: string; value: any };
 type Target = { html: string; decl: Decl };
@@ -62,6 +66,7 @@ type Want = { id: string; mime: string; encoding: string; text: string | null };
 export type Pulled = { notebook: string; status: "level" | "absent" | "pulled" | "held" | "failed"; cid?: string; why?: string; changed?: string[]; added?: string[]; removed?: string[]; head?: string[] };
 
 export const uriOf = (d: Decl) => `at://${d.did}/${BUNDLE}/${d.rkey}`;
+const versionsOf = (bundleUri: string) => bundleUri.replace(`/${BUNDLE}/`, `/${VERSION}/`);
 const cidOfBlob = (b: any): string | null => b?.ref?.$link ?? null;
 
 // ------------------------------------------------------------------ text
@@ -189,6 +194,21 @@ export async function listBundles(pds: string, did: string): Promise<Map<string,
     cursor = page.cursor ?? "";
   } while (cursor);
   return all;
+}
+
+/** The key of the newest kept version of a bundle, "" when it has none. Keys are listed from the last, and "~" is after every other character of one. */
+async function newestVersion(pds: string, did: string, rkey: string): Promise<string> {
+  const r = await fetch(`${pds}/xrpc/com.atproto.repo.listRecords?${new URLSearchParams({ repo: did, collection: VERSION, limit: "1", cursor: `${rkey}--~` })}`);
+  if (!r.ok) throw new Error(`listRecords ${VERSION} of ${did} → ${r.status}`);
+  const key = ((await r.json()) as any).records[0]?.uri.split("/").pop() ?? "";
+  return key.startsWith(`${rkey}--`) ? key : "";
+}
+
+/** The live bundles of a repository, and the newest kept version of each of `rkeys`, both by the bundle's URI. The kept versions are read
+ *  first: an accept between the two reads then has a key newer than the one kept, and the next run sees it. */
+export async function readLive(pds: string, did: string, rkeys: string[]) {
+  const newest = new Map(await Promise.all(rkeys.map(async (rkey) => [uriOf({ did, rkey } as Decl), await newestVersion(pds, did, rkey)] as const)));
+  return { newest, live: await listBundles(pds, did) };
 }
 
 async function blobBytes(pub: any, pds: string, did: string, cid: string): Promise<Uint8Array> {
@@ -354,18 +374,22 @@ export function declared(root: string): { targets: Target[]; bad: Pulled[] } {
   return { targets, bad };
 }
 
-/** The notebooks whose live cid is not the one the last finished run kept. */
-export const toPull = (targets: Target[], live: Map<string, Live>, kept: Record<string, string>) =>
-  targets.filter((t) => !live.has(uriOf(t.decl)) || live.get(uriOf(t.decl))!.cid !== kept[uriOf(t.decl)]);
+/** The notebooks whose live cid, or newest kept version, is not the one the last finished run kept. */
+export const toPull = (targets: Target[], live: Map<string, Live>, newest: Map<string, string>, kept: Record<string, string>) =>
+  targets.filter(({ decl }) => {
+    const uri = uriOf(decl);
+    return !live.has(uri) || live.get(uri)!.cid !== kept[uri] || newest.get(uri) !== kept[versionsOf(uri)];
+  });
 
 /** What the next run compares with. With a sidecar unread, a bundle that looks undeclared may be its own: it stays as it was kept. */
-export function keep(targets: Target[], live: Map<string, Live>, kept: Record<string, string>, results: Map<string, Pulled>, unread = false) {
+export function keep(targets: Target[], live: Map<string, Live>, newest: Map<string, string>, kept: Record<string, string>, results: Map<string, Pulled>, unread = false) {
   const names = new Set(targets.map((t) => uriOf(t.decl))), out: Record<string, string> = {};
+  const asKept = (uri: string) => { for (const k of [uri, versionsOf(uri)]) if (k in kept) out[k] = kept[k]; };
   for (const [uri, { cid }] of live) {
     const r = results.get(uri);
-    if (!names.has(uri)) { if (!unread) out[uri] = `undeclared ${cid}`; else if (kept[uri]) out[uri] = kept[uri]; }
-    else if (!r) { if (kept[uri]) out[uri] = kept[uri]; }
-    else if (r.status === "level" || r.status === "pulled") out[uri] = cid;
+    if (!names.has(uri)) { if (!unread) out[uri] = `undeclared ${cid}`; else asKept(uri); }
+    else if (!r) asKept(uri);
+    else if (r.status === "level" || r.status === "pulled") { out[uri] = cid; out[versionsOf(uri)] = newest.get(uri)!; }
   }
   return out;
 }
@@ -391,15 +415,17 @@ if (import.meta.main) {
   const kept: Record<string, string> = o.kept && existsSync(o.kept) ? JSON.parse(readFileSync(o.kept, "utf8")) : {};
 
   const pub = await loadPublisher(resolve(o.publisher));
-  const live = new Map<string, Live>(), pdsOf = new Map<string, string>();
+  const live = new Map<string, Live>(), newest = new Map<string, string>(), pdsOf = new Map<string, string>();
   for (const did of new Set(targets.map((t) => t.decl.did))) {
     const { pds } = await pub.resolvePds(did);
     pdsOf.set(did, pds);
-    for (const [uri, rec] of await listBundles(pds, did)) live.set(uri, rec);
+    const read = await readLive(pds, did, targets.filter((t) => t.decl.did === did).map((t) => t.decl.rkey));
+    for (const [uri, rec] of read.live) live.set(uri, rec);
+    for (const [uri, key] of read.newest) newest.set(uri, key);
   }
 
   const results = new Map<string, Pulled>();
-  for (const t of toPull(targets, live, kept)) {
+  for (const t of toPull(targets, live, newest, kept)) {
     const uri = uriOf(t.decl);
     let r: Pulled;
     try { r = await pullNotebook(pub, pdsOf.get(t.decl.did)!, t, live.get(uri), !!o.dryRun); }
@@ -416,7 +442,7 @@ if (import.meta.main) {
     const pulled = [...results.entries()].filter(([, r]) => r.status === "pulled");
     if (o.message && pulled.length)
       writeFileSync(o.message, `atproto-pull: ${pulled.map(([, r]) => r.notebook.replace(/\.html$/, "")).join(", ")}\n\n${pulled.map(([uri, r]) => `${uri} ${r.cid}`).join("\n")}\n`);
-    if (o.kept) writeFileSync(o.kept, JSON.stringify(keep(targets, live, kept, results, bad.length > 0), null, 2) + "\n");
+    if (o.kept) writeFileSync(o.kept, JSON.stringify(keep(targets, live, newest, kept, results, bad.length > 0), null, 2) + "\n");
   }
   pub.dispose();
   process.exit([...bad, ...results.values()].some((r) => r.status === "held" || r.status === "failed") ? 1 : 0);
