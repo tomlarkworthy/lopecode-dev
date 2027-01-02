@@ -159,7 +159,16 @@ function rig(html: string) {
   return { pds, pub, file };
 }
 
-const committed = (...htmls: string[]) => () => htmls.map((html, i) => ({ commit: `c${i}`, html, title: null }));
+// Newest first. Each is a notebook, or [notebook, the minute it was committed]; with no minute, long before anything went live.
+const T0 = Date.UTC(2027, 0, 1), minute = (m: number) => T0 + m * 60_000;
+const committed = (...htmls: (string | [string, number])[]) => () =>
+  htmls.map((h, i) => ({ commit: `c${i}`, at: typeof h === "string" ? 0 : minute(h[1]), html: typeof h === "string" ? h : h[0], title: null }));
+// The key that at-write gives the version kept at that minute.
+const keyAt = (m: number, rkey = RKEY) => {
+  let v = BigInt(minute(m)) * 1000n << 10n, s = "";
+  for (let i = 0; i < 13; i++, v >>= 5n) s = "234567abcdefghijklmnopqrstuvwxyz"[Number(v & 31n)] + s;
+  return `${rkey}--${s}`;
+};
 
 // Build a prior bundle whose file table matches `html` byte for byte.
 async function priorFiles(html: string) {
@@ -388,6 +397,78 @@ test("a bundle created while a first publish runs is kept", async () => {
   expect(pds.get("com.lopecode.bundle", RKEY)!.value.title).toBe("web");
 });
 
+// The table of 5.6 of the spec lopecode-pages-atproto-master. git is newest first with the minute of each commit; `lives` is
+// what was live, oldest first, with the minute it was written, so each but the last is kept at the next one's minute.
+const [A, B, C, E, D] = ["const v='A';", "const v='B';", "const v='C';", "const v='E';", "const v='D';"].map(notebookHtml);
+const history = async (pds: FakePds, lives: [string, number][], over: any = {}) => {
+  for (const [i, [html]] of lives.slice(0, -1).entries())
+    pds.put("com.lopecode.bundle.version", keyAt(lives[i + 1][1]), { record: { title: "Test Bundle", description: "a test bundle", files: await priorFiles(html) } });
+  return live(pds, lives.at(-1)![0], over);
+};
+const ROWS: { name: string; git: [string, number][]; lives: [string, number][]; refused?: [holds: string, newer: string]; hookPasses?: boolean }[] = [
+  { name: "A accepted after B was live", git: [[D, 40], [B, 10], [A, 0]], lives: [[A, 5], [B, 15], [A, 30]], refused: ["c2", "c1"] },
+  { name: "A accepted after E, which is in no commit", git: [[D, 50], [B, 10], [A, 0]], lives: [[A, 5], [B, 15], [E, 30], [A, 40]], refused: ["c2", "c1"] },
+  { name: "B reverted in git, not published yet", git: [[A, 20], [B, 10], [A, 0]], lives: [[A, 5], [B, 15]] },
+  { name: "an ordinary push after a published revert", git: [[C, 30], [A, 20], [B, 10], [A, 0]], lives: [[A, 5], [B, 15], [A, 25]] },
+  { name: "quick pushes, the first is live", git: [[C, 2], [B, 1], [A, 0]], lives: [[V1, -20], [A, 5]] },
+  { name: "quick pushes, the second is live", git: [[C, 2], [B, 1], [A, 0]], lives: [[A, 5], [B, 6]] },
+  { name: "a copied version reverted in git", git: [[B, 60], [A, 50], [B, 10], [A, 0]], lives: [[A, 5], [B, 15], [A, 30]] },
+  { name: "B reverted before it was live: refused though it need not be", git: [[A, 12], [B, 10], [A, 0]], lives: [[A, 5], [B, 15]], refused: ["c1", "c0"], hookPasses: true },
+];
+for (const row of ROWS) test(`a push and --check-live, ${row.refused ? "refused" : "passed"}: ${row.name}`, async () => {
+  const { pds, pub, file } = rig(row.git[0][0]);
+  const now = await history(pds, row.lives);
+  // The hook asks before the commit: the file is the newest version, and git has the others.
+  const before = () => committed(...row.git)().slice(1);
+  const why = await checkLive(pub as any, file, decl, before);
+  expect(why === null).toBe(!row.refused || !!row.hookPasses);
+  const push = () => publishNotebook(pub as any, file, decl, opts(), session, committed(...row.git));
+  if (!row.refused) {
+    expect((await push()).status).toBe("published");
+    return;
+  }
+  const error: Error = await push().then(() => { throw new Error("published"); }, (e) => e);
+  for (const said of [error.message, ...(why === null ? [] : [why])])
+    for (const word of [now.cid, `of commit ${row.refused[0]},`, `newer commit ${row.refused[1]}:`, "gh workflow run atproto-pull.yml -f all=true)", "publish.atproto.base"]) expect(said).toContain(word);
+  expect(pds.writes).toEqual([]);
+  // The two ways on: git brings it in, or declares that it may be replaced.
+  expect(await checkLive(pub as any, file, { ...decl, base: now.cid }, before)).toBeNull();
+  writeFileSync(file, row.lives.at(-1)![0]);
+  expect(await checkLive(pub as any, file, decl, before)).toBeNull();
+  writeFileSync(file, row.git[0][0]);
+  expect((await publishNotebook(pub as any, file, { ...decl, base: now.cid }, opts(), session, committed(...row.git))).status).toBe("published");
+});
+
+test("--check-live refuses a put-back also when the file is git's own newest version", async () => {
+  const { pds, pub, file } = rig(B);
+  await history(pds, [[A, 5], [B, 15], [A, 30]]);
+  expect(await checkLive(pub as any, file, decl, committed([B, 10], [A, 0]))).toContain("put back");
+});
+
+test("the kept versions of a bundle whose name begins the same say nothing, and hide none of this one's", async () => {
+  const git = committed([D, 40], [B, 10], [A, 0]);
+  const other = async (pds: FakePds) => pds.put("com.lopecode.bundle.version", keyAt(30, `${RKEY}--more`), { record: { title: "Test Bundle", description: "a test bundle", files: await priorFiles(B) } });
+  const alone = rig(D);
+  await live(alone.pds, A);
+  await other(alone.pds);
+  expect((await publishNotebook(alone.pub as any, alone.file, decl, opts(), session, git)).status).toBe("published");
+
+  const both = rig(D);
+  await history(both.pds, [[A, 5], [B, 15], [A, 30]]);
+  await other(both.pds);
+  globalThis.fetch = both.pds.fetch as any;
+  await expect(publishNotebook(both.pub as any, both.file, decl, opts(), session, git)).rejects.toThrow("put back");
+});
+
+test("the kept versions cannot be read: nothing is published", async () => {
+  const { pds, pub, file } = rig(D);
+  await history(pds, [[A, 5], [B, 15], [A, 30]]);
+  const fetchWas = globalThis.fetch;
+  globalThis.fetch = (async (u: any, i: any) => (String(u).includes("com.lopecode.bundle.version") ? new Response("down", { status: 503 }) : fetchWas(u, i))) as any;
+  await expect(publishNotebook(pub as any, file, decl, opts(), session, committed([D, 40], [B, 10], [A, 0]))).rejects.toThrow("503");
+  expect(pds.writes).toEqual([]);
+});
+
 test("gitVersions reads past the edge of a shallow checkout", () => {
   const root = mkdtempSync(join(tmpdir(), "atpub-git-"));
   const git = (cwd: string, ...a: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -400,6 +481,8 @@ test("gitVersions reads past the edge of a shallow checkout", () => {
   commit("nb.json", JSON.stringify({ publish: { atproto: { title: "Declared later" } } }));
   execFileSync("git", ["clone", "-q", "--depth=1", `file://${origin}`, clone], { stdio: "ignore" });
   expect([...gitVersions(join(clone, "nb.html"))].map((v) => [v.html, v.title])).toEqual([[V3, "Declared later"], [V3, null], [V2, null], [V1, null]]);
+  const seconds = Number(git(origin, "log", "-1", "--format=%ct"));
+  expect([...gitVersions(join(clone, "nb.html"))][0].at).toBe(seconds * 1000);
 
   // A file that cannot be fetched is an error, not a version that does not match.
   const cut = join(root, "cut");

@@ -9,15 +9,18 @@
  * It reads public records and needs no credential. It writes the notebooks and their sidecars, and commits nothing.
  *
  * Each notebook whose sidecar has publish.atproto.auto (or the one of --file) is one of:
- *   level    the file is the live bundle, or a commit of it is (git is ahead and the publish job has work to do), or
- *            publish.atproto.base names the live bundle (it was brought in by hand)
+ *   level    the file is the live bundle, or a commit of it is (git is ahead and the publish job has work to do) and it was
+ *            not put back on the web after a newer commit, or publish.atproto.base names the live bundle (it was brought in by hand)
  *   absent   no live bundle: never published
- *   pulled   the file is a version that was live before: the live one is written over it
- *   held     the live version is in no commit, and the file holds something that was never live, or git went back from
- *            a later version to the one it holds. Nothing is written, and the exit code is 1. Merge the two by hand, then set publish.atproto.base.
+ *   pulled   the file is a version that was live before: the live one is written over it, also when an older commit holds
+ *            the live one and it was put back on the web (`whereLive` of atproto-publish.ts)
+ *   held     the live version is in no commit or was put back, and the file holds something that was never live; or it is in
+ *            no commit, and git went back from a later version to the one it holds; or it looks put back, and is the first
+ *            publish of a commit that git reverted before it was live. Nothing is written, and the exit code is 1.
+ *            Merge the two by hand, then set publish.atproto.base.
  *
  * A pull writes the blocks, the title, the description and the cover that the live record changed, and the sidecar's
- * module hashes. Every other byte stays, so a change made in git outside the blocks (the page's <head>, the bootloader)
+ * module hashes. publish.atproto.base and prerenderOf leave the sidecar: both speak of the file before. Every other byte stays, so a change made in git outside the blocks (the page's <head>, the bootloader)
  * is kept. The new text is read back as the publish job reads it, and is written only when that job would find no change.
  *   title        to publish.atproto.title when the sidecar declares one, else to <title>
  *   description  to <meta name="description"> and og:description
@@ -29,8 +32,7 @@
  *
  * A live `prerender.html` replaces the page's wrapper, or is inserted after `<body>`, unless it is the legacy linkedom
  * serialisation of the page's own snapshot: then the page's bytes stay. Not done: the sidecar's dependsOn
- * stays as it was. A live version that git holds in
- * an older commit is "level", so a page put back on the web to a version git has does not reach git.
+ * stays as it was.
  * A live title or description with spaces at its ends, or a description over 2000 characters, fails at each run until it
  * is corrected: the publish job trims and cuts what it reads, so the two can never agree.
  * The order of the blocks is not a difference, as in the publish job: kept blocks stay where they are.
@@ -48,7 +50,7 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
-import { loadPublisher, assertNoDuplicateTargets, readCard, gitVersions, holds, legacyPrerenderCid, commitOfLive, movedMessage, type Decl, type Version } from "./atproto-publish.ts";
+import { loadPublisher, assertNoDuplicateTargets, readCard, gitVersions, holds, legacyPrerenderCid, commitOfLive, withoutPrerender, keptVersions, refusal, type Decl, type Version } from "./atproto-publish.ts";
 import { blocks as blocksOf, blockSpans, insideABlock } from "./lib/notebook-blocks.ts";
 import { blocksIn, cmdSpecSync } from "./lope-sync.ts";
 
@@ -199,12 +201,20 @@ async function blobBytes(pub: any, pds: string, did: string, cid: string): Promi
 
 // ------------------------------------------------------------------ pull
 
-// A record or file without prerender.html: the publish job refreshes the wrapper in CI without committing it, so
-// a record it published can differ from git in that file alone while its blocks are git's.
-const withoutPrerender = (r: any) => ({ ...r, files: (r.files || []).filter((f: any) => f.id !== "prerender.html") });
+// A commit reverted before the publish job had put it live looks like a put-back: the revert is older than the live version.
+// Two things tell it apart: the live version is no kept one, and the file's version is in a commit older than the live one's.
+async function revertedBeforeLive(pub: any, live: any, commit: string, file: any, snapshots: any[], versions: Iterable<Version>) {
+  const cids = (r: any) => JSON.stringify([r.title, withoutPrerender(r).files.map((f: any) => [f.id, cidOfBlob(f.blob)]).sort()]);
+  if (snapshots.some((s) => cids(s.value.record) === cids(live))) return false;
+  const older = function* () {
+    let past = false;
+    for (const v of versions) { if (past) yield v; past ||= v.commit === commit; }
+  };
+  return !!(await commitOfLive(pub, file, older()));
+}
 
 // The base is a version whose blocks, title and description are the file's, compared without prerender.html; a live
-// version whose wrapper alone differs from git is "level" through commitOfLive, so it is not pulled back.
+// version whose wrapper alone differs from git is "level" through whereLive, so it is not pulled back.
 export async function pullNotebook(
   pub: any, pds: string, { html: path, decl }: Target, live: Live | undefined, dryRun = false,
   versions: (htmlPath: string) => Iterable<Version> = gitVersions,
@@ -213,11 +223,14 @@ export async function pullNotebook(
   const notebook = basename(path);
   if (!live) return { notebook, status: "absent" };
   const cid = live.cid, text = readFileSync(path, "utf8"), mine = { html: text, title: decl.title ?? null };
-  if (cid === decl.base || (await holds(pub, mine, live.value)) || (await commitOfLive(pub, live.value, versions(path))))
-    return { notebook, status: "level", cid };
+  const level: Pulled = { notebook, status: "level", cid };
+  if (cid === decl.base || (await holds(pub, mine, live.value))) return level;
+  let read: Promise<any[]> | undefined;
+  const kept = () => (read ??= keptVersions(pub, pds, decl.did, decl.rkey));
+  const { commit, over, why: refused } = await refusal(pub, path, decl.rkey, live, versions(path), kept);
+  if (!refused) return level;
 
-  const publicXrpc = (_s: any, p: string) => fetch(`${pds}/xrpc/${p}`);
-  const snapshots = await pub.listBundleVersions({ did: decl.did, xrpc: publicXrpc, rkey: decl.rkey });
+  const snapshots = await kept();
   const now = live.value;
   const local = new Map<string, any>((await pub.extractFiles(text)).map((f: any) => [f.id, f]));
   let legacyPre: Promise<string | null> | null = null;
@@ -235,9 +248,12 @@ export async function pullNotebook(
     if ((await holds(pub, mine, base)) && sameKinds(base)) {
       if (later) { why = "git went back from a version that was live later than the one the file holds"; break; }
       matches.push(record);
-    } else if (!later && !matches.length) later = !!(await commitOfLive(pub, record, versions(path)));
+    } else if (!over && !later && !matches.length) later = !!(await commitOfLive(pub, record, versions(path)));
   }
-  if (!matches.length) return { notebook, status: "held", cid, why: `${why}, and ${movedMessage(path, decl.rkey, cid)}` };
+  if (over && matches.length && (await revertedBeforeLive(pub, live.value, commit!, matches[0], snapshots, versions(path))))
+    return { notebook, status: "held", cid, why: `git went back from the live com.lopecode.bundle/${decl.rkey} (${cid}), which is in commit ${commit!.slice(0, 9)} and was never live before. ` +
+      `To publish what git holds, set publish.atproto.base to "${cid}" in the sidecar; to keep the live version, put that commit's notebook back in git.` };
+  if (!matches.length) return { notebook, status: "held", cid, why: `${why}, and ${refused}` };
   const was = matches.at(-1);
 
   const want: Want[] = await Promise.all(now.files.map(async (f: any): Promise<Want> => {
@@ -265,6 +281,9 @@ export async function pullNotebook(
 
   const sidecarPath = path.replace(/\.html$/, ".json"), sidecar = JSON.parse(readFileSync(sidecarPath, "utf8")), at = sidecar.publish.atproto;
   const head: Head = {}, moved: string[] = [];
+  const stale = "base" in at || "prerenderOf" in at; // both speak of the file before
+  delete at.base;
+  delete at.prerenderOf;
   if (now.title !== was.title) {
     moved.push("title");
     if (at.title) at.title = now.title; else head.title = now.title;
@@ -287,7 +306,7 @@ export async function pullNotebook(
     const sidecarWas = readFileSync(sidecarPath, "utf8");
     try {
       writeFileSync(path, next);
-      if (moved.length) writeFileSync(sidecarPath, JSON.stringify(sidecar, null, 2) + "\n");
+      if (moved.length || stale) writeFileSync(sidecarPath, JSON.stringify(sidecar, null, 2) + "\n");
       specSync(path);
     } catch (e) {
       writeFileSync(path, text);

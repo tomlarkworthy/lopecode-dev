@@ -15,8 +15,9 @@
  * `@tomlarkworthy_stdlib-table.html` beside the publisher. This tool adds only CI policy: declared
  * rkeys, the idempotence gate, refuse-to-create, carry-forward defaults, and
  * refuse-to-overwrite: a live bundle whose content no commit of the notebook holds
- * was published from somewhere else, and is not replaced. Content is the files, title
- * and description; a cover changed alone on the web is not noticed. The write itself is
+ * was published from somewhere else, and is not replaced. Nor is one that an older commit
+ * holds and that was put back on the web after a newer commit was live (`whereLive`).
+ * Content is the files, title and description; a cover changed alone on the web is not noticed. The write itself is
  * conditional in at-write's `publishBundleVersion` (`swapCommit`).
  *
  * Records written, in the browser widget's order (at-write `onPublish`):
@@ -35,8 +36,8 @@
  *
  *   "publish": { "atproto": { "did": "did:plc:…", "rkey": "…", "auto": true } }
  *
- * Optional `base` is the cid of a live bundle published from somewhere else and since
- * brought into git: that bundle, and no other foreign one, may be replaced.
+ * Optional `base` is the cid of a live bundle that may be replaced although it was published from
+ * somewhere else, or put back on the web: that bundle, and no other such one.
  * Optional `title` and `cover` override the HTML head. `cover` is an image URL or
  * a bsky.app post URL (its first image, via the Bluesky CDN's fullsize JPEG).
  *
@@ -44,7 +45,8 @@
  *   bun tools/atproto-publish.ts --file <notebook.html> --publisher <atproto.html> [opts]
  *   bun tools/atproto-publish.ts --changed <paths.txt> --repo-root <dir> --publisher <atproto.html> [opts]
  *   bun tools/atproto-publish.ts --check-live --publisher <atproto.html> <notebook.html>…
- *                       The pre-commit hook: exit 1 when a live bundle is not a version git knows. No credentials; a server
+ *                       The pre-commit hook: exit 1 when the publish would be refused: a live bundle that is not a
+ *                       version git knows, or that was put back after git's. No credentials; a server
  *                       that cannot be reached is a warning.
  *
  * Options:
@@ -315,17 +317,18 @@ function readCard(pub: any, html: string) {
 
 const MAX_VERSIONS = 60;
 
-type Version = { commit: string; html: string; title: string | null };
+type Version = { commit: string; at: number; html: string; title: string | null }; // at: when it was committed, in ms
 
 // The notebook as each commit that touched it or its sidecar (which may hold the title) left it, newest first. CI's checkout is shallow, so the
 // commits behind its first one are fetched without their files, and git fetches each file as it is read.
 function* gitVersions(htmlPath: string): Generator<Version> {
   const cwd = dirname(resolve(htmlPath)), name = basename(htmlPath), sidecar = name.replace(/\.html$/, ".json");
   const git = (...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
-  const commits = () => git("log", `--max-count=${MAX_VERSIONS}`, "--format=%H", "--", name, sidecar).split("\n").filter(Boolean);
+  const commits = () => git("log", `--max-count=${MAX_VERSIONS}`, "--format=%H %ct", "--", name, sidecar).split("\n").filter(Boolean);
   const seen = new Set<string>();
   const read = function* () {
-    for (const commit of commits()) {
+    for (const line of commits()) {
+      const [commit, seconds] = line.split(" ");
       if (seen.has(commit)) continue;
       seen.add(commit);
       // Which of the two the commit holds is asked first: a `git show` that fails after that is a fetch that failed.
@@ -333,7 +336,7 @@ function* gitVersions(htmlPath: string): Generator<Version> {
       if (!held.includes(name)) continue;
       const html = git("show", `${commit}:./${name}`);
       const title = held.includes(sidecar) ? JSON.parse(git("show", `${commit}:./${sidecar}`)).publish?.atproto?.title ?? null : null;
-      yield { commit, html, title };
+      yield { commit, at: Number(seconds) * 1000, html, title };
     }
   };
   yield* read();
@@ -356,10 +359,16 @@ async function legacyPrerenderCid(pub: any, html: string, all?: any[]): Promise<
   return cid === current.cid ? null : cid;
 }
 
+// A version's files and card, each parsed once however many records it is compared with.
+function reading(pub: any, html: string) {
+  let files: Promise<any[]> | undefined, card: ReturnType<typeof readCard> | undefined;
+  return { files: () => (files ??= pub.extractFiles(html) as Promise<any[]>), card: () => (card ??= readCard(pub, html)) };
+}
+
 // Whether a notebook's text is the bundle of a record: the same blocks, and the title and description it names.
-async function holds(pub: any, v: { html: string; title: string | null }, record: any): Promise<boolean> {
+async function holds(pub: any, v: { html: string; title: string | null }, record: any, read = reading(pub, v.html)): Promise<boolean> {
   const cids = new Map<string, string>((record.files || []).map((f: any) => [f.id, f.blob?.ref?.$link]));
-  const all = await pub.extractFiles(v.html);
+  const all = await read.files();
   // Records published before prerender.html was carried have no such file: a version that has a snapshot still holds.
   const files = cids.has("prerender.html") ? all : all.filter((f: any) => f.id !== "prerender.html");
   if (files.length !== cids.size) return false;
@@ -368,25 +377,74 @@ async function holds(pub: any, v: { html: string; title: string | null }, record
     if (wrong.length > 1 || wrong[0].id !== "prerender.html") return false;
     if ((await legacyPrerenderCid(pub, v.html, all)) !== cids.get("prerender.html")) return false;
   }
-  const card = readCard(pub, v.html), title = v.title ?? card.title;
+  const card = read.card(), title = v.title ?? card.title;
   if (title && title !== record.title) return false;
   return !card.description || card.description === record.description;
 }
 
+// The publish job refreshes the prerender wrapper in CI before publishing, so a record's snapshot can differ from the
+// committed wrapper while its blocks are that commit's: a record is compared with git without it.
+const withoutPrerender = (record: any) => ({ ...record, files: (record.files || []).filter((f: any) => f.id !== "prerender.html") });
+
 // The commit whose notebook is the live bundle, or null. CI's own publishes are found here too, also when
 // the next push was made before they were live.
 async function commitOfLive(pub: any, live: any, versions: Iterable<Version>): Promise<string | null> {
-  // The publish job refreshes the prerender wrapper in CI before publishing, so the live record's snapshot can
-  // differ from the committed wrapper while its blocks are that commit's; compare the blocks and card without it.
-  const record = { ...live, files: (live.files || []).filter((f: any) => f.id !== "prerender.html") };
+  const record = withoutPrerender(live);
   for (const v of versions) if (await holds(pub, v, record)) return v.commit;
   return null;
+}
+
+const TID = "234567abcdefghijklmnopqrstuvwxyz";
+
+/** When a kept version (com.lopecode.bundle.version) was written, in ms, from the TID that ends its key; null when it ends in none. */
+function keptAt(uri: string, rkey: string): number | null {
+  const tid = uri.split("/").pop()!.slice(rkey.length + 2);
+  if (tid.length !== 13 || [...tid].some((c) => !TID.includes(c))) return null;
+  return Number([...tid].reduce((n, c) => n * 32n + BigInt(TID.indexOf(c)), 0n) >> 10n) / 1000;
+}
+
+/** The kept versions of a bundle, newest first: each is a live version that the next one replaced. */
+const keptVersions = async (pub: any, pds: string, did: string, rkey: string): Promise<any[]> =>
+  // "nb--" begins the keys of a bundle named "nb--x" too; those do not end in a TID alone.
+  (await pub.listBundleVersions({ did, rkey, xrpc: (_s: any, path: string) => fetch(`${pds}/xrpc/${path}`) })).filter((k: any) => keptAt(k.uri, rkey) !== null);
+
+/**
+ * The newest commit that holds the live bundle (null: none does), and `over`: the commit it was put back over, or null.
+ * It was put back when a commit newer than that one holds a kept version, any of them, and was made before the live
+ * version was written. The newest kept version is the one the live version replaced, so its key says when that was.
+ * A revert that is committed later than that is a push not published yet, and no put-back. One committed in the minutes
+ * before the version it takes back went live looks like a put-back.
+ */
+async function whereLive(pub: any, live: any, versions: Iterable<Version>, rkey: string, kept: () => Promise<any[]>): Promise<{ commit: string | null; over: string | null }> {
+  const record = withoutPrerender(live);
+  let over: string | null = null, were: any[] | undefined;
+  for (const v of versions) {
+    const read = reading(pub, v.html);
+    if (await holds(pub, v, record, read)) return { commit: v.commit, over };
+    if (over) continue;
+    were ??= await kept();
+    if (!were.length || v.at >= keptAt(were[0].uri, rkey)!) continue;
+    for (const k of were) if (await holds(pub, v, withoutPrerender(k.value.record), read)) { over = v.commit; break; }
+  }
+  return { commit: null, over: null };
 }
 
 const movedMessage = (htmlPath: string, rkey: string, cid: string) =>
   `the live com.lopecode.bundle/${rkey} (${cid}) is in none of the last ${MAX_VERSIONS} commits of ${basename(htmlPath)}: ` +
   `it was published from somewhere else, and this publish would replace it. Bring what it holds into the notebook, ` +
   `then set publish.atproto.base to "${cid}" in the sidecar.`;
+
+const putBackMessage = (htmlPath: string, rkey: string, cid: string, commit: string, over: string) =>
+  `the live com.lopecode.bundle/${rkey} (${cid}) is the ${basename(htmlPath)} of commit ${commit.slice(0, 9)}, and it was put back ` +
+  `on the web after the newer commit ${over.slice(0, 9)}: this publish would replace it. To keep the live version, run the copy job ` +
+  `(gh workflow run atproto-pull.yml -f all=true) with the notebook in git as it last was live, without a later change, and make the change on ` +
+  `what the job brings. To publish over it, set publish.atproto.base to "${cid}" in the sidecar.`;
+
+// Why git may not replace the live bundle, or null and the commit that holds it.
+async function refusal(pub: any, htmlPath: string, rkey: string, live: { cid: string; value: any }, versions: Iterable<Version>, kept: () => Promise<any[]>) {
+  const { commit, over } = await whereLive(pub, live.value, versions, rkey, kept);
+  return { commit, over, why: !commit ? movedMessage(htmlPath, rkey, live.cid) : over ? putBackMessage(htmlPath, rkey, live.cid, commit, over) : null };
+}
 
 // --check-live: the publish job's question, asked before the commit. The file itself counts as a version, so a commit that
 // brings the live bundle into git passes. Null when there is nothing to stop for.
@@ -395,11 +453,11 @@ async function checkLive(pub: any, htmlPath: string, decl: Decl, versions: (html
   const live = await getBundle(pds, decl.did, decl.rkey);
   if (!live || live.cid === decl.base) return null;
   const all = function* () {
-    yield { commit: "this file", html: readFileSync(htmlPath, "utf8"), title: decl.title ?? null };
+    yield { commit: "this file", at: Infinity, html: readFileSync(htmlPath, "utf8"), title: decl.title ?? null };
     yield* versions(htmlPath);
   };
-  if (await commitOfLive(pub, live.value, all())) return null;
-  return `${movedMessage(htmlPath, decl.rkey, live.cid)} If another checkout pushed it, git pull is enough.`;
+  const { why } = await refusal(pub, htmlPath, decl.rkey, live, all(), () => keptVersions(pub, pds, decl.did, decl.rkey));
+  return why && `${why} If another checkout pushed it, git pull is enough.`;
 }
 
 // ---------------------------------------------------------------- session
@@ -481,10 +539,9 @@ async function publishNotebook(
 
   let liveCommit: string | null = null;
   if (prior && !backfill && prior.cid !== decl.base) {
-    liveCommit = await commitOfLive(pub, prior.value, versions(htmlPath));
-    if (!liveCommit) {
-      throw new Error(movedMessage(htmlPath, rkey, prior.cid));
-    }
+    const { commit, why } = await refusal(pub, htmlPath, rkey, prior, versions(htmlPath), () => keptVersions(pub, pds, did, rkey));
+    if (why) throw new Error(why);
+    liveCommit = commit;
   }
 
   const known: Set<string> = opts.blobCache ? await pub.knownCidsFromPds({ pds, did }) : new Set<string>();
@@ -668,7 +725,7 @@ function stemsFromChangedFile(path: string): string[] {
   return stems;
 }
 
-export { loadPublisher, publishNotebook, readDeclaration, assertNoDuplicateTargets, readCard, stemsFromChangedFile, gitVersions, holds, legacyPrerenderCid, commitOfLive, checkLive, movedMessage };
+export { loadPublisher, publishNotebook, readDeclaration, assertNoDuplicateTargets, readCard, stemsFromChangedFile, gitVersions, holds, legacyPrerenderCid, commitOfLive, withoutPrerender, keptVersions, refusal, checkLive };
 export type { Decl, Opts, Version };
 
 // --------------------------------------------------------------------- main

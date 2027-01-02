@@ -105,6 +105,12 @@ at-write is the publisher; its prose, "What one publish writes", is the referenc
   On 2026-12-14, 19 of the 205 declared bundles were live, and all 19 matched the newest commit; a first version that looked only at commits
   of the `.html` refused 8 of them, whose titles were declared later in the `.json` alone. A refusal in CI can take minutes
   (61 versions read in 198 s from a shallow clone), a match takes seconds.
+- **CI does not replace a version put back on the web after git's.** When the live bundle is in an older commit, and a newer commit made
+  before the live version was written holds one of the kept versions (`com.lopecode.bundle.version`), somebody accepted the older version
+  again. The notebook fails, and the error names both commits and the two ways on: run the copy job with
+  `-f all=true`, or set `publish.atproto.base` to the live cid to publish over it. The copy job can bring the live version in only while git's newest notebook is one that was live: take a later
+  change out first. A version reverted in git after it went live is published as before. A revert committed in the minutes before the version
+  it takes back went live is refused too; set `base` there. `whereLive` in `atproto-publish.ts` is the rule.
 - **The same question is asked before the commit**, by the `lope-atproto-live` hook in both content repos:
   `atproto-publish.ts --check-live --publisher lopecode/notebooks/atproto.html <notebook.html>`. It needs no credentials. The file being
   committed counts as a version too, so a commit that brings the live bundle into git passes. A server that cannot be reached is a warning,
@@ -120,9 +126,11 @@ at-write is the publisher; its prose, "What one publish writes", is the referenc
 
 ## A live version copied back into git
 
-atproto is the master copy and git the backup (the owner, 2026-12-19). A draft accepted at
+atproto is the master copy and git the backup (the owner, 2026-12-19). That holds for the pages lopecode.com serves itself too: the
+Lopefeed, the Ledger and the broker, which is the page at id.lopecode.com (the owner, 2027-01-01). A draft accepted at
 `https://id.lopecode.com/?accept=<draft at-uri>&cid=<draft cid>`, or a page published from a browser, is live before git has it.
 `.github/workflows/atproto-pull.yml` in lopebooks and lopecode copies it in, at 23 minutes past each hour, with `tools/atproto-pull.ts`.
+GitHub starts it late: the last 12 scheduled runs in `lopecode`, read on 2027-01-01, were 5.4 to 9.1 hours apart.
 The tool's header is the reference for what it writes and what it holds back. The design is `plan/specs/accept-draft-on-atproto.html`.
 
 ```
@@ -137,15 +145,32 @@ Run on 2026-12-19:
 - On `main` of each repository the first run looked at all notebooks (14 and 6; runs 50507749759 and 50507938595) and changed none. The second
   (50507903853, 50508002314) took 6 s and 5 s and stopped after one `listRecords` call.
 - Not seen yet: a scheduled run, a held notebook, a refused push, a pull on `main`.
-- **A red run whose last step failed:** read the step "Pull". `held` is a notebook live in a version git does not have: merge the two by
+- **A red run whose last step failed:** read the step "Pull". `held` is a notebook live in a version git does not have, or one put back (below): merge the two by
   hand and set `publish.atproto.base` to the cid it names. `failed` says why, an unreadable sidecar for one. The other notebooks are
   committed all the same, and the job is red every hour until it is settled. Any other red step is the job itself; after a refused push the next run does it again.
-- **A page put back on the web to a version git already has does not reach git.** The tool reads it as a push not published yet. The next
-  push of that notebook puts the newer version back on the web.
+- **A page put back on the web to a version git already has is copied too**, when git's file is a version that was live. When the file holds
+  a change that was never live, it is `held`. So is a commit that git reverted before the publish job had put it live: that looks like a
+  put-back, and the copy does not undo the revert. Set `publish.atproto.base` to the cid it names to publish what git holds.
+  A run without `-f all=true`, a scheduled one too, skips a version whose cid the last run kept. An older version accepted again can have
+  the cid it had before, and then only a run with the flag copies it.
+- A copy takes `publish.atproto.base` and `prerenderOf` out of the sidecar: both speak of the file before.
 - `listRecords` on the owner's PDS sends a `cursor` with the last page too (23 records of a limit of 100), so the job counts records. From
   100 bundles on, every run is a full one.
 - A push made with the job's own token starts no publish run: none followed the push to the branch, but publishing listens to `main` only,
   so that is GitHub's documented rule and not yet seen here. The job asks for the Pages build itself; GitHub took the request (`queued`).
+
+### When the broker is broken
+
+A draft is accepted on the broker, so a broker that does not work cannot accept its own repair. Git puts the version before it back:
+
+1. `gh workflow run atproto-pull.yml -R tomlarkworthy/lopecode -f all=true`, and wait for its end: git gets the bad version.
+2. In `lopecode`: `git pull`, `git revert <the commit of the copy>`, and push. The publish job puts the version before it live. A copy can
+   bring several pages in one commit. Then revert the broker alone: `git checkout <that commit>^ -- notebooks/broker.html notebooks/broker.json`,
+   and commit.
+
+The order matters: a revert made before the bad version is in git has nothing to revert, and a push of the broker then is refused. If the step
+"Shared modules are the latest" holds the old version back, list the modules it names under `"draft"` in `broker.json`, as an array, and push
+again. The same two steps put back the Lopefeed and the Ledger. Not done on a live page yet (2027-01-02).
 
 ## Publishing the shared modules
 

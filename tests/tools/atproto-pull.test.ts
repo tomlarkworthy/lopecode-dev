@@ -25,12 +25,20 @@ const page = (blocks: string, { title = "Nb", description = "about" as string | 
 const A = (body: string) => block("@t/a", `\n${body}\n`), B = block("@t/b", "\nconst b=1;\n");
 const V1 = page(A("const a=1;") + B), V2 = page(A("const a=2;") + B), WEB = page(A("const a='web';") + B);
 
+// The key that at-write gives a version kept at that minute, and the time of a commit made then.
+const minute = (m: number) => Date.UTC(2027, 0, 1) + m * 60_000;
+const keyAt = (m: number) => {
+  let v = BigInt(minute(m)) * 1000n << 10n, s = "";
+  for (let i = 0; i < 13; i++, v >>= 5n) s = "234567abcdefghijklmnopqrstuvwxyz"[Number(v & 31n)] + s;
+  return `${RKEY}--${s}`;
+};
+
 let pub: any;
 const realFetch = globalThis.fetch;
 beforeAll(async () => { if (existsSync(ATPROTO)) pub = await loadPublisher(ATPROTO); });
 afterAll(() => { globalThis.fetch = realFetch; pub?.dispose(); });
 
-/** A repository whose live bundle is `live`, and was each of `before`, newest first. */
+/** A repository whose live bundle is `live`, and was each of `before`, newest first, replaced at minutes 90, 80 and on. */
 async function rig(file: string, live: string, before: (string | [string, any])[], over: { live?: any; atproto?: any; sidecar?: any; legacy?: boolean } = {}) {
   const blobs = new Map<string, Uint8Array>(), got: string[] = [];
   const record = async (html: string, more: any = {}, legacy = false) => {
@@ -49,7 +57,7 @@ async function rig(file: string, live: string, before: (string | [string, any])[
       files: files.map((f: any) => ({ id: f.id, encoding: f.encoding, blob: { $type: "blob", ref: { $link: f.cid }, mimeType: f.mime, size: f.size } })), ...more };
   };
   const value = await record(live, over.live, !!over.legacy);
-  const versions = await Promise.all(before.map(async (h, i) => ({ uri: `at://${DID}/com.lopecode.bundle.version/${RKEY}--${9 - i}`, value: { record: typeof h === "string" ? await record(h) : await record(...h) } })));
+  const versions = await Promise.all(before.map(async (h, i) => ({ uri: `at://${DID}/com.lopecode.bundle.version/${keyAt(90 - 10 * i)}`, value: { record: typeof h === "string" ? await record(h) : await record(...h) } })));
   const uri = `at://${DID}/com.lopecode.bundle/${RKEY}`, json = (b: any, status = 200) => new Response(JSON.stringify(b), { status });
   globalThis.fetch = (async (u: any) => {
     const url = new URL(String(u)), q = url.searchParams;
@@ -62,10 +70,11 @@ async function rig(file: string, live: string, before: (string | [string, any])[
   writeFileSync(path, file);
   writeFileSync(sidecar, JSON.stringify({ notebook: "nb", title: "Nb", publish: { atproto: { did: DID, rkey: RKEY, auto: true, ...over.atproto } }, ...over.sidecar }, null, 2) + "\n");
   const synced: string[] = [];
-  const pull = (history: string[] = [file], dry = false, spec: (p: string) => void = (p) => void synced.push(p)) => {
+  const pull = (history: (string | [string, number])[] = [file], dry = false, spec: (p: string) => void = (p) => void synced.push(p)) => {
     const { decl } = readDeclaration(sidecar);
     return pullNotebook(pub, PDS, { html: path, decl: decl! }, { uri, cid: "livecid", value }, dry,
-      () => history.map((html, i) => ({ commit: `c${i}`, html, title: decl!.title ?? null })), spec);
+      // A commit with no minute was made after the live version was written.
+      () => history.map((h, i) => ({ commit: `c${i}`, at: minute(typeof h === "string" ? 100 : h[1]), html: typeof h === "string" ? h : h[0], title: decl!.title ?? null })), spec);
   };
   const publishes = async () => {
     const { decl } = readDeclaration(sidecar);
@@ -102,6 +111,60 @@ test("a commit not published yet, a revert, and a bundle brought in by hand are 
     expect((await r.pull([...history])).status).toBe("level");
     expect([r.text(), r.synced]).toEqual([file, []]);
   }
+});
+
+test("an older version put back on the web is pulled, also when the version before it was accepted and is in no commit", async () => {
+  // git: V1, then V2. Live: V1, V2, and V1 accepted; then with WEB accepted between the two; then with V2 live and accepted twice.
+  for (const before of [[V2, V1], [WEB, V2, V1], [V2, WEB, V2, V1]]) {
+    const r = await rig(V2, V1, before);
+    const out = await r.pull([[V2, 10], [V1, 0]]);
+    expect([out.status, out.changed]).toEqual(["pulled", ["@t/a"]]);
+    expect(r.text()).toBe(V1);
+    expect(await r.publishes()).toBe("unchanged");
+  }
+});
+
+test("an older version put back, over a file that was never live: held, with the two commits", async () => {
+  const mine = page(A("const a=3;") + B);
+  const r = await rig(mine, V1, [V2, V1]);
+  const out = await r.pull([[mine, 95], [V2, 10], [V1, 0]]);
+  expect(out.status).toBe("held");
+  expect(out.why).toStartWith("the file holds changes that were never live");
+  for (const word of ["livecid", "of commit c2,", "newer commit c1:"]) expect(out.why).toContain(word);
+  expect(r.text()).toBe(mine);
+});
+
+test("a version put back after a later one was copied in between is pulled, not taken for git going back", async () => {
+  const r = await rig(V2, V1, [WEB, V2, WEB, V1]);
+  expect((await r.pull([[V2, 20], [WEB, 10], [V1, 0]])).status).toBe("pulled");
+  expect(r.text()).toBe(V1);
+});
+
+test("a commit reverted before it was live is held, and the revert is not undone; put back later, it is pulled", async () => {
+  const early = await rig(V1, V2, [V1]);
+  const out = await early.pull([[V1, 85], [V2, 80], [V1, 0]]);
+  expect(out.status).toBe("held");
+  expect(out.why).toStartWith("git went back from the live");
+  expect(out.why).toContain("livecid");
+  expect(early.text()).toBe(V1);
+
+  const back = await rig(V1, V2, [V1, V2, V1]); // the revert was published, and then V2 accepted
+  expect((await back.pull([[V1, 75], [V2, 65], [V1, 0]])).status).toBe("pulled");
+  expect(back.text()).toBe(V2);
+});
+
+test("a pull takes base and prerenderOf out of the sidecar and keeps the rest; with nothing pulled they stay", async () => {
+  const atproto = { title: "Nb", base: "an-older-cid", prerenderOf: "hash" };
+  for (const gone of [atproto, { title: "Nb", base: "an-older-cid" }, { title: "Nb", prerenderOf: "hash" }]) {
+    const r = await rig(V1, WEB, [V1], { atproto: gone, sidecar: { modules: { m: { hash: "h" } } } });
+    expect((await r.pull()).status).toBe("pulled");
+    expect(r.sidecar()).toEqual({ notebook: "nb", title: "Nb", publish: { atproto: { did: DID, rkey: RKEY, auto: true, title: "Nb" } }, modules: { m: { hash: "h" } } });
+  }
+  const level = await rig(V1, V1, [], { atproto });
+  expect((await level.pull()).status).toBe("level");
+  const dry = await rig(V1, WEB, [V1], { atproto });
+  expect((await dry.pull([V1], true)).status).toBe("pulled");
+  for (const r of [level, dry]) expect(r.sidecar().publish.atproto).toMatchObject(atproto);
 });
 
 test("edited in git and on atproto: untouched, named, with the live cid", async () => {
